@@ -1,0 +1,173 @@
+Description: wwan: Keep the common line authority header identical to Calls
+ The shared preferences tests compare the three clients before checking
+ the current and legacy schemas. Keep the documented, formatted Calls
+ version in each client so future changes can be reviewed as one header.
+ The preprocessed declarations and expressions stay the same.
+Forwarded: no
+Last-Update: 2026-12-21
+---
+diff --git a/panels/wwan/mobile-line-authority.h b/panels/wwan/mobile-line-authority.h
+--- a/panels/wwan/mobile-line-authority.h
++++ b/panels/wwan/mobile-line-authority.h
+@@ -28,25 +28,52 @@
+          g_settings_schema_has_key (schema, LINE_DEFAULT_SMS);
+ }
+
++/**
++ * LineAuthority:
++ * @bus: connection used for modem queries and subscriptions
++ * @modem: modem proxy bound to this authority
++ * @owner: unique name of the current service owner
++ * @target: weak reference to the observer
++ * @notify: notifies the observer of a refreshed or invalidated snapshot
++ * @lines: validated line map, or %NULL when unavailable
++ * @cancel: cancels outstanding requests when the authority closes
++ * @changed: line change subscription
++ * @owner_changed: service owner change subscription
++ * @revision: generation of the requested snapshot
++ * @closed: whether this authority was retired
++ * @pending: whether a background refresh is in flight
++ *
++ * Tracks the live service that can confirm a line selection.
++ */
+ typedef struct {
+   GDBusConnection *bus;
+-  GDBusProxy *modem;
++  GDBusProxy      *modem;
+   char *owner;
+-  GWeakRef target;
++  GWeakRef         target;
+   void (*notify) (GObject *);
+-  GVariant *lines;
+-  GCancellable *cancel;
++  GVariant        *lines;
++  GCancellable    *cancel;
+   guint changed, owner_changed;
+-  guint64 revision;
+-  gboolean closed, pending;
++  guint64          revision;
++  gboolean         closed, pending;
+ } LineAuthority;
+
++/**
++ * LineRequest:
++ * @authority: authority retained until the request finishes
++ * @revision: revision captured when the read started
++ * @lines: proposed snapshot awaiting owner verification
++ * @checked: completion callback, or %NULL for a background refresh
++ * @data: user data passed to the completion callback
++ *
++ * Holds one asynchronous read across both checks.
++ */
+ typedef struct {
+   LineAuthority *authority;
+-  guint64 revision;
+-  GVariant *lines;
++  guint64        revision;
++  GVariant      *lines;
+   void (*checked) (gboolean current, gpointer data);
+-  gpointer data;
++  gpointer       data;
+ } LineRequest;
+
+ static inline gboolean
+@@ -180,10 +207,26 @@
+   line_authority_release (data);
+ }
+
+-static inline void line_authority_read (LineAuthority *auth,
+-                                        void (*checked) (gboolean, gpointer),
+-                                        gpointer data);
+-
++/**
++ * line_authority_read:
++ * @auth: authority for the selected modem
++ * @checked: completion callback, or %NULL for a background refresh
++ * @data: user data passed to @checked
++ *
++ * Read the current line map and verify its owner before use.
++ */
++static inline
++void line_authority_read (LineAuthority *auth,
++                          void (*checked) (gboolean, gpointer),
++                          gpointer data);
++
++/**
++ * line_authority_done:
++ * @read: the request to finish and release
++ * @valid: whether the snapshot and owner checks succeeded
++ *
++ * Publish a current snapshot or report a stale request to its caller.
++ */
+ static inline void
+ line_authority_done (LineRequest *read, gboolean valid)
+ {
+@@ -207,7 +250,8 @@
+     line_authority_read (auth, NULL, NULL);
+   }
+   if (read->checked)
+-    read->checked (current && valid && !auth->closed && read->revision == auth->revision, read->data);
++    read->checked (current && valid && !auth->closed && read->revision == auth->revision,
++                   read->data);
+   g_clear_pointer (&read->lines, g_variant_unref);
+   line_authority_release (auth);
+   g_free (read);
+@@ -217,7 +261,8 @@
+ line_owner_reply (GObject *object, GAsyncResult *result, gpointer data)
+ {
+   LineRequest *read = data;
+-  g_autoptr (GVariant) body = g_dbus_connection_call_finish (G_DBUS_CONNECTION (object), result, NULL);
++  g_autoptr (GVariant) body = g_dbus_connection_call_finish (G_DBUS_CONNECTION (object), result,
++                                                             NULL);
+   const char *owner = NULL;
+
+   if (body)
+@@ -242,7 +287,8 @@
+     return;
+   }
+   g_dbus_connection_call (auth->bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
+-                          "org.freedesktop.DBus", "GetNameOwner", g_variant_new ("(s)", LINE_MM_NAME),
++                          "org.freedesktop.DBus", "GetNameOwner",
++                          g_variant_new ("(s)", LINE_MM_NAME),
+                           G_VARIANT_TYPE ("(s)"), G_DBUS_CALL_FLAGS_NO_AUTO_START,
+                           1000, auth->cancel, line_owner_reply, read);
+ }
+@@ -265,10 +311,11 @@
+   read->data = data;
+   if (!checked)
+     auth->pending = TRUE;
+-  request = g_dbus_message_new_method_call (auth->owner, LINE_MM_ROOT, LINE_AUTH_IFACE, "GetMobileLines");
++  request = g_dbus_message_new_method_call (auth->owner, LINE_MM_ROOT, LINE_AUTH_IFACE,
++                                            "GetMobileLines");
+   g_dbus_message_set_flags (request, G_DBUS_MESSAGE_FLAGS_NO_AUTO_START);
+   g_dbus_connection_send_message_with_reply (auth->bus, request, G_DBUS_SEND_MESSAGE_FLAGS_NONE,
+-                                              1000, NULL, auth->cancel, line_snapshot_reply, read);
++                                             1000, NULL, auth->cancel, line_snapshot_reply, read);
+ }
+
+ static inline void
+@@ -306,12 +353,19 @@
+   auth->cancel = g_cancellable_new ();
+   g_weak_ref_init (&auth->target, target);
+   auth->owner_changed = g_dbus_connection_signal_subscribe (auth->bus,
+-    "org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged",
+-    "/org/freedesktop/DBus", LINE_MM_NAME, G_DBUS_SIGNAL_FLAGS_NONE, line_authority_event,
+-    g_rc_box_acquire (auth), line_authority_release);
++                                                            "org.freedesktop.DBus",
++                                                            "org.freedesktop.DBus",
++                                                            "NameOwnerChanged",
++                                                            "/org/freedesktop/DBus", LINE_MM_NAME,
++                                                            G_DBUS_SIGNAL_FLAGS_NONE,
++                                                            line_authority_event,
++                                                            g_rc_box_acquire (auth),
++                                                            line_authority_release);
+   auth->changed = g_dbus_connection_signal_subscribe (auth->bus, auth->owner,
+-    LINE_AUTH_IFACE, "Changed", LINE_MM_ROOT, NULL, G_DBUS_SIGNAL_FLAGS_NONE,
+-    line_authority_event, g_rc_box_acquire (auth), line_authority_release);
++                                                      LINE_AUTH_IFACE, "Changed", LINE_MM_ROOT,
++                                                      NULL, G_DBUS_SIGNAL_FLAGS_NONE,
++                                                      line_authority_event, g_rc_box_acquire (auth),
++                                                      line_authority_release);
+   line_authority_read (auth, NULL, NULL);
+   return auth;
+ }

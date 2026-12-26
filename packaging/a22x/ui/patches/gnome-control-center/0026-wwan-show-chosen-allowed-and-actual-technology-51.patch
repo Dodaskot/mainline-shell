@@ -1,0 +1,417 @@
+--- a/panels/wwan/cc-wwan-details-dialog.blp
++++ b/panels/wwan/cc-wwan-details-dialog.blp
+@@ -56,6 +56,46 @@
+       }
+ 
+       Adw.PreferencesGroup {
++        title: _("Network Technology");
++
++        $CcListRow tech_chosen {
++          title: _("You Chose");
++          visible: false;
++
++          styles [
++            "property",
++          ]
++        }
++
++        $CcListRow tech_allowed {
++          title: _("Allowed Now");
++
++          styles [
++            "property",
++          ]
++        }
++
++        $CcListRow tech_actual {
++          title: _("Connected As");
++
++          styles [
++            "property",
++          ]
++        }
++
++        Label tech_note {
++          visible: false;
++          wrap: true;
++          xalign: 0;
++          margin-top: 6;
++
++          styles [
++            "dim-label",
++          ]
++        }
++      }
++
++      Adw.PreferencesGroup {
+         title: _("Device Details");
+ 
+         $CcListRow manufacturer {
+--- a/panels/wwan/cc-wwan-details-dialog.c
++++ b/panels/wwan/cc-wwan-details-dialog.c
+@@ -33,6 +33,7 @@
+ #include "cc-wwan-resources.h"
+ 
+ #include "cc-list-row.h"
++#include "cc-wwan-line-status.h"
+ 
+ /**
+  * @short_description: Dialog to Show Device Details
+@@ -50,6 +51,10 @@
+     CcListRow *operator_name;
+     CcListRow *own_numbers;
+     CcListRow *signal_strength;
++    CcListRow *tech_chosen;
++    CcListRow *tech_allowed;
++    CcListRow *tech_actual;
++    GtkLabel *tech_note;
+ 
+     CcWwanDevice *device;
+ };
+@@ -100,6 +105,31 @@
+     }
+ }
+ 
++/* Three separate facts. None of them replaces another. */
++static void
++cc_wwan_details_update_tech (CcWwanDetailsDialog *self)
++{
++    CcWwanStatusInput in = { 0 };
++    CcWwanStatusRows rows;
++    CcWwanState state = cc_wwan_device_get_network_state (self->device);
++    MMModemMode preferred;
++
++    in.allowed_known = cc_wwan_device_get_current_mode (self->device, &in.allowed, &preferred);
++    in.registered = state == CC_WWAN_REGISTRATION_STATE_REGISTERED || state == CC_WWAN_REGISTRATION_STATE_ROAMING;
++    in.access_known = cc_wwan_device_get_access (self->device, &in.access);
++    in.data_elsewhere = !!g_object_get_data (G_OBJECT (self->device), "cc-wwan-data-elsewhere");
++    cc_wwan_status_build (&in, &rows);
++    gtk_widget_set_visible (GTK_WIDGET (self->tech_chosen), !!rows.chosen);
++    if (rows.chosen)
++        cc_list_row_set_secondary_label (self->tech_chosen, rows.chosen);
++    cc_list_row_set_secondary_label (self->tech_allowed, rows.allowed);
++    cc_list_row_set_secondary_label (self->tech_actual, rows.actual);
++    gtk_widget_set_visible (GTK_WIDGET (self->tech_note), !!rows.note);
++    if (rows.note)
++        gtk_label_set_text (self->tech_note, rows.note);
++    cc_wwan_status_clear (&rows);
++}
++
+ static void
+ cc_wwan_details_signal_changed_cb (CcWwanDetailsDialog *self)
+ {
+@@ -122,6 +152,7 @@
+         cc_list_row_set_secondary_label (self->signal_strength, signal_string);
+ 
+     cc_wwan_details_update_network_status (self);
++    cc_wwan_details_update_tech (self);
+ }
+ 
+ static void
+@@ -223,6 +254,10 @@
+     gtk_widget_class_bind_template_child (widget_class, CcWwanDetailsDialog, operator_name);
+     gtk_widget_class_bind_template_child (widget_class, CcWwanDetailsDialog, own_numbers);
+     gtk_widget_class_bind_template_child (widget_class, CcWwanDetailsDialog, signal_strength);
++    gtk_widget_class_bind_template_child (widget_class, CcWwanDetailsDialog, tech_chosen);
++    gtk_widget_class_bind_template_child (widget_class, CcWwanDetailsDialog, tech_allowed);
++    gtk_widget_class_bind_template_child (widget_class, CcWwanDetailsDialog, tech_actual);
++    gtk_widget_class_bind_template_child (widget_class, CcWwanDetailsDialog, tech_note);
+ }
+ 
+ static void
+--- a/panels/wwan/cc-wwan-device.c
++++ b/panels/wwan/cc-wwan-device.c
+@@ -871,6 +871,17 @@
+ }
+ 
+ /* The technologies the modem reports now. FALSE: nothing is known. */
++gboolean
++cc_wwan_device_get_access (CcWwanDevice *self, MMModemAccessTechnology *access)
++{
++    g_return_val_if_fail (CC_IS_WWAN_DEVICE (self), FALSE);
++
++    if (!self->modem)
++        return FALSE;
++    *access = mm_modem_get_access_technologies (self->modem);
++    return TRUE;
++}
++
+ /* The operator the modem is registered on; NULL when it is not known. */
+ const gchar *
+ cc_wwan_device_get_operator_code (CcWwanDevice *self)
+--- a/panels/wwan/cc-wwan-device.h
++++ b/panels/wwan/cc-wwan-device.h
+@@ -78,6 +78,7 @@
+ gboolean cc_wwan_device_get_current_mode (CcWwanDevice *self, MMModemMode *allowed, MMModemMode *preferred);
+ gboolean cc_wwan_device_is_auto_network (CcWwanDevice *self);
+ CcWwanState cc_wwan_device_get_network_state (CcWwanDevice *self);
++gboolean cc_wwan_device_get_access (CcWwanDevice *self, MMModemAccessTechnology *access);
+ gboolean cc_wwan_device_get_supported_modes (CcWwanDevice *self, MMModemMode *allowed, MMModemMode *preferred);
+ void cc_wwan_device_set_current_mode (CcWwanDevice *self, MMModemMode allowed, MMModemMode preferred,
+                                       GCancellable *cancellable, GAsyncReadyCallback callback, gpointer user_data);
+--- /dev/null
++++ b/panels/wwan/cc-wwan-line-status.h
+@@ -0,0 +1,153 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * Three separate statements about the network technology of one line and
++ * the IMS registration of that line. The statements never stand in for
++ * each other: what the user chose, what the modem is allowed to use now and
++ * what the network actually delivers. Unknown stays unknown. */
++#pragma once
++
++#include <glib.h>
++#include <glib/gi18n.h>
++#include <libmm-glib.h>
++
++typedef enum {
++    CC_WWAN_TECH_NONE,    /* not registered */
++    CC_WWAN_TECH_UNKNOWN, /* registered, technology not reported */
++    CC_WWAN_TECH_2G,
++    CC_WWAN_TECH_3G,
++    CC_WWAN_TECH_LTE,
++    CC_WWAN_TECH_NR_NSA, /* LTE and NR reported together */
++    CC_WWAN_TECH_NR_SA,  /* NR reported without LTE */
++} CcWwanTech;
++
++typedef struct {
++    gboolean chosen_known;
++    MMModemMode chosen;      /* the user's saved selection, if a trusted source reports it */
++    gboolean allowed_known;
++    MMModemMode allowed;     /* what the modem may use now */
++    gboolean registered;
++    gboolean access_known;
++    MMModemAccessTechnology access;
++    gboolean data_elsewhere; /* another line carries the mobile data */
++} CcWwanStatusInput;
++
++typedef struct {
++    char *chosen;  /* NULL: the source does not exist, hide the row */
++    char *allowed;
++    char *actual;
++    char *note;    /* NULL: nothing to explain */
++    CcWwanTech tech;
++} CcWwanStatusRows;
++
++#define CC_WWAN_ACCESS_2G (MM_MODEM_ACCESS_TECHNOLOGY_GSM | MM_MODEM_ACCESS_TECHNOLOGY_GSM_COMPACT | \
++                           MM_MODEM_ACCESS_TECHNOLOGY_GPRS | MM_MODEM_ACCESS_TECHNOLOGY_EDGE)
++#define CC_WWAN_ACCESS_3G (MM_MODEM_ACCESS_TECHNOLOGY_UMTS | MM_MODEM_ACCESS_TECHNOLOGY_HSDPA | \
++                           MM_MODEM_ACCESS_TECHNOLOGY_HSUPA | MM_MODEM_ACCESS_TECHNOLOGY_HSPA | \
++                           MM_MODEM_ACCESS_TECHNOLOGY_HSPA_PLUS)
++
++static inline CcWwanTech
++cc_wwan_status_classify (gboolean registered, gboolean known, MMModemAccessTechnology access)
++{
++    if (!registered)
++        return CC_WWAN_TECH_NONE;
++    if (!known || access == MM_MODEM_ACCESS_TECHNOLOGY_UNKNOWN)
++        return CC_WWAN_TECH_UNKNOWN;
++    if (access & MM_MODEM_ACCESS_TECHNOLOGY_5GNR)
++        return access & MM_MODEM_ACCESS_TECHNOLOGY_LTE ? CC_WWAN_TECH_NR_NSA : CC_WWAN_TECH_NR_SA;
++    if (access & MM_MODEM_ACCESS_TECHNOLOGY_LTE)
++        return CC_WWAN_TECH_LTE;
++    if (access & CC_WWAN_ACCESS_3G)
++        return CC_WWAN_TECH_3G;
++    if (access & CC_WWAN_ACCESS_2G)
++        return CC_WWAN_TECH_2G;
++    return CC_WWAN_TECH_UNKNOWN;
++}
++
++static inline const char *
++cc_wwan_tech_name (CcWwanTech tech)
++{
++    switch (tech) {
++    case CC_WWAN_TECH_NONE:
++        return _("No network");
++    case CC_WWAN_TECH_UNKNOWN:
++        return _("Unknown");
++    case CC_WWAN_TECH_2G:
++        return _("2G");
++    case CC_WWAN_TECH_3G:
++        return _("3G");
++    case CC_WWAN_TECH_LTE:
++        return _("4G (LTE)");
++    case CC_WWAN_TECH_NR_NSA:
++        return _("5G (non-standalone, with LTE)");
++    case CC_WWAN_TECH_NR_SA:
++        return _("5G (standalone)");
++    }
++    g_return_val_if_reached (_("Unknown"));
++}
++
++/* A mask of allowed generations. Zero or "any" is spelled out. */
++static inline char *
++cc_wwan_modes_label (MMModemMode mask)
++{
++    GPtrArray *names = g_ptr_array_new ();
++    char *text;
++
++    if (mask == MM_MODEM_MODE_NONE)
++        text = g_strdup (_("None"));
++    else {
++        if (mask & MM_MODEM_MODE_2G)
++            g_ptr_array_add (names, (gpointer) _("2G"));
++        if (mask & MM_MODEM_MODE_3G)
++            g_ptr_array_add (names, (gpointer) _("3G"));
++        if (mask & MM_MODEM_MODE_4G)
++            g_ptr_array_add (names, (gpointer) _("4G"));
++        if (mask & MM_MODEM_MODE_5G)
++            g_ptr_array_add (names, (gpointer) _("5G"));
++        g_ptr_array_add (names, NULL);
++        text = g_strjoinv (", ", (char **) names->pdata);
++    }
++    g_ptr_array_unref (names);
++    return text;
++}
++
++static inline void
++cc_wwan_status_build (const CcWwanStatusInput *in, CcWwanStatusRows *out)
++{
++    gboolean nr_allowed = in->allowed_known && (in->allowed & MM_MODEM_MODE_5G);
++    gboolean tech_known;
++
++    out->tech = cc_wwan_status_classify (in->registered, in->access_known, in->access);
++    out->chosen = in->chosen_known ? cc_wwan_modes_label (in->chosen) : NULL;
++    if (in->allowed_known) {
++        g_autofree char *label = cc_wwan_modes_label (in->allowed);
++
++        out->allowed = in->chosen_known && in->chosen != in->allowed
++            ? g_strdup_printf (_("%s (differs from your choice)"), label)
++            : g_steal_pointer (&label);
++    } else
++        out->allowed = g_strdup (_("Unknown"));
++    out->actual = g_strdup (cc_wwan_tech_name (out->tech));
++    out->note = NULL;
++    tech_known = out->tech != CC_WWAN_TECH_NONE && out->tech != CC_WWAN_TECH_UNKNOWN;
++
++    /* Only explain what the three facts show. Never promote an allowed 5G
++     * to a connected one. */
++    if (nr_allowed && tech_known && out->tech != CC_WWAN_TECH_NR_NSA && out->tech != CC_WWAN_TECH_NR_SA) {
++        out->note = in->data_elsewhere
++            ? g_strdup (_("5G is allowed, but mobile data is on the other SIM, so this line may stay on LTE."))
++            : g_strdup (_("5G is allowed, but this line is not on 5G now."));
++    } else if (in->allowed_known && !nr_allowed &&
++               (out->tech == CC_WWAN_TECH_NR_NSA || out->tech == CC_WWAN_TECH_NR_SA)) {
++        out->note = g_strdup (_("The network reports 5G, but 5G is not allowed. This state may be outdated."));
++    } else if (!in->allowed_known && tech_known) {
++        out->note = g_strdup (_("The allowed technologies could not be read."));
++    }
++}
++
++static inline void
++cc_wwan_status_clear (CcWwanStatusRows *rows)
++{
++    g_clear_pointer (&rows->chosen, g_free);
++    g_clear_pointer (&rows->allowed, g_free);
++    g_clear_pointer (&rows->actual, g_free);
++    g_clear_pointer (&rows->note, g_free);
++}
+--- a/panels/wwan/cc-wwan-panel.c
++++ b/panels/wwan/cc-wwan-panel.c
+@@ -841,6 +841,13 @@
+         g_clear_pointer (&self->data_choice, data_line_choice_unref);
+     if (tied || invalid)
+         self->data_device = NULL;
++    /* The details dialog explains why a line may stay on LTE. */
++    for (guint i = 0; i < n_items; i++) {
++        g_autoptr(CcWwanDevice) device = g_list_model_get_item (G_LIST_MODEL (self->devices), i);
++
++        g_object_set_data (G_OBJECT (device), "cc-wwan-data-elsewhere",
++                           GINT_TO_POINTER (self->data_device && self->data_device != device));
++    }
+     cc_wwan_panel_update_data_selection (self);
+     gtk_widget_set_visible (GTK_WIDGET (self->data_sim_select_listbox),
+                             !invalid && g_list_model_get_n_items (G_LIST_MODEL (self->data_devices)) > 1);
+--- a/po/POTFILES.in
++++ b/po/POTFILES.in
+@@ -283,6 +283,7 @@
+ panels/wwan/cc-wwan-device-page.blp
+ panels/wwan/cc-wwan-device-page.c
+ panels/wwan/cc-wwan-errors-private.h
++panels/wwan/cc-wwan-line-status.h
+ panels/wwan/cc-wwan-mode-dialog.blp
+ panels/wwan/cc-wwan-network-dialog.blp
+ panels/wwan/cc-wwan-network-dialog.c
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -13688,6 +13688,58 @@
+ msgid "Names and colours belong to slots. Choose defaults again after a SIM or modem change."
+ msgstr "Назви й кольори належать слотам. Після зміни SIM-картки або модема виберіть типові SIM ще раз."
+ 
++#: panels/wwan/cc-wwan-line-status.h
++msgid "No network"
++msgstr "Немає мережі"
++
++#: panels/wwan/cc-wwan-line-status.h
++msgid "2G"
++msgstr "2G"
++
++#: panels/wwan/cc-wwan-line-status.h
++msgid "3G"
++msgstr "3G"
++
++#: panels/wwan/cc-wwan-line-status.h
++msgid "4G (LTE)"
++msgstr "4G (LTE)"
++
++#: panels/wwan/cc-wwan-line-status.h
++msgid "4G"
++msgstr "4G"
++
++#: panels/wwan/cc-wwan-line-status.h
++msgid "5G"
++msgstr "5G"
++
++#: panels/wwan/cc-wwan-line-status.h
++msgid "5G (non-standalone, with LTE)"
++msgstr "5G (NSA, разом з LTE)"
++
++#: panels/wwan/cc-wwan-line-status.h
++msgid "5G (standalone)"
++msgstr "5G (SA)"
++
++#: panels/wwan/cc-wwan-line-status.h
++msgid "%s (differs from your choice)"
++msgstr "%s (відрізняється від вашого вибору)"
++
++#: panels/wwan/cc-wwan-line-status.h
++msgid "5G is allowed, but mobile data is on the other SIM, so this line may stay on LTE."
++msgstr "5G дозволено, але мобільний інтернет на іншій SIM, тому ця лінія може лишатися на LTE."
++
++#: panels/wwan/cc-wwan-line-status.h
++msgid "5G is allowed, but this line is not on 5G now."
++msgstr "5G дозволено, але ця лінія зараз не в 5G."
++
++#: panels/wwan/cc-wwan-line-status.h
++msgid "The network reports 5G, but 5G is not allowed. This state may be outdated."
++msgstr "Мережа повідомляє 5G, хоча 5G не дозволено. Цей стан може бути застарілим."
++
++#: panels/wwan/cc-wwan-line-status.h
++msgid "The allowed technologies could not be read."
++msgstr "Не вдалося прочитати дозволені технології."
++
+ #: panels/wwan/cc-wwan-apn-fit.h
+ msgid "Chosen, but it does not seem to belong to this SIM"
+ msgstr "Обрано, але цей профіль, схоже, не належить цій SIM"
+@@ -13732,6 +13784,22 @@
+ msgid "The network was not selected. The modem registered on another one."
+ msgstr "Мережу не вибрано. Модем зареєструвався в іншій."
+ 
++#: panels/wwan/cc-wwan-details-dialog.blp
++msgid "Network Technology"
++msgstr "Технологія мережі"
++
++#: panels/wwan/cc-wwan-details-dialog.blp
++msgid "You Chose"
++msgstr "Ви обрали"
++
++#: panels/wwan/cc-wwan-details-dialog.blp
++msgid "Allowed Now"
++msgstr "Зараз дозволено"
++
++#: panels/wwan/cc-wwan-details-dialog.blp
++msgid "Connected As"
++msgstr "Реально підключено"
++
+ #: panels/wwan/cc-wwan-panel.c
+ msgid "A SIM has several mobile data profiles and Settings can’t tell which one it uses. Choose the one to use in Access Points."
+ msgstr "У SIM кілька профілів мобільного інтернету, і Налаштування не можуть визначити, який із них використовується. Виберіть потрібний у «Точках доступу»."

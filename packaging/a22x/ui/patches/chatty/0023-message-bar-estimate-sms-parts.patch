@@ -1,0 +1,344 @@
+Description: Estimate SMS parts and encoding while composing plain text
+Forwarded: no
+Last-Update: 2026-12-21
+---
+diff --git a/po/uk.po b/po/uk.po
+index b433b73a115734e446dd49d59054b5e0334e1eca..b0f020e97b4a604acffbcc0d9339058941a3bf89 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -2255,3 +2255,19 @@ msgstr "Не вдалося надіслати"
+ msgctxt "Outgoing message status"
+ msgid "Delivery failed"
+ msgstr "Не вдалося доставити"
++
++#: src/chatty-message-bar.c
++msgid "More than 255 SMS parts"
++msgstr "Понад 255 частин SMS"
++
++#: src/chatty-message-bar.c
++#, c-format
++msgid "≈ %u SMS part · %s · %u/%u"
++msgid_plural "≈ %u SMS parts · %s · %u/%u"
++msgstr[0] "≈ %u частина SMS · %s · %u/%u"
++msgstr[1] "≈ %u частини SMS · %s · %u/%u"
++msgstr[2] "≈ %u частин SMS · %s · %u/%u"
++
++#: src/ui/chatty-message-bar.ui
++msgid "Estimated SMS parts, encoding and units used in the last part. Some characters use two units."
++msgstr "Орієнтовна кількість частин SMS, кодування й заповнення останньої частини. Деякі символи займають дві одиниці."
+diff --git a/src/chatty-message-bar.c b/src/chatty-message-bar.c
+index cc3d2e2d769293fede2f0e1537caee3c9fe8e303..bede100f7acf8a5e202f0dfd1a1c8dbeb5a6c785 100644
+--- a/src/chatty-message-bar.c
++++ b/src/chatty-message-bar.c
+@@ -51,6 +51,7 @@ struct _ChattyMessageBar
+   GtkWidget     *message_input;
+   GtkWidget     *send_message_button;
+   GtkSourceBuffer *message_buffer;
++  GtkLabel      *sms_estimate;
+   GtkWidget     *sim_button;
+   GtkWidget     *sim_box;
+   GListModel    *sim_devices;
+@@ -266,6 +267,107 @@ chatty_update_typing_status (ChattyMessageBar *self)
+   chatty_chat_set_typing (self->chat, is_typing);
+ }
+
++/* GSM 03.38 default alphabet and extension table. A literal escape
++ * cannot be encoded on its own. */
++static guint
++sms_septets (gunichar c)
++{
++  if ((c >= ' ' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
++      c == '_' || c == '\n' || c == '\r' ||
++      g_utf8_strchr ("£¥èéùìòÇØøÅåΔΦΓΛΩΠΨΣΘΞÆæßÉ¤¡ÄÖÑÜ§¿äöñüà", -1, c))
++    return 1;
++
++  return g_utf8_strchr ("\f^{}\\[~]|€", -1, c) ? 2 : 0;
++}
++
++#define SMS_MAX_PARTS 255
++
++typedef struct {
++  gboolean gsm;
++  guint parts;
++  guint used;
++  guint capacity;
++} SmsEstimate;
++
++/* The entire draft uses one alphabet. Count with a six-byte concatenation
++ * header, then drop the header if everything fits in a single SMS. */
++static SmsEstimate
++sms_estimate (const char *text)
++{
++  SmsEstimate result = { .gsm = TRUE };
++  guint total = 0;
++  guint single;
++
++  for (const char *p = text; *p; p = g_utf8_next_char (p)) {
++    if (!sms_septets (g_utf8_get_char (p))) {
++      result.gsm = FALSE;
++      break;
++    }
++  }
++
++  single = result.gsm ? 160 : 70;
++  result.capacity = result.gsm ? 153 : 67;
++  result.parts = *text ? 1 : 0;
++
++  for (const char *p = text; *p; p = g_utf8_next_char (p)) {
++    gunichar c = g_utf8_get_char (p);
++    guint width = result.gsm ? sms_septets (c) : (c > 0xffff ? 2 : 1);
++
++    /* Neither an extension escape nor a UTF-16 surrogate pair can be
++     * divided across parts. Leave a unit unused if necessary. */
++    if (result.used + width > result.capacity) {
++      if (++result.parts > SMS_MAX_PARTS)
++        return result;
++      result.used = 0;
++    }
++    result.used += width;
++    total += width;
++  }
++
++  if (total <= single) {
++    result.parts = total ? 1 : 0;
++    result.used = total;
++    result.capacity = single;
++  }
++
++  return result;
++}
++
++static void
++message_bar_update_sms_estimate (ChattyMessageBar *self,
++                                 gboolean          has_files)
++{
++  GtkTextBuffer *buffer = GTK_TEXT_BUFFER (self->message_buffer);
++  GtkTextIter start, end;
++  g_autofree char *text = NULL;
++  g_autofree char *label = NULL;
++  SmsEstimate estimate;
++
++  if (has_files || !CHATTY_IS_MM_CHAT (self->chat) || !chatty_chat_is_im (self->chat) ||
++      !gtk_text_buffer_get_char_count (buffer)) {
++    gtk_widget_set_visible (GTK_WIDGET (self->sms_estimate), FALSE);
++    return;
++  }
++
++  /* Only inspect the committed text, as in the send handler. */
++  gtk_text_buffer_get_bounds (buffer, &start, &end);
++  text = gtk_text_buffer_get_text (buffer, &start, &end, FALSE);
++  estimate = sms_estimate (text);
++  if (estimate.parts > SMS_MAX_PARTS) {
++    label = g_strdup (_("More than 255 SMS parts"));
++  } else {
++    /* Translators: estimated parts, encoding, units used and capacity
++     * of the last part (septets for GSM-7, UTF-16 units for Unicode). */
++    label = g_strdup_printf (ngettext ("≈ %u SMS part · %s · %u/%u",
++                                       "≈ %u SMS parts · %s · %u/%u",
++                                       estimate.parts),
++                             estimate.parts, estimate.gsm ? "GSM-7" : "Unicode",
++                             estimate.used, estimate.capacity);
++  }
++  gtk_label_set_text (self->sms_estimate, label);
++  gtk_widget_set_visible (GTK_WIDGET (self->sms_estimate), estimate.parts > 0);
++}
++
+ static void
+ message_bar_attachment_revealer_notify_cb (ChattyMessageBar *self)
+ {
+@@ -278,6 +380,7 @@ message_bar_attachment_revealer_notify_cb (ChattyMessageBar *self)
+     g_object_set_data (G_OBJECT (self->chat), "draft-attachments", GINT_TO_POINTER (has_files));
+   has_text = gtk_text_buffer_get_char_count (GTK_TEXT_BUFFER (self->message_buffer)) > 0;
+
++  message_bar_update_sms_estimate (self, has_files);
+   gtk_widget_set_visible (self->send_message_button, has_files || has_text);
+
+   if (!has_files) {
+@@ -300,6 +403,7 @@ message_bar_input_changed_cb (ChattyMessageBar *self)
+   g_clear_handle_id (&self->save_timeout_id, g_source_remove);
+   has_text = gtk_text_buffer_get_char_count (GTK_TEXT_BUFFER (self->message_buffer)) > 0;
+   has_files = gtk_revealer_get_reveal_child (GTK_REVEALER (self->attachment_revealer));
++  message_bar_update_sms_estimate (self, has_files);
+   gtk_widget_set_visible (self->send_message_button, has_text || has_files);
+
+   if (!self->draft_is_loading)
+@@ -1245,6 +1349,7 @@ chatty_message_bar_class_init (ChattyMessageBarClass *klass)
+   gtk_widget_class_bind_template_child (widget_class, ChattyMessageBar, message_input);
+   gtk_widget_class_bind_template_child (widget_class, ChattyMessageBar, send_message_button);
+   gtk_widget_class_bind_template_child (widget_class, ChattyMessageBar, message_buffer);
++  gtk_widget_class_bind_template_child (widget_class, ChattyMessageBar, sms_estimate);
+
+   gtk_widget_class_bind_template_callback (widget_class, message_bar_attachment_revealer_notify_cb);
+   gtk_widget_class_bind_template_callback (widget_class, message_bar_input_changed_cb);
+diff --git a/src/ui/chatty-message-bar.ui b/src/ui/chatty-message-bar.ui
+index 90d0214f017a9d1a3bdbe570ea29437d2096335b..dbf8deadaa6e9386438375ade5dfe5cc52116ee1 100644
+--- a/src/ui/chatty-message-bar.ui
++++ b/src/ui/chatty-message-bar.ui
+@@ -94,6 +94,22 @@
+       </object>  <!-- ./GtkBox -->
+     </child>
+
++    <child>
++      <object class="GtkLabel" id="sms_estimate">
++        <property name="visible">0</property>
++        <property name="margin-start">6</property>
++        <property name="margin-end">6</property>
++        <property name="margin-top">3</property>
++        <property name="xalign">1</property>
++        <property name="wrap">1</property>
++        <property name="wrap-mode">word-char</property>
++        <property name="tooltip-text" translatable="yes">Estimated SMS parts, encoding and units used in the last part. Some characters use two units.</property>
++        <style>
++          <class name="caption"/>
++        </style>
++      </object>
++    </child>
++
+   </template>
+
+   <object class="GtkSourceBuffer" id="message_buffer">
+diff --git a/tests/message-bar.c b/tests/message-bar.c
+index 44506718db207761c0b994dc8b6f65529032f4f5..dfe9b1b9afebc6ef4bea4da80c13b81abe424f00 100644
+--- a/tests/message-bar.c
++++ b/tests/message-bar.c
+@@ -73,6 +73,131 @@ test_sim_dialog (void)
+                    "SIM 2 · Long__Name <test> & Company");
+ }
+
++static void
++test_sms_estimate (void)
++{
++  static const struct {
++    guint before;
++    const char *insert;
++    guint after;
++    gboolean gsm;
++    guint parts;
++    guint used;
++    guint capacity;
++  } cases[] = {
++    { 0, "", 0, TRUE, 0, 0, 160 },
++    { 160, "", 0, TRUE, 1, 160, 160 },
++    { 161, "", 0, TRUE, 2, 8, 153 },
++    { 306, "", 0, TRUE, 2, 153, 153 },
++    { 307, "", 0, TRUE, 3, 1, 153 },
++    { 0, "\f^{}\\[~]|€", 0, TRUE, 1, 20, 160 },
++    { 0, "@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ", 0, TRUE, 1, 31, 160 },
++    { 158, "€", 0, TRUE, 1, 160, 160 },
++    { 159, "€", 0, TRUE, 2, 8, 153 },
++    /* A split escape would fit in two parts, an intact pair needs three. */
++    { 152, "€", 152, TRUE, 3, 1, 153 },
++    { 0, "\x1b", 0, FALSE, 1, 1, 70 },
++    { 0, "і\u0308", 0, FALSE, 1, 2, 70 },
++    { 0, "ї", 0, FALSE, 1, 1, 70 },
++    { 68, "€ї", 0, FALSE, 1, 70, 70 },
++    { 69, "ї", 0, FALSE, 1, 70, 70 },
++    { 70, "ї", 0, FALSE, 2, 4, 67 },
++    { 159, "ї", 0, FALSE, 3, 26, 67 },
++    { 68, "🙂", 0, FALSE, 1, 70, 70 },
++    { 69, "🙂", 0, FALSE, 2, 4, 67 },
++    /* The two UTF-16 units of one emoji must also stay together. */
++    { 66, "🙂", 66, FALSE, 3, 1, 67 },
++    { 255 * 153, "", 0, TRUE, 255, 153, 153 },
++    { 255 * 67 - 1, "ї", 0, FALSE, 255, 67, 67 },
++  };
++
++  for (guint i = 0; i < G_N_ELEMENTS (cases); i++) {
++    g_autofree char *before = g_strnfill (cases[i].before, 'a');
++    g_autofree char *after = g_strnfill (cases[i].after, 'b');
++    g_autofree char *text = g_strconcat (before, cases[i].insert, after, NULL);
++    SmsEstimate result = sms_estimate (text);
++
++    g_assert_cmpint (result.gsm, ==, cases[i].gsm);
++    g_assert_cmpuint (result.parts, ==, cases[i].parts);
++    g_assert_cmpuint (result.used, ==, cases[i].used);
++    g_assert_cmpuint (result.capacity, ==, cases[i].capacity);
++  }
++}
++
++static void
++test_sms_estimate_editor (void)
++{
++  g_autoptr (ChattyMessageBar) bar = NULL;
++  g_autofree char *long_text = g_strnfill (255 * 153 + 1, 'a');
++  g_autofree char *readback = NULL;
++  g_autoptr (GString) ukrainian = g_string_new (NULL);
++  GtkTextBuffer *buffer;
++  GtkWidget *label;
++  int minimum;
++
++  adw_init ();
++  gtk_source_init ();
++  g_type_ensure (CHATTY_TYPE_ATTACHMENTS_BAR);
++  bar = g_object_ref_sink (g_object_new (CHATTY_TYPE_MESSAGE_BAR, NULL));
++  buffer = GTK_TEXT_BUFFER (bar->message_buffer);
++  label = GTK_WIDGET (bar->sms_estimate);
++  g_assert_false (gtk_widget_get_visible (label));
++
++  /* A local draft with no account, history or recipient. */
++  bar->draft_is_loading = TRUE;
++  bar->chat = CHATTY_CHAT (chatty_mm_chat_new ("test", NULL, CHATTY_PROTOCOL_MMS_SMS,
++                                                TRUE, CHATTY_ITEM_VISIBLE));
++  gtk_text_buffer_set_text (buffer, "€", -1);
++  g_assert_true (gtk_widget_get_visible (label));
++  g_assert_cmpstr (gtk_label_get_text (bar->sms_estimate), ==,
++                   "≈ 1 SMS part · GSM-7 · 2/160");
++
++  bar->draft_is_loading = FALSE;
++  gtk_text_buffer_insert_at_cursor (buffer, "ї🙂", -1);
++  g_assert_cmpstr (gtk_label_get_text (bar->sms_estimate), ==,
++                   "≈ 1 SMS part · Unicode · 4/70");
++  gtk_test_accessible_assert_property (label, GTK_ACCESSIBLE_PROPERTY_LABEL,
++                                       "≈ 1 SMS part · Unicode · 4/70");
++  g_object_get (buffer, "text", &readback, NULL);
++  g_assert_cmpstr (readback, ==, "€ї🙂");
++  bar->draft_is_loading = TRUE;
++
++  gtk_revealer_set_reveal_child (GTK_REVEALER (bar->attachment_revealer), TRUE);
++  g_assert_false (gtk_widget_get_visible (label));
++  gtk_revealer_set_reveal_child (GTK_REVEALER (bar->attachment_revealer), FALSE);
++  g_assert_true (gtk_widget_get_visible (label));
++
++  for (guint i = 0; i < 70; i++)
++    g_string_append (ukrainian, "ї");
++  gtk_text_buffer_set_text (buffer, ukrainian->str, -1);
++  g_assert_cmpstr (gtk_label_get_text (bar->sms_estimate), ==,
++                   "≈ 1 SMS part · Unicode · 70/70");
++  gtk_text_buffer_insert_at_cursor (buffer, "ї", -1);
++  g_assert_cmpstr (gtk_label_get_text (bar->sms_estimate), ==,
++                   "≈ 2 SMS parts · Unicode · 4/67");
++  gtk_text_buffer_set_text (buffer, long_text, 161);
++  g_assert_cmpstr (gtk_label_get_text (bar->sms_estimate), ==,
++                   "≈ 2 SMS parts · GSM-7 · 8/153");
++  gtk_widget_measure (label, GTK_ORIENTATION_HORIZONTAL, -1,
++                      &minimum, NULL, NULL, NULL);
++  g_assert_cmpint (minimum, <, 320);
++  gtk_text_buffer_set_text (buffer, long_text, -1);
++  g_assert_cmpstr (gtk_label_get_text (bar->sms_estimate), ==,
++                   "More than 255 SMS parts");
++  gtk_text_buffer_set_text (buffer, "", -1);
++  g_assert_false (gtk_widget_get_visible (label));
++
++  g_clear_object (&bar->chat);
++  bar->chat = CHATTY_CHAT (chatty_mm_chat_new ("test", NULL, CHATTY_PROTOCOL_MMS_SMS,
++                                                FALSE, CHATTY_ITEM_VISIBLE));
++  gtk_text_buffer_set_text (buffer, "test", -1);
++  g_assert_false (gtk_widget_get_visible (label));
++  g_clear_object (&bar->chat);
++  bar->chat = chatty_chat_new ("test", "test", TRUE);
++  gtk_text_buffer_set_text (buffer, "test", -1);
++  g_assert_false (gtk_widget_get_visible (label));
++}
++
+ int
+ main (int   argc,
+       char *argv[])
+@@ -85,5 +210,8 @@ main (int   argc,
+
+   g_test_add_func ("/message-bar/sim-dialog", test_sim_dialog);
+
++  g_test_add_func ("/message-bar/sms-estimate", test_sms_estimate);
++  g_test_add_func ("/message-bar/sms-estimate-editor", test_sms_estimate_editor);
++
+   return g_test_run ();
+ }

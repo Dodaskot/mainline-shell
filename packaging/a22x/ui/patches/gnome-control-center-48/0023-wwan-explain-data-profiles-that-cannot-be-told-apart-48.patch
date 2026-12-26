@@ -1,0 +1,69 @@
+--- a/panels/wwan/cc-wwan-data.c
++++ b/panels/wwan/cc-wwan-data.c
+@@ -494,8 +494,24 @@
+             n_auto++;
+         }
+     }
++    if (n_used > 1) {
++        /* An older profile of the same SIM that is switched off must not make
++         * the line ambiguous. Only a unique used profile that is also enabled
++         * wins; anything else stays ambiguous and the line is not offered. */
++        guint n_live = 0;
++
++        for (guint i = 0; i < profiles->len; i++) {
++            NMSettingConnection *setting = nm_connection_get_setting_connection (profiles->pdata[i]);
++
++            if (nm_setting_connection_get_timestamp (setting) && nm_setting_connection_get_autoconnect (setting)) {
++                previously_used = profiles->pdata[i];
++                n_live++;
++            }
++        }
++        return n_live == 1 ? previously_used : NULL;
++    }
+     if (n_used)
+-        return n_used == 1 ? previously_used : NULL;
++        return previously_used;
+     return n_auto == 1 ? automatic : NULL;
+ }
+ 
+--- a/panels/wwan/cc-wwan-panel.c
++++ b/panels/wwan/cc-wwan-panel.c
+@@ -766,7 +766,7 @@
+ data_notice_text (CcWwanPanel *self, gboolean invalid)
+ {
+     CcWwanFamilyIssue issue = CC_WWAN_FAMILY_OK;
+-    gboolean ambiguous = FALSE;
++    gboolean ambiguous = FALSE, unclear = FALSE;
+     guint count = g_list_model_get_n_items (G_LIST_MODEL (self->devices));
+ 
+     if (count < 2 || gtk_widget_get_visible (GTK_WIDGET (self->data_sim_select_listbox)) ||
+@@ -785,12 +785,19 @@
+             return NULL;
+         if (!unique_data_line (self, device))
+             ambiguous = TRUE;
++        /* Several profiles on one SIM and none that can be named as the one in
++         * use: the line cannot be offered, and the user should know why. */
++        if (profiles->len > 1 && !cc_wwan_data_get_default_apn (data))
++            unclear = TRUE;
+         for (guint j = 0; invalid && j < profiles->len; j++) {
+             CcWwanFamilyIssue current = cc_wwan_data_profile_issue (NM_CONNECTION (profiles->pdata[j]), self->data_policy);
+ 
+             issue = MAX (issue, current);
+         }
+     }
++    if (!ambiguous && issue == CC_WWAN_FAMILY_OK && unclear)
++        return _("A SIM has several mobile data profiles and Settings can’t tell which one it uses. "
++                 "Choose the one to use in Access Points.");
+     return data_notice_description (issue, ambiguous);
+ }
+ 
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -13348,3 +13348,7 @@
+ #: panels/wwan/cc-wwan-line-style.inc
+ msgid "Names and colours belong to slots. Choose defaults again after a SIM or modem change."
+ msgstr "Назви й кольори належать слотам. Після зміни SIM-картки або модема виберіть типові SIM ще раз."
++
++#: panels/wwan/cc-wwan-panel.c
++msgid "A SIM has several mobile data profiles and Settings can’t tell which one it uses. Choose the one to use in Access Points."
++msgstr "У SIM кілька профілів мобільного інтернету, і Налаштування не можуть визначити, який із них використовується. Виберіть потрібний у «Точках доступу»."

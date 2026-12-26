@@ -1,0 +1,467 @@
+Description: proximity: cover the screen only for answered calls
+ A ringing call must never be covered by the proximity fader: the user
+ cannot accept it. Cover the screen only for an accepted (active or held)
+ call, or an outgoing call that is dialing, held to the ear. A second
+ incoming call during a conversation stays visible and reachable.
+ A sensor that already reads "near" when the call appears and has not
+ changed is stuck or covered; it is not a hand at the ear until a
+ far-to-near change has been seen. The same applies when the sensor
+ disappears and returns. The power button always uncovers the screen.
+ The decision is a header-only function so it can be tested without D-Bus.
+Forwarded: no
+Last-Update: 2026-12-22
+---
+diff --git a/src/proximity-gate.h b/src/proximity-gate.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..18055d11968bd36bd29ea37901ca4a396e37f200
+--- /dev/null
++++ b/src/proximity-gate.h
+@@ -0,0 +1,85 @@
++/*
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * Decide when the proximity fader may cover the screen. No D-Bus, no
++ * widgets: the inputs are the visible call phase, the audio route and the
++ * last observed sensor values, so the rules can be tested exactly.
++ */
++
++#pragma once
++
++#include <glib.h>
++
++G_BEGIN_DECLS
++
++typedef enum {
++  PHOSH_PROXIMITY_PHASE_NONE,     /* no call that needs the screen */
++  PHOSH_PROXIMITY_PHASE_INCOMING, /* ringing or waiting, not yet accepted */
++  PHOSH_PROXIMITY_PHASE_DIALING,  /* outgoing, not yet answered */
++  PHOSH_PROXIMITY_PHASE_TALKING   /* accepted: active or held */
++} PhoshProximityPhase;
++
++typedef struct {
++  gboolean call_seen;   /* a call has been visible since the last NONE */
++  gboolean far_seen;    /* a "far" reading was observed for this call */
++} PhoshProximityGate;
++
++/* A sensor that already reads "near" when the call appears, and never
++ * changes, is stuck or covered. It is not a hand at the ear until a
++ * far-to-near change is seen. */
++static inline void
++phosh_proximity_gate_call_changed (PhoshProximityGate *gate,
++                                   PhoshProximityPhase phase,
++                                   gboolean            near)
++{
++  if (phase == PHOSH_PROXIMITY_PHASE_NONE) {
++    gate->call_seen = FALSE;
++    gate->far_seen = FALSE;
++    return;
++  }
++  if (gate->call_seen)
++    return;
++  gate->call_seen = TRUE;
++  gate->far_seen = !near;
++}
++
++static inline void
++phosh_proximity_gate_near_changed (PhoshProximityGate *gate, gboolean near)
++{
++  if (!near)
++    gate->far_seen = TRUE;
++}
++
++/* The sensor appeared or vanished: its value says nothing about the
++ * hand until it is observed to be far. */
++static inline void
++phosh_proximity_gate_sensor_changed (PhoshProximityGate *gate,
++                                     gboolean            has_proximity,
++                                     gboolean            near)
++{
++  gate->far_seen = has_proximity && !near;
++}
++
++/* The power button always returns the screen; stay uncovered until the
++ * sensor has been far again. */
++static inline void
++phosh_proximity_gate_dismiss (PhoshProximityGate *gate)
++{
++  gate->far_seen = FALSE;
++}
++
++static inline gboolean
++phosh_proximity_gate_wants_fader (const PhoshProximityGate *gate,
++                                  PhoshProximityPhase       phase,
++                                  gboolean                  local_route,
++                                  gboolean                  claimed,
++                                  gboolean                  has_proximity,
++                                  gboolean                  near)
++{
++  if (phase != PHOSH_PROXIMITY_PHASE_TALKING && phase != PHOSH_PROXIMITY_PHASE_DIALING)
++    return FALSE;
++
++  return claimed && local_route && has_proximity && near && gate->far_seen;
++}
++
++G_END_DECLS
+diff --git a/src/proximity.c b/src/proximity.c
+index c5a4af0a1cdee889f03f740c8d445e0d1c9f708a..d8f8cf10e1e4af36a1f82cc72b420bfaf996515d 100644
+--- a/src/proximity.c
++++ b/src/proximity.c
+@@ -9,8 +9,13 @@
+ #define G_LOG_DOMAIN "phosh-proximity"
+ 
+ #include "phosh-config.h"
++
++#include <cui-call.h>
++
++#include "call.h"
+ #include "fader.h"
+ #include "proximity.h"
++#include "proximity-gate.h"
+ #include "shell-priv.h"
+ #include "sensor-proxy-manager.h"
+ #include "util.h"
+@@ -52,6 +57,7 @@ typedef struct _PhoshProximity {
+   PhoshSensorProxyManager *sensor_proxy_manager;
+   PhoshCallsManager *calls_manager;
+   PhoshFader *fader;
++  PhoshProximityGate gate;
+ 
+   GCancellable *cancel;
+ 
+@@ -141,6 +147,34 @@ read_audio_route (PhoshProximity *self, GVariant *reply)
+ }
+ 
+ 
++/* Only a call the user is already in may cover the screen. A ringing call
++ * (also a second one during a conversation) must stay visible and reachable
++ * until it is accepted. The manager already selects a ringing call first. */
++static PhoshProximityPhase
++call_phase (PhoshProximity *self)
++{
++  const char *handle = phosh_calls_manager_get_active_call_handle (self->calls_manager);
++  PhoshCall *call = handle ? phosh_calls_manager_get_call (self->calls_manager, handle) : NULL;
++
++  if (!call)
++    return PHOSH_PROXIMITY_PHASE_NONE;
++
++  switch (cui_call_get_state (CUI_CALL (call))) {
++  case CUI_CALL_STATE_ACTIVE:
++  case CUI_CALL_STATE_HELD:
++    return PHOSH_PROXIMITY_PHASE_TALKING;
++  case CUI_CALL_STATE_CALLING:
++    return PHOSH_PROXIMITY_PHASE_DIALING;
++  case CUI_CALL_STATE_INCOMING:
++    return PHOSH_PROXIMITY_PHASE_INCOMING;
++  case CUI_CALL_STATE_UNKNOWN:
++  case CUI_CALL_STATE_DISCONNECTED:
++  default:
++    return PHOSH_PROXIMITY_PHASE_NONE;
++  }
++}
++
++
+ static void
+ sync_fader (PhoshProximity *self)
+ {
+@@ -151,9 +185,12 @@ sync_fader (PhoshProximity *self)
+     return;
+ 
+   sensor = PHOSH_DBUS_SENSOR_PROXY (self->sensor_proxy_manager);
+-  if (self->claimed && phosh_calls_manager_get_active_call_handle (self->calls_manager) &&
+-      self->audio_route <= ROUTE_LOCAL && phosh_dbus_sensor_proxy_get_has_proximity (sensor) &&
+-      phosh_dbus_sensor_proxy_get_proximity_near (sensor))
++  phosh_proximity_gate_call_changed (&self->gate, call_phase (self),
++                                     phosh_dbus_sensor_proxy_get_proximity_near (sensor));
++  if (phosh_proximity_gate_wants_fader (&self->gate, call_phase (self),
++                                        self->audio_route <= ROUTE_LOCAL, self->claimed,
++                                        phosh_dbus_sensor_proxy_get_has_proximity (sensor),
++                                        phosh_dbus_sensor_proxy_get_proximity_near (sensor)))
+     monitor = phosh_shell_get_builtin_monitor (phosh_shell_get_default ());
+ 
+   if (monitor)
+@@ -270,6 +307,8 @@ sync_audio_route (PhoshProximity *self)
+ static void
+ on_selected_call_changed (GObject *object, GParamSpec *pspec, PhoshProximity *self)
+ {
++  /* Accepting a call changes only its state, not the selected handle */
++  sync_fader (self);
+   sync_audio_route (self);
+ }
+ 
+@@ -451,6 +490,9 @@ on_has_proximity_changed (PhoshProximity          *self,
+     PHOSH_DBUS_SENSOR_PROXY (self->sensor_proxy_manager));
+ 
+   g_debug ("Found %s proximity sensor", has_proximity ? "a" : "no");
++  phosh_proximity_gate_sensor_changed (&self->gate, has_proximity,
++                                       phosh_dbus_sensor_proxy_get_proximity_near (
++                                         PHOSH_DBUS_SENSOR_PROXY (self->sensor_proxy_manager)));
+ 
+   /* If the proxy went a way we always unclaim but only claim on ongoing calls: */
+   if (!phosh_calls_manager_get_active_call_handle (self->calls_manager) && has_proximity)
+@@ -482,6 +524,9 @@ on_proximity_near_changed (PhoshProximity          *self,
+                            GParamSpec              *pspec,
+                            PhoshSensorProxyManager *sensor)
+ {
++  phosh_proximity_gate_near_changed (&self->gate,
++                                     phosh_dbus_sensor_proxy_get_proximity_near (
++                                       PHOSH_DBUS_SENSOR_PROXY (sensor)));
+   sync_fader (self);
+ }
+ 
+@@ -666,3 +711,20 @@ phosh_proximity_has_fader (PhoshProximity *self)
+ 
+   return !!self->fader;
+ }
++
++
++/**
++ * phosh_proximity_dismiss:
++ * @self: The proximity handler
++ *
++ * Give the screen back (power button). The fader stays away until the
++ * sensor has been seen far again.
++ */
++void
++phosh_proximity_dismiss (PhoshProximity *self)
++{
++  g_return_if_fail (PHOSH_IS_PROXIMITY (self));
++
++  phosh_proximity_gate_dismiss (&self->gate);
++  hide_fader (self);
++}
+diff --git a/src/proximity.h b/src/proximity.h
+index b742d382481b70b1c163714036c6a9ff19e52b6c..5065090f5684977941197115910d30d6ff6e00d1 100644
+--- a/src/proximity.h
++++ b/src/proximity.h
+@@ -18,5 +18,6 @@ G_DECLARE_FINAL_TYPE (PhoshProximity, phosh_proximity, PHOSH, PROXIMITY, GObject
+ PhoshProximity *phosh_proximity_new (PhoshSensorProxyManager *sensor_proxy_manager,
+                                      PhoshCallsManager       *calls_manager);
+ gboolean        phosh_proximity_has_fader (PhoshProximity *sensor_proxy_manager);
++void            phosh_proximity_dismiss (PhoshProximity *self);
+ 
+ G_END_DECLS
+diff --git a/src/screen-saver-manager.c b/src/screen-saver-manager.c
+index 16031e199faf9f6321d40488e6c6d231eab91ecc..27c071c4aab64fce54ae8dad3c7b29644dd6e067 100644
+--- a/src/screen-saver-manager.c
++++ b/src/screen-saver-manager.c
+@@ -64,6 +64,7 @@ static GParamSpec *props[PROP_LAST_PROP];
+ 
+ enum {
+   PB_LONG_PRESS,
++  PB_PRESSED,
+   N_SIGNALS
+ };
+ static guint signals[N_SIGNALS] = { 0 };
+@@ -211,6 +212,7 @@ on_power_button_pressed (GSimpleAction *action, GVariant *param, gpointer data)
+ 
+   /* Press already unblanks since presence status changes due to key press so nothing to do here */
+   if (press) {
++    g_signal_emit (self, signals[PB_PRESSED], 0);
+     state_on_press = self->active;
+     return;
+   }
+@@ -993,6 +995,17 @@ phosh_screen_saver_manager_class_init (PhoshScreenSaverManagerClass *klass)
+                   G_TYPE_FROM_CLASS (klass),
+                   G_SIGNAL_RUN_LAST, 0, NULL, NULL,
+                   NULL, G_TYPE_NONE, 0);
++
++  /**
++   * PhoshScreenSaverManager:pb-pressed
++   *
++   * Power button pressed, whatever the screen state
++   */
++  signals[PB_PRESSED] =
++    g_signal_new ("pb-pressed",
++                  G_TYPE_FROM_CLASS (klass),
++                  G_SIGNAL_RUN_LAST, 0, NULL, NULL,
++                  NULL, G_TYPE_NONE, 0);
+ }
+ 
+ 
+diff --git a/src/shell.c b/src/shell.c
+index 5d417aeebafefde8bf06f313bd9edac6a29d78b8..516e2bf21dcb4d6904b9d151674d6baf3093cba8 100644
+--- a/src/shell.c
++++ b/src/shell.c
+@@ -904,6 +904,9 @@ setup_idle_cb (PhoshShell *self)
+                                                     priv->sensor_proxy_manager);
+     g_signal_connect_swapped (priv->proximity, "notify::fader",
+                               G_CALLBACK (on_proximity_fader_changed), self);
++    /* The power button must always give the screen back */
++    g_signal_connect_swapped (priv->screen_saver_manager, "pb-pressed",
++                              G_CALLBACK (phosh_proximity_dismiss), priv->proximity);
+   }
+ 
+   priv->mount_manager = phosh_mount_manager_new ();
+diff --git a/tests/meson.build b/tests/meson.build
+index 9188b63e3811376ffa6b102da1201138bbeddcea..43e34ec3bdeb3cd4ea17a2bfeccdeed4c16cb17d 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -317,6 +317,21 @@ test(
+   suite: ['unit'],
+ )
+ 
++t = executable(
++  'test-proximity-gate',
++  'test-proximity-gate.c',
++  c_args: test_cflags,
++  pie: true,
++  include_directories: include_directories('../src'),
++  dependencies: [glib_dep],
++)
++test(
++  'proximity-gate',
++  t,
++  env: test_env_unit,
++  suite: ['unit'],
++)
++
+ if run_phoc_tests
+   test_env_phoc = test_env_common
+   # Make sure this is valid when running the compositor
+diff --git a/tests/test-proximity-gate.c b/tests/test-proximity-gate.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..40dc1c1425643eb6cda0231282b34dba996fefb2
+--- /dev/null
++++ b/tests/test-proximity-gate.c
+@@ -0,0 +1,141 @@
++/*
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#include "proximity-gate.h"
++
++typedef PhoshProximityGate Gate;
++
++static gboolean
++wants (const Gate *g, PhoshProximityPhase phase, gboolean near)
++{
++  return phosh_proximity_gate_wants_fader (g, phase, TRUE, TRUE, TRUE, near);
++}
++
++/* Stuck "near" before the call: never covers the ringing screen. */
++static void
++test_near_before_call (void)
++{
++  Gate g = { 0 };
++
++  phosh_proximity_gate_call_changed (&g, PHOSH_PROXIMITY_PHASE_INCOMING, TRUE);
++  g_assert_false (wants (&g, PHOSH_PROXIMITY_PHASE_INCOMING, TRUE));
++  /* accepted: still the same stale reading, so still no cover */
++  phosh_proximity_gate_call_changed (&g, PHOSH_PROXIMITY_PHASE_TALKING, TRUE);
++  g_assert_false (wants (&g, PHOSH_PROXIMITY_PHASE_TALKING, TRUE));
++  /* far then near: now it is a hand at the ear */
++  phosh_proximity_gate_near_changed (&g, FALSE);
++  g_assert_false (wants (&g, PHOSH_PROXIMITY_PHASE_TALKING, FALSE));
++  phosh_proximity_gate_near_changed (&g, TRUE);
++  g_assert_true (wants (&g, PHOSH_PROXIMITY_PHASE_TALKING, TRUE));
++  /* end of call resets the state */
++  phosh_proximity_gate_call_changed (&g, PHOSH_PROXIMITY_PHASE_NONE, TRUE);
++  g_assert_false (g.call_seen);
++  g_assert_false (wants (&g, PHOSH_PROXIMITY_PHASE_NONE, TRUE));
++}
++
++/* Near during a call that started far: ringing is never covered, talking is. */
++static void
++test_near_during_call_and_accept (void)
++{
++  Gate g = { 0 };
++
++  phosh_proximity_gate_call_changed (&g, PHOSH_PROXIMITY_PHASE_INCOMING, FALSE);
++  g_assert_false (wants (&g, PHOSH_PROXIMITY_PHASE_INCOMING, TRUE));
++  g_assert_false (wants (&g, PHOSH_PROXIMITY_PHASE_INCOMING, FALSE));
++  phosh_proximity_gate_near_changed (&g, TRUE);
++  g_assert_false (wants (&g, PHOSH_PROXIMITY_PHASE_INCOMING, TRUE));
++  phosh_proximity_gate_call_changed (&g, PHOSH_PROXIMITY_PHASE_TALKING, TRUE);
++  g_assert_true (wants (&g, PHOSH_PROXIMITY_PHASE_TALKING, TRUE));
++  g_assert_false (wants (&g, PHOSH_PROXIMITY_PHASE_TALKING, FALSE));
++}
++
++/* Outgoing call follows the ear rule. */
++static void
++test_outgoing (void)
++{
++  Gate g = { 0 };
++
++  phosh_proximity_gate_call_changed (&g, PHOSH_PROXIMITY_PHASE_DIALING, FALSE);
++  g_assert_false (wants (&g, PHOSH_PROXIMITY_PHASE_DIALING, FALSE));
++  g_assert_true (wants (&g, PHOSH_PROXIMITY_PHASE_DIALING, TRUE));
++}
++
++/* A second incoming call during a conversation is shown and reachable. */
++static void
++test_second_incoming (void)
++{
++  Gate g = { 0 };
++
++  phosh_proximity_gate_call_changed (&g, PHOSH_PROXIMITY_PHASE_TALKING, FALSE);
++  g_assert_true (wants (&g, PHOSH_PROXIMITY_PHASE_TALKING, TRUE));
++  /* the manager now selects the waiting call */
++  phosh_proximity_gate_call_changed (&g, PHOSH_PROXIMITY_PHASE_INCOMING, TRUE);
++  g_assert_false (wants (&g, PHOSH_PROXIMITY_PHASE_INCOMING, TRUE));
++  /* answered: the first call's far reading is still valid */
++  phosh_proximity_gate_call_changed (&g, PHOSH_PROXIMITY_PHASE_TALKING, TRUE);
++  g_assert_true (wants (&g, PHOSH_PROXIMITY_PHASE_TALKING, TRUE));
++}
++
++static void
++test_sensor_disappears (void)
++{
++  Gate g = { 0 };
++
++  phosh_proximity_gate_call_changed (&g, PHOSH_PROXIMITY_PHASE_TALKING, FALSE);
++  g_assert_true (wants (&g, PHOSH_PROXIMITY_PHASE_TALKING, TRUE));
++  g_assert_false (phosh_proximity_gate_wants_fader (&g, PHOSH_PROXIMITY_PHASE_TALKING,
++                                                    TRUE, TRUE, FALSE, TRUE));
++  phosh_proximity_gate_sensor_changed (&g, FALSE, FALSE);
++  /* it comes back reading near: unknown until far is seen */
++  phosh_proximity_gate_sensor_changed (&g, TRUE, TRUE);
++  g_assert_false (wants (&g, PHOSH_PROXIMITY_PHASE_TALKING, TRUE));
++  phosh_proximity_gate_near_changed (&g, FALSE);
++  phosh_proximity_gate_near_changed (&g, TRUE);
++  g_assert_true (wants (&g, PHOSH_PROXIMITY_PHASE_TALKING, TRUE));
++}
++
++static void
++test_routes_and_claim (void)
++{
++  Gate g = { 0 };
++
++  phosh_proximity_gate_call_changed (&g, PHOSH_PROXIMITY_PHASE_TALKING, FALSE);
++  /* speaker or Bluetooth: not a local route */
++  g_assert_false (phosh_proximity_gate_wants_fader (&g, PHOSH_PROXIMITY_PHASE_TALKING,
++                                                    FALSE, TRUE, TRUE, TRUE));
++  /* not claimed */
++  g_assert_false (phosh_proximity_gate_wants_fader (&g, PHOSH_PROXIMITY_PHASE_TALKING,
++                                                    TRUE, FALSE, TRUE, TRUE));
++  g_assert_true (phosh_proximity_gate_wants_fader (&g, PHOSH_PROXIMITY_PHASE_TALKING,
++                                                   TRUE, TRUE, TRUE, TRUE));
++}
++
++/* The power button uncovers the screen even with the sensor still near. */
++static void
++test_power_button (void)
++{
++  Gate g = { 0 };
++
++  phosh_proximity_gate_call_changed (&g, PHOSH_PROXIMITY_PHASE_TALKING, FALSE);
++  g_assert_true (wants (&g, PHOSH_PROXIMITY_PHASE_TALKING, TRUE));
++  phosh_proximity_gate_dismiss (&g);
++  g_assert_false (wants (&g, PHOSH_PROXIMITY_PHASE_TALKING, TRUE));
++  phosh_proximity_gate_near_changed (&g, FALSE);
++  phosh_proximity_gate_near_changed (&g, TRUE);
++  g_assert_true (wants (&g, PHOSH_PROXIMITY_PHASE_TALKING, TRUE));
++}
++
++int
++main (int argc, char **argv)
++{
++  g_test_init (&argc, &argv, NULL);
++  g_test_add_func ("/phosh/proximity-gate/near-before-call", test_near_before_call);
++  g_test_add_func ("/phosh/proximity-gate/near-during-call-and-accept", test_near_during_call_and_accept);
++  g_test_add_func ("/phosh/proximity-gate/outgoing", test_outgoing);
++  g_test_add_func ("/phosh/proximity-gate/second-incoming", test_second_incoming);
++  g_test_add_func ("/phosh/proximity-gate/sensor-disappears", test_sensor_disappears);
++  g_test_add_func ("/phosh/proximity-gate/routes-and-claim", test_routes_and_claim);
++  g_test_add_func ("/phosh/proximity-gate/power-button", test_power_button);
++  return g_test_run ();
++}

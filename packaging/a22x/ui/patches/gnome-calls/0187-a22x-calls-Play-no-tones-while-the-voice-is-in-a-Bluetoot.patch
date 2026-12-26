@@ -1,0 +1,315 @@
+From c23ba82e6962d810dc0b7d62d74515124dce97d2 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 11:55:13 +0100
+Subject: [PATCH 187/190] calls: Play no tones while the voice is in a
+ Bluetooth headset
+
+The tones for a hold and for the end of a call went to the headset as a
+sound of the session. The bridge of the call took that second stream for a
+foreign owner and gave the headset up, and the voice returned to the phone.
+A tone during the switch would wake the music link again.
+
+Stay quiet from the request for the headset until two seconds after the
+voice has left it. A headset gives such signals itself. The ring and the
+signal of a second caller are not concerned.
+---
+ src/calls-call-cues.c  |  94 ++++++++++++++++++++++++++++++++++--
+ tests/test-call-cues.c | 107 +++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 197 insertions(+), 4 deletions(-)
+
+diff --git a/src/calls-call-cues.c b/src/calls-call-cues.c
+index 1f4b70b..5aab7a5 100644
+--- a/src/calls-call-cues.c
++++ b/src/calls-call-cues.c
+@@ -3,7 +3,11 @@
+  * Short tones about the progress of a call: the other side is being called,
+  * the conversation is over, the other side holds the call. feedbackd plays
+  * them, so the quiet and the silent profile of the phone apply. The ringer of
+- * an incoming call is not concerned. */
++ * an incoming call is not concerned.
++ *
++ * With the voice in a Bluetooth headset there is no tone at all: its link
++ * carries only the conversation, and a headset has its own signals. A sound of
++ * the session would wake its music link in the middle of the call. */
+ #define G_LOG_DOMAIN "CallsCallCues"
+ 
+ #include "calls-config.h"
+@@ -15,6 +19,13 @@
+ /* Like the call waiting tone of Android for a call held by its peer. */
+ #define HOLD_REPEAT_SECONDS 10
+ 
++/* The voice leaves the headset with the call, just before its last state. */
++#define HEADSET_GRACE_MS 2000
++
++#define MM_NAME    "org.freedesktop.ModemManager1"
++#define MM_PATH    "/org/freedesktop/ModemManager1"
++#define CALL_AUDIO "org.a22x.CallAudio"
++
+ typedef struct {
+   CallsCallCues *owner;      /* unowned */
+   CallsCall     *call;
+@@ -31,6 +42,11 @@ struct _CallsCallCues {
+   GHashTable *tracks;        /* CallsUiCallData -> Track */
+   LfbEvent   *hold_event;
+   guint       hold_timer;
++
++  GCancellable *cancel;
++  GDBusProxy   *audio;       /* only where the service of the lines has it */
++  gboolean      headset;
++  gint64        headset_left;
+ };
+ 
+ G_DEFINE_TYPE (CallsCallCues, calls_call_cues, G_TYPE_OBJECT)
+@@ -127,6 +143,25 @@ play (const char *name)
+ }
+ 
+ 
++static gboolean
++flag (GDBusProxy *proxy,
++      const char *name)
++{
++  g_autoptr (GVariant) value = g_dbus_proxy_get_cached_property (proxy, name);
++
++  return value && g_variant_is_of_type (value, G_VARIANT_TYPE_BOOLEAN) && g_variant_get_boolean (value);
++}
++
++
++static gboolean
++in_headset (CallsCallCues *self)
++{
++  return self->headset ||
++         (self->headset_left &&
++          g_get_monotonic_time () - self->headset_left < HEADSET_GRACE_MS * G_TIME_SPAN_MILLISECOND);
++}
++
++
+ static gboolean
+ is_live (CallsCall *call)
+ {
+@@ -173,7 +208,7 @@ update_hold (CallsCallCues *self)
+     ringing |= state == CALLS_CALL_STATE_INCOMING;
+   }
+ 
+-  if (!held || ringing || !g_settings_get_boolean (self->settings, "call-hold-tone")) {
++  if (!held || ringing || self->headset || !g_settings_get_boolean (self->settings, "call-hold-tone")) {
+     stop_hold (self);
+   } else if (!self->hold_timer) {
+     on_hold_timer (self);
+@@ -218,7 +253,7 @@ play_end (CallsCallCues *self,
+   }
+ 
+   if (!g_settings_get_boolean (self->settings, "call-end-tone") ||
+-      track->voicemail || other_live_call (self, track))
++      track->voicemail || in_headset (self) || other_live_call (self, track))
+     return;
+ 
+   event = play ("call-end");
+@@ -234,7 +269,7 @@ on_state (Track *track)
+   case CALLS_CALL_STATE_ALERTING:
+     /* The tone belongs to this stage. It says nothing about an answer, so it
+      * is never made up for once the stage has passed. */
+-    if (!track->connect_done && !track->was_active &&
++    if (!track->connect_done && !track->was_active && !in_headset (self) &&
+         g_settings_get_boolean (self->settings, "call-connect-tone")) {
+       g_autoptr (LfbEvent) event = play ("call-connect");
+     }
+@@ -257,6 +292,46 @@ on_state (Track *track)
+ }
+ 
+ 
++/* The way to the headset counts as well: its music link has to stay quiet. */
++static void
++on_audio (CallsCallCues *self)
++{
++  g_autofree char *owner = g_dbus_proxy_get_name_owner (self->audio);
++  gboolean headset = owner && (flag (self->audio, "BluetoothActive") ||
++                               flag (self->audio, "BluetoothRequested"));
++
++  if (self->headset == headset)
++    return;
++  self->headset = headset;
++  self->headset_left = headset ? 0 : g_get_monotonic_time ();
++  update_hold (self);
++}
++
++
++static void
++on_proxy (GObject      *source,
++          GAsyncResult *result,
++          gpointer      data)
++{
++  g_autoptr (GError) error = NULL;
++  GDBusProxy *proxy = g_dbus_proxy_new_for_bus_finish (result, &error);
++  CallsCallCues *self;
++
++  if (!proxy) {
++    if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
++      g_debug ("Nothing known about the headset: %s", error->message);
++    return;
++  }
++  self = CALLS_CALL_CUES (data);
++  self->audio = proxy;
++  g_signal_connect_object (proxy, "g-properties-changed", G_CALLBACK (on_audio), self,
++                           G_CONNECT_SWAPPED);
++  g_signal_connect_object (proxy, "notify::g-name-owner", G_CALLBACK (on_audio), self,
++                           G_CONNECT_SWAPPED);
++  on_audio (self);
++}
++
++
+ static void
+ on_remotely_held (Track *track)
+ {
+@@ -281,6 +356,13 @@ on_call_added (CallsCallCues   *self,
+ {
+   Track *track = g_new0 (Track, 1);
+ 
++  if (!self->cancel) {
++    self->cancel = g_cancellable_new ();
++    g_dbus_proxy_new_for_bus (G_BUS_TYPE_SYSTEM,
++                              G_DBUS_PROXY_FLAGS_DO_NOT_AUTO_START |
++                              G_DBUS_PROXY_FLAGS_GET_INVALIDATED_PROPERTIES,
++                              NULL, MM_NAME, MM_PATH, CALL_AUDIO, self->cancel, on_proxy, self);
++  }
+   track->owner = self;
+   track->call = g_object_ref (calls_ui_call_data_get_call (ui_call));
+   g_signal_connect_swapped (track->call, "notify::state", G_CALLBACK (on_state), track);
+@@ -314,6 +396,10 @@ calls_call_cues_dispose (GObject *object)
+   CallsCallCues *self = CALLS_CALL_CUES (object);
+ 
+   stop_hold (self);
++  if (self->cancel)
++    g_cancellable_cancel (self->cancel);
++  g_clear_object (&self->cancel);
++  g_clear_object (&self->audio);
+   g_clear_pointer (&self->tracks, g_hash_table_unref);
+   g_clear_object (&self->settings);
+ 
+diff --git a/tests/test-call-cues.c b/tests/test-call-cues.c
+index 5edcf0f..2f3dd78 100644
+--- a/tests/test-call-cues.c
++++ b/tests/test-call-cues.c
+@@ -175,6 +175,115 @@ test_hold (void)
+ }
+ 
+ 
++static struct {
++  GDBusConnection *bus;
++  gboolean         requested;
++  gboolean         active;
++} audio;
++
++
++static GVariant *
++audio_property (GDBusConnection *connection, const char *sender, const char *path, const char *iface,
++                const char *name, GError **error, gpointer data)
++{
++  return g_variant_new_boolean (g_str_equal (name, "BluetoothActive") ? audio.active : audio.requested);
++}
++
++
++/* The service of the lines moves the voice. */
++static void
++voice (gboolean requested,
++       gboolean active)
++{
++  GVariantBuilder fields;
++
++  audio.requested = requested;
++  audio.active = active;
++  g_variant_builder_init (&fields, G_VARIANT_TYPE_VARDICT);
++  g_variant_builder_add (&fields, "{sv}", "BluetoothRequested", g_variant_new_boolean (requested));
++  g_variant_builder_add (&fields, "{sv}", "BluetoothActive", g_variant_new_boolean (active));
++  g_dbus_connection_emit_signal (audio.bus, NULL, "/org/freedesktop/ModemManager1",
++                                 "org.freedesktop.DBus.Properties", "PropertiesChanged",
++                                 g_variant_new ("(sa{sv}as)", "org.a22x.CallAudio", &fields, NULL), NULL);
++}
++
++
++static void
++test_headset (void)
++{
++  static const GDBusInterfaceVTable vtable = { NULL, audio_property, NULL, { 0 } };
++  const char *xml = "<node><interface name='org.a22x.CallAudio'>"
++                    " <property name='BluetoothRequested' type='b' access='read'/>"
++                    " <property name='BluetoothActive' type='b' access='read'/>"
++                    "</interface></node>";
++  const char *tone = "x-gnome-calls-cue:call-hold.wav ";
++  g_autoptr (GSettings) settings = g_settings_new ("org.gnome.Calls");
++  g_autoptr (GDBusNodeInfo) node = g_dbus_node_info_new_for_xml (xml, NULL);
++  g_autoptr (CallsCallCues) cues = NULL;
++  g_autoptr (GError) error = NULL;
++  Item item;
++
++  audio.bus = g_dbus_connection_new_for_address_sync (g_test_dbus_get_bus_address (fbd.sandbox),
++                                                      G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT |
++                                                      G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION,
++                                                      NULL, NULL, &error);
++  g_assert_no_error (error);
++  g_dbus_connection_register_object (audio.bus, "/org/freedesktop/ModemManager1",
++                                     node->interfaces[0], &vtable, NULL, NULL, &error);
++  g_assert_no_error (error);
++  g_variant_unref (g_dbus_connection_call_sync (audio.bus, "org.freedesktop.DBus", "/",
++                                                "org.freedesktop.DBus", "RequestName",
++                                                g_variant_new ("(su)", "org.freedesktop.ModemManager1", 0u),
++                                                NULL, G_DBUS_CALL_FLAGS_NONE, -1, NULL, &error));
++  g_assert_no_error (error);
++  g_settings_set_boolean (settings, "call-hold-tone", TRUE);
++  g_settings_set_boolean (settings, "call-end-tone", TRUE);
++  cues = calls_call_cues_new ();
++
++  /* A hold, and the end while the voice is in the headset */
++  item = add (TRUE, "1", CALLS_CALL_STATE_ACTIVE);
++  fake_expect (&fbd, 400, "");
++  voice (TRUE, FALSE);
++  fake_expect (&fbd, WAIT, "");
++  calls_call_set_remotely_held (item.call, TRUE);
++  fake_expect (&fbd, WAIT, "");
++  voice (TRUE, TRUE);
++  fake_expect (&fbd, 10500, "");
++  /* Back at the phone the person hears it again. */
++  voice (FALSE, FALSE);
++  fake_expect (&fbd, WAIT, tone);
++  /* The headset takes the call in the middle of a tone series. */
++  voice (TRUE, TRUE);
++  fake_expect (&fbd, 10500, "");
++  calls_call_set_remotely_held (item.call, FALSE);
++  /* The voice left the headset a moment before the call was over. */
++  voice (FALSE, FALSE);
++  fake_expect (&fbd, WAIT, "");
++  calls_call_set_state (item.call, CALLS_CALL_STATE_DISCONNECTED);
++  fake_expect (&fbd, WAIT, "");
++  drop (&item);
++
++  /* The next call at the phone has its tones. */
++  item = add (TRUE, "1", CALLS_CALL_STATE_ACTIVE);
++  fake_expect (&fbd, 2000, "");
++  calls_call_set_state (item.call, CALLS_CALL_STATE_DISCONNECTED);
++  fake_expect (&fbd, WAIT, "x-gnome-calls-cue:call-end.wav ");
++  drop (&item);
++
++  /* Without the service there is no headset. */
++  item = add (TRUE, "1", CALLS_CALL_STATE_ACTIVE);
++  voice (TRUE, TRUE);
++  fake_expect (&fbd, WAIT, "");
++  g_dbus_connection_close_sync (audio.bus, NULL, NULL);
++  g_clear_object (&audio.bus);
++  fake_expect (&fbd, WAIT, "");
++  calls_call_set_remotely_held (item.call, TRUE);
++  fake_expect (&fbd, WAIT, tone);
++  calls_call_set_state (item.call, CALLS_CALL_STATE_DISCONNECTED);
++  drop (&item);
++}
++
++
+ int
+ main (int argc, char **argv)
+ {
+@@ -190,6 +296,7 @@ main (int argc, char **argv)
+   g_test_add_func ("/Calls/cues/connect", test_connect);
+   g_test_add_func ("/Calls/cues/end", test_end);
+   g_test_add_func ("/Calls/cues/hold", test_hold);
++  g_test_add_func ("/Calls/cues/headset", test_headset);
+   status = g_test_run ();
+ 
+   lfb_uninit ();

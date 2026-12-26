@@ -1,0 +1,836 @@
+Mark a line in the top panel while it is registered over Wi-Fi and can call
+there, and hide the technology of its own mobile network during such a call.
+The mark comes from GetWifiCalling of the mobile service for this very modem.
+It goes with the owner of the service, and an attempt or a registration
+without voice has none. The other line keeps its technology.
+Group: 3 (A22x, org.a22x.ModemAuthority1).
+---
+diff --git a/data/icons/wifi-calling-symbolic.svg b/data/icons/wifi-calling-symbolic.svg
+new file mode 100644
+index 0000000..90caa6a
+--- /dev/null
++++ b/data/icons/wifi-calling-symbolic.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><g fill="#2e3436"><path d="M2.6 6.2C1.900 6.900 1.500 7.900 1.700 8.900 2.400 12.300 5 14.900 8.300 15.600c1 .2 2-.2 2.700-.9l.6-.6c.5-.5.5-1.300 0-1.800l-1.500-1.500c-.5-.5-1.300-.5-1.800 0l-.6.6C6.200 10.700 5.200 9.700 4.700 8.200l.6-.6c.5-.5.5-1.300 0-1.800L4 4.800Z"/><path d="M9.500 7.300a1.200 1.200 0 1 1 1.700 1.700 1.200 1.200 0 0 1-1.700-1.700Z"/></g><g fill="none" stroke="#2e3436" stroke-width="1.500" stroke-linecap="round"><path d="M7.700 5.700a3.900 3.900 0 0 1 5.300 0"/><path d="M5.900 3.300a7 7 0 0 1 8.900 0"/></g></svg>
+diff --git a/src/phosh.gresources.xml b/src/phosh.gresources.xml
+index 3b60d8a..32cddeb 100644
+--- a/src/phosh.gresources.xml
++++ b/src/phosh.gresources.xml
+@@ -75,6 +75,7 @@
+     <file alias="input-powerbar-symbolic.svg">../data/icons/input-powerbar-symbolic.svg</file>
+     <file alias="microphone-hardware-disabled-symbolic.svg">../data/icons/microphone-hardware-disabled-symbolic.svg</file>
+     <file alias="mobile-data-symbolic.svg">../data/icons/mobile-data-symbolic.svg</file>
++    <file alias="wifi-calling-symbolic.svg">../data/icons/wifi-calling-symbolic.svg</file>
+     <file alias="mobile-data-disabled-symbolic.svg">../data/icons/mobile-data-disabled-symbolic.svg</file>
+     <file alias="moon-filled-symbolic.svg">../data/icons/moon-filled-symbolic.svg</file>
+     <file alias="network-cellular-disabled-symbolic.svg">../data/icons/network-cellular-disabled-symbolic.svg</file>
+diff --git a/src/wwan-info.c b/src/wwan-info.c
+index 2f2b138..2c92821 100644
+--- a/src/wwan-info.c
++++ b/src/wwan-info.c
+@@ -52,6 +52,7 @@ struct _PhoshWWanInfo {
+   GtkWidget      *data_icon;
+   GtkWidget      *details;
+   GtkWidget      *access_tec;
++  GtkWidget      *wifi_icon;
+   /* One box with an icon and a label per shown extra modem */
+   GPtrArray      *extra_boxes;
+ };
+@@ -160,6 +161,7 @@ typedef struct {
+   guint              index;
+   const char        *technology;
+   gboolean           roaming;
++  PhoshWWanWifi      wifi;
+ } PhoshWWanInfoExtra;
+ 
+ 
+@@ -177,6 +179,7 @@ line_status (PhoshWWanLines     *lines,
+   state = phosh_wwan_lines_get_line (lines, index, &quality, &tech, &line->operator_name, &roaming);
+   line->state = state;
+   line->index = index;
++  line->wifi = phosh_wwan_lines_get_wifi (lines, index);
+   switch (state) {
+   case PHOSH_WWAN_LINE_STATE_DISABLED:
+     line->icon_name = "network-cellular-disabled-symbolic";
+@@ -203,6 +206,10 @@ line_status (PhoshWWanLines     *lines,
+   case PHOSH_WWAN_LINE_STATE_MEASURED:
+     line->technology = tech;
+     line->roaming = roaming;
++    /* The call does not use this technology. The signal still tells that
++     * the line is registered in the mobile network. */
++    if (line->wifi == PHOSH_WWAN_WIFI_CALL)
++      tech = NULL;
+     line->icon_name = state == PHOSH_WWAN_LINE_STATE_MEASURED
+                         ? signal_quality_icon_name (quality, data_enabled)
+                         : "network-cellular-symbolic";
+@@ -287,6 +294,38 @@ set_technology (PhoshWWanInfo *self, GtkWidget *label, const char *text)
+ }
+ 
+ 
++static const char *
++wifi_text (PhoshWWanWifi wifi)
++{
++  if (wifi == PHOSH_WWAN_WIFI_CALL)
++    return _("Call over Wi-Fi");
++  /* Translators: The line is ready to make and take calls over Wi-Fi. */
++  return wifi == PHOSH_WWAN_WIFI_READY ? _("Wi-Fi calling") : NULL;
++}
++
++
++static void
++set_wifi (GtkWidget *icon, PhoshWWanWifi wifi)
++{
++  const char *text = wifi_text (wifi);
++
++  gtk_widget_set_tooltip_text (icon, text);
++  atk_object_set_name (gtk_widget_get_accessible (icon), text ?: "");
++  gtk_widget_set_visible (icon, text != NULL);
++}
++
++
++static GtkWidget *
++wifi_icon_new (void)
++{
++  GtkWidget *icon = gtk_image_new_from_icon_name ("wifi-calling-symbolic", GTK_ICON_SIZE_MENU);
++
++  gtk_widget_set_margin_start (icon, 2);
++  gtk_widget_set_no_show_all (icon, TRUE);
++  return icon;
++}
++
++
+ static int
+ hidden_width (GtkWidget *label)
+ {
+@@ -317,6 +356,7 @@ update_extra_widgets (PhoshWWanInfo *self, GArray *extras, guint first)
+     gtk_widget_set_margin_start (icon, 4);
+     gtk_box_pack_start (GTK_BOX (box), icon, FALSE, FALSE, 0);
+     gtk_box_pack_start (GTK_BOX (box), gtk_label_new (NULL), FALSE, FALSE, 0);
++    gtk_box_pack_start (GTK_BOX (box), wifi_icon_new (), FALSE, FALSE, 0);
+     gtk_widget_show_all (box);
+     gtk_box_pack_start (GTK_BOX (self->details), box, FALSE, FALSE, 0);
+     g_ptr_array_add (self->extra_boxes, box);
+@@ -335,6 +375,7 @@ update_extra_widgets (PhoshWWanInfo *self, GArray *extras, guint first)
+     extra = &g_array_index (extras, PhoshWWanInfoExtra, first + i);
+     gtk_image_set_from_icon_name (GTK_IMAGE (children->data), extra->icon_name, GTK_ICON_SIZE_MENU);
+     set_technology (self, children->next->data, extra->label);
++    set_wifi (children->next->next->data, extra->wifi);
+     gtk_widget_set_tooltip_text (box, self->compact ? NULL : extra->operator_name);
+     gtk_widget_set_visible (box, TRUE);
+   }
+@@ -574,16 +615,25 @@ update_icon_data (PhoshWWanInfo *self, GParamSpec *pspec, PhoshWWan *wwan)
+ 
+   set_technology (self, self->access_tec, access_tec);
+   gtk_widget_set_visible (self->access_tec, !!access_tec);
++  if (promote_extra)
++    set_wifi (self->wifi_icon,
++              self->show_detail ? g_array_index (extras, PhoshWWanInfoExtra, 0).wifi : 0);
++  else
++    set_wifi (self->wifi_icon, self->show_detail ? primary.wifi : 0);
+   update_extra_widgets (self, extras, promote_extra ? 1 : 0);
+   if (PHOSH_IS_WWAN_LINES (self->wwan)) {
+     g_autoptr (GString) text = g_string_new (NULL);
+     AtkObject *accessible = gtk_widget_get_accessible (GTK_WIDGET (self));
+ 
+-    if (self->compact && self->show_detail) {
++    if (self->show_detail) {
+       for (guint i = promote_extra ? 1 : 0; i <= extras->len; i++) {
+         PhoshWWanInfoExtra *line = i ? &g_array_index (extras, PhoshWWanInfoExtra,
+                                                        i - 1) : &primary;
++        const char *wifi = wifi_text (line->wifi);
+ 
++        /* Without room for all labels each line is described. */
++        if (!self->compact && !wifi)
++          continue;
+         if (text->len)
+           g_string_append_c (text, '\n');
+         if (line->operator_name)
+@@ -591,13 +641,17 @@ update_icon_data (PhoshWWanInfo *self, GParamSpec *pspec, PhoshWWan *wwan)
+         if (line->operator_name && *line->label)
+           g_string_append (text, " · ");
+         g_string_append (text, line->label);
++        if (wifi)
++          g_string_append_printf (text, "%s%s", line->operator_name || *line->label ? " · " : "",
++                                  wifi);
+       }
+     }
+     gtk_widget_set_tooltip_text (GTK_WIDGET (self), text->len ? text->str : NULL);
+     if (g_strcmp0 (atk_object_get_description (accessible), text->str))
+       atk_object_set_description (accessible, text->str);
+   }
+-  gtk_widget_set_visible (self->details, access_tec || extras->len > (promote_extra ? 1 : 0) ||
++  gtk_widget_set_visible (self->details, access_tec || gtk_widget_get_visible (self->wifi_icon) ||
++                          extras->len > (promote_extra ? 1 : 0) ||
+                           (self->data_icon && gtk_widget_get_visible (self->data_icon)));
+   g_object_thaw_notify (G_OBJECT (self));
+ }
+@@ -788,6 +842,8 @@ phosh_wwan_info_init (PhoshWWanInfo *self)
+   self->details = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+   self->access_tec = gtk_label_new (NULL);
+   gtk_box_pack_start (GTK_BOX (self->details), self->access_tec, FALSE, FALSE, 0);
++  self->wifi_icon = wifi_icon_new ();
++  gtk_box_pack_start (GTK_BOX (self->details), self->wifi_icon, FALSE, FALSE, 0);
+   self->extra_boxes = g_ptr_array_new ();
+   phosh_status_icon_set_extra_widget (PHOSH_STATUS_ICON (self), self->details);
+ }
+diff --git a/src/wwan/meson.build b/src/wwan/meson.build
+index fb71219..4f05bd1 100644
+--- a/src/wwan/meson.build
++++ b/src/wwan/meson.build
+@@ -2,6 +2,7 @@ phosh_wwan_inc = include_directories('.')
+ 
+ phosh_wwan_headers = files(
+   'phosh-wwan-iface.h',
++  'phosh-wifi-calling.h',
+   'phosh-wwan-lines.h',
+   'phosh-wwan-mm.h',
+   'phosh-wwan-ofono.h',
+@@ -11,6 +12,7 @@ phosh_wwan_headers = files(
+ 
+ phosh_wwan_sources = files(
+   'phosh-wwan-iface.c',
++  'phosh-wifi-calling.c',
+   'phosh-wwan-lines.c',
+   'phosh-wwan-mm.c',
+   'phosh-wwan-ofono.c',
+diff --git a/src/wwan/phosh-wifi-calling.c b/src/wwan/phosh-wifi-calling.c
+new file mode 100644
+index 0000000..5e639cf
+--- /dev/null
++++ b/src/wwan/phosh-wifi-calling.c
+@@ -0,0 +1,389 @@
++/*
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#define G_LOG_DOMAIN "phosh-wifi-calling"
++
++#include "phosh-config.h"
++
++#include "phosh-wifi-calling.h"
++
++#include <string.h>
++
++#define WIFI_NAME "org.freedesktop.ModemManager1"
++#define WIFI_ROOT "/org/freedesktop/ModemManager1"
++#define WIFI_IFACE "org.a22x.ModemAuthority1"
++#define WIFI_TIMEOUT_MS 2500
++/* No signal tells that a silent service can answer again. */
++#define WIFI_RETRY_S 10
++
++/**
++ * PhoshWifiCalling:
++ *
++ * Follows Wi-Fi calling of each line at the current owner of ModemManager's
++ * bus name. Another ModemManager has no such interface and no lines here.
++ * Lines of a former owner are forgotten at once, so that a badge never
++ * outlives the service which has confirmed it.
++ */
++
++enum {
++  CHANGED,
++  FAILED,
++  N_SIGNALS
++};
++static guint signals[N_SIGNALS];
++
++struct _PhoshWifiCalling {
++  GObject          parent;
++
++  GDBusConnection *bus;
++  char            *owner;
++  GPtrArray       *lines;
++  GCancellable    *cancel;
++  guint            name_id;
++  guint            signal_id;
++  guint            retry_id;
++  gboolean         reading;
++  gboolean         again;
++};
++
++G_DEFINE_TYPE (PhoshWifiCalling, phosh_wifi_calling, G_TYPE_OBJECT)
++
++static void read_lines (PhoshWifiCalling *self);
++
++
++static void
++line_free (gpointer data)
++{
++  PhoshWifiCallingLine *line = data;
++
++  g_free (line->modem);
++  g_free (line);
++}
++
++
++static int
++line_compare (gconstpointer a, gconstpointer b)
++{
++  const PhoshWifiCallingLine *one = *(PhoshWifiCallingLine * const *) a;
++  const PhoshWifiCallingLine *two = *(PhoshWifiCallingLine * const *) b;
++
++  return (one->slot > two->slot) - (one->slot < two->slot);
++}
++
++
++static gboolean
++flag (GVariant *fields, const char *key)
++{
++  gboolean value = FALSE;
++
++  return g_variant_lookup (fields, key, "b", &value) && value;
++}
++
++
++static GPtrArray *
++parse_lines (GVariant *body)
++{
++  GPtrArray *lines = g_ptr_array_new_with_free_func (line_free);
++  g_autoptr (GVariantIter) rows = NULL;
++  GVariant *fields;
++  const char *modem;
++  guint version;
++
++  if (!body)
++    return lines;
++
++  g_variant_get (body, "(ua{oa{sv}})", &version, &rows);
++  if (version != 1)
++    return lines;
++
++  while (g_variant_iter_loop (rows, "{&o@a{sv}}", &modem, &fields)) {
++    PhoshWifiCallingLine *line = g_new0 (PhoshWifiCallingLine, 1);
++    const char *state = NULL;
++
++    line->modem = g_strdup (modem);
++    g_variant_lookup (fields, "Number", "u", &line->slot);
++    g_variant_lookup (fields, "Epoch", "t", &line->epoch);
++    g_variant_lookup (fields, "State", "&s", &state);
++    line->known = line->epoch && state && !g_str_equal (state, "unknown");
++    line->allowed = flag (fields, "Allowed");
++    line->voice = flag (fields, "VoiceAvailable");
++    line->registered = flag (fields, "Registered");
++    line->call = flag (fields, "CallOverWifi");
++    line->can_change = flag (fields, "CanChange");
++    /* 24: the server has refused a sign-in without the identity of the card. */
++    line->asks = line->allowed && !flag (fields, "EarlyIdentity") &&
++                 (!g_strcmp0 (state, "needs-early-identity") ||
++                  (state && g_str_has_prefix (state, "epdg-refused-24")));
++    line->refused = line->allowed && !line->registered && !line->asks && state &&
++                    (g_str_has_prefix (state, "epdg-refused-") ||
++                     g_str_has_prefix (state, "sip-refused-"));
++    g_ptr_array_add (lines, line);
++  }
++  g_ptr_array_sort (lines, line_compare);
++  return lines;
++}
++
++
++static void
++take_lines (PhoshWifiCalling *self, GPtrArray *lines)
++{
++  g_ptr_array_unref (self->lines);
++  self->lines = lines;
++  g_signal_emit (self, signals[CHANGED], 0);
++}
++
++
++static void
++on_retry (gpointer data)
++{
++  PhoshWifiCalling *self = data;
++
++  self->retry_id = 0;
++  read_lines (self);
++}
++
++
++static void
++on_lines (GObject *object, GAsyncResult *result, gpointer data)
++{
++  g_autoptr (GError) err = NULL;
++  g_autoptr (GVariant) body = g_dbus_connection_call_finish (G_DBUS_CONNECTION (object), result,
++                                                             &err);
++  PhoshWifiCalling *self = data;
++
++  /* A disposed object or a replaced owner has cancelled the call. */
++  if (g_error_matches (err, G_IO_ERROR, G_IO_ERROR_CANCELLED))
++    return;
++
++  self->reading = FALSE;
++  if (self->again) {
++    self->again = FALSE;
++    read_lines (self);
++    return;
++  }
++  if (err) {
++    g_debug ("No state of Wi-Fi calling: %s", err->message);
++    if (!g_error_matches (err, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_METHOD)) {
++      g_clear_handle_id (&self->retry_id, g_source_remove);
++      self->retry_id = g_timeout_add_seconds_once (WIFI_RETRY_S, on_retry, self);
++    }
++  }
++  take_lines (self, parse_lines (body));
++}
++
++
++static void
++read_lines (PhoshWifiCalling *self)
++{
++  if (self->reading) {
++    self->again = TRUE;
++    return;
++  }
++  self->reading = TRUE;
++  g_dbus_connection_call (self->bus, self->owner, WIFI_ROOT, WIFI_IFACE, "GetWifiCalling", NULL,
++                          G_VARIANT_TYPE ("(ua{oa{sv}})"), G_DBUS_CALL_FLAGS_NO_AUTO_START,
++                          WIFI_TIMEOUT_MS, self->cancel, on_lines, self);
++}
++
++
++static void
++on_changed (GDBusConnection *bus,
++            const char      *sender,
++            const char      *path,
++            const char      *iface,
++            const char      *name,
++            GVariant        *args,
++            gpointer         data)
++{
++  read_lines (data);
++}
++
++
++static void
++stop (PhoshWifiCalling *self)
++{
++  g_cancellable_cancel (self->cancel);
++  g_clear_object (&self->cancel);
++  if (self->signal_id)
++    g_dbus_connection_signal_unsubscribe (self->bus, self->signal_id);
++  self->signal_id = 0;
++  g_clear_handle_id (&self->retry_id, g_source_remove);
++  self->reading = self->again = FALSE;
++  g_clear_pointer (&self->owner, g_free);
++}
++
++
++static void
++on_owner_appeared (GDBusConnection *bus, const char *name, const char *owner, gpointer data)
++{
++  PhoshWifiCalling *self = data;
++
++  stop (self);
++  if (self->lines->len)
++    take_lines (self, parse_lines (NULL));
++  self->cancel = g_cancellable_new ();
++  self->owner = g_strdup (owner);
++  self->signal_id = g_dbus_connection_signal_subscribe (bus, owner, WIFI_IFACE,
++                                                        "WifiCallingChanged", WIFI_ROOT, NULL,
++                                                        G_DBUS_SIGNAL_FLAGS_NONE,
++                                                        on_changed, self, NULL);
++  read_lines (self);
++}
++
++
++static void
++on_owner_vanished (GDBusConnection *bus, const char *name, gpointer data)
++{
++  PhoshWifiCalling *self = data;
++
++  stop (self);
++  take_lines (self, parse_lines (NULL));
++}
++
++
++static void
++phosh_wifi_calling_dispose (GObject *object)
++{
++  PhoshWifiCalling *self = PHOSH_WIFI_CALLING (object);
++
++  g_clear_handle_id (&self->name_id, g_bus_unwatch_name);
++  if (self->bus)
++    stop (self);
++  g_clear_object (&self->bus);
++  g_clear_pointer (&self->lines, g_ptr_array_unref);
++
++  G_OBJECT_CLASS (phosh_wifi_calling_parent_class)->dispose (object);
++}
++
++
++static void
++phosh_wifi_calling_class_init (PhoshWifiCallingClass *klass)
++{
++  GObjectClass *object_class = G_OBJECT_CLASS (klass);
++
++  object_class->dispose = phosh_wifi_calling_dispose;
++
++  /**
++   * PhoshWifiCalling::changed:
++   *
++   * The lines were read again. Lines from before are no longer valid.
++   */
++  signals[CHANGED] = g_signal_new ("changed", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST,
++                                   0, NULL, NULL, NULL, G_TYPE_NONE, 0);
++  /**
++   * PhoshWifiCalling::failed:
++   *
++   * The service has not taken a choice.
++   */
++  signals[FAILED] = g_signal_new ("failed", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST,
++                                  0, NULL, NULL, NULL, G_TYPE_NONE, 0);
++}
++
++
++static void
++phosh_wifi_calling_init (PhoshWifiCalling *self)
++{
++  self->lines = g_ptr_array_new_with_free_func (line_free);
++}
++
++
++PhoshWifiCalling *
++phosh_wifi_calling_new (GDBusConnection *bus)
++{
++  PhoshWifiCalling *self = g_object_new (PHOSH_TYPE_WIFI_CALLING, NULL);
++
++  self->bus = g_object_ref (bus);
++  self->name_id = g_bus_watch_name_on_connection (bus, WIFI_NAME, G_BUS_NAME_WATCHER_FLAGS_NONE,
++                                                  on_owner_appeared, on_owner_vanished, self, NULL);
++  return self;
++}
++
++
++/**
++ * phosh_wifi_calling_get_lines:
++ * @self: The state of Wi-Fi calling
++ *
++ * Returns: (transfer none) (element-type PhoshWifiCallingLine): The lines by
++ *   slot, valid until the next change. Empty if the service has none.
++ */
++GPtrArray *
++phosh_wifi_calling_get_lines (PhoshWifiCalling *self)
++{
++  g_return_val_if_fail (PHOSH_IS_WIFI_CALLING (self), NULL);
++
++  return self->lines;
++}
++
++
++/**
++ * phosh_wifi_calling_find:
++ * @self: The state of Wi-Fi calling
++ * @modem: Object path of a line
++ *
++ * Returns: (transfer none) (nullable): The line, valid until the next change
++ */
++const PhoshWifiCallingLine *
++phosh_wifi_calling_find (PhoshWifiCalling *self, const char *modem)
++{
++  g_return_val_if_fail (PHOSH_IS_WIFI_CALLING (self), NULL);
++
++  for (guint i = 0; i < self->lines->len; i++) {
++    const PhoshWifiCallingLine *line = g_ptr_array_index (self->lines, i);
++
++    if (g_str_equal (line->modem, modem))
++      return line;
++  }
++  return NULL;
++}
++
++
++static void
++on_set (GObject *object, GAsyncResult *result, gpointer data)
++{
++  g_autoptr (GError) err = NULL;
++  g_autoptr (GVariant) body = g_dbus_connection_call_finish (G_DBUS_CONNECTION (object), result,
++                                                             &err);
++  PhoshWifiCalling *self = data;
++
++  if (g_error_matches (err, G_IO_ERROR, G_IO_ERROR_CANCELLED))
++    return;
++  if (err) {
++    g_debug ("Wi-Fi calling was not changed: %s", err->message);
++    g_signal_emit (self, signals[FAILED], 0);
++  }
++  /* Show what is saved, also after a refusal. */
++  read_lines (self);
++}
++
++
++/**
++ * phosh_wifi_calling_set_allowed:
++ * @self: The state of Wi-Fi calling
++ * @modem: Object path of the line
++ * @epoch: The card for which the user has decided
++ * @allowed: The choice
++ *
++ * The service refuses the choice if another card is in the slot meanwhile.
++ */
++void
++phosh_wifi_calling_set_allowed (PhoshWifiCalling *self,
++                                const char       *modem,
++                                guint64           epoch,
++                                gboolean          allowed)
++{
++  GVariantBuilder wish;
++
++  g_return_if_fail (PHOSH_IS_WIFI_CALLING (self));
++
++  if (!self->owner)
++    return;
++
++  g_variant_builder_init (&wish, G_VARIANT_TYPE_VARDICT);
++  g_variant_builder_add (&wish, "{sv}", "Allowed", g_variant_new_boolean (allowed));
++  g_dbus_connection_call (self->bus, self->owner, WIFI_ROOT, WIFI_IFACE, "SetWifiCalling",
++                          g_variant_new ("(ota{sv})", modem, epoch, &wish), NULL,
++                          G_DBUS_CALL_FLAGS_NO_AUTO_START, WIFI_TIMEOUT_MS, self->cancel,
++                          on_set, self);
++}
+diff --git a/src/wwan/phosh-wifi-calling.h b/src/wwan/phosh-wifi-calling.h
+new file mode 100644
+index 0000000..c80a3a6
+--- /dev/null
++++ b/src/wwan/phosh-wifi-calling.h
+@@ -0,0 +1,56 @@
++/*
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#pragma once
++
++#include <gio/gio.h>
++
++G_BEGIN_DECLS
++
++/**
++ * PhoshWifiCallingLine:
++ * @modem: Object path of the line
++ * @slot: Number of the SIM slot, for display only
++ * @epoch: The card which is in the slot now
++ * @known: Whether the card has been read
++ * @allowed: Whether the user has allowed Wi-Fi calling for this card
++ * @voice: Whether calls can go over Wi-Fi at all
++ * @registered: Whether the current registration goes over Wi-Fi
++ * @call: Whether a call goes over Wi-Fi now
++ * @can_change: Whether the service takes a new choice now
++ * @asks: Whether the operator waits for an answer of the user
++ * @refused: Whether the operator has refused the last attempt
++ *
++ * Wi-Fi calling of one line as the mobile service reports it. What the
++ * service does not say is %FALSE here.
++ */
++typedef struct {
++  char    *modem;
++  guint    slot;
++  guint64  epoch;
++  gboolean known;
++  gboolean allowed;
++  gboolean voice;
++  gboolean registered;
++  gboolean call;
++  gboolean can_change;
++  gboolean asks;
++  gboolean refused;
++} PhoshWifiCallingLine;
++
++#define PHOSH_TYPE_WIFI_CALLING (phosh_wifi_calling_get_type ())
++
++G_DECLARE_FINAL_TYPE (PhoshWifiCalling, phosh_wifi_calling, PHOSH, WIFI_CALLING, GObject)
++
++PhoshWifiCalling           *phosh_wifi_calling_new         (GDBusConnection  *bus);
++GPtrArray                  *phosh_wifi_calling_get_lines   (PhoshWifiCalling *self);
++const PhoshWifiCallingLine *phosh_wifi_calling_find        (PhoshWifiCalling *self,
++                                                            const char       *modem);
++void                        phosh_wifi_calling_set_allowed (PhoshWifiCalling *self,
++                                                            const char       *modem,
++                                                            guint64           epoch,
++                                                            gboolean          allowed);
++
++G_END_DECLS
+diff --git a/src/wwan/phosh-wwan-lines.c b/src/wwan/phosh-wwan-lines.c
+index 2e25bc4..1808fb9 100644
+--- a/src/wwan/phosh-wwan-lines.c
++++ b/src/wwan/phosh-wwan-lines.c
+@@ -112,3 +112,25 @@ phosh_wwan_lines_get_data_line (PhoshWWanLines *self, guint *index)
+     return PHOSH_WWAN_DATA_UNKNOWN;
+   return state;
+ }
++
++
++/**
++ * phosh_wwan_lines_get_wifi:
++ * @self: A provider of line details
++ * @index: Zero for the primary entry, one or greater for additional entries
++ *
++ * Returns: The confirmed use of Wi-Fi for calls. %PHOSH_WWAN_WIFI_NONE if the
++ *   provider does not implement this optional query.
++ */
++PhoshWWanWifi
++phosh_wwan_lines_get_wifi (PhoshWWanLines *self, guint index)
++{
++  PhoshWWanLinesInterface *iface;
++
++  g_return_val_if_fail (PHOSH_IS_WWAN_LINES (self), PHOSH_WWAN_WIFI_NONE);
++
++  iface = PHOSH_WWAN_LINES_GET_IFACE (self);
++  if (!iface->get_wifi || index > iface->get_n_extra (self))
++    return PHOSH_WWAN_WIFI_NONE;
++  return iface->get_wifi (self, index);
++}
+diff --git a/src/wwan/phosh-wwan-lines.h b/src/wwan/phosh-wwan-lines.h
+index e56658e..fabf2af 100644
+--- a/src/wwan/phosh-wwan-lines.h
++++ b/src/wwan/phosh-wwan-lines.h
+@@ -57,12 +57,27 @@ typedef enum {
+   PHOSH_WWAN_DATA_ACTIVE,
+ } PhoshWWanDataState;
+ 
++/**
++ * PhoshWWanWifi:
++ * @PHOSH_WWAN_WIFI_NONE: Calls of the line do not go over Wi-Fi, or nobody knows
++ * @PHOSH_WWAN_WIFI_READY: The line is registered over Wi-Fi and can call there
++ * @PHOSH_WWAN_WIFI_CALL: A call of the line goes over Wi-Fi now
++ *
++ * Whether calls of a line go over Wi-Fi, independent of its mobile network.
++ */
++typedef enum {
++  PHOSH_WWAN_WIFI_NONE,
++  PHOSH_WWAN_WIFI_READY,
++  PHOSH_WWAN_WIFI_CALL,
++} PhoshWWanWifi;
++
+ /**
+  * PhoshWWanLinesInterface:
+  * @parent_iface: Parent interface
+  * @get_n_extra: Get the number of entries after the primary one
+  * @get_line: Read the cached state of one entry
+  * @get_data_line: Optional current data association
++ * @get_wifi: Optional use of Wi-Fi for the calls of one entry
+  *
+  * Only the first two functions are required for providers implementing
+  * this optional extension of [iface@Phosh.WWan].
+@@ -80,6 +95,8 @@ struct _PhoshWWanLinesInterface
+                                        gboolean        *roaming);
+   PhoshWWanDataState   (*get_data_line) (PhoshWWanLines *self,
+                                          guint          *index);
++  PhoshWWanWifi        (*get_wifi)    (PhoshWWanLines  *self,
++                                       guint            index);
+ };
+ 
+ guint               phosh_wwan_lines_get_n_extra (PhoshWWanLines  *self);
+@@ -92,5 +109,7 @@ PhoshWWanLineState  phosh_wwan_lines_get_line    (PhoshWWanLines  *self,
+ 
+ PhoshWWanDataState  phosh_wwan_lines_get_data_line (PhoshWWanLines *self,
+                                                      guint          *index);
++PhoshWWanWifi       phosh_wwan_lines_get_wifi      (PhoshWWanLines *self,
++                                                     guint           index);
+ 
+ G_END_DECLS
+diff --git a/src/wwan/phosh-wwan-mm.c b/src/wwan/phosh-wwan-mm.c
+index a347f74..5b5c722 100644
+--- a/src/wwan/phosh-wwan-mm.c
++++ b/src/wwan/phosh-wwan-mm.c
+@@ -75,6 +75,8 @@ typedef struct _PhoshWWanMM {
+   /* All other modems with a Modem interface, in display order */
+   GPtrArray            *extra_modems;
+   gboolean              data_stale;
++
++  PhoshWifiCalling     *wifi_calling;
+ } PhoshWWanMM;
+ 
+ 
+@@ -905,6 +907,9 @@ phosh_wwan_mm_dispose (GObject *object)
+     g_clear_object (&self->manager);
+   }
+ 
++  if (self->wifi_calling)
++    g_signal_handlers_disconnect_by_data (self->wifi_calling, self);
++  g_clear_object (&self->wifi_calling);
+   g_clear_object (&self->connection);
+   g_clear_pointer (&self->extra_modems, g_ptr_array_unref);
+ 
+@@ -1166,12 +1171,34 @@ get_data_line (PhoshWWanLines *lines, guint *index)
+ }
+ 
+ 
++/* A registration without voice is not worth a badge: the user reads it as
++ * "calls go over Wi-Fi". The row belongs to the modem, not to a position. */
++static PhoshWWanWifi
++get_wifi (PhoshWWanLines *lines, guint index)
++{
++  PhoshWWanMM *self = PHOSH_WWAN_MM (lines);
++  MMObject *object = index ? g_ptr_array_index (self->extra_modems, index - 1) : self->object;
++  const PhoshWifiCallingLine *line;
++
++  if (!object || !self->wifi_calling)
++    return PHOSH_WWAN_WIFI_NONE;
++  line = phosh_wifi_calling_find (self->wifi_calling,
++                                  g_dbus_object_get_object_path (G_DBUS_OBJECT (object)));
++  if (!line)
++    return PHOSH_WWAN_WIFI_NONE;
++  if (line->call)
++    return PHOSH_WWAN_WIFI_CALL;
++  return line->registered && line->voice ? PHOSH_WWAN_WIFI_READY : PHOSH_WWAN_WIFI_NONE;
++}
++
++
+ static void
+ phosh_wwan_mm_lines_init (PhoshWWanLinesInterface *iface)
+ {
+   iface->get_n_extra = get_n_extra;
+   iface->get_line = get_line;
+   iface->get_data_line = get_data_line;
++  iface->get_wifi = get_wifi;
+ }
+ 
+ 
+@@ -1204,6 +1231,9 @@ on_bus_get_ready (GObject *source_object, GAsyncResult *res, gpointer user_data)
+   }
+ 
+   self->connection = g_steal_pointer (&connection);
++  self->wifi_calling = phosh_wifi_calling_new (self->connection);
++  g_signal_connect_object (self->wifi_calling, "changed", G_CALLBACK (emit_lines_changed),
++                           self, G_CONNECT_SWAPPED);
+   mm_manager_new (self->connection,
+                   G_DBUS_OBJECT_MANAGER_CLIENT_FLAGS_DO_NOT_AUTO_START,
+                   self->cancel,
+@@ -1436,3 +1466,17 @@ phosh_wwan_mm_dup_line_modems (PhoshWWan *provider)
+ 
+   return modems;
+ }
++
++
++/**
++ * phosh_wwan_mm_get_wifi_calling:
++ * @provider: (nullable): A WWAN provider
++ *
++ * Returns: (transfer none) (nullable): Wi-Fi calling of the lines, or %NULL
++ *   for other providers and before the bus is there
++ */
++PhoshWifiCalling *
++phosh_wwan_mm_get_wifi_calling (PhoshWWan *provider)
++{
++  return PHOSH_IS_WWAN_MM (provider) ? PHOSH_WWAN_MM (provider)->wifi_calling : NULL;
++}
+diff --git a/src/wwan/phosh-wwan-mm.h b/src/wwan/phosh-wwan-mm.h
+index acfa776..70c630b 100644
+--- a/src/wwan/phosh-wwan-mm.h
++++ b/src/wwan/phosh-wwan-mm.h
+@@ -5,6 +5,7 @@
+  */
+ #pragma once
+ 
++#include "phosh-wifi-calling.h"
+ #include <glib-object.h>
+ #include "phosh-wwan-iface.h"
+ #include "wwan-manager.h"
+@@ -61,4 +62,6 @@ PhoshWWanMMExtraState phosh_wwan_mm_get_line           (PhoshWWanMM *self,
+ 
+ GPtrArray *phosh_wwan_mm_dup_line_modems (PhoshWWan *provider);
+ 
++PhoshWifiCalling *phosh_wwan_mm_get_wifi_calling (PhoshWWan *provider);
++
+ G_END_DECLS

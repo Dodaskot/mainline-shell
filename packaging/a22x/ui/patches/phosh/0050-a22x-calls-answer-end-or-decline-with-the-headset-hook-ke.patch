@@ -1,0 +1,633 @@
+From 9712cd3863cec233eec68c956a3d9b7316e9726c Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Tue, 22 Dec 2026 11:23:10 +0100
+Subject: [PATCH] calls: answer, end or decline with the headset hook key
+
+While a call exists the headset hook key (XF86AudioPlay) belongs to the call.
+A short press answers a lone incoming call or ends a lone call in
+conversation. A long press declines the incoming call. A ringing call during
+a conversation, a held call and every other mix are left alone, so no call is
+ended silently. The action goes through the call object of Calls, which keeps
+the line's owner in charge, and is dropped if the call changed since the key
+went down. Without a call the key is not taken and reaches the media player.
+---
+ src/call-headset-key.c        | 134 ++++++++++++++++++++++++++++
+ src/call-headset-key.h        |  66 ++++++++++++++
+ src/calls-manager.c           | 131 +++++++++++++++++++++++++++
+ src/calls-manager.h           |   1 +
+ src/gnome-shell-manager.c     |   9 ++
+ src/meson.build               |   1 +
+ tests/meson.build             |   1 +
+ tests/test-call-headset-key.c | 163 ++++++++++++++++++++++++++++++++++
+ 8 files changed, 506 insertions(+)
+ create mode 100644 src/call-headset-key.c
+ create mode 100644 src/call-headset-key.h
+ create mode 100644 tests/test-call-headset-key.c
+
+diff --git a/src/call-headset-key.c b/src/call-headset-key.c
+new file mode 100644
+index 0000000..36db51b
+--- /dev/null
++++ b/src/call-headset-key.c
+@@ -0,0 +1,134 @@
++/*
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#define G_LOG_DOMAIN "phosh-call-headset-key"
++
++#include "call-headset-key.h"
++
++/**
++ * phosh_headset_key_owns:
++ * @queue: The calls
++ *
++ * Whether the headset key belongs to the calls: only while one exists.
++ */
++gboolean
++phosh_headset_key_owns (const PhoshHeadsetQueue *queue)
++{
++  return queue && (queue->incoming || queue->active || queue->other);
++}
++
++
++/**
++ * phosh_headset_key_action:
++ * @press: Short or long press
++ * @queue: The calls
++ *
++ * Short: answer a lone incoming call, end a lone call in conversation. While a
++ * call rings during another one, nothing is done: ending either of them
++ * silently would be wrong. Long: decline the incoming call, never the one in
++ * conversation. With no call the key is not ours. Ambiguous queues (two
++ * conversations, a held call) never end a call.
++ */
++PhoshHeadsetKeyAction
++phosh_headset_key_action (PhoshHeadsetPress press, const PhoshHeadsetQueue *queue)
++{
++  if (!phosh_headset_key_owns (queue) || press == PHOSH_HEADSET_PRESS_NONE)
++    return PHOSH_HEADSET_KEY_ACTION_PASS;
++
++  if (queue->incoming > 1)
++    return PHOSH_HEADSET_KEY_ACTION_IGNORE;
++
++  if (press == PHOSH_HEADSET_PRESS_LONG)
++    return queue->incoming == 1 ? PHOSH_HEADSET_KEY_ACTION_REJECT
++                                : PHOSH_HEADSET_KEY_ACTION_IGNORE;
++
++  /* short */
++  if (queue->incoming == 1)
++    return (queue->active || queue->other) ? PHOSH_HEADSET_KEY_ACTION_IGNORE
++                                           : PHOSH_HEADSET_KEY_ACTION_ACCEPT;
++  if (queue->active == 1 && queue->other == 0)
++    return PHOSH_HEADSET_KEY_ACTION_HANGUP;
++  return PHOSH_HEADSET_KEY_ACTION_IGNORE;
++}
++
++
++gboolean
++phosh_headset_key_still_valid (PhoshHeadsetKeyAction action, const PhoshHeadsetQueue *now)
++{
++  switch (action) {
++  case PHOSH_HEADSET_KEY_ACTION_ACCEPT:
++  case PHOSH_HEADSET_KEY_ACTION_REJECT:
++    return now && now->incoming == 1;
++  case PHOSH_HEADSET_KEY_ACTION_HANGUP:
++    return now && now->active == 1 && now->incoming == 0;
++  case PHOSH_HEADSET_KEY_ACTION_PASS:
++  case PHOSH_HEADSET_KEY_ACTION_IGNORE:
++  default:
++    return FALSE;
++  }
++}
++
++
++gboolean
++phosh_headset_key_gate_down (PhoshHeadsetKeyGate *gate,
++                             gint64               now_ms,
++                             const PhoshHeadsetQueue *queue)
++{
++  g_return_val_if_fail (gate, FALSE);
++
++  /* Auto-repeat of a key that is already down changes nothing. */
++  if (gate->down)
++    return gate->owned;
++
++  gate->down = TRUE;
++  gate->long_sent = FALSE;
++  gate->down_at_ms = now_ms;
++  gate->owned = phosh_headset_key_owns (queue);
++  return gate->owned;
++}
++
++
++gboolean
++phosh_headset_key_gate_up (PhoshHeadsetKeyGate *gate, PhoshHeadsetPress *press)
++{
++  gboolean owned;
++
++  g_return_val_if_fail (gate && press, FALSE);
++
++  *press = PHOSH_HEADSET_PRESS_NONE;
++  if (!gate->down)
++    return FALSE;   /* duplicate key-up: not ours, no action */
++
++  owned = gate->owned;
++  if (owned && !gate->long_sent)
++    *press = PHOSH_HEADSET_PRESS_SHORT;
++  phosh_headset_key_gate_reset (gate);
++  return owned;
++}
++
++
++PhoshHeadsetPress
++phosh_headset_key_gate_due (PhoshHeadsetKeyGate *gate, gint64 now_ms)
++{
++  g_return_val_if_fail (gate, PHOSH_HEADSET_PRESS_NONE);
++
++  if (!gate->down || !gate->owned || gate->long_sent ||
++      now_ms - gate->down_at_ms < PHOSH_HEADSET_KEY_LONG_MS)
++    return PHOSH_HEADSET_PRESS_NONE;
++
++  gate->long_sent = TRUE;
++  return PHOSH_HEADSET_PRESS_LONG;
++}
++
++
++void
++phosh_headset_key_gate_reset (PhoshHeadsetKeyGate *gate)
++{
++  g_return_if_fail (gate);
++
++  gate->down = FALSE;
++  gate->owned = FALSE;
++  gate->long_sent = FALSE;
++  gate->down_at_ms = 0;
++}
+diff --git a/src/call-headset-key.h b/src/call-headset-key.h
+new file mode 100644
+index 0000000..42c4203
+--- /dev/null
++++ b/src/call-headset-key.h
+@@ -0,0 +1,66 @@
++/*
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#pragma once
++
++#include <glib.h>
++
++G_BEGIN_DECLS
++
++/* The headset hook arrives as XF86AudioPlay. While there is a call it belongs
++ * to the call, otherwise it goes on to the media player. */
++#define PHOSH_HEADSET_KEY_COMBO "XF86AudioPlay"
++#define PHOSH_HEADSET_KEY_LONG_MS 500
++
++typedef enum {
++  PHOSH_HEADSET_KEY_ACTION_PASS,     /* not ours: the media player gets the key */
++  PHOSH_HEADSET_KEY_ACTION_IGNORE,   /* ours, but nothing is safe to do */
++  PHOSH_HEADSET_KEY_ACTION_ACCEPT,
++  PHOSH_HEADSET_KEY_ACTION_HANGUP,
++  PHOSH_HEADSET_KEY_ACTION_REJECT,
++} PhoshHeadsetKeyAction;
++
++typedef enum {
++  PHOSH_HEADSET_PRESS_NONE,
++  PHOSH_HEADSET_PRESS_SHORT,
++  PHOSH_HEADSET_PRESS_LONG,
++} PhoshHeadsetPress;
++
++/* What the shell knows about the calls right now. Held or other-state calls
++ * only count as "a call exists". */
++typedef struct {
++  guint incoming;
++  guint active;   /* active or being placed */
++  guint other;    /* held */
++} PhoshHeadsetQueue;
++
++gboolean              phosh_headset_key_owns   (const PhoshHeadsetQueue *queue);
++PhoshHeadsetKeyAction phosh_headset_key_action (PhoshHeadsetPress        press,
++                                                const PhoshHeadsetQueue *queue);
++
++/* Whether the action decided at key-down is still the right one now: the same
++ * kind of target must be present. Anything else ends the sequence. */
++gboolean              phosh_headset_key_still_valid (PhoshHeadsetKeyAction  action,
++                                                     const PhoshHeadsetQueue *now);
++
++/* One press of the hook key: at most one decision, whatever the key does. */
++typedef struct {
++  gboolean down;
++  gboolean owned;      /* the key was ours at key-down */
++  gboolean long_sent;
++  gint64   down_at_ms;
++} PhoshHeadsetKeyGate;
++
++/* Returns whether the shell consumes this edge (it never reaches the media player). */
++gboolean          phosh_headset_key_gate_down (PhoshHeadsetKeyGate *gate,
++                                               gint64               now_ms,
++                                               const PhoshHeadsetQueue *queue);
++/* PHOSH_HEADSET_PRESS_SHORT on a key-up that was not a long press. */
++gboolean          phosh_headset_key_gate_up   (PhoshHeadsetKeyGate *gate,
++                                               PhoshHeadsetPress   *press);
++/* PHOSH_HEADSET_PRESS_LONG once, after the key stayed down long enough. */
++PhoshHeadsetPress phosh_headset_key_gate_due  (PhoshHeadsetKeyGate *gate, gint64 now_ms);
++void              phosh_headset_key_gate_reset (PhoshHeadsetKeyGate *gate);
++
++G_END_DECLS
+diff --git a/src/calls-manager.c b/src/calls-manager.c
+index bc9cf19..32d4734 100644
+--- a/src/calls-manager.c
++++ b/src/calls-manager.c
+@@ -13,6 +13,7 @@
+ #include <cui-call.h>
+ 
+ #include "call.h"
++#include "call-headset-key.h"
+ #include "calls-manager.h"
+ #include "shell-priv.h"
+ #include "util.h"
+@@ -61,6 +62,10 @@ struct _PhoshCallsManager {
+   GCancellable                 *cancel;
+   GHashTable                   *calls;
+   GListStore                   *calls_store;
++
++  PhoshHeadsetKeyGate           hook;
++  guint                         hook_id;
++  char                         *hook_target;
+ };
+ 
+ static void phosh_calls_manager_list_model_iface_init (GListModelInterface *iface);
+@@ -365,6 +370,8 @@ phosh_calls_manager_dispose (GObject *object)
+   g_clear_object (&self->calls_store);
+   g_clear_pointer (&self->calls, g_hash_table_unref);
+   g_clear_pointer (&self->active_call, g_free);
++  g_clear_handle_id (&self->hook_id, g_source_remove);
++  g_clear_pointer (&self->hook_target, g_free);
+ 
+   G_OBJECT_CLASS (phosh_calls_manager_parent_class)->dispose (object);
+ }
+@@ -570,3 +577,127 @@ phosh_calls_manager_apply_key_action (PhoshCallsManager *self, PhoshCallKeyActio
+   }
+   return FALSE;
+ }
++
++
++/* {{{ Headset hook key */
++
++/* The one call a headset action would touch: the ringing call, or else the
++ * call in conversation. NULL for any ambiguous queue. */
++static PhoshCall *
++headset_target (PhoshCallsManager *self, PhoshHeadsetQueue *queue)
++{
++  PhoshCall *incoming = NULL, *active = NULL;
++
++  memset (queue, 0, sizeof (*queue));
++  for (guint i = 0; i < g_list_model_get_n_items (G_LIST_MODEL (self)); i++) {
++    g_autoptr (PhoshCall) call = g_list_model_get_item (G_LIST_MODEL (self), i);
++
++    switch (cui_call_get_state (CUI_CALL (call))) {
++    case CUI_CALL_STATE_INCOMING:
++      queue->incoming++;
++      incoming = call;
++      break;
++    case CUI_CALL_STATE_ACTIVE:
++    case CUI_CALL_STATE_CALLING:
++      queue->active++;
++      active = call;
++      break;
++    case CUI_CALL_STATE_HELD:
++      queue->other++;
++      break;
++    case CUI_CALL_STATE_UNKNOWN:
++    case CUI_CALL_STATE_DISCONNECTED:
++    default:
++      break;
++    }
++  }
++  /* the list model keeps the objects alive */
++  if (queue->incoming == 1)
++    return incoming;
++  if (queue->incoming == 0 && queue->active == 1)
++    return active;
++  return NULL;
++}
++
++
++static void
++headset_apply (PhoshCallsManager *self, PhoshHeadsetPress press)
++{
++  PhoshHeadsetQueue queue;
++  PhoshCall *call = headset_target (self, &queue);
++  PhoshHeadsetKeyAction action = phosh_headset_key_action (press, &queue);
++
++  /* The call must be the one the key was pressed for. */
++  if (!phosh_headset_key_still_valid (action, &queue) || !call ||
++      g_strcmp0 (self->hook_target, phosh_call_get_path (call))) {
++    g_debug ("Headset key: the calls changed, nothing done");
++    return;
++  }
++
++  /* Through the call object of Calls, so the line's owner does the work. */
++  if (action == PHOSH_HEADSET_KEY_ACTION_ACCEPT)
++    cui_call_accept (CUI_CALL (call));
++  else
++    cui_call_hang_up (CUI_CALL (call));
++}
++
++
++static gboolean
++on_headset_long (gpointer data)
++{
++  PhoshCallsManager *self = PHOSH_CALLS_MANAGER (data);
++
++  self->hook_id = 0;
++  if (phosh_headset_key_gate_due (&self->hook, g_get_monotonic_time () / 1000) ==
++      PHOSH_HEADSET_PRESS_LONG)
++    headset_apply (self, PHOSH_HEADSET_PRESS_LONG);
++  return G_SOURCE_REMOVE;
++}
++
++
++/**
++ * phosh_calls_manager_headset_key:
++ * @self: The calls manager
++ * @press: %TRUE for the key going down, %FALSE for going up
++ *
++ * The headset hook key (XF86AudioPlay) while a call exists: short press
++ * answers a lone incoming call or ends a lone call in conversation, long
++ * press declines the incoming call. All through the call objects of Calls.
++ * Without a call the key is not consumed and goes on to the media player.
++ *
++ * Returns: %TRUE if the key edge was consumed
++ */
++gboolean
++phosh_calls_manager_headset_key (PhoshCallsManager *self, gboolean press)
++{
++  PhoshHeadsetQueue queue;
++  PhoshHeadsetPress result;
++  PhoshCall *call;
++
++  g_return_val_if_fail (PHOSH_IS_CALLS_MANAGER (self), FALSE);
++
++  if (press) {
++    gboolean fresh = !self->hook.down;
++    gboolean owned;
++
++    call = headset_target (self, &queue);
++    owned = phosh_headset_key_gate_down (&self->hook, g_get_monotonic_time () / 1000, &queue);
++    if (owned && fresh) {
++      g_free (self->hook_target);
++      self->hook_target = call ? g_strdup (phosh_call_get_path (call)) : NULL;
++      g_clear_handle_id (&self->hook_id, g_source_remove);
++      self->hook_id = g_timeout_add (PHOSH_HEADSET_KEY_LONG_MS, on_headset_long, self);
++    }
++    return owned;
++  }
++
++  g_clear_handle_id (&self->hook_id, g_source_remove);
++  if (!phosh_headset_key_gate_up (&self->hook, &result))
++    return FALSE;
++  if (result == PHOSH_HEADSET_PRESS_SHORT)
++    headset_apply (self, PHOSH_HEADSET_PRESS_SHORT);
++  g_clear_pointer (&self->hook_target, g_free);
++  return TRUE;
++}
++
++/* }}} */
+diff --git a/src/calls-manager.h b/src/calls-manager.h
+index 14c970b..bda0c34 100644
+--- a/src/calls-manager.h
++++ b/src/calls-manager.h
+@@ -51,6 +51,7 @@ PhoshCallKeyAction phosh_call_key_action (const char *combo,
+                                           gboolean    screen_blanked);
+ gboolean           phosh_calls_manager_apply_key_action (PhoshCallsManager *self,
+                                                          PhoshCallKeyAction action);
++gboolean           phosh_calls_manager_headset_key (PhoshCallsManager *self, gboolean press);
+ const char        *phosh_calls_manager_get_active_call_handle (PhoshCallsManager *self);
+ PhoshCall         *phosh_calls_manager_get_call (PhoshCallsManager *self, const char *handle);
+ 
+diff --git a/src/gnome-shell-manager.c b/src/gnome-shell-manager.c
+index 854aa24..0091949 100644
+--- a/src/gnome-shell-manager.c
++++ b/src/gnome-shell-manager.c
+@@ -12,6 +12,8 @@
+ 
+ #include "phosh-config.h"
+ 
++#include "call-headset-key.h"
++#include "calls-manager.h"
+ #include "gnome-shell-manager.h"
+ #include "shell-priv.h"
+ #include "lockscreen-manager.h"
+@@ -558,6 +560,13 @@ accelerator_activated_action (GSimpleAction *action,
+   gboolean press = g_variant_get_boolean (param);
+   uint32_t action_id;
+ 
++  /* While a call exists the headset hook key is the call's, not the media
++   * player's. Without a call this does nothing and the key goes on. */
++  if (!g_strcmp0 (info->accelerator, PHOSH_HEADSET_KEY_COMBO) &&
++      phosh_calls_manager_headset_key (phosh_shell_get_calls_manager (phosh_shell_get_default ()),
++                                       press))
++    return;
++
+   action_id = info->action_id;
+   if (!press) {
+     g_debug ("accelerator released for id %u", action_id);
+diff --git a/src/meson.build b/src/meson.build
+index 5957809..87be15f 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -222,6 +222,7 @@ phosh_tool_sources = files(
+   'brightness-manager.c',
+   'brightness-settings.c',
+   'call-notification.c',
++  'call-headset-key.c',
+   'call.c',
+   'calls-manager.c',
+   'camera-manager.c',
+diff --git a/tests/meson.build b/tests/meson.build
+index ada3353..6be1b69 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -157,6 +157,7 @@ tests_unit = [
+   'app-grid-folder-button',
+   'app-list-model',
+   'auto-brightness-bucket',
++  'call-headset-key',
+   'call-key-action',
+   'camera-manager',
+   'connectivity-info',
+diff --git a/tests/test-call-headset-key.c b/tests/test-call-headset-key.c
+new file mode 100644
+index 0000000..c18830b
+--- /dev/null
++++ b/tests/test-call-headset-key.c
+@@ -0,0 +1,163 @@
++/*
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#include "call-headset-key.h"
++
++#include <glib.h>
++
++#define Q(i, a, o) ((PhoshHeadsetQueue){ .incoming = (i), .active = (a), .other = (o) })
++#define SHORT PHOSH_HEADSET_PRESS_SHORT
++#define LONG PHOSH_HEADSET_PRESS_LONG
++
++
++static void
++test_without_a_call_the_key_is_not_ours (void)
++{
++  PhoshHeadsetQueue none = Q (0, 0, 0);
++
++  g_assert_false (phosh_headset_key_owns (&none));
++  g_assert_false (phosh_headset_key_owns (NULL));
++  g_assert_cmpint (phosh_headset_key_action (SHORT, &none), ==, PHOSH_HEADSET_KEY_ACTION_PASS);
++  g_assert_cmpint (phosh_headset_key_action (LONG, &none), ==, PHOSH_HEADSET_KEY_ACTION_PASS);
++}
++
++
++static void
++test_short_press (void)
++{
++  PhoshHeadsetQueue ring = Q (1, 0, 0), talk = Q (0, 1, 0), both = Q (1, 1, 0);
++  PhoshHeadsetQueue held = Q (0, 0, 1), two = Q (0, 2, 0), ring_held = Q (1, 0, 1);
++  PhoshHeadsetQueue talk_held = Q (0, 1, 1), rings = Q (2, 0, 0);
++
++  g_assert_cmpint (phosh_headset_key_action (SHORT, &ring), ==, PHOSH_HEADSET_KEY_ACTION_ACCEPT);
++  g_assert_cmpint (phosh_headset_key_action (SHORT, &talk), ==, PHOSH_HEADSET_KEY_ACTION_HANGUP);
++  /* a ringing call during a conversation: neither call is ended silently */
++  g_assert_cmpint (phosh_headset_key_action (SHORT, &both), ==, PHOSH_HEADSET_KEY_ACTION_IGNORE);
++  g_assert_cmpint (phosh_headset_key_action (SHORT, &ring_held), ==, PHOSH_HEADSET_KEY_ACTION_IGNORE);
++  /* a lone held call is never hung up, two conversations are ambiguous */
++  g_assert_cmpint (phosh_headset_key_action (SHORT, &held), ==, PHOSH_HEADSET_KEY_ACTION_IGNORE);
++  g_assert_cmpint (phosh_headset_key_action (SHORT, &two), ==, PHOSH_HEADSET_KEY_ACTION_IGNORE);
++  g_assert_cmpint (phosh_headset_key_action (SHORT, &talk_held), ==, PHOSH_HEADSET_KEY_ACTION_IGNORE);
++  g_assert_cmpint (phosh_headset_key_action (SHORT, &rings), ==, PHOSH_HEADSET_KEY_ACTION_IGNORE);
++}
++
++
++static void
++test_long_press (void)
++{
++  PhoshHeadsetQueue ring = Q (1, 0, 0), both = Q (1, 1, 0), talk = Q (0, 1, 0);
++  PhoshHeadsetQueue held = Q (0, 0, 1), rings = Q (2, 0, 0);
++
++  g_assert_cmpint (phosh_headset_key_action (LONG, &ring), ==, PHOSH_HEADSET_KEY_ACTION_REJECT);
++  g_assert_cmpint (phosh_headset_key_action (LONG, &both), ==, PHOSH_HEADSET_KEY_ACTION_REJECT);
++  /* the key is the call's, but a long press never ends a conversation */
++  g_assert_cmpint (phosh_headset_key_action (LONG, &talk), ==, PHOSH_HEADSET_KEY_ACTION_IGNORE);
++  g_assert_cmpint (phosh_headset_key_action (LONG, &held), ==, PHOSH_HEADSET_KEY_ACTION_IGNORE);
++  g_assert_cmpint (phosh_headset_key_action (LONG, &rings), ==, PHOSH_HEADSET_KEY_ACTION_IGNORE);
++  g_assert_cmpint (phosh_headset_key_action (PHOSH_HEADSET_PRESS_NONE, &ring), ==,
++                   PHOSH_HEADSET_KEY_ACTION_PASS);
++}
++
++
++static void
++test_target_must_still_be_there (void)
++{
++  PhoshHeadsetQueue ring = Q (1, 0, 0), talk = Q (0, 1, 0), none = Q (0, 0, 0), both = Q (1, 1, 0);
++
++  g_assert_true (phosh_headset_key_still_valid (PHOSH_HEADSET_KEY_ACTION_ACCEPT, &ring));
++  g_assert_true (phosh_headset_key_still_valid (PHOSH_HEADSET_KEY_ACTION_REJECT, &ring));
++  g_assert_true (phosh_headset_key_still_valid (PHOSH_HEADSET_KEY_ACTION_HANGUP, &talk));
++  /* the caller gave up, or it became a conversation: no second answer */
++  g_assert_false (phosh_headset_key_still_valid (PHOSH_HEADSET_KEY_ACTION_ACCEPT, &none));
++  g_assert_false (phosh_headset_key_still_valid (PHOSH_HEADSET_KEY_ACTION_ACCEPT, &talk));
++  g_assert_false (phosh_headset_key_still_valid (PHOSH_HEADSET_KEY_ACTION_HANGUP, &both));
++  g_assert_false (phosh_headset_key_still_valid (PHOSH_HEADSET_KEY_ACTION_IGNORE, &ring));
++  g_assert_false (phosh_headset_key_still_valid (PHOSH_HEADSET_KEY_ACTION_PASS, &ring));
++  g_assert_false (phosh_headset_key_still_valid (PHOSH_HEADSET_KEY_ACTION_ACCEPT, NULL));
++}
++
++
++static void
++test_gate_short (void)
++{
++  PhoshHeadsetKeyGate g = { 0 };
++  PhoshHeadsetQueue ring = Q (1, 0, 0);
++  PhoshHeadsetPress press;
++
++  g_assert_true (phosh_headset_key_gate_down (&g, 1000, &ring));
++  g_assert_cmpint (phosh_headset_key_gate_due (&g, 1100), ==, PHOSH_HEADSET_PRESS_NONE);
++  g_assert_true (phosh_headset_key_gate_up (&g, &press));
++  g_assert_cmpint (press, ==, SHORT);
++  /* a duplicate key-up gives no second press */
++  g_assert_false (phosh_headset_key_gate_up (&g, &press));
++  g_assert_cmpint (press, ==, PHOSH_HEADSET_PRESS_NONE);
++}
++
++
++static void
++test_gate_long_and_late_up (void)
++{
++  PhoshHeadsetKeyGate g = { 0 };
++  PhoshHeadsetQueue ring = Q (1, 0, 0);
++  PhoshHeadsetPress press;
++
++  g_assert_true (phosh_headset_key_gate_down (&g, 0, &ring));
++  /* auto-repeat of the held key changes nothing */
++  g_assert_true (phosh_headset_key_gate_down (&g, 300, &ring));
++  g_assert_cmpint (phosh_headset_key_gate_due (&g, PHOSH_HEADSET_KEY_LONG_MS - 1), ==,
++                   PHOSH_HEADSET_PRESS_NONE);
++  g_assert_cmpint (phosh_headset_key_gate_due (&g, PHOSH_HEADSET_KEY_LONG_MS), ==, LONG);
++  g_assert_cmpint (phosh_headset_key_gate_due (&g, 2000), ==, PHOSH_HEADSET_PRESS_NONE);
++  /* its key-up is consumed and does nothing more */
++  g_assert_true (phosh_headset_key_gate_up (&g, &press));
++  g_assert_cmpint (press, ==, PHOSH_HEADSET_PRESS_NONE);
++}
++
++
++static void
++test_gate_passes_the_whole_press_without_a_call (void)
++{
++  PhoshHeadsetKeyGate g = { 0 };
++  PhoshHeadsetQueue none = Q (0, 0, 0), ring = Q (1, 0, 0);
++  PhoshHeadsetPress press;
++
++  g_assert_false (phosh_headset_key_gate_down (&g, 0, &none));
++  /* a call arriving while the key is down does not take over this press */
++  g_assert_false (phosh_headset_key_gate_down (&g, 100, &ring));
++  g_assert_cmpint (phosh_headset_key_gate_due (&g, 5000), ==, PHOSH_HEADSET_PRESS_NONE);
++  g_assert_false (phosh_headset_key_gate_up (&g, &press));
++  g_assert_cmpint (press, ==, PHOSH_HEADSET_PRESS_NONE);
++  /* the next press is ours */
++  g_assert_true (phosh_headset_key_gate_down (&g, 6000, &ring));
++}
++
++
++static void
++test_gate_reset (void)
++{
++  PhoshHeadsetKeyGate g = { 0 };
++  PhoshHeadsetQueue ring = Q (1, 0, 0);
++  PhoshHeadsetPress press;
++
++  phosh_headset_key_gate_down (&g, 0, &ring);
++  phosh_headset_key_gate_reset (&g);
++  g_assert_cmpint (phosh_headset_key_gate_due (&g, 10000), ==, PHOSH_HEADSET_PRESS_NONE);
++  g_assert_false (phosh_headset_key_gate_up (&g, &press));
++}
++
++
++int
++main (int argc, char **argv)
++{
++  g_test_init (&argc, &argv, NULL);
++  g_test_add_func ("/phosh/headset-key/not-ours", test_without_a_call_the_key_is_not_ours);
++  g_test_add_func ("/phosh/headset-key/short", test_short_press);
++  g_test_add_func ("/phosh/headset-key/long", test_long_press);
++  g_test_add_func ("/phosh/headset-key/target", test_target_must_still_be_there);
++  g_test_add_func ("/phosh/headset-key/gate-short", test_gate_short);
++  g_test_add_func ("/phosh/headset-key/gate-long", test_gate_long_and_late_up);
++  g_test_add_func ("/phosh/headset-key/gate-pass", test_gate_passes_the_whole_press_without_a_call);
++  g_test_add_func ("/phosh/headset-key/gate-reset", test_gate_reset);
++  return g_test_run ();
++}
+-- 
+2.56.1
+

@@ -1,0 +1,116 @@
+From ae18868f507d4af6eb182f68972df57a5c943c10 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Thu, 24 Dec 2026 19:13:26 +0100
+Subject: [PATCH 75/78] a22x: from the tile to the settings of "Do not disturb"
+
+The page below the tile opens the notifications page of the Settings, where the
+user chooses which calls ring in any case. feedbackd lets Calls ask for such a
+ring. Calls does so only for these calls, and both choices are off by default.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ data/00_mobi.Phosh.gschema.override |  5 ++++
+ po/de.po                            |  4 +++
+ po/uk.po                            |  4 +++
+ src/ui/feedback-status-page.ui      | 42 ++++++++++++++++++++++-------
+ 4 files changed, 46 insertions(+), 9 deletions(-)
+
+diff --git a/data/00_mobi.Phosh.gschema.override b/data/00_mobi.Phosh.gschema.override
+index 97bfa4c..8025254 100644
+--- a/data/00_mobi.Phosh.gschema.override
++++ b/data/00_mobi.Phosh.gschema.override
+@@ -35,3 +35,8 @@ force-adaptive=['firefox-esr.desktop', 'org.gnome.Todo.desktop']
+ # Not only in the session: a terminal without XDG_CURRENT_DESKTOP shows the same
+ [mobi.phosh.shell.plugins]
+ quick-settings=['wifi-calling-quick-setting', 'wifi-hotspot-quick-setting', 'mobile-data-quick-setting', 'location-quick-setting']
++
++[org.sigxcpu.feedbackd]
++# The default of feedbackd, and Calls: only a call which the user wants to hear
++# also with "Do not disturb" is important. Both exceptions are off by default.
++allow-important=['mobi.phosh.Shell', 'mobi.phosh.Stevia', 'org.sigxcpu.FbdAlertSlider', 'org.gnome.clocks', 'sm.puri.OSK0', 'org.gnome.Calls']
+diff --git a/po/de.po b/po/de.po
+index 3927cab..18ca091 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -780,6 +780,10 @@ msgstr "Feedback"
+ msgid "Do not disturb"
+ msgstr "Nicht stören"
+ 
++#: src/ui/feedback-status-page.ui
++msgid "Do Not Disturb Settings"
++msgstr "Einstellungen für „Nicht stören“"
++
+ #: src/ui/feedback-status-page.ui:53
+ msgid "Feedback Settings"
+ msgstr "Feedback-Einstellungen"
+diff --git a/po/uk.po b/po/uk.po
+index 51d0a8b..9e89827 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -836,6 +836,10 @@ msgstr "Відгук"
+ msgid "Do not disturb"
+ msgstr "Не турбувати"
+ 
++#: src/ui/feedback-status-page.ui
++msgid "Do Not Disturb Settings"
++msgstr "Параметри «Не турбувати»"
++
+ #: src/ui/feedback-status-page.ui:53
+ msgid "Feedback Settings"
+ msgstr "Параметри відгуку"
+diff --git a/src/ui/feedback-status-page.ui b/src/ui/feedback-status-page.ui
+index 41f9207..372eda1 100644
+--- a/src/ui/feedback-status-page.ui
++++ b/src/ui/feedback-status-page.ui
+@@ -39,18 +39,42 @@
+       </object>
+     </child>
+   </object>
+-  <object class="GtkButton" id="footer">
++  <object class="GtkBox" id="footer">
+     <property name="visible">1</property>
+-    <property name="hexpand">1</property>
+-    <property name="action-name">panel.launch-mobile-panel</property>
+-    <!-- We send an (sav) parameter, where array contains one variant: empty string -->
+-    <property name="action-target">(&quot;feedback&quot;, [&lt;&quot;&quot;&gt;])</property>
+-    <property name="focus-on-click">0</property>
++    <property name="orientation">vertical</property>
++    <property name="spacing">6</property>
+     <child>
+-      <object class="GtkLabel">
++      <object class="GtkButton">
+         <property name="visible">1</property>
+-        <property name="ellipsize">end</property>
+-        <property name="label" translatable="yes">Feedback Settings</property>
++        <property name="hexpand">1</property>
++        <property name="action-name">panel.launch-panel</property>
++        <!-- We send an (sav) parameter, where array contains one variant: empty string -->
++        <property name="action-target">(&quot;notifications&quot;, [&lt;&quot;&quot;&gt;])</property>
++        <property name="focus-on-click">0</property>
++        <child>
++          <object class="GtkLabel">
++            <property name="visible">1</property>
++            <property name="ellipsize">end</property>
++            <property name="label" translatable="yes">Do Not Disturb Settings</property>
++          </object>
++        </child>
++      </object>
++    </child>
++    <child>
++      <object class="GtkButton">
++        <property name="visible">1</property>
++        <property name="hexpand">1</property>
++        <property name="action-name">panel.launch-mobile-panel</property>
++        <!-- We send an (sav) parameter, where array contains one variant: empty string -->
++        <property name="action-target">(&quot;feedback&quot;, [&lt;&quot;&quot;&gt;])</property>
++        <property name="focus-on-click">0</property>
++        <child>
++          <object class="GtkLabel">
++            <property name="visible">1</property>
++            <property name="ellipsize">end</property>
++            <property name="label" translatable="yes">Feedback Settings</property>
++          </object>
++        </child>
+       </object>
+     </child>
+   </object>

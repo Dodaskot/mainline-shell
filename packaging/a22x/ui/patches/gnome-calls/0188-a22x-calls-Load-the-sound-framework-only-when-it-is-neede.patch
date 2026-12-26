@@ -1,0 +1,501 @@
+From 44094a91edfd457dbff18ca0e21c74130ba81e2c Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 11:36:05 +0100
+Subject: [PATCH 188/190] calls: Load the sound framework only when it is
+ needed
+
+Calls initialized GStreamer at its start, in the main thread. After an update of
+the system GStreamer first reads all its plugins again. That takes seconds, and
+an incoming call had to wait for it as well.
+
+With the settings of the installation nothing is loaded at the start any more.
+If the rising ring is on, a thread prepares it some seconds later. For a headset
+beside a silent phone it is prepared while the call rings. A call that comes
+earlier rings at once in the ordinary way. GStreamer calls itself initialized
+before it has read the plugins, so its word does not count while the thread
+works.
+
+The test of the headset ring waits for the sound instead of a fixed time.
+---
+ src/calls-ring-extra.c  | 116 +++++++++++++++++++--
+ tests/meson.build       |  15 +++
+ tests/test-ring-extra.c |  19 +++-
+ tests/test-ring-start.c | 218 ++++++++++++++++++++++++++++++++++++++++
+ 4 files changed, 354 insertions(+), 14 deletions(-)
+ create mode 100644 tests/test-ring-start.c
+
+diff --git a/src/calls-ring-extra.c b/src/calls-ring-extra.c
+index e4189d0..d4faf01 100644
+--- a/src/calls-ring-extra.c
++++ b/src/calls-ring-extra.c
+@@ -22,6 +22,8 @@
+ #define RAMP_STEP_MS  100
+ /* By then a sound that works is audible. */
+ #define RAMP_CHECK_MS 2000
++/* The window and the services come first. */
++#define PREPARE_DELAY_S 3
+ 
+ static const CallsVibration vibrations[] = {
+   { "default", N_("Standard"), { 0 } },
+@@ -39,6 +41,11 @@ struct _CallsRingExtra {
+   const CallsVibration *vibration;
+   guint                 vibration_timer;
+ 
++  gboolean              ready;         /* GStreamer can be used */
++  gboolean              preparing;
++  gboolean              wants_headset; /* this ring looks for one when ready */
++  guint                 prepare_timer;
++
+   char                 *uri;
+   GstElement           *player;
+   guint                 bus_watch;
+@@ -382,13 +389,94 @@ watch_headsets (CallsRingExtra *self)
+ static gboolean
+ have_player (void)
+ {
+-  g_autoptr (GstElementFactory) factory =
+-    gst_is_initialized () ? gst_element_factory_find ("playbin") : NULL;
++  g_autoptr (GstElementFactory) factory = gst_element_factory_find ("playbin");
+ 
+   return factory != NULL;
+ }
+ 
+ 
++/* GStreamer calls itself initialized before it has read the plugins, so while
++ * our thread works its word does not count. Only the main thread uses this. */
++static guint threads;
++
++
++static void
++prepare_in_thread (GTask        *task,
++                   gpointer      source,
++                   gpointer      unused,
++                   GCancellable *cancellable)
++{
++  GError *error = NULL;
++
++  if (gst_init_check (NULL, NULL, &error))
++    g_task_return_boolean (task, TRUE);
++  else
++    g_task_return_error (task, error);
++}
++
++
++static void
++on_prepared (GObject      *source,
++             GAsyncResult *result,
++             gpointer      unused)
++{
++  CallsRingExtra *self = CALLS_RING_EXTRA (source);
++  g_autoptr (GError) error = NULL;
++
++  threads--;
++  self->preparing = FALSE;
++  self->ready = g_task_propagate_boolean (G_TASK (result), &error);
++  if (!self->ready)
++    g_warning ("No sound framework: %s", error->message);
++  else if (self->wants_headset)
++    watch_headsets (self);
++  self->wants_headset = FALSE;
++}
++
++
++/* After an update of the system GStreamer first reads all its plugins again.
++ * That takes seconds, and neither the start of Calls nor a call waits for it.
++ *
++ * Returns: whether it can be used now */
++static gboolean
++prepare (CallsRingExtra *self)
++{
++  g_autoptr (GTask) task = NULL;
++
++  if (self->ready || self->preparing)
++    return self->ready;
++  if (!threads && gst_is_initialized ())
++    return self->ready = TRUE;
++
++  threads++;
++  self->preparing = TRUE;
++  task = g_task_new (self, NULL, on_prepared, NULL);
++  g_task_run_in_thread (task, prepare_in_thread);
++  return FALSE;
++}
++
++
++static gboolean
++on_prepare_timer (gpointer data)
++{
++  CallsRingExtra *self = data;
++
++  self->prepare_timer = 0;
++  prepare (self);
++  return G_SOURCE_REMOVE;
++}
++
++
++/* Most people never use the rising ring, and then nothing is loaded. */
++static void
++on_rising_changed (CallsRingExtra *self)
++{
++  g_clear_handle_id (&self->prepare_timer, g_source_remove);
++  if (g_settings_get_boolean (self->settings, "ring-rising"))
++    self->prepare_timer = g_timeout_add_seconds (PREPARE_DELAY_S, on_prepare_timer, self);
++}
++
++
+ /* The default ring as a file, from the sound theme of the desktop. */
+ static char *
+ theme_ring (void)
+@@ -459,15 +547,20 @@ calls_ring_extra_start (CallsRingExtra *self,
+     self->uri = g_filename_to_uri (path, NULL, NULL);
+   full = g_strcmp0 (profile, "full") == 0;
+ 
+-  if (!full && !silent_line && self->uri && gst_is_initialized () &&
+-      g_settings_get_boolean (self->settings, "ring-headset-when-silent"))
+-    watch_headsets (self);
++  if (!full && !silent_line && self->uri &&
++      g_settings_get_boolean (self->settings, "ring-headset-when-silent")) {
++    if (prepare (self))
++      watch_headsets (self);
++    else
++      self->wants_headset = TRUE;
++  }
+ 
+   if (g_strcmp0 (profile, "silent") == 0)
+     return CALLS_RING_PLAN_THEME;  /* a light, at most */
+ 
+   ramp = full && !silent_line && vibrate_line && calls_vibration_pulses (vibration) &&
+-         self->uri && g_settings_get_boolean (self->settings, "ring-rising") && have_player ();
++         self->uri && g_settings_get_boolean (self->settings, "ring-rising") &&
++         prepare (self) && have_player ();
+   if (!own && !ramp)
+     return CALLS_RING_PLAN_THEME;
+   /* The theme couples the sound with its vibration. Without a file for the
+@@ -500,6 +593,7 @@ calls_ring_extra_stop (CallsRingExtra *self)
+ {
+   g_return_if_fail (CALLS_IS_RING_EXTRA (self));
+ 
++  self->wants_headset = FALSE;
+   if (self->monitor) {
+     g_clear_handle_id (&self->monitor_watch, g_source_remove);
+     gst_device_monitor_stop (self->monitor);
+@@ -521,7 +615,10 @@ calls_ring_extra_dispose (GObject *object)
+   CallsRingExtra *self = CALLS_RING_EXTRA (object);
+ 
+   calls_ring_extra_stop (self);
++  g_clear_handle_id (&self->prepare_timer, g_source_remove);
+   g_clear_pointer (&self->uri, g_free);
++  if (self->settings)
++    g_signal_handlers_disconnect_by_data (self->settings, self);
+   g_clear_object (&self->settings);
+ 
+   G_OBJECT_CLASS (calls_ring_extra_parent_class)->dispose (object);
+@@ -547,11 +644,10 @@ calls_ring_extra_class_init (CallsRingExtraClass *klass)
+ static void
+ calls_ring_extra_init (CallsRingExtra *self)
+ {
+-  g_autoptr (GError) error = NULL;
+-
+   self->settings = g_settings_new ("org.gnome.Calls");
+-  if (!gst_is_initialized () && !gst_init_check (NULL, NULL, &error))
+-    g_warning ("No sound framework: %s", error->message);
++  g_signal_connect_swapped (self->settings, "changed::ring-rising",
++                            G_CALLBACK (on_rising_changed), self);
++  on_rising_changed (self);
+ }
+ 
+ 
+diff --git a/tests/meson.build b/tests/meson.build
+index dd2c7f7..d3a9d7e 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -125,6 +125,21 @@ test(
+   timeout: 300,
+ )
+ 
++ring_start = executable(
++  'ring-start',
++  ['test-ring-start.c', 'mock-call.c'],
++  include_directories: [calls_includes],
++  dependencies: calls_deps,
++  link_with: [calls_vala, libcalls],
++)
++test(
++  'ring-start',
++  ring_start,
++  env: test_env,
++  depends: [compiled],
++  timeout: 300,
++)
++
+ tests = [
+   ['contacts', ['test-contacts.c']],
+   ['contact-action', ['test-contact-action.c']],
+diff --git a/tests/test-ring-extra.c b/tests/test-ring-extra.c
+index 0244143..e209096 100644
+--- a/tests/test-ring-extra.c
++++ b/tests/test-ring-extra.c
+@@ -323,6 +323,19 @@ test_profiles (Fixture *f, gconstpointer unused)
+ }
+ 
+ 
++/* On a busy computer the player needs a while to start. */
++static void
++until_ringing (void)
++{
++  gint64 limit = g_get_monotonic_time () + 20 * G_TIME_SPAN_SECOND;
++
++  while (!g_atomic_int_get (&heard) && g_get_monotonic_time () < limit)
++    fake_wait (20);
++  g_assert_cmpint (g_atomic_int_get (&heard), >, 0);
++  fake_expect (&fbd, 100, "");
++}
++
++
+ static void
+ test_headset (Fixture *f, gconstpointer unused)
+ {
+@@ -341,8 +354,7 @@ test_headset (Fixture *f, gconstpointer unused)
+   g_assert_cmpint (g_atomic_int_get (&heard), ==, 0);
+   /* The headset connects while the call rings. */
+   buds = plug ("bluez5", "headset");
+-  fake_expect (&fbd, 800, "");
+-  g_assert_cmpint (g_atomic_int_get (&heard), >, 0);
++  until_ringing ();
+   /* It leaves: the sound does not move anywhere else. */
+   unplug (buds);
+   fake_expect (&fbd, 200, "");
+@@ -350,8 +362,7 @@ test_headset (Fixture *f, gconstpointer unused)
+   fake_expect (&fbd, 400, "");
+   g_assert_cmpint (g_atomic_int_get (&heard), ==, 0);
+   buds = plug ("bluez5", "headphone");
+-  fake_expect (&fbd, 800, "");
+-  g_assert_cmpint (g_atomic_int_get (&heard), >, 0);
++  until_ringing ();
+   /* Answered: silence at once. */
+   calls_call_answer (f->call);
+   fake_expect (&fbd, 200, "end ");
+diff --git a/tests/test-ring-start.c b/tests/test-ring-start.c
+new file mode 100644
+index 0000000..237e3b1
+--- /dev/null
++++ b/tests/test-ring-start.c
+@@ -0,0 +1,218 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * GStreamer reads all its plugins again after an update of the system. Neither
++ * the start of Calls nor an incoming call may wait for that. The registry of
++ * this test is empty, so the first use of GStreamer really takes its time. */
++
++#include "calls-manager.h"
++#include "calls-ringer.h"
++#include "calls-ui-call-data.h"
++#include "fake-feedbackd.h"
++#include "mock-call.h"
++
++#include <adwaita.h>
++#include <glib/gstdio.h>
++#include <gst/gst.h>
++
++#define LIBFEEDBACK_USE_UNSTABLE_API
++#include <libfeedback.h>
++
++#define WAIT 200
++
++static FakeFeedbackd fbd;
++static GSettings *settings;
++static CallsCall *call;
++static CallsUiCallData *ui;
++
++
++static void
++ring (void)
++{
++  call = g_object_new (CALLS_TYPE_MOCK_CALL, "inbound", TRUE, "id", "1",
++                       "call-type", CALLS_CALL_TYPE_CELLULAR, NULL);
++  ui = calls_ui_call_data_new (call, "one");
++  g_signal_emit_by_name (calls_manager_get_default (), "ui-call-added", ui, NULL);
++}
++
++
++static void
++hang_up (void)
++{
++  calls_call_set_state (call, CALLS_CALL_STATE_DISCONNECTED);
++  g_signal_emit_by_name (calls_manager_get_default (), "ui-call-removed", ui, NULL);
++  g_clear_object (&ui);
++  g_clear_object (&call);
++}
++
++
++static void
++until_ready (void)
++{
++  gint64 limit = g_get_monotonic_time () + 120 * G_TIME_SPAN_SECOND;
++
++  while (!gst_is_initialized () && g_get_monotonic_time () < limit)
++    fake_wait (10);
++  g_assert_true (gst_is_initialized ());
++  /* It says so before it is true. This waits for the thread. */
++  g_assert_true (gst_init_check (NULL, NULL, NULL));
++  fake_wait (500);
++}
++
++
++/* One process can load GStreamer once, so each case has its own. */
++static void
++in_new_process (const char *path)
++{
++  g_autofree char *folder = g_dir_make_tmp ("calls-registry-XXXXXX", NULL);
++  g_autofree char *file = g_build_filename (folder, "registry.bin", NULL);
++
++  g_assert_true (g_setenv ("GST_REGISTRY", file, TRUE));
++  g_test_trap_subprocess (path, 0, G_TEST_SUBPROCESS_INHERIT_STDERR);
++  g_unlink (file);
++  g_rmdir (folder);
++  g_test_trap_assert_passed ();
++}
++
++
++/* The settings as they are after the installation. */
++static void
++test_start_child (void)
++{
++  g_autoptr (CallsRinger) ringer = calls_ringer_new ();
++
++  fake_wait (5000);
++  g_assert_false (gst_is_initialized ());
++  ring ();
++  fake_expect (&fbd, WAIT, "phone-incoming-call:- ");
++  hang_up ();
++  fake_expect (&fbd, WAIT, "end ");
++  g_assert_false (gst_is_initialized ());
++}
++
++
++/* The first call comes before the plugins are read: it rings at once, in the
++ * ordinary way, and the next one rises. */
++static void
++test_rising_child (void)
++{
++  g_autoptr (CallsRinger) ringer = NULL;
++
++  g_settings_set_boolean (settings, "ring-rising", TRUE);
++  ringer = calls_ringer_new ();
++  g_assert_false (gst_is_initialized ());
++  ring ();
++  g_assert_false (gst_is_initialized ());
++  fake_expect (&fbd, 10, "phone-incoming-call:- ");
++  hang_up ();
++  fake_expect (&fbd, WAIT, "end ");
++  until_ready ();
++  ring ();
++  fake_expect (&fbd, WAIT, "vibrate2 ");
++  hang_up ();
++  fake_expect (&fbd, WAIT, "vibrate0 ");
++}
++
++
++/* Without a call they are read in the background, some time after the start. */
++static void
++test_prepared_child (void)
++{
++  g_autoptr (CallsRinger) ringer = calls_ringer_new ();
++
++  g_settings_set_boolean (settings, "ring-rising", TRUE);
++  fake_wait (1000);
++  g_assert_false (gst_is_initialized ());
++  until_ready ();
++  ring ();
++  fake_expect (&fbd, WAIT, "vibrate2 ");
++  hang_up ();
++  fake_expect (&fbd, WAIT, "vibrate0 ");
++}
++
++
++/* A silent phone looks for a headset as soon as it can, and only while the
++ * call still rings. An early end of Calls does not disturb the thread. */
++static void
++test_silent_child (void)
++{
++  CallsRinger *ringer = calls_ringer_new ();
++
++  fake_set_profile (&fbd, "silent");
++  fake_wait (50);
++  ring ();
++  g_assert_false (gst_is_initialized ());
++  fake_expect (&fbd, 10, "phone-incoming-call:- ");
++  hang_up ();
++  fake_expect (&fbd, 10, "end ");
++  g_object_unref (ringer);
++  until_ready ();
++}
++
++
++/* This call still rings when everything is read. Without a headset the phone
++ * stays as silent as it was. */
++static void
++test_waiting_child (void)
++{
++  g_autoptr (CallsRinger) ringer = calls_ringer_new ();
++
++  fake_set_profile (&fbd, "silent");
++  fake_wait (50);
++  ring ();
++  g_assert_false (gst_is_initialized ());
++  until_ready ();
++  fake_expect (&fbd, 1000, "phone-incoming-call:- ");
++  hang_up ();
++  fake_expect (&fbd, WAIT, "end ");
++}
++
++
++#define CASE(name)                                          \
++  static void                                               \
++  test_ ## name (void)                                      \
++  {                                                         \
++    in_new_process ("/Calls/ring-start/" #name "/subprocess");   \
++  }
++
++CASE (start)
++CASE (rising)
++CASE (prepared)
++CASE (silent)
++CASE (waiting)
++
++
++int
++main (int argc, char **argv)
++{
++  g_autoptr (GError) error = NULL;
++  int status;
++
++  g_test_init (&argc, &argv, NULL);
++  if (g_test_subprocess ()) {
++    fake_feedbackd_up (&fbd);
++    adw_init ();
++    lfb_init ("org.gnome.Calls", &error);
++    g_assert_no_error (error);
++    settings = g_settings_new ("org.gnome.Calls");
++  }
++
++  g_test_add_func ("/Calls/ring-start/start", test_start);
++  g_test_add_func ("/Calls/ring-start/start/subprocess", test_start_child);
++  g_test_add_func ("/Calls/ring-start/rising", test_rising);
++  g_test_add_func ("/Calls/ring-start/rising/subprocess", test_rising_child);
++  g_test_add_func ("/Calls/ring-start/prepared", test_prepared);
++  g_test_add_func ("/Calls/ring-start/prepared/subprocess", test_prepared_child);
++  g_test_add_func ("/Calls/ring-start/silent", test_silent);
++  g_test_add_func ("/Calls/ring-start/silent/subprocess", test_silent_child);
++  g_test_add_func ("/Calls/ring-start/waiting", test_waiting);
++  g_test_add_func ("/Calls/ring-start/waiting/subprocess", test_waiting_child);
++  status = g_test_run ();
++
++  if (g_test_subprocess ()) {
++    g_clear_object (&settings);
++    if (lfb_is_initted ())
++      lfb_uninit ();
++    fake_feedbackd_down (&fbd);
++  }
++  return status;
++}

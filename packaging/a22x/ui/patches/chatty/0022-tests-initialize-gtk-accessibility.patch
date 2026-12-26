@@ -1,0 +1,30 @@
+Description: Use a GTK test accessibility context in both message widget tests
+Forwarded: no
+Last-Update: 2026-12-20
+---
+diff --git a/tests/message-bar.c b/tests/message-bar.c
+index 6bc49f2742aef68271d0e04613a02db57e3a1b9c..44506718db207761c0b994dc8b6f65529032f4f5 100644
+--- a/tests/message-bar.c
++++ b/tests/message-bar.c
+@@ -77,6 +77,8 @@ int
+ main (int   argc,
+       char *argv[])
+ {
++  /* The packaging environment can disable the AT context entirely. */
++  g_setenv ("GTK_A11Y", "test", TRUE);
+   gtk_test_init (&argc, &argv, NULL);
+
+   g_test_add_func ("/message-bar/sim-choice", test_sim_choice);
+diff --git a/tests/message-row.c b/tests/message-row.c
+index 51828779939eea9f41dd4fdb5a4a4c93d4ff8d35..ac0db85a0682eba4f6bd62eb06d878215316a13f 100644
+--- a/tests/message-row.c
++++ b/tests/message-row.c
+@@ -194,6 +194,8 @@ int
+ main (int   argc,
+       char *argv[])
+ {
++  /* The packaging environment can disable the AT context entirely. */
++  g_setenv ("GTK_A11Y", "test", TRUE);
+   gtk_test_init (&argc, &argv, NULL);
+
+   g_test_add_func ("/message-text/markup", test_message_text_markup);

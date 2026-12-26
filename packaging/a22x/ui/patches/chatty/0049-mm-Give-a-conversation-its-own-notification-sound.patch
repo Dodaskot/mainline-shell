@@ -1,0 +1,744 @@
+From 123fb04d041521a9b033161da2a929251aa95c4a Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 01:40:01 +0100
+Subject: [PATCH 4/4] mm: Give a conversation its own notification sound
+
+---
+ data/sm.puri.Chatty.gschema.xml |   6 ++
+ po/de.po                        |  15 +++
+ po/uk.po                        |  15 +++
+ src/chatty-main-view.c          |   4 +
+ src/chatty-notification.c       | 169 ++++++++++++++++++++++++++++----
+ src/chatty-settings.c           |  44 +++++++++
+ src/chatty-settings.h           |   6 ++
+ src/chatty-window.c             |  69 +++++++++++++
+ src/ui/chatty-main-view.ui      |   8 ++
+ tests/meson.build               |   1 +
+ tests/sound.c                   | 162 ++++++++++++++++++++++++++++++
+ 11 files changed, 482 insertions(+), 17 deletions(-)
+ create mode 100644 tests/sound.c
+
+diff --git a/data/sm.puri.Chatty.gschema.xml b/data/sm.puri.Chatty.gschema.xml
+index 402ddd1..2b7cedb 100644
+--- a/data/sm.puri.Chatty.gschema.xml
++++ b/data/sm.puri.Chatty.gschema.xml
+@@ -92,6 +92,12 @@
+       <description>Names of conversations whose new messages are counted as unread but raise no notification.</description>
+     </key>
+ 
++    <key name="chat-sounds" type="a{ss}">
++      <default>{}</default>
++      <summary>Own notification sound of a conversation</summary>
++      <description>Conversation name to a sound file path. An empty path means a silent notification; a conversation which is not listed uses the system sound.</description>
++    </key>
++
+     <key name="preferred-sms-line" type="s">
+       <default>''</default>
+       <summary>Preferred line for SMS</summary>
+diff --git a/po/de.po b/po/de.po
+index cf5b681..65d69a3 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -2277,3 +2277,18 @@ msgid "%u new message"
+ msgid_plural "%u new messages"
+ msgstr[0] "%u neue Nachricht"
+ msgstr[1] "%u neue Nachrichten"
++
++msgid "Notification _Sound"
++msgstr "Benachrichtigungs_ton"
++
++msgid "Notification Sound"
++msgstr "Benachrichtigungston"
++
++msgid "System Default"
++msgstr "Systemvorgabe"
++
++msgid "Silent"
++msgstr "Lautlos"
++
++msgid "Choose File…"
++msgstr "Datei wählen …"
+diff --git a/po/uk.po b/po/uk.po
+index 6c190f5..b988cc5 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -2306,3 +2306,18 @@ msgid_plural "%u new messages"
+ msgstr[0] "%u нове повідомлення"
+ msgstr[1] "%u нові повідомлення"
+ msgstr[2] "%u нових повідомлень"
++
++msgid "Notification _Sound"
++msgstr "_Звук сповіщень"
++
++msgid "Notification Sound"
++msgstr "Звук сповіщень"
++
++msgid "System Default"
++msgstr "Системний"
++
++msgid "Silent"
++msgstr "Без звуку"
++
++msgid "Choose File…"
++msgstr "Вибрати файл…"
+diff --git a/src/chatty-main-view.c b/src/chatty-main-view.c
+index f9886e9..8899f57 100644
+--- a/src/chatty-main-view.c
++++ b/src/chatty-main-view.c
+@@ -55,6 +55,7 @@ struct _ChattyMainView
+   GtkWidget    *unarchive_button;
+   GtkWidget    *mute_button;
+   GtkWidget    *unmute_button;
++  GtkWidget    *sound_button;
+   GtkWidget    *delete_button;
+   GtkWidget    *back_button;
+ 
+@@ -78,6 +79,7 @@ header_bar_update_item_state_button (ChattyMainView *self,
+   gtk_widget_set_visible (self->unarchive_button, FALSE);
+   gtk_widget_set_visible (self->mute_button, FALSE);
+   gtk_widget_set_visible (self->unmute_button, FALSE);
++  gtk_widget_set_visible (self->sound_button, FALSE);
+ 
+   if (!item || !CHATTY_IS_MM_CHAT (item))
+     return;
+@@ -89,6 +91,7 @@ header_bar_update_item_state_button (ChattyMainView *self,
+ 
+     gtk_widget_set_visible (self->mute_button, !muted);
+     gtk_widget_set_visible (self->unmute_button, muted);
++    gtk_widget_set_visible (self->sound_button, TRUE);
+   }
+ 
+   if (state == CHATTY_ITEM_VISIBLE) {
+@@ -203,6 +206,7 @@ chatty_main_view_class_init (ChattyMainViewClass *klass)
+   gtk_widget_class_bind_template_child (widget_class, ChattyMainView, unarchive_button);
+   gtk_widget_class_bind_template_child (widget_class, ChattyMainView, mute_button);
+   gtk_widget_class_bind_template_child (widget_class, ChattyMainView, unmute_button);
++  gtk_widget_class_bind_template_child (widget_class, ChattyMainView, sound_button);
+   gtk_widget_class_bind_template_child (widget_class, ChattyMainView, delete_button);
+   gtk_widget_class_bind_template_child (widget_class, ChattyMainView, back_button);
+ 
+diff --git a/src/chatty-notification.c b/src/chatty-notification.c
+index 45876b8..22f9bc9 100644
+--- a/src/chatty-notification.c
++++ b/src/chatty-notification.c
+@@ -44,11 +44,125 @@ struct _ChattyNotification
+ 
+   GNotification  *notification;
+   GHashTable     *sms_notices;
++
++  /* A conversation with its own sound is announced on the
++   * org.freedesktop.Notifications bus, the only route with sound hints. */
++  GDBusConnection *bus;
++  char           *title;
++  char           *body;
++  const char     *category;
++  GVariant       *target;
++  guint32         fdo_id;
++  guint           action_id;
+   int             timeout_id;
+ };
+ 
+ G_DEFINE_TYPE (ChattyNotification, chatty_notification, G_TYPE_OBJECT)
+ 
++#define FDO_NAME "org.freedesktop.Notifications"
++#define FDO_PATH "/org/freedesktop/Notifications"
++
++static void
++fdo_action_cb (GDBusConnection *bus,
++               const char      *sender,
++               const char      *path,
++               const char      *interface,
++               const char      *signal,
++               GVariant        *parameters,
++               gpointer         user_data)
++{
++  ChattyNotification *self = user_data;
++  GApplication *app = g_application_get_default ();
++  const char *key;
++  guint32 id;
++
++  g_variant_get (parameters, "(u&s)", &id, &key);
++  if (app && self->fdo_id && id == self->fdo_id && g_str_equal (key, "default"))
++    g_action_group_activate_action (G_ACTION_GROUP (app), "open-chat", self->target);
++}
++
++static void
++fdo_sent_cb (GObject      *object,
++             GAsyncResult *result,
++             gpointer      user_data)
++{
++  g_autoptr(ChattyNotification) self = user_data;
++  g_autoptr(GVariant) reply = NULL;
++  g_autoptr(GError) error = NULL;
++
++  reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (object), result, &error);
++  if (reply)
++    g_variant_get (reply, "(u)", &self->fdo_id);
++  else
++    g_warning ("Could not send a notification: %s", error->message);
++}
++
++static void
++fdo_close (ChattyNotification *self)
++{
++  if (!self->fdo_id)
++    return;
++
++  g_dbus_connection_call (self->bus, FDO_NAME, FDO_PATH, FDO_NAME, "CloseNotification",
++                          g_variant_new ("(u)", self->fdo_id), NULL,
++                          G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL, NULL);
++  self->fdo_id = 0;
++}
++
++/* FALSE when the conversation keeps the system sound or there is no bus. */
++static gboolean
++fdo_show (ChattyNotification *self)
++{
++  g_autofree char *sound = NULL;
++  GVariantBuilder actions, hints;
++
++  if (self->chat)
++    sound = chatty_settings_get_chat_sound (chatty_settings_get_default (),
++                                            chatty_chat_get_chat_name (self->chat));
++  if (!sound)
++    return FALSE;
++
++  if (!self->bus)
++    self->bus = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
++  if (!self->bus)
++    return FALSE;
++
++  if (!self->action_id)
++    self->action_id = g_dbus_connection_signal_subscribe (self->bus, FDO_NAME, FDO_NAME,
++                                                          "ActionInvoked", FDO_PATH, NULL,
++                                                          G_DBUS_SIGNAL_FLAGS_NONE,
++                                                          fdo_action_cb, self, NULL);
++
++  g_variant_builder_init (&actions, G_VARIANT_TYPE_STRING_ARRAY);
++  g_variant_builder_add (&actions, "s", "default");
++  g_variant_builder_add (&actions, "s", "");
++  g_variant_builder_init (&hints, G_VARIANT_TYPE_VARDICT);
++  g_variant_builder_add (&hints, "{sv}", "desktop-entry", g_variant_new_string (CHATTY_APP_ID));
++  if (self->category)
++    g_variant_builder_add (&hints, "{sv}", "category", g_variant_new_string (self->category));
++  if (*sound)
++    g_variant_builder_add (&hints, "{sv}", "sound-file", g_variant_new_string (sound));
++  else
++    g_variant_builder_add (&hints, "{sv}", "suppress-sound", g_variant_new_boolean (TRUE));
++
++  g_dbus_connection_call (self->bus, FDO_NAME, FDO_PATH, FDO_NAME, "Notify",
++                          g_variant_new ("(susssasa{sv}i)", "Chatty", self->fdo_id,
++                                         CHATTY_APP_ID, self->title ? self->title : "",
++                                         self->body ? self->body : "",
++                                         &actions, &hints, -1),
++                          G_VARIANT_TYPE ("(u)"), G_DBUS_CALL_FLAGS_NONE, -1, NULL,
++                          fdo_sent_cb, g_object_ref (self));
++  return TRUE;
++}
++
++static void
++set_body (ChattyNotification *self, const char *body)
++{
++  g_free (self->body);
++  self->body = g_strdup (body);
++  g_notification_set_body (self->notification, body);
++}
++
+ static void
+ show_notification (gpointer user_data)
+ {
+@@ -60,9 +174,18 @@ show_notification (gpointer user_data)
+   self->timeout_id = 0;
+   app = g_application_get_default ();
+ 
+-  if (app)
+-    g_application_send_notification (app, self->chat_name,
+-                                     self->notification);
++  if (!app)
++    return;
++
++  if (fdo_show (self)) {
++    /* Do not leave a banner with the system sound beside it. */
++    g_application_withdraw_notification (app, self->chat_name);
++    return;
++  }
++
++  fdo_close (self);
++  g_application_send_notification (app, self->chat_name,
++                                   self->notification);
+ }
+ 
+ void
+@@ -80,6 +203,7 @@ chatty_notification_withdraw_notification (ChattyNotification *self)
+ 
+   if (app)
+     g_application_withdraw_notification (app, self->chat_name);
++  fdo_close (self);
+   if (self->sms_notices) {
+     GHashTableIter iter;
+     gpointer value;
+@@ -106,6 +230,12 @@ chatty_notification_finalize (GObject *object)
+ 
+   g_clear_handle_id (&self->timeout_id, g_source_remove);
+   g_clear_object (&self->notification);
++  if (self->action_id)
++    g_dbus_connection_signal_unsubscribe (self->bus, self->action_id);
++  g_clear_object (&self->bus);
++  g_clear_pointer (&self->target, g_variant_unref);
++  g_free (self->title);
++  g_free (self->body);
+   g_clear_weak_pointer (&self->chat);
+   g_clear_pointer (&self->sms_notices, g_hash_table_unref);
+ 
+@@ -150,10 +280,11 @@ notification_new (ChattyChat *chat, const char *line_id)
+                              self, G_CONNECT_SWAPPED);
+   }
+ 
+-  g_notification_set_default_action_and_target (self->notification, "app.open-chat",
+-                                                "(ssi)", chatty_chat_get_chat_name (chat),
+-                                                chatty_item_get_username (CHATTY_ITEM (chat)),
+-                                                chatty_item_get_protocols (CHATTY_ITEM (chat)));
++  self->target = g_variant_ref_sink (g_variant_new ("(ssi)", chatty_chat_get_chat_name (chat),
++                                                    chatty_item_get_username (CHATTY_ITEM (chat)),
++                                                    chatty_item_get_protocols (CHATTY_ITEM (chat))));
++  g_notification_set_default_action_and_target_value (self->notification, "app.open-chat",
++                                                      self->target);
+ 
+   return self;
+ }
+@@ -225,39 +356,39 @@ chatty_notification_show_message (ChattyNotification *self,
+ 
+         utm_stripped_message = chatty_utils_strip_utm_from_message (chatty_message_get_text (message));
+         text = notification_text (message, utm_stripped_message);
+-        g_notification_set_body (self->notification, text);
++        set_body (self, text);
+       } else {
+         g_autofree char *text = notification_text (message, chatty_message_get_text (message));
+ 
+-        g_notification_set_body (self->notification, text);
++        set_body (self, text);
+       }
+       break;
+ 
+     case CHATTY_MESSAGE_FILE:
+-      g_notification_set_body (self->notification, _("File"));
++      set_body (self, _("File"));
+       break;
+ 
+     case CHATTY_MESSAGE_IMAGE:
+-      g_notification_set_body (self->notification, _("Picture"));
++      set_body (self, _("Picture"));
+       break;
+ 
+     case CHATTY_MESSAGE_VIDEO:
+-      g_notification_set_body (self->notification, _("Video"));
++      set_body (self, _("Video"));
+       break;
+ 
+     case CHATTY_MESSAGE_AUDIO:
+-      g_notification_set_body (self->notification, _("Audio File"));
++      set_body (self, _("Audio File"));
+       break;
+ 
+     case CHATTY_MESSAGE_MMS:
+       if (chatty_message_get_text (message) && *chatty_message_get_text (message))
+-        g_notification_set_body (self->notification, chatty_message_get_text (message));
++        set_body (self, chatty_message_get_text (message));
+       else
+-        g_notification_set_body (self->notification, _("MMS"));
++        set_body (self, _("MMS"));
+       break;
+ 
+     default:
+-      g_notification_set_body (self->notification, chatty_message_get_text (message));
++      set_body (self, chatty_message_get_text (message));
+       break;
+     }
+ 
+@@ -270,7 +401,7 @@ chatty_notification_show_message (ChattyNotification *self,
+                                                    unread_count),
+                                       unread_count);
+ 
+-    g_notification_set_body (self->notification, message_unread);
++    set_body (self, message_unread);
+   }
+ 
+ #if GLIB_CHECK_VERSION(2,70,0)
+@@ -278,8 +409,12 @@ chatty_notification_show_message (ChattyNotification *self,
+   g_notification_set_category (self->notification,
+                                is_sms && g_object_get_data (G_OBJECT (message), CHATTY_RECEIVED_SMS_KEY)
+                                ? "x-phosh.sms.received" : "im.received");
++  self->category = is_sms && g_object_get_data (G_OBJECT (message), CHATTY_RECEIVED_SMS_KEY)
++                   ? "x-phosh.sms.received" : "im.received";
+ #endif
+ 
++  g_free (self->title);
++  self->title = g_strdup (title);
+   g_notification_set_title (self->notification, title);
+   g_notification_set_priority (self->notification, G_NOTIFICATION_PRIORITY_HIGH);
+ 
+diff --git a/src/chatty-settings.c b/src/chatty-settings.c
+index 3af82bf..ae33084 100644
+--- a/src/chatty-settings.c
++++ b/src/chatty-settings.c
+@@ -480,6 +480,50 @@ chatty_settings_set_chat_muted (ChattySettings *self,
+   g_settings_set_strv (self->settings, "muted-chats", (const char * const *)new);
+ }
+ 
++char *
++chatty_settings_get_chat_sound (ChattySettings *self,
++                                const char     *name)
++{
++  g_autoptr(GVariant) sounds = NULL;
++  char *path = NULL;
++
++  g_return_val_if_fail (CHATTY_IS_SETTINGS (self), NULL);
++
++  if (!name || !*name)
++    return NULL;
++
++  sounds = g_settings_get_value (self->settings, "chat-sounds");
++  g_variant_lookup (sounds, name, "s", &path);
++
++  return path;
++}
++
++void
++chatty_settings_set_chat_sound (ChattySettings *self,
++                                const char     *name,
++                                const char     *path)
++{
++  g_autoptr(GVariant) old = NULL;
++  GVariantBuilder builder;
++  GVariantIter iter;
++  const char *key, *value;
++
++  g_return_if_fail (CHATTY_IS_SETTINGS (self));
++  g_return_if_fail (name && *name);
++
++  old = g_settings_get_value (self->settings, "chat-sounds");
++  g_variant_builder_init (&builder, G_VARIANT_TYPE ("a{ss}"));
++  g_variant_iter_init (&iter, old);
++  while (g_variant_iter_next (&iter, "{&s&s}", &key, &value))
++    if (g_strcmp0 (key, name) != 0)
++      g_variant_builder_add (&builder, "{ss}", key, value);
++
++  if (path)
++    g_variant_builder_add (&builder, "{ss}", name, path);
++
++  g_settings_set_value (self->settings, "chat-sounds", g_variant_builder_end (&builder));
++}
++
+ /**
+  * chatty_settings_get_first_start:
+  * @self: A #ChattySettings
+diff --git a/src/chatty-settings.h b/src/chatty-settings.h
+index 175a867..8571c3c 100644
+--- a/src/chatty-settings.h
++++ b/src/chatty-settings.h
+@@ -32,6 +32,12 @@ G_BEGIN_DECLS
+ G_DECLARE_FINAL_TYPE (ChattySettings, chatty_settings, CHATTY, SETTINGS, GObject)
+ 
+ ChattySettings *chatty_settings_get_default                  (void);
++/* NULL is the system sound, "" is silent, anything else a sound file. */
++char           *chatty_settings_get_chat_sound                (ChattySettings *self,
++                                                               const char     *name);
++void            chatty_settings_set_chat_sound                (ChattySettings *self,
++                                                               const char     *name,
++                                                               const char     *path);
+ gboolean        chatty_settings_get_chat_muted                (ChattySettings *self,
+                                                                const char     *name);
+ void            chatty_settings_set_chat_muted                (ChattySettings *self,
+diff --git a/src/chatty-window.c b/src/chatty-window.c
+index f4a2c43..07ed1f9 100644
+--- a/src/chatty-window.c
++++ b/src/chatty-window.c
+@@ -145,6 +145,7 @@ chatty_window_enable_per_chat_actions (ChattyWindow *self, gboolean enable)
+   gtk_widget_action_set_enabled (GTK_WIDGET (self), "win.unblock-chat", enable);
+   gtk_widget_action_set_enabled (GTK_WIDGET (self), "win.mute-chat", enable);
+   gtk_widget_action_set_enabled (GTK_WIDGET (self), "win.unmute-chat", enable);
++  gtk_widget_action_set_enabled (GTK_WIDGET (self), "win.chat-sound", enable);
+   gtk_widget_action_set_enabled (GTK_WIDGET (self), "win.archive-chat", enable);
+   gtk_widget_action_set_enabled (GTK_WIDGET (self), "win.unarchive-chat", enable);
+   gtk_widget_action_set_enabled (GTK_WIDGET (self), "win.delete-chat", enable);
+@@ -410,6 +411,73 @@ chatty_window_mute_chat (GtkWidget  *widget,
+   g_signal_emit_by_name (item, "changed", 0);
+ }
+ 
++static void
++window_sound_file_cb (GObject      *object,
++                      GAsyncResult *result,
++                      gpointer      user_data)
++{
++  g_autoptr(ChattyChat) chat = user_data;
++  g_autoptr(GFile) file = NULL;
++  g_autofree char *path = NULL;
++
++  /* A dismissed file chooser keeps the earlier choice. */
++  file = gtk_file_dialog_open_finish (GTK_FILE_DIALOG (object), result, NULL);
++  if (file)
++    path = g_file_get_path (file);
++  if (path)
++    chatty_settings_set_chat_sound (chatty_settings_get_default (),
++                                    chatty_chat_get_chat_name (chat), path);
++}
++
++static void
++window_sound_response_cb (AdwAlertDialog *dialog,
++                          const char     *response,
++                          ChattyChat     *chat)
++{
++  ChattySettings *settings = chatty_settings_get_default ();
++  const char *name = chatty_chat_get_chat_name (chat);
++
++  if (g_str_equal (response, "system")) {
++    chatty_settings_set_chat_sound (settings, name, NULL);
++  } else if (g_str_equal (response, "silent")) {
++    chatty_settings_set_chat_sound (settings, name, "");
++  } else if (g_str_equal (response, "choose")) {
++    g_autoptr(GtkFileDialog) chooser = gtk_file_dialog_new ();
++    g_autoptr(GtkFileFilter) filter = gtk_file_filter_new ();
++
++    gtk_file_filter_add_mime_type (filter, "audio/*");
++    gtk_file_dialog_set_default_filter (chooser, filter);
++    gtk_file_dialog_open (chooser,
++                          gtk_application_get_active_window (GTK_APPLICATION (g_application_get_default ())),
++                          NULL, window_sound_file_cb, g_object_ref (chat));
++  }
++}
++
++static void
++chatty_window_chat_sound (GtkWidget  *widget,
++                          const char *action_name,
++                          GVariant   *param)
++{
++  ChattyWindow *self = CHATTY_WINDOW (widget);
++  ChattyItem *item;
++  AdwDialog *dialog;
++
++  item = chatty_main_view_get_item (CHATTY_MAIN_VIEW (self->main_view));
++  g_return_if_fail (CHATTY_IS_MM_CHAT (item));
++
++  dialog = adw_alert_dialog_new (_("Notification Sound"), NULL);
++  adw_alert_dialog_add_responses (ADW_ALERT_DIALOG (dialog),
++                                  "cancel", _("_Cancel"),
++                                  "system", _("System Default"),
++                                  "silent", _("Silent"),
++                                  "choose", _("Choose File…"),
++                                  NULL);
++  adw_alert_dialog_set_close_response (ADW_ALERT_DIALOG (dialog), "cancel");
++  g_signal_connect_data (dialog, "response", G_CALLBACK (window_sound_response_cb),
++                         g_object_ref (item), (GClosureNotify)g_object_unref, G_CONNECT_DEFAULT);
++  adw_dialog_present (dialog, widget);
++}
++
+ static void
+ chatty_window_unblock_chat (GtkWidget  *widget,
+                             const char *action_name,
+@@ -793,6 +861,7 @@ chatty_window_class_init (ChattyWindowClass *klass)
+   gtk_widget_class_install_action (widget_class, "win.unblock-chat", NULL, chatty_window_unblock_chat);
+   gtk_widget_class_install_action (widget_class, "win.mute-chat", NULL, chatty_window_mute_chat);
+   gtk_widget_class_install_action (widget_class, "win.unmute-chat", NULL, chatty_window_mute_chat);
++  gtk_widget_class_install_action (widget_class, "win.chat-sound", NULL, chatty_window_chat_sound);
+   gtk_widget_class_install_action (widget_class, "win.archive-chat", NULL, chatty_window_archive_chat);
+   gtk_widget_class_install_action (widget_class, "win.unarchive-chat", NULL, chatty_window_unarchive_chat);
+   gtk_widget_class_install_action (widget_class, "win.delete-chat", NULL, chatty_window_delete_chat);
+diff --git a/src/ui/chatty-main-view.ui b/src/ui/chatty-main-view.ui
+index 2f1b24c..4cfc6b0 100644
+--- a/src/ui/chatty-main-view.ui
++++ b/src/ui/chatty-main-view.ui
+@@ -170,6 +170,14 @@
+             <property name="action-name">win.unmute-chat</property>
+           </object>
+         </child>
++        <child>
++          <object class="GtkModelButton" id="sound_button">
++            <property name="can-focus">0</property>
++            <property name="receives-default">0</property>
++            <property name="text" translatable="yes">Notification _Sound</property>
++            <property name="action-name">win.chat-sound</property>
++          </object>
++        </child>
+         <child>
+           <object class="GtkModelButton" id="archive_button">
+             <property name="can-focus">0</property>
+diff --git a/tests/meson.build b/tests/meson.build
+index a633de7..5d256b6 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -44,6 +44,7 @@ endforeach
+ 
+ test_items_shared_lib = [
+   'chat-page',
++  'sound',
+   'message-bar',
+   'message-row',
+   'utils',
+diff --git a/tests/sound.c b/tests/sound.c
+new file mode 100644
+index 0000000..02cd996
+--- /dev/null
++++ b/tests/sound.c
+@@ -0,0 +1,162 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++/* A conversation's own sound reaches the notification service on a private
++ * bus, a click opens the conversation and the system sound needs no hint. */
++#undef NDEBUG
++#undef G_DISABLE_ASSERT
++#undef G_DISABLE_CHECKS
++#undef G_LOG_DOMAIN
++
++#include "chatty-notification.c"
++#include "chatty-mm-chat.h"
++
++static const char interface[] =
++  "<node><interface name='org.freedesktop.Notifications'>"
++  "<method name='Notify'><arg type='s' direction='in'/><arg type='u' direction='in'/>"
++  "<arg type='s' direction='in'/><arg type='s' direction='in'/><arg type='s' direction='in'/>"
++  "<arg type='as' direction='in'/><arg type='a{sv}' direction='in'/><arg type='i' direction='in'/>"
++  "<arg type='u' direction='out'/></method>"
++  "<method name='CloseNotification'><arg type='u' direction='in'/></method>"
++  "</interface></node>";
++
++typedef struct {
++  guint sent, closed, opened;
++  GVariant *hints;
++  char *body;
++} Server;
++
++static void
++method_call (GDBusConnection *bus, const char *sender, const char *path,
++             const char *iface, const char *method, GVariant *parameters,
++             GDBusMethodInvocation *invocation, gpointer user_data)
++{
++  Server *server = user_data;
++
++  if (g_str_equal (method, "Notify")) {
++    g_clear_pointer (&server->hints, g_variant_unref);
++    g_clear_pointer (&server->body, g_free);
++    server->hints = g_variant_get_child_value (parameters, 6);
++    g_variant_get_child (parameters, 4, "s", &server->body);
++    server->sent++;
++    g_dbus_method_invocation_return_value (invocation, g_variant_new ("(u)", 7));
++  } else {
++    server->closed++;
++    g_dbus_method_invocation_return_value (invocation, NULL);
++  }
++}
++
++static void
++opened_cb (GSimpleAction *action, GVariant *target, gpointer user_data)
++{
++  const char *name, *user;
++  int protocol;
++
++  g_variant_get (target, "(&s&si)", &name, &user, &protocol);
++  g_assert_cmpstr (name, ==, "Orchid");
++  ((Server *)user_data)->opened++;
++}
++
++static void
++settle (guint ms)
++{
++  gint64 until = g_get_monotonic_time () + ms * G_TIME_SPAN_MILLISECOND;
++
++  while (g_get_monotonic_time () < until)
++    g_main_context_iteration (NULL, FALSE);
++}
++
++static void
++test_own_sound (void)
++{
++  static const GDBusInterfaceVTable vtable = { .method_call = method_call };
++  GTestDBus *bus = g_test_dbus_new (G_TEST_DBUS_NONE);
++  g_autoptr (GDBusConnection) service = NULL;
++  g_autoptr (GDBusNodeInfo) node = NULL;
++  g_autoptr (GApplication) app = NULL;
++  g_autoptr (GSimpleAction) open = NULL;
++  g_autoptr (ChattyChat) chat = NULL;
++  g_autoptr (ChattyMessage) message = NULL;
++  g_autoptr (ChattyNotification) notice = NULL;
++  g_autoptr (GVariant) reply = NULL;
++  Server server = { 0 };
++  const char *path = NULL;
++  gboolean silent = FALSE;
++
++  g_test_dbus_up (bus);
++  service = g_dbus_connection_new_for_address_sync (g_test_dbus_get_bus_address (bus),
++                                                    G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT |
++                                                    G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION,
++                                                    NULL, NULL, NULL);
++  node = g_dbus_node_info_new_for_xml (interface, NULL);
++  g_dbus_connection_register_object (service, FDO_PATH, node->interfaces[0], &vtable, &server, NULL, NULL);
++  reply = g_dbus_connection_call_sync (service, "org.freedesktop.DBus", "/org/freedesktop/DBus",
++                                       "org.freedesktop.DBus", "RequestName",
++                                       g_variant_new ("(su)", FDO_NAME, 4), NULL,
++                                       G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL);
++  g_assert_nonnull (reply);
++
++  app = g_application_new ("org.example.ChattySound", G_APPLICATION_NON_UNIQUE);
++  open = g_simple_action_new ("open-chat", G_VARIANT_TYPE ("(ssi)"));
++  g_signal_connect (open, "activate", G_CALLBACK (opened_cb), &server);
++  g_action_map_add_action (G_ACTION_MAP (app), G_ACTION (open));
++  g_assert_true (g_application_register (app, NULL, NULL));
++  g_application_set_default (app);
++
++  chat = CHATTY_CHAT (chatty_mm_chat_new ("Orchid", NULL, CHATTY_PROTOCOL_MMS_SMS,
++                                          TRUE, CHATTY_ITEM_VISIBLE));
++  message = chatty_message_new (NULL, "hi", NULL, 0, CHATTY_MESSAGE_TEXT, CHATTY_DIRECTION_IN, 0);
++  notice = chatty_notification_new (chat);
++
++  chatty_settings_set_chat_sound (chatty_settings_get_default (), "Orchid", "/tmp/chime.oga");
++  chatty_notification_show_message (notice, message, "Orchid", 1, TRUE);
++  settle (900);
++  g_assert_cmpuint (server.sent, ==, 1);
++  g_assert_cmpstr (server.body, ==, "hi");
++  g_assert_true (g_variant_lookup (server.hints, "sound-file", "&s", &path));
++  g_assert_cmpstr (path, ==, "/tmp/chime.oga");
++
++  g_dbus_connection_emit_signal (service, NULL, FDO_PATH, FDO_NAME, "ActionInvoked",
++                                 g_variant_new ("(us)", 7, "default"), NULL);
++  settle (400);
++  g_assert_cmpuint (server.opened, ==, 1);
++
++  chatty_settings_set_chat_sound (chatty_settings_get_default (), "Orchid", "");
++  chatty_notification_show_message (notice, message, "Orchid", 1, TRUE);
++  settle (900);
++  g_assert_cmpuint (server.sent, ==, 2);
++  g_assert_true (g_variant_lookup (server.hints, "suppress-sound", "b", &silent));
++  g_assert_true (silent);
++
++  /* Back to the system sound: the own bubble closes and GApplication's
++   * notification, on the same service here, carries no sound hint. */
++  chatty_settings_set_chat_sound (chatty_settings_get_default (), "Orchid", NULL);
++  chatty_notification_show_message (notice, message, "Orchid", 1, TRUE);
++  settle (900);
++  g_assert_cmpuint (server.sent, ==, 3);
++  g_assert_cmpuint (server.closed, ==, 1);
++  g_assert_false (g_variant_lookup (server.hints, "sound-file", "&s", &path));
++  g_assert_false (g_variant_lookup (server.hints, "suppress-sound", "b", &silent));
++
++  g_application_set_default (NULL);
++  g_clear_object (&notice);
++  g_clear_object (&message);
++  g_clear_object (&chat);
++  /* The shared session connection outlives the private bus. */
++  g_dbus_connection_set_exit_on_close (g_application_get_dbus_connection (app), FALSE);
++  g_clear_object (&app);
++  g_clear_pointer (&server.hints, g_variant_unref);
++  g_free (server.body);
++  g_assert_true (g_dbus_connection_close_sync (service, NULL, NULL));
++  /* Stopped, not unreferenced: finalizing GTestDBus while GIO still holds the
++   * session connection crashes, and the process ends here anyway. */
++  g_test_dbus_stop (bus);
++}
++
++int
++main (int   argc,
++      char *argv[])
++{
++  g_test_init (&argc, &argv, NULL);
++  g_test_add_func ("/sound/own", test_own_sound);
++
++  return g_test_run ();
++}

@@ -1,0 +1,624 @@
+From 064769d1b2980aa6f54555fac5ab2c6689e39c29 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Tue, 22 Dec 2026 10:47:52 +0100
+Subject: [PATCH] calls: assign speed dial digits and create contact shortcuts
+
+A long press on a digit with a number typed asks which digit should hold
+the number. A long press or right click on a number of a contact offers
+to add it to the speed dial or to write a launcher entry that starts a
+call. The launcher entry is written by calls_speed_dial_write_shortcut().
+---
+ po/POTFILES.in            |   1 +
+ po/de.po                  |  52 +++++++++++++++
+ po/uk.po                  |  52 +++++++++++++++
+ src/calls-contacts-row.c  |  75 ++++++++++++++++++++++
+ src/calls-new-call-box.c  |  14 +++-
+ src/calls-speed-dial-ui.c | 130 ++++++++++++++++++++++++++++++++++++++
+ src/calls-speed-dial-ui.h |  15 +++++
+ src/calls-speed-dial.c    |  63 +++++++++++++++++-
+ src/calls-speed-dial.h    |   3 +
+ src/meson.build           |   1 +
+ tests/test-speed-dial.c   |  38 ++++++++++-
+ 11 files changed, 439 insertions(+), 5 deletions(-)
+ create mode 100644 src/calls-speed-dial-ui.c
+ create mode 100644 src/calls-speed-dial-ui.h
+
+diff --git a/po/POTFILES.in b/po/POTFILES.in
+index 3a8ef4c..2d33e5b 100644
+--- a/po/POTFILES.in
++++ b/po/POTFILES.in
+@@ -16,6 +16,7 @@ src/calls-emergency-call-types.c
+ src/calls-main-window.c
+ src/calls-notifier.c
+ src/calls-speed-dial.c
++src/calls-speed-dial-ui.c
+ src/calls-sms-reply.c
+ src/ui/account-overview.ui
+ src/ui/call-record-row.ui
+diff --git a/po/de.po b/po/de.po
+index 80e9739..31e63be 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -823,6 +823,58 @@ msgstr "Kurz- und Notrufnummern können keine Kurzwahlziele sein"
+ msgid "Speed dial uses the digits 2 to 9"
+ msgstr "Kurzwahl verwendet die Ziffern 2 bis 9"
+ 
++#: src/calls-speed-dial-ui.c
++msgid "%c: %s"
++msgstr "%c: %s"
++
++#: src/calls-speed-dial-ui.c
++msgid "%c: free"
++msgstr "%c: frei"
++
++#: src/calls-speed-dial-ui.c
++msgid "Speed dial for %s"
++msgstr "Kurzwahl für %s"
++
++#: src/calls-speed-dial-ui.c
++msgid "Choose the digit whose long press calls this number."
++msgstr "Wählen Sie die Ziffer, deren langer Druck diese Nummer anruft."
++
++#: src/calls-speed-dial-ui.c
++msgid "C_lear Digit"
++msgstr "Ziffer _leeren"
++
++#: src/calls-speed-dial-ui.c
++msgid "_Assign"
++msgstr "_Zuweisen"
++
++#: src/calls-speed-dial-ui.c
++msgid "Shortcut not created"
++msgstr "Verknüpfung nicht erstellt"
++
++#: src/calls-speed-dial-ui.c
++msgid "Shortcut created"
++msgstr "Verknüpfung erstellt"
++
++#: src/calls-speed-dial-ui.c
++msgid "Find it among the applications and add it to the favourites."
++msgstr "Sie finden sie bei den Anwendungen und können sie zu den Favoriten hinzufügen."
++
++#: src/calls-speed-dial-ui.c
++msgid "_OK"
++msgstr "_OK"
++
++#: src/calls-contacts-row.c
++msgid "Add to _Speed Dial…"
++msgstr "Zur _Kurzwahl hinzufügen…"
++
++#: src/calls-contacts-row.c
++msgid "Create Home Screen _Shortcut"
++msgstr "_Verknüpfung auf dem Startbildschirm erstellen"
++
++#: src/calls-speed-dial.c
++msgid "Cannot create the applications folder"
++msgstr "Der Anwendungsordner kann nicht erstellt werden"
++
+ #: src/ui/main-window.ui
+ msgid "_Remind About Missed Calls"
+ msgstr "An verpasste Anrufe _erinnern"
+diff --git a/po/uk.po b/po/uk.po
+index 013f0ef..c14b101 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -963,6 +963,58 @@ msgstr "Короткі й екстрені номери не можна приз
+ msgid "Speed dial uses the digits 2 to 9"
+ msgstr "Швидкий набір використовує цифри від 2 до 9"
+ 
++#: src/calls-speed-dial-ui.c
++msgid "%c: %s"
++msgstr "%c: %s"
++
++#: src/calls-speed-dial-ui.c
++msgid "%c: free"
++msgstr "%c: вільно"
++
++#: src/calls-speed-dial-ui.c
++msgid "Speed dial for %s"
++msgstr "Швидкий набір для %s"
++
++#: src/calls-speed-dial-ui.c
++msgid "Choose the digit whose long press calls this number."
++msgstr "Оберіть цифру, довге натискання якої набирає цей номер."
++
++#: src/calls-speed-dial-ui.c
++msgid "C_lear Digit"
++msgstr "О_чистити цифру"
++
++#: src/calls-speed-dial-ui.c
++msgid "_Assign"
++msgstr "_Призначити"
++
++#: src/calls-speed-dial-ui.c
++msgid "Shortcut not created"
++msgstr "Ярлик не створено"
++
++#: src/calls-speed-dial-ui.c
++msgid "Shortcut created"
++msgstr "Ярлик створено"
++
++#: src/calls-speed-dial-ui.c
++msgid "Find it among the applications and add it to the favourites."
++msgstr "Знайдіть його серед застосунків і додайте до обраних."
++
++#: src/calls-speed-dial-ui.c
++msgid "_OK"
++msgstr "_Гаразд"
++
++#: src/calls-contacts-row.c
++msgid "Add to _Speed Dial…"
++msgstr "Додати до _швидкого набору…"
++
++#: src/calls-contacts-row.c
++msgid "Create Home Screen _Shortcut"
++msgstr "Створити _ярлик на головному екрані"
++
++#: src/calls-speed-dial.c
++msgid "Cannot create the applications folder"
++msgstr "Не вдалося створити теку застосунків"
++
+ #: src/ui/main-window.ui
+ msgid "_Remind About Missed Calls"
+ msgstr "На_гадувати про пропущені"
+diff --git a/src/calls-contacts-row.c b/src/calls-contacts-row.c
+index 5ce3804..ad2f19d 100644
+--- a/src/calls-contacts-row.c
++++ b/src/calls-contacts-row.c
+@@ -20,6 +20,7 @@
+ 
+ #include "calls-contacts-row.h"
+ #include "calls-contacts-provider.h"
++#include "calls-speed-dial-ui.h"
+ 
+ struct _CallsContactsRow {
+   GtkListBoxRow    parent_instance;
+@@ -61,6 +62,69 @@ contact_lines_changed (GtkWidget  *button,
+ }
+ 
+ 
++static void
++number_menu_action_cb (GtkButton *button, GtkPopover *popover)
++{
++  GtkWidget *label = gtk_widget_get_parent (GTK_WIDGET (popover));
++  CallsContactsRow *row = CALLS_CONTACTS_ROW (gtk_widget_get_ancestor (label, CALLS_TYPE_CONTACTS_ROW));
++  const char *number = g_object_get_data (G_OBJECT (popover), "number");
++  gboolean shortcut = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (button), "shortcut"));
++  g_autofree char *name = NULL;
++
++  gtk_popover_popdown (popover);
++  if (row->item)
++    g_object_get (row->item, "display-name", &name, NULL);
++  if (shortcut)
++    calls_speed_dial_ui_shortcut (GTK_WIDGET (row), name, number);
++  else
++    calls_speed_dial_ui_assign (GTK_WIDGET (row), number);
++}
++
++
++/* Long press or right click on a number: speed dial and launcher shortcut. */
++static void
++number_menu_cb (GtkWidget *label, const char *number)
++{
++  GtkWidget *popover = g_object_get_data (G_OBJECT (label), "number-popover");
++  GtkWidget *box, *button;
++
++  if (!popover) {
++    popover = gtk_popover_new ();
++    gtk_widget_set_parent (popover, label);
++    box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
++    button = gtk_button_new_with_mnemonic (_("Add to _Speed Dial…"));
++    gtk_widget_add_css_class (button, "flat");
++    g_signal_connect (button, "clicked", G_CALLBACK (number_menu_action_cb), popover);
++    gtk_box_append (GTK_BOX (box), button);
++    button = gtk_button_new_with_mnemonic (_("Create Home Screen _Shortcut"));
++    gtk_widget_add_css_class (button, "flat");
++    g_object_set_data (G_OBJECT (button), "shortcut", GINT_TO_POINTER (TRUE));
++    g_signal_connect (button, "clicked", G_CALLBACK (number_menu_action_cb), popover);
++    gtk_box_append (GTK_BOX (box), button);
++    gtk_popover_set_child (GTK_POPOVER (popover), box);
++    g_object_set_data (G_OBJECT (label), "number-popover", popover);
++    g_signal_connect_swapped (label, "destroy", G_CALLBACK (gtk_widget_unparent), popover);
++  }
++  g_object_set_data_full (G_OBJECT (popover), "number", g_strdup (number), g_free);
++  gtk_popover_popup (GTK_POPOVER (popover));
++}
++
++
++static void
++number_pressed_cb (GtkGesture *gesture, double x, double y, GtkWidget *label)
++{
++  number_menu_cb (label, g_object_get_data (G_OBJECT (label), "number"));
++  gtk_gesture_set_state (gesture, GTK_EVENT_SEQUENCE_CLAIMED);
++}
++
++
++static void
++number_clicked_cb (GtkGestureClick *gesture, int n_press, double x, double y, GtkWidget *label)
++{
++  number_menu_cb (label, g_object_get_data (G_OBJECT (label), "number"));
++}
++
++
+ static void
+ insert_phonenumber (CallsContactsRow *self,
+                     const gchar      *number)
+@@ -75,6 +139,17 @@ insert_phonenumber (CallsContactsRow *self,
+   gtk_widget_add_css_class (label, "dim-label");
+   gtk_widget_set_visible (label, TRUE);
+   gtk_grid_attach (GTK_GRID (self->grid), label, 1, self->n_phonenumbers, 1, 1);
++  if (ordinary) {
++    GtkGesture *press = gtk_gesture_long_press_new ();
++    GtkGesture *click = gtk_gesture_click_new ();
++
++    g_object_set_data_full (G_OBJECT (label), "number", g_strdup (number), g_free);
++    g_signal_connect (press, "pressed", G_CALLBACK (number_pressed_cb), label);
++    gtk_widget_add_controller (label, GTK_EVENT_CONTROLLER (press));
++    gtk_gesture_single_set_button (GTK_GESTURE_SINGLE (click), GDK_BUTTON_SECONDARY);
++    g_signal_connect (click, "pressed", G_CALLBACK (number_clicked_cb), label);
++    gtk_widget_add_controller (label, GTK_EVENT_CONTROLLER (click));
++  }
+ 
+   gtk_widget_set_valign (button, GTK_ALIGN_CENTER);
+   /* Only normalised plain numbers use the contact chooser. Keep the
+diff --git a/src/calls-new-call-box.c b/src/calls-new-call-box.c
+index 9911631..6095a89 100644
+--- a/src/calls-new-call-box.c
++++ b/src/calls-new-call-box.c
+@@ -33,6 +33,7 @@
+ #include "calls-post-dial.h"
+ #include "calls-settings.h"
+ #include "calls-speed-dial.h"
++#include "calls-speed-dial-ui.h"
+ #include "calls-ussd.h"
+ #include "calls-util.h"
+ #include "mobile-line-authority.h"
+@@ -437,8 +438,9 @@ dialpad_dialed_cb (CuiDialpad      *dialpad,
+ }
+ 
+ 
+-/* Long press on a digit dials its speed dial entry, but only while nothing is
+- * typed: with a number in progress the press must not start a call. */
++/* Long press on a digit dials its speed dial entry while nothing is typed.
++ * With a number in progress it never starts a call: it offers to store that
++ * number for the digit. */
+ static void
+ dialpad_digit_long_pressed_cb (CallsNewCallBox *self,
+                                guint            digit,
+@@ -447,11 +449,17 @@ dialpad_digit_long_pressed_cb (CallsNewCallBox *self,
+   g_autoptr (CallsSpeedDial) speed_dial = NULL;
+   g_autofree char *number = NULL;
+ 
+-  if (!self->preferences || *cui_dialpad_get_number (dialpad)) {
++  if (!self->preferences) {
+     gtk_widget_error_bell (GTK_WIDGET (self));
+     return;
+   }
+ 
++  /* With a number typed, a long press stores that number for the digit. */
++  if (*cui_dialpad_get_number (dialpad)) {
++    calls_speed_dial_ui_assign (GTK_WIDGET (self), cui_dialpad_get_number (dialpad));
++    return;
++  }
++
+   speed_dial = calls_speed_dial_new (self->preferences);
+   number = calls_speed_dial_get (speed_dial, (char) digit);
+   if (!number) {
+diff --git a/src/calls-speed-dial-ui.c b/src/calls-speed-dial-ui.c
+new file mode 100644
+index 0000000..bad9713
+--- /dev/null
++++ b/src/calls-speed-dial-ui.c
+@@ -0,0 +1,130 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++
++#include "calls-speed-dial-ui.h"
++#include "calls-speed-dial.h"
++
++#include <adwaita.h>
++#include <glib/gi18n.h>
++
++typedef struct {
++  GSettings      *settings;
++  CallsSpeedDial *speed_dial;
++  GtkWidget      *drop_down;
++  char           *number;
++} AssignData;
++
++
++static void
++assign_data_free (AssignData *d)
++{
++  g_clear_object (&d->settings);
++  g_clear_object (&d->speed_dial);
++  g_free (d->number);
++  g_free (d);
++}
++
++
++static void
++assign_response_cb (AdwAlertDialog *dialog, const char *response, AssignData *d)
++{
++  guint selected = gtk_drop_down_get_selected (GTK_DROP_DOWN (d->drop_down));
++  char digit = '2' + selected;
++  g_autoptr (GError) error = NULL;
++
++  if (g_str_equal (response, "assign")) {
++    if (!calls_speed_dial_set (d->speed_dial, digit, d->number, &error)) {
++      adw_alert_dialog_format_body (dialog, "%s", error->message);
++      return;
++    }
++  } else if (g_str_equal (response, "clear")) {
++    calls_speed_dial_clear (d->speed_dial, digit);
++  }
++}
++
++
++/**
++ * calls_speed_dial_ui_assign:
++ * @parent: widget in the window that shows the dialog
++ * @number: the number to store
++ *
++ * Asks for a digit from 2 to 9 and stores @number for it. The list shows
++ * what each digit holds; a taken digit is replaced only after the
++ * "Assign" response, and can be cleared.
++ */
++void
++calls_speed_dial_ui_assign (GtkWidget *parent, const char *number)
++{
++  AssignData *d;
++  AdwDialog *dialog;
++  GtkStringList *items = gtk_string_list_new (NULL);
++  g_autofree char *heading = NULL;
++
++  if (!calls_speed_dial_number_valid (number, NULL)) {
++    gtk_widget_error_bell (parent);
++    return;
++  }
++
++  d = g_new0 (AssignData, 1);
++  d->settings = g_settings_new ("org.gnome.Calls");
++  d->speed_dial = calls_speed_dial_new (d->settings);
++  d->number = g_strdup (number);
++
++  for (char c = '2'; c <= '9'; c++) {
++    g_autofree char *held = calls_speed_dial_get (d->speed_dial, c);
++    g_autofree char *line = held ?
++      /* Translators: %c is the digit, %s the number stored for it */
++      g_strdup_printf (_("%c: %s"), c, held) :
++      /* Translators: %c is the digit; nothing is stored for it */
++      g_strdup_printf (_("%c: free"), c);
++
++    gtk_string_list_append (items, line);
++  }
++  d->drop_down = gtk_drop_down_new (G_LIST_MODEL (items), NULL);
++
++  /* Translators: %s is a telephone number */
++  heading = g_strdup_printf (_("Speed dial for %s"), number);
++  dialog = adw_alert_dialog_new (heading,
++                                 _("Choose the digit whose long press calls this number."));
++  adw_alert_dialog_set_extra_child (ADW_ALERT_DIALOG (dialog), d->drop_down);
++  adw_alert_dialog_add_responses (ADW_ALERT_DIALOG (dialog),
++                                  "cancel", _("_Cancel"),
++                                  "clear", _("C_lear Digit"),
++                                  "assign", _("_Assign"),
++                                  NULL);
++  adw_alert_dialog_set_response_appearance (ADW_ALERT_DIALOG (dialog), "assign",
++                                            ADW_RESPONSE_SUGGESTED);
++  adw_alert_dialog_set_response_appearance (ADW_ALERT_DIALOG (dialog), "clear",
++                                            ADW_RESPONSE_DESTRUCTIVE);
++  adw_alert_dialog_set_default_response (ADW_ALERT_DIALOG (dialog), "assign");
++  adw_alert_dialog_set_close_response (ADW_ALERT_DIALOG (dialog), "cancel");
++  g_signal_connect (dialog, "response", G_CALLBACK (assign_response_cb), d);
++  g_object_weak_ref (G_OBJECT (dialog), (GWeakNotify) assign_data_free, d);
++  adw_dialog_present (dialog, parent);
++}
++
++
++/**
++ * calls_speed_dial_ui_shortcut:
++ * @parent: widget in the window that shows the answer
++ * @name: label of the launcher entry, a contact name or the number
++ * @number: the number to call
++ *
++ * Writes a launcher entry that starts a call to @number, so that a contact
++ * can sit on the home screen. Nothing is dialled when it is created.
++ */
++void
++calls_speed_dial_ui_shortcut (GtkWidget *parent, const char *name, const char *number)
++{
++  g_autoptr (GError) error = NULL;
++  g_autofree char *path = calls_speed_dial_write_shortcut (name, number, &error);
++  AdwDialog *dialog;
++
++  if (!path) {
++    dialog = adw_alert_dialog_new (_("Shortcut not created"), error->message);
++  } else {
++    dialog = adw_alert_dialog_new (_("Shortcut created"),
++                                   _("Find it among the applications and add it to the favourites."));
++  }
++  adw_alert_dialog_add_response (ADW_ALERT_DIALOG (dialog), "ok", _("_OK"));
++  adw_dialog_present (dialog, parent);
++}
+diff --git a/src/calls-speed-dial-ui.h b/src/calls-speed-dial-ui.h
+new file mode 100644
+index 0000000..04588f7
+--- /dev/null
++++ b/src/calls-speed-dial-ui.h
+@@ -0,0 +1,15 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++
++#pragma once
++
++#include <gtk/gtk.h>
++
++G_BEGIN_DECLS
++
++void calls_speed_dial_ui_assign   (GtkWidget  *parent,
++                                   const char *number);
++void calls_speed_dial_ui_shortcut (GtkWidget  *parent,
++                                   const char *name,
++                                   const char *number);
++
++G_END_DECLS
+diff --git a/src/calls-speed-dial.c b/src/calls-speed-dial.c
+index 5df8dbd..eb50175 100644
+--- a/src/calls-speed-dial.c
++++ b/src/calls-speed-dial.c
+@@ -6,6 +6,7 @@
+ #include "calls-util.h"
+ 
+ #include <glib/gi18n.h>
++#include <errno.h>
+ #include <string.h>
+ 
+ #define SETTING "speed-dial"
+@@ -346,7 +347,67 @@ calls_speed_dial_desktop_entry (const char *name, const char *number)
+   exec = escape_exec_arg (arg);
+   return g_strdup_printf ("[Desktop Entry]\nType=Application\nName=%s\n"
+                           "Exec=gnome-calls %s\nIcon=call-start-symbolic\n"
+-                          "Terminal=false\nNoDisplay=true\n"
++                          "Terminal=false\n"
+                           "Categories=Telephony;\nX-GNOME-Calls-Shortcut=true\n",
+                           clean, exec);
+ }
++
++
++/** The desktop file of the shortcut for @number, in the user's applications directory. */
++char *
++calls_speed_dial_shortcut_path (const char *number)
++{
++  g_autofree char *digits = NULL;
++  g_autofree char *file = NULL;
++  GString *d = g_string_new (NULL);
++
++  for (const char *p = number; p && *p; p++) {
++    if (g_ascii_isdigit (*p))
++      g_string_append_c (d, *p);
++    else if (*p == '+')
++      g_string_append (d, "plus");
++  }
++  digits = g_string_free (d, FALSE);
++  file = g_strdup_printf ("org.gnome.Calls.Dial-%s.desktop", digits);
++  return g_build_filename (g_get_user_data_dir (), "applications", file, NULL);
++}
++
++
++
++/**
++ * calls_speed_dial_write_shortcut:
++ * @name: label of the launcher entry
++ * @number: number to call
++ * @error: return location for an error
++ *
++ * Writes the launcher entry of calls_speed_dial_desktop_entry() to the
++ * user's applications directory. Nothing is dialled.
++ *
++ * Returns: (transfer full): the path of the file, %NULL with @error set
++ */
++char *
++calls_speed_dial_write_shortcut (const char *name, const char *number, GError **error)
++{
++  g_autofree char *text = calls_speed_dial_desktop_entry (name && *name ? name : number, number);
++  g_autofree char *path = NULL;
++  g_autofree char *dir = NULL;
++
++  if (!calls_speed_dial_number_valid (number, error))
++    return NULL;
++  if (!text) {
++    g_set_error_literal (error, CALLS_SPEED_DIAL_ERROR, CALLS_SPEED_DIAL_ERROR_BAD_NUMBER,
++                         _("Not a telephone number"));
++    return NULL;
++  }
++
++  path = calls_speed_dial_shortcut_path (number);
++  dir = g_path_get_dirname (path);
++  if (g_mkdir_with_parents (dir, 0755) != 0) {
++    g_set_error (error, G_FILE_ERROR, g_file_error_from_errno (errno),
++                 _("Cannot create the applications folder"));
++    return NULL;
++  }
++  if (!g_file_set_contents (path, text, -1, error))
++    return NULL;
++  return g_steal_pointer (&path);
++}
+diff --git a/src/calls-speed-dial.h b/src/calls-speed-dial.h
+index 9c601c0..e341fd8 100644
+--- a/src/calls-speed-dial.h
++++ b/src/calls-speed-dial.h
+@@ -37,5 +37,8 @@ char          **calls_speed_dial_suggest  (CallsSpeedDial *self,
+ 
+ gboolean        calls_speed_dial_number_valid (const char *number, GError **error);
+ char           *calls_speed_dial_desktop_entry (const char *name, const char *number);
++char           *calls_speed_dial_shortcut_path (const char *number);
++char           *calls_speed_dial_write_shortcut (const char *name, const char *number,
++                                                 GError **error);
+ 
+ G_END_DECLS
+diff --git a/src/meson.build b/src/meson.build
+index 8e2616b..50c648c 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -127,6 +127,7 @@ calls_sources = files(
+   'calls-settings.c',
+   'calls-sms-reply.c',
+   'calls-speed-dial.c',
++  'calls-speed-dial-ui.c',
+   'calls-ui-call-data.c',
+   'calls-ussd.c',
+   'calls-util.c',
+diff --git a/tests/test-speed-dial.c b/tests/test-speed-dial.c
+index 6221bd2..6314a50 100644
+--- a/tests/test-speed-dial.c
++++ b/tests/test-speed-dial.c
+@@ -164,13 +164,49 @@ test_desktop_entry (void)
+ }
+ 
+ 
++static void
++test_write_shortcut (void)
++{
++  g_autoptr (GError) error = NULL;
++  g_autofree char *path = calls_speed_dial_write_shortcut ("Anna", "+49 30", &error);
++  g_autofree char *path2 = NULL;
++  g_autofree char *text = NULL;
++  g_autoptr (GKeyFile) kf = g_key_file_new ();
++
++  /* too short: refused, nothing written */
++  g_assert_null (path);
++  g_assert_error (error, CALLS_SPEED_DIAL_ERROR, CALLS_SPEED_DIAL_ERROR_BAD_NUMBER);
++  g_clear_error (&error);
++
++  path = calls_speed_dial_write_shortcut ("Anna", "+49301234567", &error);
++  g_assert_no_error (error);
++  g_assert_nonnull (path);
++  g_assert_true (g_str_has_suffix (path, "/applications/org.gnome.Calls.Dial-plus49301234567.desktop"));
++  g_assert_true (g_str_has_prefix (path, g_get_user_data_dir ()));
++  g_assert_true (g_file_get_contents (path, &text, NULL, NULL));
++  g_assert_true (g_key_file_load_from_data (kf, text, -1, G_KEY_FILE_NONE, NULL));
++  g_assert_false (g_key_file_has_key (kf, "Desktop Entry", "NoDisplay", NULL));
++
++  /* the same number again replaces the entry */
++  path2 = calls_speed_dial_write_shortcut ("Anna B", "+49301234567", &error);
++  g_assert_cmpstr (path, ==, path2);
++  g_assert_no_error (error);
++
++  g_assert_null (calls_speed_dial_write_shortcut ("x", "112", &error));
++  g_clear_error (&error);
++  g_assert_null (calls_speed_dial_write_shortcut ("x", "*100#", &error));
++  g_clear_error (&error);
++}
++
++
+ int
+ main (int argc, char **argv)
+ {
+-  g_test_init (&argc, &argv, NULL);
++  g_test_init (&argc, &argv, G_TEST_OPTION_ISOLATE_DIRS, NULL);
+   g_test_add_func ("/Calls/SpeedDial/set-get", test_set_get);
+   g_test_add_func ("/Calls/SpeedDial/rejects", test_rejects);
+   g_test_add_func ("/Calls/SpeedDial/suggest", test_suggest);
++  g_test_add_func ("/Calls/SpeedDial/write-shortcut", test_write_shortcut);
+   g_test_add_func ("/Calls/SpeedDial/desktop-entry", test_desktop_entry);
+   return g_test_run ();
+ }

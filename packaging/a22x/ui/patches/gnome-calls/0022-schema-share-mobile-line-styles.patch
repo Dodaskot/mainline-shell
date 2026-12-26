@@ -1,0 +1,35 @@
+Description: Share optional local SIM labels and colours with desktop apps
+ Store the label for each physical slot independently of routing and identity.
+ Use neutral defaults when no style has been selected.
+Forwarded: no
+Last-Update: 2026-12-20
+---
+diff --git a/data/org.gnome.Calls.gschema.xml b/data/org.gnome.Calls.gschema.xml
+index 48c30fcc5cac6e3339c500725e1d7f660ecb158b..26626e30fdfc4f4111af79048e92d5df65330ea9 100644
+--- a/data/org.gnome.Calls.gschema.xml
++++ b/data/org.gnome.Calls.gschema.xml
+@@ -45,4 +45,24 @@
+     </key>
+
+   </schema>
++  <schema id="org.gnome.Calls.MobileLines" path="/org/gnome/Calls/mobile-lines/">
++    <key name="sim1-name" type="s">
++      <default>''</default>
++      <summary>Local name for the first SIM slot</summary>
++    </key>
++    <key name="sim2-name" type="s">
++      <default>''</default>
++      <summary>Local name for the second SIM slot</summary>
++    </key>
++    <key name="sim1-color" type="u">
++      <range min="0" max="6"/>
++      <default>0</default>
++      <summary>Colour of the first SIM slot</summary>
++    </key>
++    <key name="sim2-color" type="u">
++      <range min="0" max="6"/>
++      <default>0</default>
++      <summary>Colour of the second SIM slot</summary>
++    </key>
++  </schema>
+ </schemalist>

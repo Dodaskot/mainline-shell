@@ -1,0 +1,94 @@
+From 4ab0b79085588fcee8fcc2e1935659b81be8ceb2 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Tue, 22 Dec 2026 15:46:58 +0100
+Subject: [PATCH] tests: check the silence button and the SIM sound of a call
+ during a conversation
+
+A call that comes in on a card with its own sound during a conversation
+rings once, the silence button stops only that ring, and the conversation
+stays active.
+---
+ tests/meson.build   |  9 +++++++--
+ tests/test-ringer.c | 35 +++++++++++++++++++++++++++++++++++
+ 2 files changed, 42 insertions(+), 2 deletions(-)
+
+diff --git a/tests/meson.build b/tests/meson.build
+index 029fa9a..326bae1 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -118,7 +118,7 @@ tests = [
+   ['call-duration', ['test-call-duration.c']],
+   ['callback-reminder', ['test-callback-reminder.c']],
+   ['post-dial', ['test-post-dial.c']],
+-  ['ringer', ['mock-call.c', 'test-ringer.c'], {'extra_link_with': libfeedback, 'extra_test_deps': [compiled]}],
++  ['ringer', ['mock-call.c', 'test-ringer.c'], {'extra_link_with': libfeedback, 'extra_test_deps': [compiled], 'timeout': 120}],
+   ['speed-dial', ['test-speed-dial.c']],
+   ['service-providers', ['test-service-providers.c']],
+   ['settings', ['test-settings.c']],
+@@ -321,7 +321,12 @@ foreach t : tests
+     test_deps += t[2]['extra_test_deps']
+   endif
+ 
+-  test(t[0], exe, env: test_env, depends: test_deps)
++  test_timeout = 30
++  if t.length() == 3 and t[2].has_key('timeout')
++    test_timeout = t[2]['timeout']
++  endif
++
++  test(t[0], exe, env: test_env, depends: test_deps, timeout: test_timeout)
+ endforeach
+ 
+ 
+diff --git a/tests/test-ringer.c b/tests/test-ringer.c
+index e96204d..4cd8b4a 100644
+--- a/tests/test-ringer.c
++++ b/tests/test-ringer.c
+@@ -532,6 +532,39 @@ test_line_sound_silence_button (RingerFixture *fixture, gconstpointer user_data)
+   settle_end (fixture);
+ }
+ 
++/* A call comes in during a conversation on a card with its own sound: the
++ * ringer is soft, one event is one sound, the silence button stops it and the
++ * conversation is not touched. */
++static void
++test_line_sound_during_conversation (RingerFixture *fixture, gconstpointer user_data)
++{
++  current_key = "card-a";
++  calls_ringer_set_line_key_func (fixture->ringer, test_line_key, NULL);
++  calls_call_set_state (CALLS_CALL (fixture->call_one), CALLS_CALL_STATE_ACTIVE);
++  add_call (fixture->manager, fixture->ui_call_one);
++  settle (fixture);
++  g_assert_cmpint (calls_ringer_get_state (fixture->ringer), ==, CALLS_RING_STATE_INACTIVE);
++
++  mock_trigger_count = 0;
++  calls_call_set_state (CALLS_CALL (fixture->call_two), CALLS_CALL_STATE_INCOMING);
++  add_call (fixture->manager, fixture->ui_call_two);
++  settle (fixture);
++  g_assert_cmpint (calls_ringer_get_state (fixture->ringer), !=, CALLS_RING_STATE_INACTIVE);
++  g_assert_cmpuint (mock_trigger_count, ==, 1);   /* one event, one sound */
++
++  cui_call_silence (CUI_CALL (fixture->ui_call_two));
++  settle (fixture);
++  g_assert_true (calls_ui_call_data_get_silenced (fixture->ui_call_two));
++  g_assert_false (calls_ui_call_data_get_silenced (fixture->ui_call_one));
++  g_assert_cmpint (calls_ringer_get_state (fixture->ringer), ==, CALLS_RING_STATE_INACTIVE);
++  g_assert_cmpuint (mock_trigger_count, ==, 1);
++  g_assert_cmpint (calls_call_get_state (CALLS_CALL (fixture->call_one)), ==, CALLS_CALL_STATE_ACTIVE);
++
++  remove_call (fixture->manager, fixture->ui_call_two);
++  remove_call (fixture->manager, fixture->ui_call_one);
++  settle_end (fixture);
++}
++
+ static void
+ test_line_ring_resolve_rules (void)
+ {
+@@ -603,6 +636,8 @@ main (int   argc,
+               setup_ringer, test_line_sound_one_ring_one_sound, tear_down_ringer);
+   g_test_add ("/Calls/Ringer/line/silence-button", RingerFixture, NULL,
+               setup_ringer, test_line_sound_silence_button, tear_down_ringer);
++  g_test_add ("/Calls/Ringer/line/during-conversation", RingerFixture, NULL,
++              setup_ringer, test_line_sound_during_conversation, tear_down_ringer);
+   g_test_add ("/Calls/Ringer/line/silence-rule-wins", RingerFixture, NULL,
+               setup_ringer, test_line_sound_silence_rule_wins, tear_down_ringer);
+   return g_test_run ();

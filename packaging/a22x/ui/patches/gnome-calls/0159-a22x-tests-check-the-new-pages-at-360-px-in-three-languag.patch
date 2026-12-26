@@ -1,0 +1,320 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 02:17:50 +0100
+Subject: [PATCH] tests: check the new pages at 360 px in three languages
+
+The list of contacts, the dialogs of a number, the question of an outdated
+shortcut and the keys dialog, in the real application in English, German and
+Ukrainian: ordinary and large text, light and dark, no page needs more than
+360 px. CALLS_SNAPSHOT_DIR keeps the pictures.
+---
+ tests/meson.build     |  27 +++++
+ tests/test-e2e-look.c | 261 ++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 288 insertions(+)
+ create mode 100644 tests/test-e2e-look.c
+
+diff --git a/tests/meson.build b/tests/meson.build
+index aba9091..1d27673 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -329,6 +329,33 @@ test(
+   depends: [e2e_call_keys, compiled, shell_schema],
+ )
+ 
++e2e_look = executable(
++  'e2e-look',
++  'test-e2e-look.c',
++  calls_resources,
++  c_args: ['-DFOR_TESTING'],
++  link_args: test_link_args,
++  pie: true,
++  link_with: [calls_vala, libcalls, folks_stand_in],
++  dependencies: calls_deps,
++  include_directories: [calls_includes],
++)
++foreach language : ['en', 'de', 'uk']
++  test(
++    'e2e-look-' + language,
++    find_program('dbus-run-session'),
++    args: [e2e_look.full_path(), language, meson.project_build_root() / 'po'],
++    env: test_env + [
++      'GSETTINGS_SCHEMA_DIR=@0@/data:@1@'.format(
++        meson.project_build_root(),
++        meson.current_build_dir(),
++      ),
++    ],
++    depends: [e2e_look, compiled, shell_schema],
++    timeout: 120,
++  )
++endforeach
++
+ mm_call_test = executable(
+   'mm-call',
+   'test-mm-call.c',
+diff --git a/tests/test-e2e-look.c b/tests/test-e2e-look.c
+new file mode 100644
+index 0000000..377c3de
+--- /dev/null
++++ b/tests/test-e2e-look.c
+@@ -0,0 +1,261 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * usage: e2e-look LANGUAGE DIRECTORY-OF-THE-TRANSLATIONS
++ *
++ * The parts of the main window that this series adds, in the real application
++ * with one language: nothing needs more than the 360 px of a phone, with
++ * ordinary and with large text, light and dark. With CALLS_SNAPSHOT_DIR the
++ * pictures are kept.
++ */
++
++#include "e2e-app.h"
++#include "calls-contacts-row.h"
++#include "calls-origin.h"
++#include "calls-speed-dial-ui.h"
++#include "folks-stand-in.h"
++
++#include <adwaita.h>
++#include <libintl.h>
++#include <locale.h>
++#include <string.h>
++#include <unistd.h>
++
++static const char *language;
++static StandInStore *book;
++
++
++static gboolean
++is_main_window (GtkWidget *w, gconstpointer unused)
++{
++  return g_str_equal (G_OBJECT_TYPE_NAME (w), "CallsMainWindow");
++}
++
++
++static gboolean
++is_stack (GtkWidget *w, gconstpointer page)
++{
++  return ADW_IS_VIEW_STACK (w) && adw_view_stack_get_child_by_name (ADW_VIEW_STACK (w), page);
++}
++
++
++static gboolean
++is_contact (GtkWidget *w, gconstpointer unused)
++{
++  return CALLS_IS_CONTACTS_ROW (w);
++}
++
++
++static gboolean
++is_number (GtkWidget *w, gconstpointer unused)
++{
++  return GTK_IS_LABEL (w) && g_object_get_data (G_OBJECT (w), "number");
++}
++
++
++static void
++look (const char *name)
++{
++  GtkWidget *window = e2e_find (is_main_window, NULL);
++  GtkSettings *settings = gtk_settings_get_default ();
++  AdwStyleManager *style = adw_style_manager_get_default ();
++  const char *dir = g_getenv ("CALLS_SNAPSHOT_DIR");
++  int dpi;
++
++  g_object_get (settings, "gtk-xft-dpi", &dpi, NULL);
++  for (guint i = 0; i < 4; i++) {
++    gboolean large = i & 1, dark = i & 2;
++    int minimum;
++
++    g_object_set (settings, "gtk-xft-dpi", large ? dpi * 3 / 2 : dpi, NULL);
++    adw_style_manager_set_color_scheme (style, dark ? ADW_COLOR_SCHEME_FORCE_DARK :
++                                        ADW_COLOR_SCHEME_FORCE_LIGHT);
++    g_test_message ("%s, large text: %d, dark: %d", name, large, dark);
++    e2e_pump (0.6);
++    gtk_widget_measure (window, GTK_ORIENTATION_HORIZONTAL, -1, &minimum, NULL, NULL, NULL);
++    if (minimum > 360 || gtk_widget_get_width (window) != 360)
++      g_error ("%s in %s needs %d px and has %d, large text: %d", name, language, minimum,
++               gtk_widget_get_width (window), large);
++
++    if (dir) {
++      g_autofree char *path = g_strdup_printf ("%s/%s-%s%s%s.png", dir, name, language,
++                                               large ? "-large" : "", dark ? "-dark" : "");
++      g_autoptr (GdkPaintable) paintable = gtk_widget_paintable_new (window);
++      g_autoptr (GtkSnapshot) snapshot = gtk_snapshot_new ();
++      g_autoptr (GskRenderNode) node = NULL;
++      g_autoptr (GdkTexture) texture = NULL;
++
++      gdk_paintable_snapshot (paintable, snapshot, gtk_widget_get_width (window),
++                              gtk_widget_get_height (window));
++      node = gtk_snapshot_free_to_node (g_steal_pointer (&snapshot));
++      texture = gsk_renderer_render_texture (gtk_native_get_renderer (GTK_NATIVE (window)), node, NULL);
++      g_assert_true (gdk_texture_save_to_png (texture, path));
++    }
++  }
++  g_object_set (settings, "gtk-xft-dpi", dpi, NULL);
++  adw_style_manager_set_color_scheme (style, ADW_COLOR_SCHEME_DEFAULT);
++}
++
++
++static void
++close_dialog (GtkWidget *window)
++{
++  AdwDialog *dialog = adw_application_window_get_visible_dialog (ADW_APPLICATION_WINDOW (window));
++
++  g_assert_nonnull (dialog);
++  adw_dialog_force_close (dialog);
++  WAIT_UNTIL (!adw_application_window_get_visible_dialog (ADW_APPLICATION_WINDOW (window)), 10);
++}
++
++
++static void
++show_page (const char *page)
++{
++  adw_view_stack_set_visible_child_name (ADW_VIEW_STACK (e2e_find (is_stack, page)), page);
++}
++
++
++static void
++scenario (GApplication *app)
++{
++  g_autoptr (CallsOrigin) origin =
++    g_list_model_get_item (calls_manager_get_origins (calls_manager_get_default ()), 0);
++  const char *long_name = "Maximiliane Oberhauser-Schwarzenberger";
++  GtkWidget *window = NULL;
++  g_autoptr (StandInPersona) favourite = NULL;
++
++  WAIT_UNTIL ((window = e2e_find (is_main_window, NULL)) && gtk_widget_get_mapped (window), 10);
++  /* The first size counts when there is no window manager, and a server
++   * without a compositor takes a border from it. */
++  g_object_set (gtk_settings_get_default (), "gtk-enable-animations", FALSE, NULL);
++  for (int width = 360; gtk_widget_get_width (window) != 360;) {
++    gtk_widget_set_visible (window, FALSE);
++    gtk_window_set_default_size (GTK_WINDOW (window), width, 720);
++    gtk_window_present (GTK_WINDOW (window));
++    WAIT_UNTIL (gtk_widget_get_mapped (window), 10);
++    e2e_pump (0.5);
++    g_assert_cmpint (gtk_widget_get_width (window), <=, 360);
++    width += 360 - gtk_widget_get_width (window);
++  }
++  stand_in_store_put (book, "a", "Anna", "+4930888888");
++  stand_in_store_put (book, "b", long_name, "+4915550000001");
++  stand_in_store_put (book, "c", "Carl", "+4930666666");
++  favourite = stand_in_store_find (book, "b");
++  g_object_set (favourite, "is-favourite", TRUE, NULL);
++  for (guint i = 0; i < 3; i++) {
++    calls_origin_dial (origin, "+4930666666");
++    WAIT_UNTIL (e2e_calls_to ("+4930666666") == 1, 10);
++    e2e_hang_up_all ();
++  }
++
++  show_page ("contacts");
++  WAIT_UNTIL (e2e_find (is_contact, NULL) && e2e_find (is_number, NULL), 10);
++  look ("contacts");
++
++  calls_speed_dial_ui_assign (window, "+4915550000001");
++  look ("speed-dial");
++  close_dialog (window);
++
++  adw_dialog_present (calls_call_accent_build_dialog ("+4915550000001", NULL), window);
++  look ("colour");
++  close_dialog (window);
++
++  /* the contact with this name has another number */
++  g_action_group_activate_action (G_ACTION_GROUP (app), "dial-shortcut",
++                                  g_variant_new ("(ss)", long_name, "+4930888888"));
++  look ("shortcut");
++  close_dialog (window);
++
++  g_action_group_activate_action (G_ACTION_GROUP (app), "call-keys", NULL);
++  look ("call-keys");
++  close_dialog (window);
++
++  {
++    /* the texts really are in this language */
++    gboolean english = g_str_equal (language, "en");
++
++    g_assert_cmpint (g_str_equal (dgettext ("calls", "Favourites"), "Favourites"), ==, english);
++    g_assert_cmpint (g_str_equal (dgettext ("calls", "Call interrupted"), "Call interrupted"), ==,
++                     english);
++  }
++}
++
++
++static void
++test_look (void)
++{
++  StandInBackend *backend = stand_in_backend_install ();   /* as long as the process */
++
++  book = stand_in_backend_get_book (backend);
++  e2e_start_daemons ();
++  e2e_run (scenario);
++}
++
++
++/* The C library translates nothing in the locale C.UTF-8, and a build machine
++ * has no other. Any other name for the same data is enough. */
++static void
++use_language (void)
++{
++  g_autofree char *root = NULL;
++  g_autofree char *link = NULL;
++  g_autofree char *locale = g_strdup_printf ("%s_XX.UTF-8", language);
++  g_autoptr (GError) error = NULL;
++
++  if (g_str_equal (language, "en")) {
++    g_assert_true (g_setenv ("LC_ALL", "C.UTF-8", TRUE));
++    g_assert_nonnull (setlocale (LC_ALL, ""));
++    return;
++  }
++
++  root = g_dir_make_tmp ("calls-locale-XXXXXX", &error);
++  g_assert_no_error (error);
++  link = g_strdup_printf ("%s/%s_XX.utf8", root, language);
++  g_assert_cmpint (symlink ("/usr/lib/locale/C.utf8", link), ==, 0);
++  /* gtk_init() reads the environment again */
++  g_assert_true (g_setenv ("LOCPATH", root, TRUE));
++  g_assert_true (g_setenv ("LC_ALL", locale, TRUE));
++  g_assert_nonnull (setlocale (LC_ALL, ""));
++}
++
++
++/* AdwAlertDialog has a large and a small label for its heading. It measures the
++ * large one first, also when only the small one fits, and GTK warns about that
++ * whatever the text is. Any other warning still ends the test. */
++static GLogWriterOutput
++on_log (GLogLevelFlags level, const GLogField *fields, gsize n_fields, gpointer unused)
++{
++  for (gsize i = 0; i < n_fields; i++) {
++    const char *at = NULL;
++
++    if (g_str_equal (fields[i].key, "MESSAGE") &&
++        g_str_has_prefix (fields[i].value, "Trying to measure GtkLabel 0x"))
++      at = (const char *) fields[i].value + strlen ("Trying to measure GtkLabel ");
++    if (at) {
++      GtkWidget *label = GSIZE_TO_POINTER (g_ascii_strtoull (at, NULL, 16));
++
++      if (gtk_widget_get_ancestor (label, ADW_TYPE_ALERT_DIALOG) &&
++          g_str_equal (G_OBJECT_TYPE_NAME (gtk_widget_get_parent (label)), "AdwGizmo"))
++        return G_LOG_WRITER_HANDLED;
++    }
++  }
++  return g_log_writer_default (level, fields, n_fields, NULL);
++}
++
++
++int
++main (int argc, char **argv)
++{
++  g_log_set_writer_func (on_log, NULL, NULL);
++  g_assert_true (g_setenv ("FOLKS_BACKENDS_ALLOWED", "stand-in", TRUE));
++  g_assert_true (g_setenv ("FOLKS_PRIMARY_STORE", "stand-in:book", TRUE));
++  e2e_init (&argc, &argv);
++  g_assert_cmpint (argc, ==, 3);
++  language = argv[1];
++  use_language ();
++  g_assert_true (g_setenv ("LANGUAGE", language, TRUE));
++  bindtextdomain ("calls", argv[2]);
++  bind_textdomain_codeset ("calls", "UTF-8");
++  textdomain ("calls");
++  g_test_add_func ("/Calls/e2e/look", test_look);
++  return g_test_run ();
++}

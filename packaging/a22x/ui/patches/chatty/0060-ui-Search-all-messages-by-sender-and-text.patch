@@ -1,0 +1,726 @@
+From 1a2bf51f496a3a295dbd0ad54d15a1a43b944f6c Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 02:46:57 +0100
+Subject: [PATCH 60/64] ui: Search all messages by sender and text
+
+Both conditions apply together. Archived conversations are included and marked, blocked and deleted ones are not. A sender can be given by contact name or by a part of the number, and only received messages count. A result opens at its message.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ po/POTFILES.in                     |   1 +
+ po/de.po                           |  21 ++
+ po/uk.po                           |  22 ++
+ src/chatty-window.c                |  26 ++
+ src/dialogs/chatty-search-dialog.c | 375 +++++++++++++++++++++++++++++
+ src/dialogs/chatty-search-dialog.h |  25 ++
+ src/meson.build                    |   1 +
+ src/ui/chatty-side-bar.ui          |   4 +
+ tests/mm-search.c                  | 115 +++++++++
+ 9 files changed, 590 insertions(+)
+ create mode 100644 src/dialogs/chatty-search-dialog.c
+ create mode 100644 src/dialogs/chatty-search-dialog.h
+
+diff --git a/po/POTFILES.in b/po/POTFILES.in
+index 4671ad1..4389170 100644
+--- a/po/POTFILES.in
++++ b/po/POTFILES.in
+@@ -63,6 +63,7 @@ src/dialogs/chatty-ma-account-details.h
+ src/dialogs/chatty-pp-account-details.c
+ src/dialogs/chatty-pp-account-details.h
+ src/dialogs/chatty-schedule-dialog.c
++src/dialogs/chatty-search-dialog.c
+ src/dialogs/chatty-settings-dialog.c
+ src/dialogs/chatty-settings-dialog.h
+ src/dialogs/chatty-trash-dialog.c
+diff --git a/po/de.po b/po/de.po
+index ea4288e..c32c4e1 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -2466,3 +2466,24 @@ msgstr "Suche schließen"
+ 
+ msgid "_Find in Conversation"
+ msgstr "In Unterhaltung _suchen"
++
++#, c-format
++msgid "Only the newest %u message is shown"
++msgid_plural "Only the newest %u messages are shown"
++msgstr[0] "Nur die neueste %u Nachricht wird angezeigt"
++msgstr[1] "Nur die neuesten %u Nachrichten werden angezeigt"
++
++msgid "Enter a sender, a text or both."
++msgstr "Geben Sie einen Absender, einen Text oder beides ein."
++
++msgid "Text"
++msgstr "Text"
++
++msgid "Sender"
++msgstr "Absender"
++
++msgid "Search Messages"
++msgstr "Nachrichten suchen"
++
++msgid "Search _Messages"
++msgstr "_Nachrichten suchen"
+diff --git a/po/uk.po b/po/uk.po
+index 69042a7..9f14965 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -2497,3 +2497,25 @@ msgstr "Закрити пошук"
+ 
+ msgid "_Find in Conversation"
+ msgstr "Знайти в _розмові"
++
++#, c-format
++msgid "Only the newest %u message is shown"
++msgid_plural "Only the newest %u messages are shown"
++msgstr[0] "Показано лише %u найновіше повідомлення"
++msgstr[1] "Показано лише %u найновіші повідомлення"
++msgstr[2] "Показано лише %u найновіших повідомлень"
++
++msgid "Enter a sender, a text or both."
++msgstr "Введіть відправника, текст або обидва."
++
++msgid "Text"
++msgstr "Текст"
++
++msgid "Sender"
++msgstr "Відправник"
++
++msgid "Search Messages"
++msgstr "Пошук повідомлень"
++
++msgid "Search _Messages"
++msgstr "Пошук _повідомлень"
+diff --git a/src/chatty-window.c b/src/chatty-window.c
+index c1ba5b3..22b6e67 100644
+--- a/src/chatty-window.c
++++ b/src/chatty-window.c
+@@ -30,6 +30,7 @@
+ #include "chatty-utils.h"
+ #include "dialogs/chatty-info-dialog.h"
+ #include "dialogs/chatty-schedule-dialog.h"
++#include "dialogs/chatty-search-dialog.h"
+ #include "dialogs/chatty-trash-dialog.h"
+ #include "dialogs/chatty-settings-dialog.h"
+ #include "dialogs/chatty-new-chat-dialog.h"
+@@ -688,6 +689,30 @@ chatty_window_show_scheduled (GtkWidget  *widget,
+     chatty_schedule_dialog_present (widget, schedule, NULL);
+ }
+ 
++static void
++window_open_message (ChattyChat *chat,
++                     const char *uid,
++                     gpointer    user_data)
++{
++  ChattyWindow *self = CHATTY_WINDOW (user_data);
++
++  chatty_window_open_chat (self, chat);
++  chatty_window_enable_per_chat_actions (self, TRUE);
++  chatty_main_view_jump (CHATTY_MAIN_VIEW (self->main_view), uid);
++}
++
++/* The dialog cannot outlive the window it is shown in. */
++static void
++chatty_window_search_messages (GtkWidget  *widget,
++                               const char *action_name,
++                               GVariant   *param)
++{
++  ChattyWindow *self = CHATTY_WINDOW (widget);
++  ChattyAccount *account = chatty_manager_get_mm_account (self->manager);
++
++  chatty_search_dialog_present (widget, CHATTY_MM_ACCOUNT (account), window_open_message, self);
++}
++
+ static void
+ chatty_window_show_trash (GtkWidget  *widget,
+                           const char *action_name,
+@@ -959,6 +984,7 @@ chatty_window_class_init (ChattyWindowClass *klass)
+   gtk_widget_class_install_action (widget_class, "win.find-in-chat", NULL, chatty_window_find_in_chat);
+   gtk_widget_class_install_action (widget_class, "win.schedule-message", NULL, chatty_window_schedule_message);
+   gtk_widget_class_install_action (widget_class, "win.show-scheduled", NULL, chatty_window_show_scheduled);
++  gtk_widget_class_install_action (widget_class, "win.search-messages", NULL, chatty_window_search_messages);
+   gtk_widget_class_install_action (widget_class, "win.show-trash", NULL, chatty_window_show_trash);
+   gtk_widget_class_install_action (widget_class, "win.show-settings", NULL, chatty_window_show_settings);
+   gtk_widget_class_install_action (widget_class, "win.go-back", NULL, chatty_window_go_back);
+diff --git a/src/dialogs/chatty-search-dialog.c b/src/dialogs/chatty-search-dialog.c
+new file mode 100644
+index 0000000..f432a6b
+--- /dev/null
++++ b/src/dialogs/chatty-search-dialog.c
+@@ -0,0 +1,375 @@
++/* chatty-search-dialog.c
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#define G_LOG_DOMAIN "chatty-search-dialog"
++
++#ifdef HAVE_CONFIG_H
++# include "config.h"
++#endif
++
++#include <glib/gi18n.h>
++#include <string.h>
++
++#include "chatty-clock.h"
++#include "chatty-message-search.h"
++#include "chatty-mm-chat.h"
++#include "chatty-mm-trash.h"
++#include "chatty-search-dialog.h"
++
++#define MAX_HITS 200
++
++#define CHATTY_TYPE_SEARCH_DIALOG (chatty_search_dialog_get_type ())
++G_DECLARE_FINAL_TYPE (ChattySearchDialog, chatty_search_dialog, CHATTY, SEARCH_DIALOG, AdwDialog)
++
++struct _ChattySearchDialog {
++  AdwDialog         parent_instance;
++
++  ChattyMmAccount  *account;
++  ChattySearchOpen  open;
++  gpointer          open_data;
++
++  GtkEditable      *sender;
++  GtkEditable      *text;
++  GtkLabel         *status;
++  GtkListBox       *list;
++
++  GCancellable     *cancellable;
++  GPtrArray        *hits;
++  guint             delay_id;
++};
++
++G_DEFINE_FINAL_TYPE (ChattySearchDialog, chatty_search_dialog, ADW_TYPE_DIALOG)
++
++static GtkWidget *
++wrapping_label (const char *text, const char *style)
++{
++  GtkWidget *label = gtk_label_new (text);
++
++  gtk_label_set_wrap (GTK_LABEL (label), TRUE);
++  gtk_label_set_wrap_mode (GTK_LABEL (label), PANGO_WRAP_WORD_CHAR);
++  gtk_label_set_xalign (GTK_LABEL (label), 0);
++  if (style)
++    gtk_widget_add_css_class (label, style);
++
++  return label;
++}
++
++/* The digits of a number as people write it, without a leading zero that
++ * stands for the country. NULL if @text is anything else. */
++static char *
++number_digits (const char *text)
++{
++  GString *digits = g_string_new (NULL);
++
++  for (const char *p = text; *p; p++) {
++    if (g_ascii_isdigit (*p) && (digits->len || *p != '0'))
++      g_string_append_c (digits, *p);
++    else if (!g_ascii_isdigit (*p) && !strchr ("+-()/. ", *p)) {
++      g_string_free (digits, TRUE);
++      return NULL;
++    }
++  }
++  if (digits->len < 2) {
++    g_string_free (digits, TRUE);
++    return NULL;
++  }
++
++  return g_string_free (digits, FALSE);
++}
++
++static gboolean
++sender_matches (const char *name, const char *number, const char *folded, const char *digits)
++{
++  return chatty_search_find (name, folded, NULL) || chatty_search_find (number, folded, NULL) ||
++    (digits && number && strstr (number, digits));
++}
++
++/* Contact names are not in the database: turn what was typed into the numbers
++ * of the people it fits. */
++static GHashTable *
++dialog_find_senders (ChattySearchDialog *self, const char *typed)
++{
++  GHashTable *senders = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
++  GListModel *chats = chatty_mm_account_get_chat_list (self->account);
++  g_autofree char *folded = g_utf8_casefold (typed, -1);
++  g_autofree char *digits = number_digits (typed);
++
++  for (guint i = 0; i < g_list_model_get_n_items (chats); i++) {
++    g_autoptr(ChattyChat) chat = g_list_model_get_item (chats, i);
++    GListModel *users = chatty_chat_get_users (chat);
++    const char *chat_name = chatty_chat_get_chat_name (chat);
++
++    if (chatty_chat_is_im (chat) &&
++        sender_matches (chatty_item_get_name (CHATTY_ITEM (chat)), chat_name, folded, digits))
++      g_hash_table_add (senders, g_strdup (chat_name));
++    for (guint j = 0; j < g_list_model_get_n_items (users); j++) {
++      g_autoptr(ChattyMmBuddy) buddy = g_list_model_get_item (users, j);
++      const char *number = chatty_mm_buddy_get_number (buddy);
++
++      if (number && sender_matches (chatty_item_get_name (CHATTY_ITEM (buddy)), number, folded, digits))
++        g_hash_table_add (senders, g_strdup (number));
++    }
++  }
++
++  return senders;
++}
++
++static ChattyChat *
++dialog_find_chat (ChattySearchDialog *self, ChattySearchHit *hit)
++{
++  GListModel *chats = chatty_mm_account_get_chat_list (self->account);
++
++  for (guint i = 0; i < g_list_model_get_n_items (chats); i++) {
++    g_autoptr(ChattyChat) chat = g_list_model_get_item (chats, i);
++
++    if (chatty_chat_is_im (chat) == hit->is_im &&
++        g_str_equal (chatty_chat_get_chat_name (chat), hit->chat_name))
++      return chat;
++  }
++
++  return NULL;
++}
++
++/* The place that was found, in bold, with what stands around it. */
++static char *
++hit_markup (const char *text, const char *folded)
++{
++  const char *end, *start = chatty_search_find (text, folded, &end), *from;
++  g_autofree char *before = NULL, *match = NULL, *after = NULL;
++
++  if (!start)
++    return g_markup_escape_text (text, -1);
++  from = start;
++  for (int i = 0; i < 40 && from > text; i++)
++    from = g_utf8_prev_char (from);
++  before = g_markup_escape_text (from, start - from);
++  match = g_markup_escape_text (start, end - start);
++  after = g_markup_escape_text (end, -1);
++
++  return g_strconcat (from > text ? "…" : "", before, "<b>", match, "</b>", after, NULL);
++}
++
++static void
++dialog_add_row (ChattySearchDialog *self, ChattySearchHit *hit, const char *folded)
++{
++  ChattyChat *chat = dialog_find_chat (self, hit);
++  GtkWidget *row = gtk_list_box_row_new ();
++  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 3);
++  GtkWidget *text = wrapping_label (NULL, NULL);
++  g_autofree char *markup = hit_markup (hit->text ? hit->text : "", folded);
++  g_autofree char *time = chatty_clock_get_human_time (chatty_clock_get_default (), hit->time, TRUE);
++  g_autoptr(GPtrArray) details = g_ptr_array_new ();
++  g_autofree char *caption = NULL;
++
++  g_ptr_array_add (details, time);
++  if (hit->line_label)
++    g_ptr_array_add (details, hit->line_label);
++  if (!hit->incoming)
++    g_ptr_array_add (details, (char *)C_("Outgoing message status", "Sent"));
++  if (hit->archived)
++    g_ptr_array_add (details, (char *)_("Archived"));
++  g_ptr_array_add (details, NULL);
++  caption = g_strjoinv (" · ", (char **)details->pdata);
++
++  gtk_widget_set_margin_start (box, 12);
++  gtk_widget_set_margin_end (box, 12);
++  gtk_widget_set_margin_top (box, 9);
++  gtk_widget_set_margin_bottom (box, 9);
++  gtk_box_append (GTK_BOX (box),
++                  wrapping_label (chat ? chatty_item_get_name (CHATTY_ITEM (chat)) :
++                                  hit->chat_name, "heading"));
++  gtk_label_set_markup (GTK_LABEL (text), markup);
++  gtk_label_set_lines (GTK_LABEL (text), 3);
++  gtk_label_set_ellipsize (GTK_LABEL (text), PANGO_ELLIPSIZE_END);
++  gtk_box_append (GTK_BOX (box), text);
++  gtk_box_append (GTK_BOX (box), wrapping_label (caption, "caption"));
++  gtk_list_box_row_set_child (GTK_LIST_BOX_ROW (row), box);
++  gtk_list_box_append (self->list, row);
++}
++
++static void
++dialog_show (ChattySearchDialog *self, const char *status)
++{
++  g_autofree char *folded = g_utf8_casefold (gtk_editable_get_text (self->text), -1);
++
++  gtk_list_box_remove_all (self->list);
++  /* The newest first. */
++  for (guint i = self->hits ? self->hits->len : 0; i > 0; i--)
++    dialog_add_row (self, g_ptr_array_index (self->hits, i - 1), folded);
++  gtk_widget_set_visible (GTK_WIDGET (self->list), self->hits && self->hits->len);
++  gtk_label_set_text (self->status, status);
++  gtk_widget_set_visible (GTK_WIDGET (self->status), *status);
++}
++
++static void
++dialog_hits_cb (GObject *object, GAsyncResult *result, gpointer user_data)
++{
++  g_autoptr(ChattySearchDialog) self = user_data;
++  g_autoptr(GPtrArray) hits = NULL;
++  g_autoptr(GError) error = NULL;
++  g_autofree char *more = NULL;
++
++  hits = chatty_search_finish (result, &error);
++  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
++    return;
++  g_clear_pointer (&self->hits, g_ptr_array_unref);
++  self->hits = g_steal_pointer (&hits);
++  if (self->hits && self->hits->len == MAX_HITS)
++    more = g_strdup_printf (ngettext ("Only the newest %u message is shown",
++                                      "Only the newest %u messages are shown", MAX_HITS), MAX_HITS);
++  dialog_show (self, !self->hits ? _("The messages could not be searched") :
++               !self->hits->len ? _("No matching messages") : more ? more : "");
++}
++
++static void
++dialog_search (gpointer user_data)
++{
++  ChattySearchDialog *self = user_data;
++  const char *sender = gtk_editable_get_text (self->sender);
++  const char *text = gtk_editable_get_text (self->text);
++  ChattySearchQuery *query;
++
++  self->delay_id = 0;
++  g_clear_pointer (&self->hits, g_ptr_array_unref);
++  if (!*sender && !*text) {
++    dialog_show (self, _("Enter a sender, a text or both."));
++    return;
++  }
++
++  self->cancellable = g_cancellable_new ();
++  query = chatty_search_query_new ();
++  query->text = g_strdup (text);
++  query->limit = MAX_HITS;
++  if (*sender)
++    query->senders = dialog_find_senders (self, sender);
++  chatty_search_async (chatty_mm_account_get_history (self->account), query, self->cancellable,
++                       dialog_hits_cb, g_object_ref (self));
++}
++
++/* An answer to what was typed before must not arrive any more. */
++static void
++dialog_changed_cb (ChattySearchDialog *self)
++{
++  if (self->cancellable)
++    g_cancellable_cancel (self->cancellable);
++  g_clear_object (&self->cancellable);
++  g_clear_handle_id (&self->delay_id, g_source_remove);
++  self->delay_id = g_timeout_add_once (250, dialog_search, self);
++}
++
++static void
++dialog_row_cb (ChattySearchDialog *self, GtkListBoxRow *row)
++{
++  ChattySearchHit *hit = g_ptr_array_index (self->hits,
++                                            self->hits->len - 1 - gtk_list_box_row_get_index (row));
++  ChattyChat *found = dialog_find_chat (self, hit);
++  g_autoptr(ChattyChat) chat = found ? g_object_ref (found) : NULL;
++  g_autofree char *uid = g_strdup (hit->uid);
++
++  if (!chat)
++    return;
++  adw_dialog_close (ADW_DIALOG (self));
++  self->open (chat, uid, self->open_data);
++}
++
++static void
++chatty_search_dialog_dispose (GObject *object)
++{
++  ChattySearchDialog *self = CHATTY_SEARCH_DIALOG (object);
++
++  g_clear_handle_id (&self->delay_id, g_source_remove);
++  if (self->cancellable)
++    g_cancellable_cancel (self->cancellable);
++  g_clear_object (&self->cancellable);
++  g_clear_object (&self->account);
++  g_clear_pointer (&self->hits, g_ptr_array_unref);
++
++  G_OBJECT_CLASS (chatty_search_dialog_parent_class)->dispose (object);
++}
++
++static void
++chatty_search_dialog_class_init (ChattySearchDialogClass *klass)
++{
++  G_OBJECT_CLASS (klass)->dispose = chatty_search_dialog_dispose;
++}
++
++static GtkEditable *
++dialog_entry (ChattySearchDialog *self, GtkListBox *box, const char *title)
++{
++  GtkWidget *entry = adw_entry_row_new ();
++
++  adw_preferences_row_set_title (ADW_PREFERENCES_ROW (entry), title);
++  g_signal_connect_object (entry, "changed", G_CALLBACK (dialog_changed_cb), self,
++                           G_CONNECT_SWAPPED);
++  gtk_list_box_append (box, entry);
++
++  return GTK_EDITABLE (entry);
++}
++
++static GtkListBox *
++dialog_list (void)
++{
++  GtkWidget *list = gtk_list_box_new ();
++
++  gtk_list_box_set_selection_mode (GTK_LIST_BOX (list), GTK_SELECTION_NONE);
++  gtk_widget_add_css_class (list, "boxed-list");
++
++  return GTK_LIST_BOX (list);
++}
++
++static void
++chatty_search_dialog_init (ChattySearchDialog *self)
++{
++  GtkWidget *view = adw_toolbar_view_new ();
++  GtkWidget *scroller = gtk_scrolled_window_new ();
++  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 12);
++  GtkListBox *fields = dialog_list ();
++
++  self->text = dialog_entry (self, fields, _("Text"));
++  self->sender = dialog_entry (self, fields, _("Sender"));
++  self->status = GTK_LABEL (wrapping_label (NULL, NULL));
++  gtk_label_set_xalign (self->status, 0.5);
++  gtk_label_set_justify (self->status, GTK_JUSTIFY_CENTER);
++  self->list = dialog_list ();
++  gtk_widget_add_css_class (GTK_WIDGET (self->list), "search-results");
++  g_signal_connect_object (self->list, "row-activated", G_CALLBACK (dialog_row_cb), self,
++                           G_CONNECT_SWAPPED);
++
++  gtk_widget_set_margin_start (box, 12);
++  gtk_widget_set_margin_end (box, 12);
++  gtk_widget_set_margin_top (box, 12);
++  gtk_widget_set_margin_bottom (box, 12);
++  gtk_box_append (GTK_BOX (box), GTK_WIDGET (fields));
++  gtk_box_append (GTK_BOX (box), GTK_WIDGET (self->status));
++  gtk_box_append (GTK_BOX (box), GTK_WIDGET (self->list));
++  gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (scroller),
++                                  GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
++  gtk_scrolled_window_set_child (GTK_SCROLLED_WINDOW (scroller), box);
++  adw_toolbar_view_add_top_bar (ADW_TOOLBAR_VIEW (view), adw_header_bar_new ());
++  adw_toolbar_view_set_content (ADW_TOOLBAR_VIEW (view), scroller);
++  adw_dialog_set_title (ADW_DIALOG (self), _("Search Messages"));
++  adw_dialog_set_content_width (ADW_DIALOG (self), 360);
++  adw_dialog_set_content_height (ADW_DIALOG (self), 600);
++  adw_dialog_set_child (ADW_DIALOG (self), view);
++  adw_dialog_set_focus (ADW_DIALOG (self), GTK_WIDGET (self->text));
++}
++
++void
++chatty_search_dialog_present (GtkWidget        *parent,
++                              ChattyMmAccount  *account,
++                              ChattySearchOpen  open,
++                              gpointer          data)
++{
++  ChattySearchDialog *self;
++
++  g_return_if_fail (CHATTY_IS_MM_ACCOUNT (account));
++
++  self = g_object_new (CHATTY_TYPE_SEARCH_DIALOG, NULL);
++  self->account = g_object_ref (account);
++  self->open = open;
++  self->open_data = data;
++  dialog_show (self, _("Enter a sender, a text or both."));
++  adw_dialog_present (ADW_DIALOG (self), parent);
++}
+diff --git a/src/dialogs/chatty-search-dialog.h b/src/dialogs/chatty-search-dialog.h
+new file mode 100644
+index 0000000..4bfb8d3
+--- /dev/null
++++ b/src/dialogs/chatty-search-dialog.h
+@@ -0,0 +1,25 @@
++/* chatty-search-dialog.h
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#pragma once
++
++#include <adwaita.h>
++
++#include "chatty-chat.h"
++#include "chatty-mm-account.h"
++
++G_BEGIN_DECLS
++
++typedef void (*ChattySearchOpen) (ChattyChat *chat,
++                                  const char *uid,
++                                  gpointer    data);
++
++/* Look through all SMS and MMS by sender and text. */
++void chatty_search_dialog_present (GtkWidget        *parent,
++                                   ChattyMmAccount  *account,
++                                   ChattySearchOpen  open,
++                                   gpointer          data);
++
++G_END_DECLS
+diff --git a/src/meson.build b/src/meson.build
+index 1ed318c..73d1e3d 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -25,6 +25,7 @@ libsrc += [
+   'dialogs/chatty-new-muc-dialog.c',
+   'dialogs/chatty-pp-account-details.c',
+   'dialogs/chatty-schedule-dialog.c',
++  'dialogs/chatty-search-dialog.c',
+   'dialogs/chatty-settings-dialog.c',
+   'dialogs/chatty-trash-dialog.c',
+   'dialogs/chatty-wrong-pw-dialog.c',
+diff --git a/src/ui/chatty-side-bar.ui b/src/ui/chatty-side-bar.ui
+index 5067e11..051864f 100644
+--- a/src/ui/chatty-side-bar.ui
++++ b/src/ui/chatty-side-bar.ui
+@@ -136,6 +136,10 @@
+         <attribute name="label" translatable="yes" context="show archived chat list when clicked">_Archived</attribute>
+         <attribute name="action">win.show-archived</attribute>
+       </item>
++      <item>
++        <attribute name="label" translatable="yes">Search _Messages</attribute>
++        <attribute name="action">win.search-messages</attribute>
++      </item>
+       <item>
+         <attribute name="label" translatable="yes">_Trash</attribute>
+         <attribute name="action">win.show-trash</attribute>
+diff --git a/tests/mm-search.c b/tests/mm-search.c
+index c19adfb..e9e9531 100644
+--- a/tests/mm-search.c
++++ b/tests/mm-search.c
+@@ -7,6 +7,8 @@
+ #include "chatty-chat-page.c"
+ #include "chatty-message-search.h"
+ #include "chatty-attachments-bar.h"
++#include "dialogs/chatty-search-dialog.h"
++#include "chatty-mm-trash.h"
+ #include "page-shots.h"
+ 
+ #define DAY (24 * 60 * 60)
+@@ -190,6 +192,118 @@ test_page (void)
+   remove_dir (dir);
+ }
+ 
++static char *opened;
++
++static void
++opened_cb (ChattyChat *chat, const char *uid, gpointer data)
++{
++  g_free (opened);
++  opened = g_strdup (uid);
++}
++
++static void
++collect_texts (GtkWidget *row, GString *out)
++{
++  GtkWidget *label = find (row, GTK_TYPE_LABEL, "heading");
++
++  g_string_append_printf (out, "%s: %s; ", gtk_label_get_text (GTK_LABEL (label)),
++                          gtk_label_get_text (GTK_LABEL (gtk_widget_get_next_sibling (label))));
++}
++
++static char *
++results (GtkWidget *dialog)
++{
++  g_autoptr (GString) found = g_string_new (NULL);
++  GtkWidget *list = find (dialog, GTK_TYPE_LIST_BOX, "search-results");
++
++  for (GtkWidget *row = list ? gtk_widget_get_first_child (list) : NULL; row;
++       row = gtk_widget_get_next_sibling (row))
++    collect_texts (row, found);
++
++  return g_strdup (found->str);
++}
++
++/* What the dialog lists for the two fields, newest first. The earlier answer
++ * stands there until the next one comes, and that one has to stay. */
++static void
++assert_results (GtkWidget *dialog, const char *text, const char *sender, const char *expected)
++{
++  GtkWidget *fields = await (dialog, GTK_TYPE_LIST_BOX, "boxed-list");
++  g_autofree char *found = NULL;
++
++  gtk_editable_set_text (GTK_EDITABLE (gtk_list_box_get_row_at_index (GTK_LIST_BOX (fields), 0)), text);
++  gtk_editable_set_text (GTK_EDITABLE (gtk_list_box_get_row_at_index (GTK_LIST_BOX (fields), 1)), sender);
++  for (int turn = 0; turn < 100; turn++) {
++    spin (100);
++    g_free (found);
++    found = results (dialog);
++    if (g_str_equal (found, expected))
++      break;
++  }
++  spin (700);
++  g_free (found);
++  found = results (dialog);
++  g_assert_cmpstr (found, ==, expected);
++}
++
++/* One text from two senders on two cards, in an archived, a blocked and a
++ * deleted conversation. */
++static void
++test_filter (void)
++{
++  g_autofree char *dir = g_dir_make_tmp ("chatty-search-XXXXXX", NULL);
++  Phone phone = phone_start (dir);
++  const char *names[] = { "+493023125001", "Orchid", "Fern", "Moss", "Reed" };
++  ChattyChat *chats[G_N_ELEMENTS (names)];
++  GtkWidget *window = adw_window_new (), *dialog, *list;
++  g_autofree char *wanted = NULL;
++
++  for (guint i = 0; i < G_N_ELEMENTS (names); i++) {
++    chats[i] = chatty_mm_account_start_chat (phone.account, names[i]);
++    g_free (phone_write (&phone, chats[i], "Kiosk code 7", 2000 + i, CHATTY_DIRECTION_IN,
++                         i % 2 ? "SIM 2 · Cedar" : "SIM 1 · Maple"));
++    g_free (phone_write (&phone, chats[i], "nothing", 3000 + i, CHATTY_DIRECTION_IN, "SIM 1 · Maple"));
++  }
++  wanted = phone_write (&phone, chats[1], "my code is <b>9", 4000, CHATTY_DIRECTION_OUT, "SIM 2 · Cedar");
++  chatty_item_set_state (CHATTY_ITEM (chats[2]), CHATTY_ITEM_ARCHIVED);
++  chatty_item_set_state (CHATTY_ITEM (chats[3]), CHATTY_ITEM_BLOCKED);
++  g_assert_true (chatty_mm_trash_move (phone.account, chats[4]));
++
++  gtk_window_set_default_size (GTK_WINDOW (window), 360, 660);
++  adw_window_set_content (ADW_WINDOW (window), gtk_label_new (NULL));
++  gtk_window_present (GTK_WINDOW (window));
++  chatty_search_dialog_present (window, phone.account, opened_cb, NULL);
++  spin (800);
++  dialog = GTK_WIDGET (await_dialog (window));
++
++  assert_results (dialog, "", "", "");
++  assert_results (dialog, "CODE", "",
++                  "Orchid: my code is <b>9; Fern: Kiosk code 7; Orchid: Kiosk code 7; "
++                  "+493023125001: Kiosk code 7; ");
++  shots (window, "messages");
++  /* Both conditions, and only what came from that sender. */
++  assert_results (dialog, "code", "orch", "Orchid: Kiosk code 7; ");
++  assert_results (dialog, "code", "030 23125", "+493023125001: Kiosk code 7; ");
++  assert_results (dialog, "", "fern", "Fern: nothing; Fern: Kiosk code 7; ");
++  assert_results (dialog, "code", "moss", "");
++  assert_results (dialog, "code", "reed", "");
++  assert_results (dialog, "code", "nobody", "");
++  /* The same question gets the same answer. */
++  assert_results (dialog, "code", "orch", "Orchid: Kiosk code 7; ");
++  assert_results (dialog, "<b>9", "", "Orchid: my code is <b>9; ");
++
++  list = find (dialog, GTK_TYPE_LIST_BOX, "search-results");
++  gtk_widget_activate (gtk_widget_get_first_child (list));
++  spin (600);
++  g_assert_cmpstr (opened, ==, wanted);
++  WAIT_FOR (!current_dialog (window));
++
++  gtk_window_destroy (GTK_WINDOW (window));
++  spin (300);
++  phone_stop (&phone);
++  remove_dir (dir);
++}
++
+ int
+ main (int argc, char **argv)
+ {
+@@ -200,6 +314,7 @@ main (int argc, char **argv)
+   g_type_ensure (CHATTY_TYPE_ATTACHMENTS_BAR);
+   g_test_add_func ("/search/find", test_find);
+   g_test_add_func ("/search/page", test_page);
++  g_test_add_func ("/search/filter", test_filter);
+   status = g_test_run ();
+   modem_down ();
+ 
+-- 
+2.56.1
+

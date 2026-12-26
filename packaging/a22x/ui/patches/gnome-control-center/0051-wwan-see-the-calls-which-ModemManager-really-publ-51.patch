@@ -1,0 +1,93 @@
+From f8b0f54aecace41638f6997e2ad2a691867922c6 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Thu, 24 Dec 2026 11:07:03 +0100
+Subject: [PATCH] wwan: see the calls which ModemManager really publishes
+
+The guard looked for call objects in the object manager and for an unsigned
+state. ModemManager puts only the modems there: a call is a path in the
+Calls property of the voice interface, and its state is a signed integer.
+So no call was ever seen, and mobile data, its SIM and the network could be
+changed in the middle of one.
+
+Read the state of each of those paths, for half a second at most. A state
+which cannot be read counts as a call.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ panels/wwan/cc-wwan-call-guard.h | 51 +++++++++++++++++++++++++++-----
+ 1 file changed, 43 insertions(+), 8 deletions(-)
+
+diff --git a/panels/wwan/cc-wwan-call-guard.h b/panels/wwan/cc-wwan-call-guard.h
+index c89218e..380e8f2 100644
+--- a/panels/wwan/cc-wwan-call-guard.h
++++ b/panels/wwan/cc-wwan-call-guard.h
+@@ -27,8 +27,33 @@ cc_wwan_call_state_busy (guint state)
+     }
+ }
+ 
+-/* TRUE when any call object of this ModemManager is not terminated. A call
+- * whose state cannot be read counts as a call: the guard fails closed. */
++/* The click waits for this at most, for each call. */
++#define CC_WWAN_CALL_TIMEOUT_MS 500
++
++/* A call whose state cannot be read counts as a call: the guard fails
++ * closed. Only one which has been deleted in the meantime does not. */
++static inline gboolean
++cc_wwan_call_busy (GDBusConnection *bus, const char *owner, const char *path)
++{
++    g_autoptr(GError) error = NULL;
++    g_autoptr(GVariant) state = NULL;
++    g_autoptr(GVariant) reply = g_dbus_connection_call_sync (
++        bus, owner, path, "org.freedesktop.DBus.Properties", "Get",
++        g_variant_new ("(ss)", "org.freedesktop.ModemManager1.Call", "State"), G_VARIANT_TYPE ("(v)"),
++        G_DBUS_CALL_FLAGS_NO_AUTO_START, CC_WWAN_CALL_TIMEOUT_MS, NULL, &error);
++
++    if (!reply)
++        return !g_error_matches (error, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_OBJECT) &&
++               !g_error_matches (error, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_METHOD) &&
++               !g_error_matches (error, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_INTERFACE);
++    g_variant_get (reply, "(v)", &state);
++    return !g_variant_is_of_type (state, G_VARIANT_TYPE_INT32) ||
++           cc_wwan_call_state_busy ((guint) g_variant_get_int32 (state));
++}
++
++/* TRUE when any call of any modem of this ModemManager is not terminated.
++ * The object manager has the modems only: their calls are the paths in the
++ * Calls property of the voice interface. */
+ static inline gboolean
+ cc_wwan_calls_busy (GDBusObjectManager *manager)
+ {
+@@ -39,14 +64,24 @@ cc_wwan_calls_busy (GDBusObjectManager *manager)
+         return FALSE;
+     objects = g_dbus_object_manager_get_objects (manager);
+     for (GList *l = objects; l && !busy; l = l->next) {
+-        g_autoptr(GDBusInterface) call = g_dbus_object_get_interface (l->data, "org.freedesktop.ModemManager1.Call");
+-        g_autoptr(GVariant) state = NULL;
++        g_autoptr(GDBusInterface) voice =
++            g_dbus_object_get_interface (l->data, "org.freedesktop.ModemManager1.Modem.Voice");
++        g_autoptr(GVariant) calls = NULL;
++        g_autofree char *owner = NULL;
+ 
+-        if (!call)
++        /* A modem without voice has no calls. */
++        if (!G_IS_DBUS_PROXY (voice))
+             continue;
+-        state = G_IS_DBUS_PROXY (call) ? g_dbus_proxy_get_cached_property (G_DBUS_PROXY (call), "State") : NULL;
+-        busy = !state || !g_variant_is_of_type (state, G_VARIANT_TYPE_UINT32) ||
+-               cc_wwan_call_state_busy (g_variant_get_uint32 (state));
++        owner = g_dbus_proxy_get_name_owner (G_DBUS_PROXY (voice));
++        calls = g_dbus_proxy_get_cached_property (G_DBUS_PROXY (voice), "Calls");
++        if (!owner || !calls || !g_variant_is_of_type (calls, G_VARIANT_TYPE_OBJECT_PATH_ARRAY))
++            continue;
++        for (gsize i = 0; i < g_variant_n_children (calls) && !busy; i++) {
++            const char *path;
++
++            g_variant_get_child (calls, i, "&o", &path);
++            busy = cc_wwan_call_busy (g_dbus_proxy_get_connection (G_DBUS_PROXY (voice)), owner, path);
++        }
+     }
+     g_list_free_full (objects, g_object_unref);
+     return busy;
+-- 
+2.56.1
+

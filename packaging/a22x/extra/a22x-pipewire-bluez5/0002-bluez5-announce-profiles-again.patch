@@ -1,0 +1,86 @@
+Announce the profiles of a device once more a second after a change
+
+The server caches the parameters of a device. If they change while it is
+still reading the previous list from the session manager, it marks that old
+list as valid when the reading ends (remove_busy_resource in impl-device.c).
+A headset connects its profiles one after the other, so the cache can keep
+a list without the call profile until the headset connects again. WirePlumber
+then says "Could not find valid headset profile, not switching", and no call
+reaches the headset.
+
+--- a/spa/plugins/bluez5/bluez5-device.c
++++ b/spa/plugins/bluez5/bluez5-device.c
+@@ -151,6 +151,9 @@
+ #define IDX_Props		5
+ 	struct spa_param_info params[6];
+ 
++	struct spa_loop_utils *loop_utils;
++	struct spa_source *repeat;
++
+ 	struct spa_hook_list hooks;
+ 
+ 	struct props props;
+@@ -1618,6 +1621,34 @@
+ 	return changed;
+ }
+ 
++/* The server caches the list of profiles. If they change while it still reads
++ * the previous list, it keeps that one as if it were the new one. A headset
++ * connects its profiles one after the other, so without this the session
++ * manager may not learn of the call profile until the next connection. */
++#define REPEAT_NSEC	(1 * SPA_NSEC_PER_SEC)
++
++static void repeat_profiles(void *data, uint64_t expirations)
++{
++	struct impl *this = data;
++
++	/* The end of the switch announces everything again. */
++	if (this->switching_codec)
++		return;
++
++	this->info.change_mask |= SPA_DEVICE_CHANGE_MASK_PARAMS;
++	this->params[IDX_EnumProfile].flags ^= SPA_PARAM_INFO_SERIAL;
++	this->params[IDX_EnumRoute].flags ^= SPA_PARAM_INFO_SERIAL;
++	emit_info(this, false);
++}
++
++static void repeat_profiles_later(struct impl *this)
++{
++	struct timespec delay = { .tv_sec = REPEAT_NSEC / SPA_NSEC_PER_SEC };
++
++	if (this->repeat)
++		spa_loop_utils_update_timer(this->loop_utils, this->repeat, &delay, NULL, false);
++}
++
+ static void profiles_changed(void *userdata, uint32_t connected_change)
+ {
+ 	struct impl *this = userdata;
+@@ -1686,6 +1717,7 @@
+ 	this->params[IDX_Props].flags ^= SPA_PARAM_INFO_SERIAL;
+ 	this->params[IDX_PropInfo].flags ^= SPA_PARAM_INFO_SERIAL;
+ 	emit_info(this, false);
++	repeat_profiles_later(this);
+ }
+ 
+ static void device_set_changed(void *userdata)
+@@ -3309,6 +3341,9 @@
+ 	struct impl *this = (struct impl *) handle;
+ 	const struct spa_dict_item *it;
+ 
++	if (this->repeat)
++		spa_loop_utils_destroy_source(this->loop_utils, this->repeat);
++
+ 	emit_remove_nodes(this);
+ 
+ 	free(this->supported_codecs);
+@@ -3444,6 +3479,10 @@
+ 
+ 	this->device_set.impl = this;
+ 
++	this->loop_utils = spa_support_find(support, n_support, SPA_TYPE_INTERFACE_LoopUtils);
++	if (this->loop_utils)
++		this->repeat = spa_loop_utils_add_timer(this->loop_utils, repeat_profiles, this);
++
+ 	set_initial_profile(this);
+ 
+ 	return 0;

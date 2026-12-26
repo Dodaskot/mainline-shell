@@ -1,0 +1,374 @@
+Description: Fit SIM selection and accessible labels on a mobile screen
+Forwarded: no
+Last-Update: 2026-12-20
+---
+diff --git a/po/POTFILES.in b/po/POTFILES.in
+index 94d00868d4236f7d6cfe6bd7c6f8e30d16dab84c..6838963a0e65f0f5fd9a4ae085b7da1f84aa5249 100644
+--- a/po/POTFILES.in
++++ b/po/POTFILES.in
+@@ -83,6 +83,7 @@ src/ui/chatty-info-dialog.ui
+ src/ui/chatty-invite-page.ui
+ src/ui/chatty-ma-chat-info.ui
+ src/ui/chatty-main-view.ui
++src/ui/chatty-message-bar.ui
+ src/ui/chatty-message-row.ui
+ src/ui/chatty-pp-chat-info.ui
+ src/ui/chatty-mm-chat-info.ui
+diff --git a/po/uk.po b/po/uk.po
+index e956eb6dc08e01733853fc12f3e79b5919527134..b433b73a115734e446dd49d59054b5e0334e1eca 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -2194,6 +2194,23 @@ msgstr "SIM %u"
+ #~ msgid "Login failed"
+ #~ msgstr "Невдала спроба увійти"
+
++#: src/chatty-message-bar.c
++msgid "Selected SIM"
++msgstr "Вибрана SIM-картка"
++
++#: src/ui/chatty-message-bar.ui
++msgid "Attach File"
++msgstr "Прикріпити файл"
++
++#: src/ui/chatty-message-bar.ui
++msgid "Send Message"
++msgstr "Надіслати повідомлення"
++
++#: src/chatty-message-bar.c
++#, c-format
++msgid "Send SMS from %s"
++msgstr "Надіслати SMS з %s"
++
+ #: src/chatty-message-bar.c
+ msgid "Remember for this chat"
+ msgstr "Запам’ятати для цього чату"
+diff --git a/src/chatty-message-bar.c b/src/chatty-message-bar.c
+index c5ad41420b560759bc56e2e602f20961cf65bc33..eaf176d3b3f5c6c2fec7286f8a81b90bf8adcceb 100644
+--- a/src/chatty-message-bar.c
++++ b/src/chatty-message-bar.c
+@@ -523,11 +523,67 @@ message_bar_sim_chosen_cb (ChattyMessageBar *self, GtkButton *button)
+   message_bar_update_sim_button (self);
+ }
+
++/* Reserve space for the check mark and popover margins on narrow screens.
++ * A carrier or local alias may be a single long word. */
++static GtkWidget *
++message_bar_sim_label (const char *text)
++{
++  GtkWidget *label = gtk_label_new (text);
++
++  gtk_label_set_wrap (GTK_LABEL (label), TRUE);
++  gtk_label_set_wrap_mode (GTK_LABEL (label), PANGO_WRAP_WORD_CHAR);
++  gtk_label_set_max_width_chars (GTK_LABEL (label), 16);
++
++  return label;
++}
++
++static GtkWidget *
++message_bar_sim_check (const char *text)
++{
++  GtkWidget *check = gtk_check_button_new ();
++
++  gtk_check_button_set_child (GTK_CHECK_BUTTON (check),
++                              message_bar_sim_label (text));
++  gtk_accessible_update_property (GTK_ACCESSIBLE (check),
++                                  GTK_ACCESSIBLE_PROPERTY_LABEL, text, -1);
++
++  return check;
++}
++
++static GtkWidget *
++message_bar_sim_choice (const char *name,
++                        gboolean    selected)
++{
++  GtkWidget *button = gtk_button_new ();
++  GtkWidget *row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 12);
++  GtkWidget *label = message_bar_sim_label (name);
++  GtkWidget *check = gtk_image_new_from_icon_name ("object-select-symbolic");
++
++  gtk_label_set_xalign (GTK_LABEL (label), 0.0);
++  gtk_widget_set_hexpand (label, TRUE);
++  gtk_box_append (GTK_BOX (row), label);
++  gtk_widget_set_opacity (check, selected ? 1.0 : 0.0);
++  gtk_accessible_update_state (GTK_ACCESSIBLE (check),
++                               GTK_ACCESSIBLE_STATE_HIDDEN, TRUE, -1);
++  gtk_box_append (GTK_BOX (row), check);
++  gtk_button_set_child (GTK_BUTTON (button), row);
++  gtk_widget_add_css_class (button, "flat");
++  gtk_accessible_update_property (GTK_ACCESSIBLE (button),
++                                  GTK_ACCESSIBLE_PROPERTY_LABEL, name, -1);
++  if (selected) {
++    gtk_accessible_update_property (GTK_ACCESSIBLE (button),
++                                    GTK_ACCESSIBLE_PROPERTY_DESCRIPTION,
++                                    _("Selected SIM"), -1);
++  }
++
++  return button;
++}
++
+ /* Rebuilt on every opening: lines and operator names may have changed. */
+ static void
+ message_bar_fill_sim_popover (ChattyMessageBar *self)
+ {
+-  g_autoptr(GPtrArray) routes = NULL;
++  g_autoptr (GPtrArray) routes = NULL;
+   ChattyMmRoute *selected = NULL;
+   GtkWidget *box = self->sim_box, *child, *title;
+   GtkWidget *remember = NULL;
+@@ -535,7 +591,7 @@ message_bar_fill_sim_popover (ChattyMessageBar *self)
+
+   while ((child = gtk_widget_get_first_child (box)))
+     gtk_box_remove (GTK_BOX (box), child);
+-  title = gtk_label_new (_("Send SMS from"));
++  title = message_bar_sim_label (_("Send SMS from"));
+   gtk_widget_add_css_class (title, "heading");
+   gtk_widget_set_margin_bottom (title, 6);
+   gtk_box_append (GTK_BOX (box), title);
+@@ -544,23 +600,13 @@ message_bar_fill_sim_popover (ChattyMessageBar *self)
+   if (routes)
+     selected = message_bar_selected_route (self, routes);
+   if (message_bar_shared (routes))
+-    remember = gtk_check_button_new_with_label (_("Remember for this chat"));
++    remember = message_bar_sim_check (_("Remember for this chat"));
+   for (guint i = 0; routes && i < routes->len; i++) {
+     ChattyMmRoute *route = g_ptr_array_index (routes, i);
+-    GtkWidget *button, *row, *label, *check;
+-
+-    row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 12);
+-    label = gtk_label_new (chatty_mm_route_label (route));
+-    gtk_label_set_xalign (GTK_LABEL (label), 0.0);
+-    gtk_widget_set_hexpand (label, TRUE);
+-    gtk_box_append (GTK_BOX (row), label);
+-    check = gtk_image_new_from_icon_name ("object-select-symbolic");
+-    gtk_widget_set_opacity (check, route == selected ? 1.0 : 0.0);
+-    gtk_box_append (GTK_BOX (row), check);
+-
+-    button = gtk_button_new ();
+-    gtk_button_set_child (GTK_BUTTON (button), row);
+-    gtk_widget_add_css_class (button, "flat");
++    GtkWidget *button;
++
++    button = message_bar_sim_choice (chatty_mm_route_label (route),
++                                     route == selected);
+     g_object_set_data_full (G_OBJECT (button), "line-id",
+                             g_strdup (chatty_mm_route_selection (route)), g_free);
+     if (remember) {
+@@ -574,7 +620,12 @@ message_bar_fill_sim_popover (ChattyMessageBar *self)
+     gtk_box_append (GTK_BOX (box), button);
+   }
+   if (remember) {
+-    GtkWidget *reset = gtk_button_new_with_label (_("Use SMS default"));
++    GtkWidget *reset = gtk_button_new ();
++    const char *text = _("Use SMS default");
++
++    gtk_button_set_child (GTK_BUTTON (reset), message_bar_sim_label (text));
++    gtk_accessible_update_property (GTK_ACCESSIBLE (reset),
++                                    GTK_ACCESSIBLE_PROPERTY_LABEL, text, -1);
+
+     gtk_box_append (GTK_BOX (box), remember);
+     gtk_widget_add_css_class (reset, "flat");
+@@ -587,8 +638,9 @@ message_bar_fill_sim_popover (ChattyMessageBar *self)
+ static void
+ message_bar_update_sim_button (ChattyMessageBar *self)
+ {
+-  g_autoptr(GPtrArray) routes = NULL;
++  g_autoptr (GPtrArray) routes = NULL;
+   g_autofree char *short_label = NULL;
++  g_autofree char *hint = NULL;
+   ChattyMmRoute *route;
+   gboolean ask;
+
+@@ -611,16 +663,23 @@ message_bar_update_sim_button (ChattyMessageBar *self)
+   gtk_menu_button_set_label (GTK_MENU_BUTTON (self->sim_button),
+                              short_label ? short_label : _("SIM"));
+   if (reply && route) {
+-    g_autofree char *hint = g_strdup_printf (_("SMS reply via %s"), chatty_mm_route_label (route));
+-
+-    gtk_widget_set_tooltip_text (self->sim_button, hint);
++    /* Translators: %s is the SIM label for a reply to a call. */
++    hint = g_strdup_printf (_("SMS reply via %s"),
++                            chatty_mm_route_label (route));
+     gtk_widget_add_css_class (self->sim_button, "accent");
+   } else {
+     gtk_widget_remove_css_class (self->sim_button, "accent");
+-    gtk_widget_set_tooltip_text (self->sim_button,
+-                                 route ? chatty_mm_route_label (route) :
+-                                         _("Choose the SIM card to send from."));
++    if (route) {
++      /* Translators: %s is a SIM label, including its operator or alias. */
++      hint = g_strdup_printf (_("Send SMS from %s"),
++                              chatty_mm_route_label (route));
++    } else {
++      hint = g_strdup (_("Choose the SIM card to send from."));
++    }
+   }
++  gtk_widget_set_tooltip_text (self->sim_button, hint);
++  gtk_accessible_update_property (GTK_ACCESSIBLE (self->sim_button),
++                                  GTK_ACCESSIBLE_PROPERTY_LABEL, hint, -1);
+   gtk_widget_set_visible (self->sim_button, TRUE);
+   if (gtk_widget_get_mapped (self->sim_box))
+     message_bar_fill_sim_popover (self);
+@@ -814,6 +873,7 @@ mm_choose (ChattyMessageBar *self, ChattyMessage *message)
+   gboolean mms = chatty_mm_chat_is_mms (CHATTY_MM_CHAT (self->chat), message);
+   gboolean ask, stale;
+   MmComposition *pending = g_new0 (MmComposition, 1);
++  const char *prompt = _("Choose the SIM card to send from.");
+   AdwAlertDialog *dialog;
+
+   pending->bar = g_object_ref (self);
+@@ -829,8 +889,10 @@ mm_choose (ChattyMessageBar *self, ChattyMessage *message)
+     return;
+   }
+   if (!pending->routes->len) {
+-    mm_composition_done (pending, mms ? _("MMS requires a single available modem.") :
+-                                       _("No unambiguous SIM card is available for SMS."));
++    const char *error = mms ? _("MMS requires a single available modem.") :
++                        _("No unambiguous SIM card is available for SMS.");
++
++    mm_composition_done (pending, error);
+     return;
+   }
+   stale = !mms && message_bar_stale_selection (self, pending->routes);
+@@ -854,15 +916,18 @@ mm_choose (ChattyMessageBar *self, ChattyMessage *message)
+   }
+
+   dialog = ADW_ALERT_DIALOG (adw_alert_dialog_new (mms ? _("MMS") : _("SMS"),
+-      _("Choose the SIM card to send from.")));
++                                                   prompt));
+   adw_alert_dialog_add_response (dialog, "cancel", _("_Cancel"));
+   adw_alert_dialog_set_close_response (dialog, "cancel");
+   adw_alert_dialog_set_default_response (dialog, "cancel");
+   if (!mms) {
+-    pending->remember = GTK_CHECK_BUTTON (g_object_ref_sink (
+-      gtk_check_button_new_with_label (_("Prefer this line for SMS after sending"))));
+-    gtk_widget_set_tooltip_text (GTK_WIDGET (pending->remember),
+-                                 _("If the SIM cannot be identified, the preference lasts until the modem changes."));
++    const char *text = _("Prefer this line for SMS after sending");
++    const char *help = _("If the SIM cannot be identified, the preference "
++                         "lasts until the modem changes.");
++    GtkWidget *remember = message_bar_sim_check (text);
++
++    pending->remember = GTK_CHECK_BUTTON (g_object_ref_sink (remember));
++    gtk_widget_set_tooltip_text (remember, help);
+     if (message_bar_shared (pending->routes)) {
+       for (guint i = 0; i < pending->routes->len; i++) {
+         if (!chatty_mm_route_verified (g_ptr_array_index (pending->routes, i)))
+@@ -876,7 +941,7 @@ mm_choose (ChattyMessageBar *self, ChattyMessage *message)
+     g_autofree char *key = g_strdup_printf ("%u", i);
+     ChattyMmRoute *route = g_ptr_array_index (pending->routes, i);
+
+-    g_auto(GStrv) parts = g_strsplit (chatty_mm_route_label (route), "_", -1);
++    g_auto (GStrv) parts = g_strsplit (chatty_mm_route_label (route), "_", -1);
+     g_autofree char *label = g_strjoinv ("__", parts);
+
+     adw_alert_dialog_add_response (dialog, key, label);
+diff --git a/src/ui/chatty-message-bar.ui b/src/ui/chatty-message-bar.ui
+index 6f8ae9a30d390fda5bb8d8b6bfcac99f818c9def..90d0214f017a9d1a3bdbe570ea29437d2096335b 100644
+--- a/src/ui/chatty-message-bar.ui
++++ b/src/ui/chatty-message-bar.ui
+@@ -27,6 +27,10 @@
+             <property name="focus-on-click">0</property>
+             <property name="margin-end">6</property>
+             <property name="icon-name">mail-attachment-symbolic</property>
++            <property name="tooltip-text" translatable="yes">Attach File</property>
++            <accessibility>
++              <property name="label" translatable="yes">Attach File</property>
++            </accessibility>
+             <signal name="clicked" handler="message_bar_send_file_button_clicked_cb" swapped="yes"/>
+           </object>
+         </child>
+@@ -79,6 +83,10 @@
+             <property name="focus-on-click">0</property>
+             <property name="margin-start">6</property>
+             <property name="icon-name">send-symbolic</property>
++            <property name="tooltip-text" translatable="yes">Send Message</property>
++            <accessibility>
++              <property name="label" translatable="yes">Send Message</property>
++            </accessibility>
+             <signal name="clicked" handler="message_bar_send_message_button_clicked_cb" swapped="yes"/>
+           </object>
+         </child>
+diff --git a/tests/meson.build b/tests/meson.build
+index b79fa6dd2a875a37def055366e02eaebc778c048..236c2057ef0e726cf8fc1e84d646aea096b89954 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -41,6 +41,7 @@ foreach item: test_items
+ endforeach
+
+ test_items_shared_lib = [
++  'message-bar',
+   'message-row',
+   'utils',
+   'mm-line-label',
+diff --git a/tests/message-bar.c b/tests/message-bar.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..d34d486c84a67ca2c871e939f0efa68ee95c0e26
+--- /dev/null
++++ b/tests/message-bar.c
+@@ -0,0 +1,66 @@
++/* message-bar.c
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#undef NDEBUG
++#undef G_DISABLE_ASSERT
++#undef G_DISABLE_CHECKS
++#undef G_DISABLE_CAST_CHECKS
++#undef G_LOG_DOMAIN
++
++#include "chatty-message-bar.c"
++
++static void
++test_sim_choice (void)
++{
++  const char *name = "SIM 2 · WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW";
++  g_autoptr (GtkWidget) check = NULL;
++  int minimum;
++
++  for (int selected = 0; selected <= 1; selected++) {
++    g_autoptr (GtkWidget) button = NULL;
++    GtkWidget *row, *label, *icon;
++
++    button = g_object_ref_sink (message_bar_sim_choice (name, selected));
++    row = gtk_button_get_child (GTK_BUTTON (button));
++    label = gtk_widget_get_first_child (row);
++    icon = gtk_widget_get_last_child (row);
++
++    g_assert_cmpstr (gtk_label_get_text (GTK_LABEL (label)), ==, name);
++    g_assert_true (gtk_label_get_wrap (GTK_LABEL (label)));
++    gtk_widget_measure (button, GTK_ORIENTATION_HORIZONTAL, -1,
++                        &minimum, NULL, NULL, NULL);
++    g_assert_cmpint (minimum, <, 360);
++    gtk_test_accessible_assert_property (button, GTK_ACCESSIBLE_PROPERTY_LABEL,
++                                         name);
++    gtk_test_accessible_assert_state (icon, GTK_ACCESSIBLE_STATE_HIDDEN, TRUE);
++    if (selected) {
++      gtk_test_accessible_assert_property (button,
++                                           GTK_ACCESSIBLE_PROPERTY_DESCRIPTION,
++                                           "Selected SIM");
++    } else {
++      g_assert_false (gtk_test_accessible_has_property (
++                        GTK_ACCESSIBLE (button),
++                        GTK_ACCESSIBLE_PROPERTY_DESCRIPTION));
++    }
++  }
++
++  check = g_object_ref_sink (message_bar_sim_check (name));
++  gtk_test_accessible_assert_property (check, GTK_ACCESSIBLE_PROPERTY_LABEL,
++                                       name);
++  gtk_widget_measure (check, GTK_ORIENTATION_HORIZONTAL, -1,
++                      &minimum, NULL, NULL, NULL);
++  g_assert_cmpint (minimum, <, 360);
++}
++
++int
++main (int   argc,
++      char *argv[])
++{
++  gtk_test_init (&argc, &argv, NULL);
++
++  g_test_add_func ("/message-bar/sim-choice", test_sim_choice);
++
++  return g_test_run ();
++}

@@ -1,0 +1,392 @@
+Description: high contrast: rings only on real buttons, long app names on two lines
+ In high contrast every button had a 2 px ring, also the icons of the app
+ grid and flat buttons, the home bar handle showed as an empty rectangle
+ above the overview and the settings gear was square among round buttons.
+ Keep the ring where it marks a button edge (toggles, call buttons, PIN,
+ dialogs), drop it on app grid icons and flat buttons (pressed is shown as
+ background), drop the frame of the home bar, make the gear round.
+ App names in the grid wrap to two lines and end with an ellipsis instead
+ of fading out in the middle of a word.
+Forwarded: no
+Last-Update: 2026-12-22
+---
+diff --git a/src/app-grid-base-button.c b/src/app-grid-base-button.c
+index bc6b31ac10383831c136b83dadc382d54cdfc285..389864a85d0ff25ad90f0eccad1b26429cef13c0 100644
+--- a/src/app-grid-base-button.c
++++ b/src/app-grid-base-button.c
+@@ -10,7 +10,6 @@
+ 
+ #include "app-grid-base-button.h"
+ 
+-#include "fading-label.h"
+ #include "clamp.h"
+ 
+ /**
+@@ -31,7 +30,7 @@ static GParamSpec *props[PROP_LAST_PROP];
+ typedef struct {
+   GtkBox           *box;
+   GtkWidget        *button;
+-  PhoshFadingLabel *label;
++  GtkLabel         *label;
+   GtkWidget        *child;
+ } PhoshAppGridBaseButtonPrivate;
+ 
+@@ -145,7 +144,6 @@ phosh_app_grid_base_button_class_init (PhoshAppGridBaseButtonClass *klass)
+   g_object_class_install_properties (object_class, PROP_LAST_PROP, props);
+ 
+   g_type_ensure (PHOSH_TYPE_CLAMP);
+-  g_type_ensure (PHOSH_TYPE_FADING_LABEL);
+   gtk_widget_class_set_template_from_resource (widget_class,
+                                                "/mobi/phosh/ui/app-grid-base-button.ui");
+ 
+@@ -173,10 +171,10 @@ phosh_app_grid_base_button_set_label (PhoshAppGridBaseButton *self, const char *
+ 
+   priv = phosh_app_grid_base_button_get_instance_private (self);
+ 
+-  if (g_strcmp0 (label, phosh_fading_label_get_label (priv->label)) == 0)
++  if (g_strcmp0 (label, gtk_label_get_label (priv->label)) == 0)
+     return;
+ 
+-  phosh_fading_label_set_label (priv->label, label);
++  gtk_label_set_label (priv->label, label);
+   gtk_widget_set_visible (GTK_WIDGET (priv->label), label != NULL);
+ 
+   g_object_notify_by_pspec (G_OBJECT (self), props[PROP_LABEL]);
+@@ -192,7 +190,7 @@ phosh_app_grid_base_button_get_label (PhoshAppGridBaseButton *self)
+ 
+   priv = phosh_app_grid_base_button_get_instance_private (self);
+ 
+-  return phosh_fading_label_get_label (priv->label);
++  return gtk_label_get_label (priv->label);
+ }
+ 
+ /**
+diff --git a/src/stylesheet/adwaita-hc-light.css b/src/stylesheet/adwaita-hc-light.css
+index 1d4abc03bea5729329c9a3585950d9290e9956f0..dc610133e2416b1ac511f9d7ce2e1f3e2707e99b 100644
+--- a/src/stylesheet/adwaita-hc-light.css
++++ b/src/stylesheet/adwaita-hc-light.css
+@@ -21,10 +21,16 @@
+ 
+ @import url("resource:///mobi/phosh/stylesheet/common.css");
+ 
+-#top-bar, #home-bar {
++#top-bar {
+   box-shadow: inset 0 0 0 1px @phosh_borders_color;
+ }
+ 
++/* The home bar is a handle, not a button: a frame around the empty handle
++ * showed as a lone rectangle above the overview. */
++#home-bar {
++  box-shadow: none;
++}
++
+ .phosh-quick-setting,
+ button {
+   box-shadow: inset 0 0 0 2px @phosh_borders_color;
+@@ -67,3 +73,28 @@ phosh-keypad image {
+ .phosh-search-bar {
+   background-color: @phosh_button_bg_color;
+ }
++
++/* A ring marks the edge of a button. Icons of the app grid, favorites and
++ * flat buttons have no visible edge in the other themes either: no ring,
++ * the pressed state shows as background. */
++phosh-app-grid-button button,
++phosh-app-grid-button button:hover,
++phosh-app-grid-button button:disabled,
++phosh-app-grid-folder-button button,
++phosh-app-grid-folder-button button:hover,
++button.flat,
++button.flat:hover,
++button.flat:disabled {
++  box-shadow: none;
++}
++
++phosh-app-grid-button button:active,
++phosh-app-grid-folder-button button:active,
++button.flat:active {
++  background: alpha(@phosh_fg_color, 0.15);
++}
++
++/* Round like the neighbouring buttons */
++#settings-gear {
++  border-radius: 9999px;
++}
+diff --git a/src/ui/app-grid-base-button.ui b/src/ui/app-grid-base-button.ui
+index 05453ed220e07ed3a97bffd7967bac50833ef919..8037dd47cacc4459d11899f00f8d9d40595382c9 100644
+--- a/src/ui/app-grid-base-button.ui
++++ b/src/ui/app-grid-base-button.ui
+@@ -27,11 +27,17 @@
+                 <property name="orientation">vertical</property>
+                 <property name="spacing">6</property>
+                 <child>
+-                  <object class="PhoshFadingLabel" id="label">
++                  <object class="GtkLabel" id="label">
+                     <property name="visible">1</property>
+                     <property name="no-show-all">1</property>
+                     <property name="halign">center</property>
+                     <property name="valign">end</property>
++                    <property name="wrap">1</property>
++                    <property name="wrap-mode">word-char</property>
++                    <property name="lines">2</property>
++                    <property name="ellipsize">end</property>
++                    <property name="justify">center</property>
++                    <property name="max-width-chars">12</property>
+                   </object>
+                 </child>
+               </object>
+diff --git a/tests/meson.build b/tests/meson.build
+index 7ef38c2a93cbefe4b86a04dd78dbdccc16c3236c..6e11a949a833c0043c02926bae3aacbbee20843d 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -167,6 +167,7 @@ tests_unit = [
+   'head',
+   'keypad',
+   'keypad-states',
++  'hc-rings',
+   'media-player',
+   'mount-notification',
+   'notification',
+diff --git a/tests/test-app-grid-button.c b/tests/test-app-grid-button.c
+index 890efd06c42cad3eaf6f4d96e3b346ea28d305c6..0af35cbfa6059659ff6a7a96600d0c5f5ff41e7d 100644
+--- a/tests/test-app-grid-button.c
++++ b/tests/test-app-grid-button.c
+@@ -338,6 +338,65 @@ test_phosh_app_grid_button_clean_up_empty_folder (void)
+ }
+ 
+ 
++
++static GtkLabel *
++find_label (GtkWidget *w)
++{
++  if (GTK_IS_LABEL (w))
++    return GTK_LABEL (w);
++  if (GTK_IS_CONTAINER (w)) {
++    g_autoptr (GList) kids = gtk_container_get_children (GTK_CONTAINER (w));
++
++    for (GList *l = kids; l; l = l->next) {
++      GtkLabel *label = find_label (l->data);
++
++      if (label)
++        return label;
++    }
++  }
++  return NULL;
++}
++
++
++/* A long name is wrapped on two lines and ends with an ellipsis. It does
++ * not fade out, which cut the text in the middle of a word. */
++static void
++test_phosh_app_grid_button_long_label (void)
++{
++  g_autoptr (GAppInfo) info = g_app_info_create_from_commandline ("foo", "com.example.foo",
++                                                                  G_APP_INFO_CREATE_NONE, NULL);
++  GtkWidget *window = gtk_offscreen_window_new ();
++  GtkWidget *btn = phosh_app_grid_button_new (info);
++  GtkLabel *label;
++  PangoLayout *layout;
++
++  gtk_container_add (GTK_CONTAINER (window), btn);
++  phosh_app_grid_base_button_set_label (PHOSH_APP_GRID_BASE_BUTTON (btn),
++                                        "Mobile network parameters and everything else");
++  gtk_widget_show_all (window);
++  gtk_widget_set_size_request (window, 84, 200);
++  while (g_main_context_iteration (NULL, FALSE))
++    ;
++  label = find_label (btn);
++  g_assert_nonnull (label);
++  layout = gtk_label_get_layout (label);
++  g_assert_cmpint (pango_layout_get_line_count (layout), <=, 2);
++  g_assert_true (pango_layout_is_ellipsized (layout));
++  g_assert_cmpint (gtk_label_get_lines (label), ==, 2);
++
++  /* short names stay as they are */
++  phosh_app_grid_base_button_set_label (PHOSH_APP_GRID_BASE_BUTTON (btn), "Files");
++  while (g_main_context_iteration (NULL, FALSE))
++    ;
++  g_assert_false (pango_layout_is_ellipsized (gtk_label_get_layout (label)));
++  /* the popover of the button wants it alive until it is destroyed itself */
++  g_object_ref (btn);
++  gtk_container_remove (GTK_CONTAINER (window), btn);
++  gtk_widget_destroy (btn);
++  g_object_unref (btn);
++  gtk_widget_destroy (window);
++}
++
+ int
+ main (int   argc,
+       char *argv[])
+@@ -357,6 +416,7 @@ main (int   argc,
+   g_test_add_func("/phosh/app-grid-button/folder_add_action", test_phosh_app_grid_button_folder_add_action);
+   g_test_add_func("/phosh/app-grid-button/folder_new_action", test_phosh_app_grid_button_folder_new_action);
+   g_test_add_func("/phosh/app-grid-button/folder_remove_action", test_phosh_app_grid_button_folder_remove_action);
++  g_test_add_func("/phosh/app-grid-button/long_label", test_phosh_app_grid_button_long_label);
+   g_test_add_func("/phosh/app-grid-button/clean_up_empty_folder", test_phosh_app_grid_button_clean_up_empty_folder);
+ 
+   return g_test_run();
+diff --git a/tests/test-hc-rings.c b/tests/test-hc-rings.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..918b9523d55f72cf343c5afa869cd769865ddf4b
+--- /dev/null
++++ b/tests/test-hc-rings.c
+@@ -0,0 +1,159 @@
++/*
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * High contrast: a ring marks the edge of a real button only.
++ */
++
++#include "app-grid-button.h"
++#include "style-manager.h"
++
++static void
++load_hc (void)
++{
++  g_autoptr (GtkCssProvider) provider = gtk_css_provider_new ();
++
++  gtk_css_provider_load_from_resource (provider, phosh_style_manager_get_stylesheet ("HighContrast"));
++  gtk_style_context_add_provider_for_screen (gdk_screen_get_default (),
++                                             GTK_STYLE_PROVIDER (provider),
++                                             GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
++}
++
++
++static void
++settle (void)
++{
++  while (g_main_context_iteration (NULL, FALSE))
++    ;
++}
++
++
++static guint32
++pixel_at (cairo_surface_t *surface, int x, int y)
++{
++  int stride = cairo_image_surface_get_stride (surface);
++  guint8 *data = cairo_image_surface_get_data (surface);
++
++  return *(guint32 *) (data + y * stride + x * 4);
++}
++
++
++/* Draw @w and return whether its edge pixel differs from a point inside
++ * (a ring is drawn inset at the edge) */
++static gboolean
++has_ring (GtkWidget *w, GtkStateFlags flags)
++{
++  GtkAllocation a;
++  cairo_surface_t *surface;
++  cairo_t *cr;
++  gboolean ring;
++
++  gtk_widget_set_state_flags (w, flags, TRUE);
++  gtk_widget_get_allocation (w, &a);
++  g_assert_cmpint (a.width, >, 10);
++  g_assert_cmpint (a.height, >, 10);
++  surface = cairo_image_surface_create (CAIRO_FORMAT_ARGB32, a.width, a.height);
++  cr = cairo_create (surface);
++  cairo_set_source_rgb (cr, 1, 1, 1);
++  cairo_paint (cr);
++  gtk_widget_draw (w, cr);
++  cairo_destroy (cr);
++  cairo_surface_flush (surface);
++  /* middle of the top edge against the middle of the widget's flat top */
++  ring = pixel_at (surface, a.width / 2, 0) != 0xffffffff ||
++         pixel_at (surface, a.width / 2, 1) != 0xffffffff;
++  cairo_surface_destroy (surface);
++  return ring;
++}
++
++
++static GtkWidget *
++in_window (GtkWidget *w, int width, int height, GtkWidget **window)
++{
++  *window = gtk_offscreen_window_new ();
++  gtk_container_add (GTK_CONTAINER (*window), w);
++  gtk_widget_set_size_request (w, width, height);
++  gtk_widget_show_all (*window);
++  settle ();
++  return w;
++}
++
++
++static void
++test_home_bar_has_no_frame (void)
++{
++  GtkWidget *window;
++  GtkWidget *bar = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
++
++  load_hc ();
++  gtk_widget_set_name (bar, "home-bar");
++  in_window (bar, 200, 15, &window);
++  g_assert_false (has_ring (bar, GTK_STATE_FLAG_NORMAL));
++  gtk_widget_destroy (window);
++}
++
++
++static void
++test_app_grid_icon_has_no_ring (void)
++{
++  g_autoptr (GAppInfo) info = g_app_info_create_from_commandline ("foo", "com.example.foo",
++                                                                  G_APP_INFO_CREATE_NONE, NULL);
++  GtkWidget *window, *btn = phosh_app_grid_button_new (info);
++  GtkWidget *inner;
++
++  load_hc ();
++  in_window (btn, 84, 90, &window);
++  inner = gtk_bin_get_child (GTK_BIN (gtk_bin_get_child (GTK_BIN (btn))));
++  g_assert_true (GTK_IS_BUTTON (inner));
++  g_assert_false (has_ring (inner, GTK_STATE_FLAG_NORMAL));
++  g_assert_false (has_ring (inner, GTK_STATE_FLAG_PRELIGHT));
++  g_object_ref (btn);
++  gtk_container_remove (GTK_CONTAINER (window), btn);
++  gtk_widget_destroy (btn);
++  g_object_unref (btn);
++  gtk_widget_destroy (window);
++}
++
++
++/* A real button keeps its ring */
++static void
++test_regular_button_keeps_ring (void)
++{
++  GtkWidget *window;
++  GtkWidget *btn = gtk_button_new_with_label ("Dial");
++
++  load_hc ();
++  in_window (btn, 100, 40, &window);
++  g_assert_true (has_ring (btn, GTK_STATE_FLAG_NORMAL));
++  gtk_widget_destroy (window);
++}
++
++
++static void
++test_gear_is_round (void)
++{
++  GtkWidget *window;
++  GtkWidget *btn = gtk_button_new ();
++  GtkStyleContext *ctx;
++  int radius = 0;
++
++  load_hc ();
++  gtk_widget_set_name (btn, "settings-gear");
++  in_window (btn, 48, 48, &window);
++  ctx = gtk_widget_get_style_context (btn);
++  gtk_style_context_get (ctx, GTK_STATE_FLAG_NORMAL, GTK_STYLE_PROPERTY_BORDER_RADIUS, &radius, NULL);
++  g_assert_cmpint (radius, >=, 24);
++  gtk_widget_destroy (window);
++}
++
++
++int
++main (int argc, char *argv[])
++{
++  gtk_test_init (&argc, &argv, NULL);
++
++  g_test_add_func ("/phosh/hc-rings/home-bar", test_home_bar_has_no_frame);
++  g_test_add_func ("/phosh/hc-rings/app-grid-icon", test_app_grid_icon_has_no_ring);
++  g_test_add_func ("/phosh/hc-rings/regular-button", test_regular_button_keeps_ring);
++  g_test_add_func ("/phosh/hc-rings/gear-round", test_gear_is_round);
++  return g_test_run ();
++}

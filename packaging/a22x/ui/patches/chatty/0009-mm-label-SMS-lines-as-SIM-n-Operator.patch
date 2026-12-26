@@ -1,0 +1,680 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Dodaskot <Dodaskot@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 17:26:58 +0100
+Subject: [PATCH 09/11] =?UTF-8?q?mm:=20label=20SMS=20lines=20as=20"SIM=20n?=
+ =?UTF-8?q?=20=C2=B7=20Operator"?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Description: With two SIM cards Chatty showed the modem model (for
+ example "MT6833" and "MT6833 · SIM 2") followed by an operator and a
+ local tag. Label lines like a dual-SIM phone instead: "SIM n" from the
+ modem's PrimarySimSlot when it reports several SIM slots, or from a model
+ ending in "SIM n" (one modem object per SIM), then the SIM's service
+ provider name or the registered network's name. With several lines,
+ lines without a number get the smallest free one in object path order.
+ The local tag is only appended when two current lines would otherwise
+ look the same. The chat list and message footers show the short "SIM n",
+ notifications and the SIM choice show the full label. Labels are display
+ text only; the keyed line identifier still selects the line.
+Author: Dodaskot <Dodaskot@users.noreply.github.com>
+Forwarded: no
+Last-Update: 2026-12-19
+---
+ po/POTFILES.in                     |   1 +
+ src/chatty-list-row.c              |   6 +-
+ src/chatty-message-row.c           |   4 +-
+ src/mm/chatty-mm-account-private.h |   2 +
+ src/mm/chatty-mm-account.c         | 107 ++++++++++-----
+ src/mm/chatty-mm-line-label.c      | 212 +++++++++++++++++++++++++++++
+ src/mm/chatty-mm-line-label.h      |  27 ++++
+ src/mm/meson.build                 |   1 +
+ tests/meson.build                  |   1 +
+ tests/mm-line-label.c              | 129 ++++++++++++++++++
+ 10 files changed, 452 insertions(+), 38 deletions(-)
+ create mode 100644 src/mm/chatty-mm-line-label.c
+ create mode 100644 src/mm/chatty-mm-line-label.h
+ create mode 100644 tests/mm-line-label.c
+
+diff --git a/po/POTFILES.in b/po/POTFILES.in
+index 37e82c5..94d0086 100644
+--- a/po/POTFILES.in
++++ b/po/POTFILES.in
+@@ -71,6 +71,7 @@ src/matrix/chatty-ma-key-chat.c
+ src/mm/chatty-mmsd.c
+ src/mm/chatty-mmsd.h
+ src/mm/chatty-mm-account.c
++src/mm/chatty-mm-line-label.c
+ src/ui/chatty-attachment.ui
+ src/ui/chatty-chat-page.ui
+ src/ui/chatty-contact-row.ui
+diff --git a/src/chatty-list-row.c b/src/chatty-list-row.c
+index 9575fa2..ee3ce9b 100644
+--- a/src/chatty-list-row.c
++++ b/src/chatty-list-row.c
+@@ -24,6 +24,7 @@
+ #include "chatty-message.h"
+ #include "chatty-avatar.h"
+ #include "chatty-clock.h"
++#include "chatty-mm-line-label.h"
+ #include "chatty-list-row.h"
+ #include "chatty-contact-provider.h"
+ #include "chatty-settings.h"
+@@ -167,12 +168,13 @@ list_row_set_preview (ChattyListRow *self, ChattyChat *chat, const char *text)
+   g_autofree char *label = NULL;
+   GListModel *model = chatty_chat_get_messages (chat);
+   guint n_items = model ? g_list_model_get_n_items (model) : 0;
+-  const char *origin = NULL;
++  g_autofree char *origin = NULL;
+ 
+   if (n_items)
+     last = g_list_model_get_item (model, n_items - 1);
++  /* Show only "SIM n" in the list, as dual-SIM phones do. */
+   if (last)
+-    origin = chatty_message_get_sms_line_label (last);
++    origin = chatty_mm_line_short_label (chatty_message_get_sms_line_label (last));
+   if (origin && text)
+     label = g_strdup_printf ("%s · %s", origin, text);
+ 
+diff --git a/src/chatty-message-row.c b/src/chatty-message-row.c
+index 090bfc2..18bac36 100644
+--- a/src/chatty-message-row.c
++++ b/src/chatty-message-row.c
+@@ -21,6 +21,7 @@
+ #include "chatty-file.h"
+ #include "chatty-file-item.h"
+ #include "chatty-clock.h"
++#include "chatty-mm-line-label.h"
+ #include "chatty-message-row.h"
+ #include "chatty-settings.h"
+ 
+@@ -235,7 +236,8 @@ chatty_message_row_update_footer (ChattyMessageRow *self)
+                                           time_stamp, TRUE);
+ 
+   if (chatty_message_get_sms_line_label (self->message)) {
+-    g_autofree char *label = g_markup_escape_text (chatty_message_get_sms_line_label (self->message), -1);
++    g_autofree char *line = chatty_mm_line_short_label (chatty_message_get_sms_line_label (self->message));
++    g_autofree char *label = g_markup_escape_text (line, -1);
+ 
+     footer = g_strconcat (label, " · ", time_str, status_str, NULL);
+   } else
+diff --git a/src/mm/chatty-mm-account-private.h b/src/mm/chatty-mm-account-private.h
+index 40470f4..a312ceb 100644
+--- a/src/mm/chatty-mm-account-private.h
++++ b/src/mm/chatty-mm-account-private.h
+@@ -31,6 +31,8 @@ GPtrArray  *chatty_mm_account_routes       (ChattyMmAccount *self,
+ G_GNUC_INTERNAL
+ const char *chatty_mm_route_label         (ChattyMmRoute   *route);
+ G_GNUC_INTERNAL
++const char *chatty_mm_route_line_id       (ChattyMmRoute   *route);
++G_GNUC_INTERNAL
+ gboolean    chatty_mm_route_preferred     (ChattyMmRoute   *route);
+ G_GNUC_INTERNAL
+ void        chatty_mm_account_prefer_sms  (ChattyMmAccount *self,
+diff --git a/src/mm/chatty-mm-account.c b/src/mm/chatty-mm-account.c
+index e2ad6bf..0a9a42a 100644
+--- a/src/mm/chatty-mm-account.c
++++ b/src/mm/chatty-mm-account.c
+@@ -21,6 +21,7 @@
+ #include "chatty-utils.h"
+ #include "itu-e212-iso.h"
+ #include "chatty-mm-account-private.h"
++#include "chatty-mm-line-label.h"
+ #include "chatty-mm-account.h"
+ #include "chatty-log.h"
+ #include "chatty-mmsd.h"
+@@ -433,49 +434,79 @@ mm_route_live (ChattyMmAccount *self, ChattyMmRoute *route)
+     (!device->create_supported && count == 1 && !self->several_seen);
+ }
+ 
+-/* The short local tag ties the choice to the history label and distinguishes
+- * otherwise identical operators. Do not copy own numbers or card IDs into
+- * history, or infer the physical slot from an object suffix. */
+-static char *
+-mm_label_part (const char *name)
++/* Lines are shown as "SIM n · Operator" like a dual-SIM phone. The number
++ * comes from the modem's SIM slots or, for an older service, from a model
++ * ending in "SIM n". Other lines are numbered in object path order. The
++ * label is display text only. The keyed line identifier selects the line. */
++static guint
++mm_device_line_number (ChattyMmAccount *self, ChattyMmDevice *device)
+ {
+-  g_autoptr(GString) part = g_string_new (NULL);
++  GListModel *devices = G_LIST_MODEL (self->device_list);
++  guint count = g_list_model_get_n_items (devices);
++  g_autofree guint *numbers = NULL;
++  g_autofree const char **paths = NULL;
++  guint result = 0;
+ 
+-  if (name) {
+-    for (guint i = 0; *name && i < 32; name = g_utf8_next_char (name), i++) {
+-      gunichar c = g_utf8_get_char (name);
++  numbers = g_new0 (guint, count + 1);
++  paths = g_new0 (const char *, count + 1);
++  for (guint i = 0; i < count; i++) {
++    g_autoptr(ChattyMmDevice) other = g_list_model_get_item (devices, i);
++    const char * const *slots = mm_modem_get_sim_slot_paths (other->modem);
+ 
+-      if (g_unichar_isprint (c) && g_unichar_type (c) != G_UNICODE_FORMAT)
+-        g_string_append_unichar (part, c);
+-    }
++    paths[i] = mm_object_get_path (other->mm_object);
++    numbers[i] = chatty_mm_line_slot_hint (slots ? g_strv_length ((char **)slots) : 0,
++                                           mm_modem_get_primary_sim_slot (other->modem),
++                                           mm_modem_get_model (other->modem));
+   }
++  chatty_mm_line_assign_numbers (paths, numbers, count);
++  for (guint i = 0; i < count; i++) {
++    g_autoptr(ChattyMmDevice) other = g_list_model_get_item (devices, i);
+ 
+-  return g_strstrip (g_string_free (g_steal_pointer (&part), FALSE));
++    if (other == device)
++      result = numbers[i];
++  }
++  if (!result && !g_list_store_find (self->device_list, device, NULL)) {
++    const char * const *slots = mm_modem_get_sim_slot_paths (device->modem);
++
++    result = chatty_mm_line_slot_hint (slots ? g_strv_length ((char **)slots) : 0,
++                                       mm_modem_get_primary_sim_slot (device->modem),
++                                       mm_modem_get_model (device->modem));
++  }
++
++  return result;
+ }
+ 
+ static char *
+-mm_device_line_label (ChattyMmDevice *device, const char *line_id)
++mm_device_base_label (ChattyMmAccount *self, ChattyMmDevice *device)
+ {
+-  const char * const *slots = mm_modem_get_sim_slot_paths (device->modem);
+   MMModem3gpp *modem_3gpp = mm_object_peek_modem_3gpp (device->mm_object);
+-  guint slot = mm_modem_get_primary_sim_slot (device->modem);
+-  const char *name = device->sim ? mm_sim_get_operator_name (device->sim) : NULL;
+-  g_autofree char *model = mm_label_part (mm_modem_get_model (device->modem));
+-  g_autofree char *carrier = NULL;
+-  g_autofree char *prefix = NULL;
+-
+-  if ((!name || !*name) && modem_3gpp)
+-    name = mm_modem_3gpp_get_operator_name (modem_3gpp);
+-  carrier = mm_label_part (name);
+-  if (slot && slots && slots[0] && slots[1] && slot <= g_strv_length ((char **)slots))
+-    prefix = g_strdup_printf (_("SIM %u"), slot);
+-  else if (*model)
+-    prefix = g_strdup (model);
+-  else
+-    prefix = g_strdup (_("SIM"));
+-  if (*carrier)
+-    return g_strdup_printf ("%s · %s · %.8s", prefix, carrier, line_id);
+-  return g_strdup_printf ("%s · %.8s", prefix, line_id);
++
++  return chatty_mm_line_label (mm_device_line_number (self, device),
++                               device->sim ? mm_sim_get_operator_name (device->sim) : NULL,
++                               modem_3gpp ? mm_modem_3gpp_get_operator_name (modem_3gpp) : NULL,
++                               mm_modem_get_model (device->modem));
++}
++
++/* Append the short local tag only if another current line would look the
++ * same. Never copy own numbers or card identifiers into history. */
++static char *
++mm_device_line_label (ChattyMmAccount *self, ChattyMmDevice *device, const char *line_id)
++{
++  GListModel *devices = G_LIST_MODEL (self->device_list);
++  g_autofree char *label = mm_device_base_label (self, device);
++
++  for (guint i = 0; i < g_list_model_get_n_items (devices); i++) {
++    g_autoptr(ChattyMmDevice) other = g_list_model_get_item (devices, i);
++    g_autofree char *other_label = NULL;
++
++    if (other == device)
++      continue;
++    other_label = mm_device_base_label (self, other);
++    if (g_str_equal (label, other_label))
++      return g_strdup_printf ("%s · %.8s", label, line_id);
++  }
++
++  return g_steal_pointer (&label);
+ }
+ 
+ GPtrArray *
+@@ -523,7 +554,7 @@ chatty_mm_account_routes (ChattyMmAccount *self, gboolean mms, gboolean *ask)
+     route->owner = g_strdup (owner);
+     route->mms = mms;
+     route->line_id = mm_device_line_id (self, device);
+-    route->label = mm_device_line_label (device, route->line_id);
++    route->label = mm_device_line_label (self, device, route->line_id);
+     route->preferred = !mms && g_strcmp0 (preferred, route->line_id) == 0;
+     if (mm_route_live (self, route))
+       g_ptr_array_add (choices, route);
+@@ -548,6 +579,12 @@ chatty_mm_route_label (ChattyMmRoute *route)
+   return route->label;
+ }
+ 
++const char *
++chatty_mm_route_line_id (ChattyMmRoute *route)
++{
++  return route->line_id;
++}
++
+ gboolean
+ chatty_mm_route_preferred (ChattyMmRoute *route)
+ {
+@@ -1138,7 +1175,7 @@ mm_account_add_sms (ChattyMmAccount *self,
+       !mm_sms_current (self, device, sms) || g_hash_table_contains (device->processed, path))
+     return FALSE;
+   line_id = mm_device_line_id (self, device);
+-  label = mm_device_line_label (device, line_id);
++  label = mm_device_line_label (self, device, line_id);
+ 
+   phone = chatty_utils_check_phonenumber (mm_sms_get_number (sms),
+                                           chatty_settings_get_country_iso_code (chatty_settings_get_default ()));
+diff --git a/src/mm/chatty-mm-line-label.c b/src/mm/chatty-mm-line-label.c
+new file mode 100644
+index 0000000..18ffe96
+--- /dev/null
++++ b/src/mm/chatty-mm-line-label.c
+@@ -0,0 +1,212 @@
++/* chatty-mm-line-label.c
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#ifdef HAVE_CONFIG_H
++# include "config.h"
++#endif
++
++#include <string.h>
++#include <glib/gi18n.h>
++
++#include "chatty-mm-line-label.h"
++
++#define MAX_LINES 9
++
++/* Keep printable characters only and limit the length of untrusted names. */
++static char *
++line_label_part (const char *name)
++{
++  g_autoptr(GString) part = g_string_new (NULL);
++
++  if (name) {
++    for (guint i = 0; *name && i < 32; name = g_utf8_next_char (name), i++) {
++      gunichar c = g_utf8_get_char (name);
++
++      if (g_unichar_isprint (c) && g_unichar_type (c) != G_UNICODE_FORMAT)
++        g_string_append_unichar (part, c);
++    }
++  }
++
++  return g_strstrip (g_string_free (g_steal_pointer (&part), FALSE));
++}
++
++/* An older A22x service publishes one modem object per SIM with the
++ * model "<chip> · SIM n" and no SimSlots. Accept a trailing "SIM n". */
++static guint
++model_slot (const char *model)
++{
++  const char *end, *p;
++
++  if (!model)
++    return 0;
++  end = model + strlen (model);
++  while (end > model && g_ascii_isspace (end[-1]))
++    end--;
++  if (end == model || !g_ascii_isdigit (end[-1]) || end[-1] == '0')
++    return 0;
++  p = end - 1;
++  if (p > model && g_ascii_isdigit (p[-1]))
++    return 0;
++  while (p > model && g_ascii_isspace (p[-1]))
++    p--;
++  if (p - model < 3 || g_ascii_strncasecmp (p - 3, "SIM", 3) != 0)
++    return 0;
++  p -= 3;
++  if (p > model && g_ascii_isalnum (p[-1]))
++    return 0;
++
++  return end[-1] - '0';
++}
++
++/**
++ * chatty_mm_line_slot_hint:
++ * @n_slots: the number of SIM slot paths of the modem
++ * @primary_slot: the modem's PrimarySimSlot (1-based, 0 if unknown)
++ * @model: (nullable): the modem model
++ *
++ * Returns: the SIM slot number to show, or 0 if unknown
++ */
++guint
++chatty_mm_line_slot_hint (guint       n_slots,
++                          guint       primary_slot,
++                          const char *model)
++{
++  if (n_slots >= 2 && primary_slot >= 1 && primary_slot <= n_slots)
++    return primary_slot;
++
++  return model_slot (model);
++}
++
++static int
++compare_paths (const char *a,
++               const char *b)
++{
++  g_autofree char *key_a = g_utf8_collate_key_for_filename (a ? a : "", -1);
++  g_autofree char *key_b = g_utf8_collate_key_for_filename (b ? b : "", -1);
++
++  return strcmp (key_a, key_b);
++}
++
++/**
++ * chatty_mm_line_assign_numbers:
++ * @paths: the object paths of the lines
++ * @numbers: (inout): the slot hints; zeros are replaced
++ * @n_lines: the number of lines
++ *
++ * With several lines, give each line without a slot hint the smallest
++ * number no other line uses, in natural object path order.
++ */
++void
++chatty_mm_line_assign_numbers (const char * const *paths,
++                               guint              *numbers,
++                               guint               n_lines)
++{
++  g_autofree guint *order = NULL;
++  gboolean used[MAX_LINES + 2] = { FALSE };
++  guint next = 1;
++
++  if (n_lines < 2)
++    return;
++
++  order = g_new (guint, n_lines);
++  for (guint i = 0; i < n_lines; i++) {
++    order[i] = i;
++    if (numbers[i] <= MAX_LINES)
++      used[numbers[i]] = TRUE;
++  }
++  /* A stable insertion sort; there are only a few lines. */
++  for (guint i = 1; i < n_lines; i++) {
++    guint value = order[i];
++    guint j = i;
++
++    for (; j > 0 && compare_paths (paths[order[j - 1]], paths[value]) > 0; j--)
++      order[j] = order[j - 1];
++    order[j] = value;
++  }
++
++  for (guint i = 0; i < n_lines; i++) {
++    guint index = order[i];
++
++    if (numbers[index])
++      continue;
++    while (next <= MAX_LINES && used[next])
++      next++;
++    if (next > MAX_LINES)
++      return;
++    numbers[index] = next;
++    used[next] = TRUE;
++  }
++}
++
++/**
++ * chatty_mm_line_label:
++ * @number: the slot number, 0 if unknown
++ * @sim_operator: (nullable): the SIM's service provider name
++ * @network_operator: (nullable): the registered network's name
++ * @model: (nullable): the modem model, only used without a number or operator
++ *
++ * Returns: (transfer full): "SIM n · Operator", "SIM n", "Operator" or
++ * the model
++ */
++char *
++chatty_mm_line_label (guint       number,
++                      const char *sim_operator,
++                      const char *network_operator,
++                      const char *model)
++{
++  g_autofree char *carrier = line_label_part (sim_operator);
++  g_autofree char *clean_model = NULL;
++
++  if (!*carrier) {
++    g_free (carrier);
++    carrier = line_label_part (network_operator);
++  }
++
++  if (number) {
++    /* Translators: a SIM card slot number, as in "SIM 1" */
++    g_autofree char *sim = g_strdup_printf (_("SIM %u"), number);
++
++    if (*carrier)
++      return g_strdup_printf ("%s · %s", sim, carrier);
++    return g_steal_pointer (&sim);
++  }
++
++  if (*carrier)
++    return g_steal_pointer (&carrier);
++
++  clean_model = line_label_part (model);
++  if (*clean_model)
++    return g_steal_pointer (&clean_model);
++
++  return g_strdup (_("SIM"));
++}
++
++/**
++ * chatty_mm_line_short_label:
++ * @label: (nullable): a stored line label
++ *
++ * Returns: (transfer full) (nullable): the "SIM n" part of @label, or
++ * a copy of @label if it has none
++ */
++char *
++chatty_mm_line_short_label (const char *label)
++{
++  g_auto(GStrv) parts = NULL;
++
++  if (!label || !*label)
++    return NULL;
++
++  parts = g_strsplit (label, " · ", -1);
++  for (guint i = 0; parts[i]; i++) {
++    for (guint n = 1; n <= MAX_LINES; n++) {
++      g_autofree char *sim = g_strdup_printf (_("SIM %u"), n);
++
++      if (g_str_equal (g_strstrip (parts[i]), sim))
++        return g_steal_pointer (&sim);
++    }
++  }
++
++  return g_strdup (label);
++}
+diff --git a/src/mm/chatty-mm-line-label.h b/src/mm/chatty-mm-line-label.h
+new file mode 100644
+index 0000000..61a9452
+--- /dev/null
++++ b/src/mm/chatty-mm-line-label.h
+@@ -0,0 +1,27 @@
++/* chatty-mm-line-label.h
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#pragma once
++
++#include <glib.h>
++
++G_BEGIN_DECLS
++
++/* Display labels for SMS lines: "SIM n · Operator" like dual-SIM phones.
++ * Only ModemManager properties feed these helpers. The number never
++ * identifies a subscription and never selects a line on its own. */
++guint  chatty_mm_line_slot_hint      (guint               n_slots,
++                                      guint               primary_slot,
++                                      const char         *model);
++void   chatty_mm_line_assign_numbers (const char * const *paths,
++                                      guint              *numbers,
++                                      guint               n_lines);
++char  *chatty_mm_line_label          (guint               number,
++                                      const char         *sim_operator,
++                                      const char         *network_operator,
++                                      const char         *model);
++char  *chatty_mm_line_short_label    (const char         *label);
++
++G_END_DECLS
+diff --git a/src/mm/meson.build b/src/mm/meson.build
+index 9645871..54cafd8 100644
+--- a/src/mm/meson.build
++++ b/src/mm/meson.build
+@@ -4,6 +4,7 @@ libsrc += files([
+   'chatty-mm-account.c',
+   'chatty-mm-buddy.c',
+   'chatty-mm-chat.c',
++  'chatty-mm-line-label.c',
+   'chatty-mm-notify.c',
+   'chatty-mmsd.c',
+   'chatty-sms-uri.c',
+diff --git a/tests/meson.build b/tests/meson.build
+index ba4552a..942c023 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -43,6 +43,7 @@ endforeach
+ test_items_shared_lib = [
+   'message-row',
+   'utils',
++  'mm-line-label',
+ ]
+ 
+ foreach item: test_items_shared_lib
+diff --git a/tests/mm-line-label.c b/tests/mm-line-label.c
+new file mode 100644
+index 0000000..4ea91b7
+--- /dev/null
++++ b/tests/mm-line-label.c
+@@ -0,0 +1,129 @@
++/* mm-line-label.c
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#include <glib.h>
++
++#include "chatty-mm-line-label.h"
++
++#define MODEM "/org/freedesktop/ModemManager1/Modem/"
++
++static void
++test_slot_hint (void)
++{
++  g_assert_cmpuint (chatty_mm_line_slot_hint (2, 1, "MT6833"), ==, 1);
++  g_assert_cmpuint (chatty_mm_line_slot_hint (2, 2, "MT6833"), ==, 2);
++  /* An older service publishes one modem per SIM without slot paths. */
++  g_assert_cmpuint (chatty_mm_line_slot_hint (0, 0, "MT6833 · SIM 2"), ==, 2);
++  g_assert_cmpuint (chatty_mm_line_slot_hint (1, 1, "MT6833 · SIM 2 "), ==, 2);
++  g_assert_cmpuint (chatty_mm_line_slot_hint (0, 0, "SIM2"), ==, 2);
++  g_assert_cmpuint (chatty_mm_line_slot_hint (2, 3, "MT6833"), ==, 0);
++  g_assert_cmpuint (chatty_mm_line_slot_hint (1, 1, "MT6833"), ==, 0);
++  g_assert_cmpuint (chatty_mm_line_slot_hint (0, 0, "MT6833"), ==, 0);
++  g_assert_cmpuint (chatty_mm_line_slot_hint (0, 0, "SIM 10"), ==, 0);
++  g_assert_cmpuint (chatty_mm_line_slot_hint (0, 0, "SIM 0"), ==, 0);
++  g_assert_cmpuint (chatty_mm_line_slot_hint (0, 0, "XSIM 2"), ==, 0);
++  g_assert_cmpuint (chatty_mm_line_slot_hint (0, 0, NULL), ==, 0);
++  g_assert_cmpuint (chatty_mm_line_slot_hint (0, 0, ""), ==, 0);
++}
++
++static void
++test_assign_numbers (void)
++{
++  const char *paths[] = { MODEM "10", MODEM "2", NULL };
++  const char *legacy[] = { MODEM "0", MODEM "1", NULL };
++  const char *three[] = { MODEM "5", MODEM "3", MODEM "4", NULL };
++  guint numbers[3];
++
++  /* Natural path order, not discovery order. */
++  numbers[0] = numbers[1] = 0;
++  chatty_mm_line_assign_numbers (paths, numbers, 2);
++  g_assert_cmpuint (numbers[0], ==, 2);
++  g_assert_cmpuint (numbers[1], ==, 1);
++
++  /* "MT6833" and "MT6833 · SIM 2" from an older service. */
++  numbers[0] = 0;
++  numbers[1] = 2;
++  chatty_mm_line_assign_numbers (legacy, numbers, 2);
++  g_assert_cmpuint (numbers[0], ==, 1);
++  g_assert_cmpuint (numbers[1], ==, 2);
++
++  /* A known number is never reused for another line. */
++  numbers[0] = 0;
++  numbers[1] = 1;
++  chatty_mm_line_assign_numbers (paths, numbers, 2);
++  g_assert_cmpuint (numbers[0], ==, 2);
++  g_assert_cmpuint (numbers[1], ==, 1);
++
++  numbers[0] = 0;
++  numbers[1] = 0;
++  numbers[2] = 1;
++  chatty_mm_line_assign_numbers (three, numbers, 3);
++  g_assert_cmpuint (numbers[0], ==, 3);
++  g_assert_cmpuint (numbers[1], ==, 2);
++  g_assert_cmpuint (numbers[2], ==, 1);
++
++  /* A single line keeps its plain label. */
++  numbers[0] = 0;
++  chatty_mm_line_assign_numbers (paths, numbers, 1);
++  g_assert_cmpuint (numbers[0], ==, 0);
++}
++
++static void
++check_label (guint number, const char *sim, const char *network, const char *model,
++             const char *expected)
++{
++  g_autofree char *label = chatty_mm_line_label (number, sim, network, model);
++
++  g_assert_cmpstr (label, ==, expected);
++}
++
++static void
++test_label (void)
++{
++  check_label (1, "Operator A", "Network B", "MT6833", "SIM 1 · Operator A");
++  check_label (2, "", "Network B", "MT6833 · SIM 2", "SIM 2 · Network B");
++  check_label (2, "  ", NULL, "MT6833 · SIM 2", "SIM 2");
++  check_label (2, NULL, NULL, "MT6833", "SIM 2");
++  check_label (0, NULL, "Network B", "MT6833", "Network B");
++  check_label (0, NULL, NULL, "MT6833", "MT6833");
++  check_label (0, NULL, NULL, NULL, "SIM");
++  check_label (1, "Op\u200eerator\n", NULL, NULL, "SIM 1 · Operator");
++}
++
++static void
++check_short (const char *label, const char *expected)
++{
++  g_autofree char *short_label = chatty_mm_line_short_label (label);
++
++  g_assert_cmpstr (short_label, ==, expected);
++}
++
++static void
++test_short_label (void)
++{
++  check_short ("SIM 1 · Operator A", "SIM 1");
++  check_short ("SIM 2", "SIM 2");
++  check_short ("SIM 2 · Operator A · 0123abcd", "SIM 2");
++  /* History labels written by earlier versions. */
++  check_short ("MT6833 · SIM 2 · Operator A · 0123abcd", "SIM 2");
++  check_short ("Operator A", "Operator A");
++  check_short ("SIM 12 · Operator", "SIM 12 · Operator");
++  check_short (NULL, NULL);
++  check_short ("", NULL);
++}
++
++int
++main (int   argc,
++      char *argv[])
++{
++  g_test_init (&argc, &argv, NULL);
++
++  g_test_add_func ("/mm-line-label/slot-hint", test_slot_hint);
++  g_test_add_func ("/mm-line-label/assign-numbers", test_assign_numbers);
++  g_test_add_func ("/mm-line-label/label", test_label);
++  g_test_add_func ("/mm-line-label/short-label", test_short_label);
++
++  return g_test_run ();
++}

@@ -1,0 +1,2129 @@
+From e00d87575b3557313fb0a723d12e4170cc93ea8b Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 02:46:57 +0100
+Subject: [PATCH 61/64] ui: Forward, share or be reminded of a message
+
+Forwarding asks for the recipient and leaves the text there as a draft, after what is already written. Sharing hands the text to the mail program or a file. A reminder is stored with the message, shown even if the phone was off at that time, and opens the message.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ po/POTFILES.in                       |   2 +
+ po/de.po                             |  52 ++++
+ po/uk.po                             |  52 ++++
+ src/chatty-application.c             |  20 ++
+ src/chatty-chat-page.c               | 103 ++++++++
+ src/chatty-chat-page.h               |   2 +
+ src/chatty-main-view.c               |   9 +
+ src/chatty-main-view.h               |   2 +
+ src/chatty-message-bar.c             |  40 +++
+ src/chatty-message-bar.h             |   2 +
+ src/chatty-message-row.c             |  41 +++
+ src/chatty-message-row.h             |   2 +
+ src/chatty-window.c                  |  43 +++-
+ src/chatty-window.h                  |   3 +
+ src/dialogs/chatty-message-dialogs.c | 352 ++++++++++++++++++++++++++
+ src/dialogs/chatty-message-dialogs.h |  23 ++
+ src/meson.build                      |   1 +
+ src/mm/chatty-mm-account.c           |  13 +
+ src/mm/chatty-mm-reminder.c          | 356 +++++++++++++++++++++++++++
+ src/mm/chatty-mm-reminder.h          |  36 +++
+ src/mm/meson.build                   |   1 +
+ src/ui/chatty-message-row.ui         |  27 ++
+ tests/meson.build                    |  12 +
+ tests/message-actions.c              | 273 ++++++++++++++++++++
+ tests/window-actions.c               | 164 ++++++++++++
+ 25 files changed, 1626 insertions(+), 5 deletions(-)
+ create mode 100644 src/dialogs/chatty-message-dialogs.c
+ create mode 100644 src/dialogs/chatty-message-dialogs.h
+ create mode 100644 src/mm/chatty-mm-reminder.c
+ create mode 100644 src/mm/chatty-mm-reminder.h
+ create mode 100644 tests/message-actions.c
+ create mode 100644 tests/window-actions.c
+
+diff --git a/po/POTFILES.in b/po/POTFILES.in
+index 4389170..638d41c 100644
+--- a/po/POTFILES.in
++++ b/po/POTFILES.in
+@@ -62,6 +62,7 @@ src/dialogs/chatty-ma-account-details.c
+ src/dialogs/chatty-ma-account-details.h
+ src/dialogs/chatty-pp-account-details.c
+ src/dialogs/chatty-pp-account-details.h
++src/dialogs/chatty-message-dialogs.c
+ src/dialogs/chatty-schedule-dialog.c
+ src/dialogs/chatty-search-dialog.c
+ src/dialogs/chatty-settings-dialog.c
+@@ -77,6 +78,7 @@ src/mm/chatty-mmsd.c
+ src/mm/chatty-mmsd.h
+ src/mm/chatty-mm-account.c
+ src/mm/chatty-mm-line-label.c
++src/mm/chatty-mm-reminder.c
+ src/mm/chatty-mm-schedule.c
+ src/ui/chatty-attachment.ui
+ src/ui/chatty-chat-page.ui
+diff --git a/po/de.po b/po/de.po
+index c32c4e1..edd1a8c 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -2487,3 +2487,55 @@ msgstr "Nachrichten suchen"
+ 
+ msgid "Search _Messages"
+ msgstr "_Nachrichten suchen"
++
++#, c-format
++msgid "Reminder: %s"
++msgstr "Erinnerung: %s"
++
++msgid "The Message Was Not Shared"
++msgstr "Die Nachricht wurde nicht geteilt"
++
++msgid "Share Message"
++msgstr "Nachricht teilen"
++
++msgid "Send by E-Mail…"
++msgstr "Per E-Mail senden …"
++
++msgid "Save as File…"
++msgstr "Als Datei speichern …"
++
++msgid "message.txt"
++msgstr "Nachricht.txt"
++
++msgid "Reminder"
++msgstr "Erinnerung"
++
++msgid "The reminder could not be changed."
++msgstr "Die Erinnerung konnte nicht geändert werden."
++
++msgid "In one hour"
++msgstr "In einer Stunde"
++
++msgid "This evening"
++msgstr "Heute Abend"
++
++msgid "Tomorrow morning"
++msgstr "Morgen früh"
++
++msgid "Set Reminder"
++msgstr "Erinnern"
++
++msgid "Another time"
++msgstr "Anderer Zeitpunkt"
++
++msgid "Remove Reminder"
++msgstr "Erinnerung entfernen"
++
++msgid "Forward…"
++msgstr "Weiterleiten …"
++
++msgid "Share…"
++msgstr "Teilen …"
++
++msgid "Remind Me…"
++msgstr "Erinnern …"
+diff --git a/po/uk.po b/po/uk.po
+index 9f14965..d8355b6 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -2519,3 +2519,55 @@ msgstr "Пошук повідомлень"
+ 
+ msgid "Search _Messages"
+ msgstr "Пошук _повідомлень"
++
++#, c-format
++msgid "Reminder: %s"
++msgstr "Нагадування: %s"
++
++msgid "The Message Was Not Shared"
++msgstr "Не вдалося поширити повідомлення"
++
++msgid "Share Message"
++msgstr "Поширити повідомлення"
++
++msgid "Send by E-Mail…"
++msgstr "Надіслати ел. поштою…"
++
++msgid "Save as File…"
++msgstr "Зберегти у файл…"
++
++msgid "message.txt"
++msgstr "повідомлення.txt"
++
++msgid "Reminder"
++msgstr "Нагадування"
++
++msgid "The reminder could not be changed."
++msgstr "Не вдалося змінити нагадування."
++
++msgid "In one hour"
++msgstr "За годину"
++
++msgid "This evening"
++msgstr "Сьогодні ввечері"
++
++msgid "Tomorrow morning"
++msgstr "Завтра вранці"
++
++msgid "Set Reminder"
++msgstr "Нагадати"
++
++msgid "Another time"
++msgstr "Інший час"
++
++msgid "Remove Reminder"
++msgstr "Прибрати нагадування"
++
++msgid "Forward…"
++msgstr "Переслати…"
++
++msgid "Share…"
++msgstr "Поширити…"
++
++msgid "Remind Me…"
++msgstr "Нагадати…"
+diff --git a/src/chatty-application.c b/src/chatty-application.c
+index a34d6d3..f7d004c 100644
+--- a/src/chatty-application.c
++++ b/src/chatty-application.c
+@@ -269,6 +269,25 @@ chatty_application_open_chat (GSimpleAction *action,
+   chatty_window_open_chat (CHATTY_WINDOW (self->main_window), chat);
+ }
+ 
++static void
++chatty_application_open_message (GSimpleAction *action,
++                                 GVariant      *parameter,
++                                 gpointer       user_data)
++{
++  ChattyApplication *self = user_data;
++  const char *room_id, *account_id, *uid;
++  ChattyChat *chat;
++  ChattyProtocol protocol;
++
++  g_variant_get (parameter, "(&s&si&s)", &room_id, &account_id, &protocol, &uid);
++  chat = chatty_manager_find_chat_with_name (self->manager, protocol, account_id, room_id);
++
++  /* The conversation may have been deleted since the notification. */
++  g_application_activate (G_APPLICATION (self));
++  if (chat)
++    chatty_window_open_message (CHATTY_WINDOW (self->main_window), chat, uid);
++}
++
+ static void
+ main_window_focus_changed_cb (ChattyApplication *self)
+ {
+@@ -373,6 +392,7 @@ static const GActionEntry app_entries[] = {
+   { "about", chatty_application_show_about },
+   { "help", chatty_application_show_help, },
+   { "open-chat", chatty_application_open_chat, "(ssi)" },
++  { "open-message", chatty_application_open_message, "(ssis)" },
+   { "show-window", chatty_application_show_window }
+ };
+ 
+diff --git a/src/chatty-chat-page.c b/src/chatty-chat-page.c
+index ab73206..85b04f5 100644
+--- a/src/chatty-chat-page.c
++++ b/src/chatty-chat-page.c
+@@ -21,6 +21,7 @@
+ #include "chatty-message-bar.h"
+ #include "chatty-chat-page.h"
+ #include "chatty-chat-search.h"
++#include "dialogs/chatty-message-dialogs.h"
+ #include "dialogs/chatty-schedule-dialog.h"
+ 
+ struct _ChattyChatPage
+@@ -69,6 +70,7 @@ struct _ChattyChatPage
+ 
+   AdwBanner  *schedule_banner;
+   ChattyMmSchedule *schedule;
++  ChattyMmReminder *reminder;
+ };
+ 
+ /* how close to the bottom is considered "at the bottom" */
+@@ -288,6 +290,10 @@ chat_page_message_row_new (ChattyMessage  *message,
+                                 chatty_message_get_user_alias (message));
+   chatty_message_row_mark_text (CHATTY_MESSAGE_ROW (row),
+                                 chatty_chat_search_get_text (self->search));
++  if (self->reminder)
++    chatty_message_row_set_reminder (CHATTY_MESSAGE_ROW (row),
++                                     chatty_mm_reminder_get (self->reminder, self->chat,
++                                                             chatty_message_get_uid (message)));
+   if (self->jump_uid && !g_strcmp0 (chatty_message_get_uid (message), self->jump_uid))
+     gtk_widget_add_css_class (row, "found_message");
+ 
+@@ -563,6 +569,97 @@ chat_page_schedule_clicked_cb (ChattyChatPage *self)
+     chatty_schedule_dialog_present (GTK_WIDGET (self), self->schedule, self->chat);
+ }
+ 
++static void
++chat_page_update_reminders (ChattyChatPage *self)
++{
++  if (!self->chat)
++    return;
++
++  for (GtkWidget *row = gtk_widget_get_first_child (self->message_list); row;
++       row = gtk_widget_get_next_sibling (row)) {
++    ChattyMessage *message;
++
++    if (!CHATTY_IS_MESSAGE_ROW (row))
++      continue;
++    message = chatty_message_row_get_item (CHATTY_MESSAGE_ROW (row));
++    chatty_message_row_set_reminder (CHATTY_MESSAGE_ROW (row),
++                                     chatty_mm_reminder_get (self->reminder, self->chat,
++                                                             chatty_message_get_uid (message)));
++  }
++}
++
++static void
++chat_page_watch_reminders (ChattyChatPage *self)
++{
++  ChattyMmReminder *reminder = NULL;
++
++  if (self->chat && CHATTY_IS_MM_CHAT (self->chat) && chatty_chat_get_account (self->chat))
++    reminder = chatty_mm_account_get_reminder (CHATTY_MM_ACCOUNT (chatty_chat_get_account (self->chat)));
++  if (reminder == self->reminder)
++    return;
++  if (self->reminder)
++    g_signal_handlers_disconnect_by_func (self->reminder, chat_page_update_reminders, self);
++  g_set_object (&self->reminder, reminder);
++  if (reminder)
++    g_signal_connect_object (reminder, "changed", G_CALLBACK (chat_page_update_reminders),
++                             self, G_CONNECT_SWAPPED);
++}
++
++/* The message a command in the menu of a message is about. */
++static ChattyMessage *
++chat_page_find_message (ChattyChatPage *self,
++                        GVariant       *uid)
++{
++  ChattyMessageRow *row;
++
++  row = self->chat ? chat_page_find_row (self, g_variant_get_string (uid, NULL)) : NULL;
++
++  return row ? chatty_message_row_get_item (row) : NULL;
++}
++
++static void
++chat_page_forward_message (GtkWidget  *widget,
++                           const char *action_name,
++                           GVariant   *param)
++{
++  ChattyMessage *message = chat_page_find_message (CHATTY_CHAT_PAGE (widget), param);
++
++  if (message)
++    gtk_widget_activate_action (widget, "win.forward-text", "s", chatty_message_get_text (message));
++}
++
++static void
++chat_page_share_message (GtkWidget  *widget,
++                         const char *action_name,
++                         GVariant   *param)
++{
++  ChattyMessage *message = chat_page_find_message (CHATTY_CHAT_PAGE (widget), param);
++
++  if (message)
++    chatty_share_dialog_present (widget, chatty_message_get_text (message));
++}
++
++static void
++chat_page_remind_message (GtkWidget  *widget,
++                          const char *action_name,
++                          GVariant   *param)
++{
++  ChattyChatPage *self = CHATTY_CHAT_PAGE (widget);
++  ChattyMessage *message = chat_page_find_message (self, param);
++
++  if (message && self->reminder)
++    chatty_reminder_dialog_present (widget, self->reminder, self->chat, message);
++}
++
++void
++chatty_chat_page_add_text (ChattyChatPage *self,
++                           const char     *text)
++{
++  g_return_if_fail (CHATTY_IS_CHAT_PAGE (self));
++
++  chatty_message_bar_add_text (CHATTY_MESSAGE_BAR (self->message_bar), text);
++}
++
+ static void
+ chat_page_watch_schedule (ChattyChatPage *self)
+ {
+@@ -772,6 +869,7 @@ chatty_chat_page_finalize (GObject *object)
+   g_clear_object (&self->osk_proxy);
+   g_clear_object (&self->chat);
+   g_clear_object (&self->schedule);
++  g_clear_object (&self->reminder);
+   chat_page_stop_jump (self);
+ 
+   G_OBJECT_CLASS (chatty_chat_page_parent_class)->finalize (object);
+@@ -821,6 +919,10 @@ chatty_chat_page_class_init (ChattyChatPageClass *klass)
+   gtk_widget_class_bind_template_callback (widget_class, chat_page_adjustment_value_changed_cb);
+   gtk_widget_class_bind_template_callback (widget_class, chat_page_adjustment_changed_cb);
+ 
++  gtk_widget_class_install_action (widget_class, "page.forward-message", "s", chat_page_forward_message);
++  gtk_widget_class_install_action (widget_class, "page.share-message", "s", chat_page_share_message);
++  gtk_widget_class_install_action (widget_class, "page.remind-message", "s", chat_page_remind_message);
++
+   g_type_ensure (CHATTY_TYPE_MESSAGE_BAR);
+   g_type_ensure (CHATTY_TYPE_CHAT_SEARCH);
+ }
+@@ -909,6 +1011,7 @@ chatty_chat_page_set_chat (ChattyChatPage *self,
+     return;
+   chatty_chat_search_set_chat (self->search, chat);
+   chat_page_watch_schedule (self);
++  chat_page_watch_reminders (self);
+ 
+   if (!chat) {
+     gtk_list_box_bind_model (GTK_LIST_BOX (self->message_list),
+diff --git a/src/chatty-chat-page.h b/src/chatty-chat-page.h
+index 30e98b2..a6d029b 100644
+--- a/src/chatty-chat-page.h
++++ b/src/chatty-chat-page.h
+@@ -28,6 +28,8 @@ ChattyChat *chatty_chat_page_get_chat (ChattyChatPage *self);
+ void        chatty_chat_page_set_db   (ChattyChatPage *self,
+                                        ChattyHistory  *history);
+ void        chatty_chat_page_schedule_message (ChattyChatPage *self);
++void        chatty_chat_page_add_text (ChattyChatPage *self,
++                                       const char     *text);
+ void        chatty_chat_page_search   (ChattyChatPage *self);
+ void        chatty_chat_page_jump     (ChattyChatPage *self,
+                                        const char     *uid);
+diff --git a/src/chatty-main-view.c b/src/chatty-main-view.c
+index 23ad604..1ca560d 100644
+--- a/src/chatty-main-view.c
++++ b/src/chatty-main-view.c
+@@ -383,3 +383,12 @@ chatty_main_view_jump (ChattyMainView *self,
+ 
+   chatty_chat_page_jump (CHATTY_CHAT_PAGE (self->chat_page), uid);
+ }
++
++void
++chatty_main_view_add_text (ChattyMainView *self,
++                           const char     *text)
++{
++  g_return_if_fail (CHATTY_IS_MAIN_VIEW (self));
++
++  chatty_chat_page_add_text (CHATTY_CHAT_PAGE (self->chat_page), text);
++}
+diff --git a/src/chatty-main-view.h b/src/chatty-main-view.h
+index 555b1a1..833144d 100644
+--- a/src/chatty-main-view.h
++++ b/src/chatty-main-view.h
+@@ -26,6 +26,8 @@ void           chatty_main_view_set_item          (ChattyMainView *self,
+                                                    ChattyItem     *item);
+ ChattyItem    *chatty_main_view_get_item          (ChattyMainView *self);
+ void           chatty_main_view_schedule_message  (ChattyMainView *self);
++void           chatty_main_view_add_text          (ChattyMainView *self,
++                                                   const char     *text);
+ void           chatty_main_view_search            (ChattyMainView *self);
+ void           chatty_main_view_jump              (ChattyMainView *self,
+                                                    const char     *uid);
+diff --git a/src/chatty-message-bar.c b/src/chatty-message-bar.c
+index 6ec59c1..bc3bd8f 100644
+--- a/src/chatty-message-bar.c
++++ b/src/chatty-message-bar.c
+@@ -63,6 +63,9 @@ struct _ChattyMessageBar
+   ChattyChat    *chat;
+   guint          save_timeout_id;
+   gboolean       draft_is_loading;
++  /* A stored draft is on its way. What is added meanwhile follows it. */
++  gboolean       draft_expected;
++  char          *added_text;
+   gboolean       is_self_change;
+   guint64        revision;
+ #ifdef LIBSPELL_ENABLED
+@@ -1379,6 +1382,7 @@ chatty_message_bar_finalize (GObject *object)
+   g_clear_object (&self->sim_devices);
+   g_clear_object (&self->sim_messages);
+   g_clear_object (&self->sim_account);
++  g_free (self->added_text);
+ #ifdef LIBSPELL_ENABLED
+   g_clear_object (&self->checker);
+ #endif
+@@ -1514,6 +1518,33 @@ typedef struct {
+   guint64 revision;
+ } DraftRead;
+ 
++/* Add @text to what is already written. It is a draft like any other: only
++ * the user sends it. */
++void
++chatty_message_bar_add_text (ChattyMessageBar *self,
++                             const char       *text)
++{
++  GtkTextBuffer *buffer;
++  GtkTextIter end;
++
++  g_return_if_fail (CHATTY_IS_MESSAGE_BAR (self));
++
++  if (!self->chat || !text || !*text)
++    return;
++  if (self->draft_expected) {
++    g_free (self->added_text);
++    self->added_text = g_strdup (text);
++    return;
++  }
++  buffer = GTK_TEXT_BUFFER (self->message_buffer);
++  if (gtk_text_buffer_get_char_count (buffer)) {
++    gtk_text_buffer_get_end_iter (buffer, &end);
++    gtk_text_buffer_insert (buffer, &end, "\n", 1);
++  }
++  gtk_text_buffer_get_end_iter (buffer, &end);
++  gtk_text_buffer_insert (buffer, &end, text, -1);
++}
++
+ static void
+ chat_get_draft_cb (GObject      *object,
+                    GAsyncResult *result,
+@@ -1530,6 +1561,12 @@ chat_get_draft_cb (GObject      *object,
+     g_object_set (GTK_TEXT_BUFFER (self->message_buffer), "text", draft, NULL);
+     self->draft_is_loading = FALSE;
+   }
++  if (self && self->chat == read->chat && self->draft_expected) {
++    g_autofree char *added = g_steal_pointer (&self->added_text);
++
++    self->draft_expected = FALSE;
++    chatty_message_bar_add_text (self, added);
++  }
+   g_weak_ref_clear (&read->bar);
+   g_object_unref (read->chat);
+   g_free (read);
+@@ -1549,6 +1586,8 @@ chatty_message_bar_set_chat (ChattyMessageBar *self,
+     if (self->chat && self->save_timeout_id)
+       chat_page_save_message_to_db (self);
+     self->revision++;
++    self->draft_expected = FALSE;
++    g_clear_pointer (&self->added_text, g_free);
+     self->draft_is_loading = TRUE;
+     gtk_text_buffer_set_text (GTK_TEXT_BUFFER (self->message_buffer), "", -1);
+     self->draft_is_loading = FALSE;
+@@ -1601,6 +1640,7 @@ chatty_message_bar_set_chat (ChattyMessageBar *self,
+     g_weak_ref_init (&read->bar, self);
+     read->chat = g_object_ref (self->chat);
+     read->revision = self->revision;
++    self->draft_expected = TRUE;
+     chatty_history_get_draft_async (self->history, self->chat, chat_get_draft_cb, read);
+   }
+ 
+diff --git a/src/chatty-message-bar.h b/src/chatty-message-bar.h
+index 3ee54a9..cd99ba5 100644
+--- a/src/chatty-message-bar.h
++++ b/src/chatty-message-bar.h
+@@ -26,6 +26,8 @@ void     chatty_message_bar_set_db      (ChattyMessageBar *self,
+ void     chatty_message_bar_set_chat    (ChattyMessageBar *self,
+                                          ChattyChat       *chat);
+ void     chatty_message_bar_schedule    (ChattyMessageBar *self);
++void     chatty_message_bar_add_text    (ChattyMessageBar *self,
++                                         const char       *text);
+ 
+ typedef struct _ChattyMmRoute ChattyMmRoute;
+ G_GNUC_INTERNAL
+diff --git a/src/chatty-message-row.c b/src/chatty-message-row.c
+index 30195ca..1772515 100644
+--- a/src/chatty-message-row.c
++++ b/src/chatty-message-row.c
+@@ -46,11 +46,15 @@ struct _ChattyMessageRow
+   GtkWidget  *content;
+ 
+   GtkWidget  *popover;
++  GtkWidget  *forward_button;
++  GtkWidget  *share_button;
++  GtkWidget  *remind_button;
+ 
+   GBinding   *name_binding;
+ 
+   ChattyMessage *message;
+   PangoAttrList *plain_attributes;
++  gint64         reminder;
+   ChattyProtocol protocol;
+   gulong         clock_id;
+   gboolean       is_im;
+@@ -270,6 +274,15 @@ chatty_message_row_update_footer (ChattyMessageRow *self)
+       footer = g_strjoin (" · ", line, time_str, description, NULL);
+     else
+       footer = g_strjoin (" · ", time_str, description, NULL);
++    if (self->reminder) {
++      g_autofree char *when = chatty_clock_get_human_time (chatty_clock_get_default (),
++                                                           self->reminder, TRUE);
++      /* Translators: %s is a date and time. */
++      g_autofree char *reminder = g_strdup_printf (_("Reminder: %s"), when);
++      g_autofree char *plain = g_steal_pointer (&footer);
++
++      footer = g_strjoin (" · ", plain, reminder, NULL);
++    }
+     gtk_label_set_text (GTK_LABEL (self->footer_label), footer);
+   } else {
+     const char *status_str = "";
+@@ -421,6 +434,9 @@ chatty_message_row_class_init (ChattyMessageRowClass *klass)
+   gtk_widget_class_bind_template_child (widget_class, ChattyMessageRow, avatar_image);
+   gtk_widget_class_bind_template_child (widget_class, ChattyMessageRow, author_label);
+   gtk_widget_class_bind_template_child (widget_class, ChattyMessageRow, popover);
++  gtk_widget_class_bind_template_child (widget_class, ChattyMessageRow, forward_button);
++  gtk_widget_class_bind_template_child (widget_class, ChattyMessageRow, share_button);
++  gtk_widget_class_bind_template_child (widget_class, ChattyMessageRow, remind_button);
+ 
+   gtk_widget_class_bind_template_child (widget_class, ChattyMessageRow, message_content);
+   gtk_widget_class_bind_template_child (widget_class, ChattyMessageRow, files_box);
+@@ -487,6 +503,18 @@ chatty_message_row_new (ChattyMessage *message,
+   subject = chatty_message_get_subject (message);
+   text = chatty_message_get_text (message);
+ 
++  {
++    GtkWidget *buttons[] = { self->forward_button, self->share_button, self->remind_button };
++    const char *uid = chatty_message_get_uid (message);
++    gboolean offered = protocol & (CHATTY_PROTOCOL_MMS_SMS | CHATTY_PROTOCOL_MMS) && uid;
++
++    for (guint i = 0; i < G_N_ELEMENTS (buttons); i++) {
++      gtk_widget_set_visible (buttons[i], offered);
++      if (offered)
++        gtk_actionable_set_action_target (GTK_ACTIONABLE (buttons[i]), "s", uid);
++    }
++  }
++
+   if (text && *text) {
+     GtkGesture *gesture = gtk_gesture_long_press_new ();
+     GtkGesture *click_gesture = gtk_gesture_click_new ();
+@@ -668,3 +696,16 @@ chatty_message_row_mark_text (ChattyMessageRow *self,
+   gtk_label_set_attributes (label, marked);
+   pango_attr_list_unref (marked);
+ }
++
++/* Tell below the message when the user will be reminded, 0 for never. */
++void
++chatty_message_row_set_reminder (ChattyMessageRow *self,
++                                 gint64            when)
++{
++  g_return_if_fail (CHATTY_IS_MESSAGE_ROW (self));
++
++  if (self->reminder == when)
++    return;
++  self->reminder = when;
++  chatty_message_row_update_footer (self);
++}
+diff --git a/src/chatty-message-row.h b/src/chatty-message-row.h
+index a708831..d271f88 100644
+--- a/src/chatty-message-row.h
++++ b/src/chatty-message-row.h
+@@ -29,6 +29,8 @@ void           chatty_message_row_set_alias        (ChattyMessageRow *self,
+                                                     const char       *alias);
+ void           chatty_message_row_show_user_detail (ChattyMessageRow *self,
+                                                     gboolean          show);
++void           chatty_message_row_set_reminder (ChattyMessageRow *self,
++                                                gint64            when);
+ void           chatty_message_row_mark_text (ChattyMessageRow *self,
+                                              const char       *needle);
+ 
+diff --git a/src/chatty-window.c b/src/chatty-window.c
+index 22b6e67..5a0ff29 100644
+--- a/src/chatty-window.c
++++ b/src/chatty-window.c
+@@ -57,6 +57,10 @@ struct _ChattyWindow
+   ChattyItem    *item;
+ 
+   gulong         chat_changed_handler;
++
++  /* Text for the conversation the user is about to choose. */
++  char          *forward_text;
++  gboolean       is_forwarding;
+ };
+ 
+ 
+@@ -242,6 +246,8 @@ window_show_new_chat_dialog (ChattyWindow *self,
+ 
+   g_assert (CHATTY_IS_WINDOW (self));
+ 
++  /* Left over if the user closed the dialog without a choice. */
++  g_clear_pointer (&self->forward_text, g_free);
+   dialog = CHATTY_NEW_CHAT_DIALOG (self->new_chat_dialog);
+   chatty_new_chat_dialog_set_multi_selection (dialog, can_multi_select);
+   gtk_window_present (GTK_WINDOW (self->new_chat_dialog));
+@@ -272,6 +278,7 @@ new_chat_selection_changed_cb (ChattyWindow        *self,
+   g_assert (CHATTY_IS_WINDOW (self));
+   g_assert (CHATTY_IS_NEW_CHAT_DIALOG (dialog));
+ 
++  self->is_forwarding = !!self->forward_text;
+   model = chatty_new_chat_dialog_get_selected_items (dialog);
+   n_items = g_list_model_get_n_items (model);
+ 
+@@ -311,6 +318,8 @@ new_chat_selection_changed_cb (ChattyWindow        *self,
+   chatty_window_set_uri (self, users->str, name);
+ 
+  end:
++  self->is_forwarding = FALSE;
++  g_clear_pointer (&self->forward_text, g_free);
+   gtk_widget_set_visible (GTK_WIDGET (dialog), FALSE);
+ }
+ 
+@@ -689,16 +698,24 @@ chatty_window_show_scheduled (GtkWidget  *widget,
+     chatty_schedule_dialog_present (widget, schedule, NULL);
+ }
+ 
++/* Choose the recipient as for a new message. The text waits there as a draft. */
++static void
++chatty_window_forward_text (GtkWidget  *widget,
++                            const char *action_name,
++                            GVariant   *param)
++{
++  ChattyWindow *self = CHATTY_WINDOW (widget);
++
++  window_show_new_chat_dialog (self, FALSE);
++  self->forward_text = g_variant_dup_string (param, NULL);
++}
++
+ static void
+ window_open_message (ChattyChat *chat,
+                      const char *uid,
+                      gpointer    user_data)
+ {
+-  ChattyWindow *self = CHATTY_WINDOW (user_data);
+-
+-  chatty_window_open_chat (self, chat);
+-  chatty_window_enable_per_chat_actions (self, TRUE);
+-  chatty_main_view_jump (CHATTY_MAIN_VIEW (self->main_view), uid);
++  chatty_window_open_message (CHATTY_WINDOW (user_data), chat, uid);
+ }
+ 
+ /* The dialog cannot outlive the window it is shown in. */
+@@ -917,6 +934,7 @@ chatty_window_finalize (GObject *object)
+ 
+   g_clear_pointer ((GtkWindow **)&self->new_chat_dialog, gtk_window_destroy);
+   g_clear_object (&self->settings);
++  g_free (self->forward_text);
+ 
+   G_OBJECT_CLASS (chatty_window_parent_class)->finalize (object);
+ }
+@@ -984,6 +1002,7 @@ chatty_window_class_init (ChattyWindowClass *klass)
+   gtk_widget_class_install_action (widget_class, "win.find-in-chat", NULL, chatty_window_find_in_chat);
+   gtk_widget_class_install_action (widget_class, "win.schedule-message", NULL, chatty_window_schedule_message);
+   gtk_widget_class_install_action (widget_class, "win.show-scheduled", NULL, chatty_window_show_scheduled);
++  gtk_widget_class_install_action (widget_class, "win.forward-text", "s", chatty_window_forward_text);
+   gtk_widget_class_install_action (widget_class, "win.search-messages", NULL, chatty_window_search_messages);
+   gtk_widget_class_install_action (widget_class, "win.show-trash", NULL, chatty_window_show_trash);
+   gtk_widget_class_install_action (widget_class, "win.show-settings", NULL, chatty_window_show_settings);
+@@ -1081,9 +1100,23 @@ chatty_window_open_chat (ChattyWindow *self,
+   adw_navigation_split_view_set_show_content (ADW_NAVIGATION_SPLIT_VIEW (self->split_view), TRUE);
+ 
+   window_set_item (self, chat);
++  if (self->is_forwarding)
++    chatty_main_view_add_text (CHATTY_MAIN_VIEW (self->main_view), self->forward_text);
+ 
+   if (chatty_window_get_active_chat (self)) {
+     chatty_chat_set_unread_count (chat, 0);
+     chatty_chat_withdraw_notification (chat);
+   }
+ }
++
++void
++chatty_window_open_message (ChattyWindow *self,
++                            ChattyChat   *chat,
++                            const char   *uid)
++{
++  g_return_if_fail (CHATTY_IS_WINDOW (self));
++
++  chatty_window_open_chat (self, chat);
++  chatty_window_enable_per_chat_actions (self, TRUE);
++  chatty_main_view_jump (CHATTY_MAIN_VIEW (self->main_view), uid);
++}
+diff --git a/src/chatty-window.h b/src/chatty-window.h
+index 8f6d113..e82241c 100644
+--- a/src/chatty-window.h
++++ b/src/chatty-window.h
+@@ -25,6 +25,9 @@ void        chatty_window_set_uri         (ChattyWindow   *self,
+ ChattyChat *chatty_window_get_active_chat (ChattyWindow   *self);
+ void        chatty_window_open_chat       (ChattyWindow   *self,
+                                            ChattyChat     *chat);
++void        chatty_window_open_message    (ChattyWindow   *self,
++                                           ChattyChat     *chat,
++                                           const char     *uid);
+ 
+ G_GNUC_INTERNAL
+ gboolean    chatty_window_can_open_reply   (ChattyWindow   *self);
+diff --git a/src/dialogs/chatty-message-dialogs.c b/src/dialogs/chatty-message-dialogs.c
+new file mode 100644
+index 0000000..6fd32d5
+--- /dev/null
++++ b/src/dialogs/chatty-message-dialogs.c
+@@ -0,0 +1,352 @@
++/* chatty-message-dialogs.c
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#define G_LOG_DOMAIN "chatty-message-dialogs"
++
++#ifdef HAVE_CONFIG_H
++# include "config.h"
++#endif
++
++#include <glib/gi18n.h>
++#include <string.h>
++
++#include "chatty-message-dialogs.h"
++#include "chatty-time-chooser.h"
++
++static GtkWidget *
++wrapping_label (const char *text, const char *style)
++{
++  GtkWidget *label = gtk_label_new (text);
++
++  gtk_label_set_wrap (GTK_LABEL (label), TRUE);
++  gtk_label_set_wrap_mode (GTK_LABEL (label), PANGO_WRAP_WORD_CHAR);
++  gtk_label_set_xalign (GTK_LABEL (label), 0);
++  if (style)
++    gtk_widget_add_css_class (label, style);
++
++  return label;
++}
++
++static GtkListBox *
++choice_list (void)
++{
++  GtkWidget *list = gtk_list_box_new ();
++
++  gtk_list_box_set_selection_mode (GTK_LIST_BOX (list), GTK_SELECTION_NONE);
++  gtk_widget_add_css_class (list, "boxed-list");
++
++  return GTK_LIST_BOX (list);
++}
++
++/* A choice with room for large text and long translations. */
++static GtkWidget *
++choice_add (GtkListBox *list, const char *name, const char *details)
++{
++  GtkWidget *row = gtk_list_box_row_new ();
++  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 3);
++
++  gtk_widget_set_margin_start (box, 12);
++  gtk_widget_set_margin_end (box, 12);
++  gtk_widget_set_margin_top (box, 9);
++  gtk_widget_set_margin_bottom (box, 9);
++  gtk_box_append (GTK_BOX (box), wrapping_label (name, NULL));
++  if (details)
++    gtk_box_append (GTK_BOX (box), wrapping_label (details, "caption"));
++  gtk_list_box_row_set_child (GTK_LIST_BOX_ROW (row), box);
++  gtk_list_box_append (list, row);
++
++  return row;
++}
++
++static GtkWidget *
++page_box (void)
++{
++  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 12);
++
++  gtk_widget_set_margin_start (box, 12);
++  gtk_widget_set_margin_end (box, 12);
++  gtk_widget_set_margin_top (box, 12);
++  gtk_widget_set_margin_bottom (box, 12);
++
++  return box;
++}
++
++static void
++page_present (AdwDialog *dialog, GtkWidget *box, const char *title, GtkWidget *parent)
++{
++  GtkWidget *view = adw_toolbar_view_new ();
++  GtkWidget *scroller = gtk_scrolled_window_new ();
++
++  gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (scroller),
++                                  GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
++  gtk_scrolled_window_set_propagate_natural_height (GTK_SCROLLED_WINDOW (scroller), TRUE);
++  gtk_scrolled_window_set_child (GTK_SCROLLED_WINDOW (scroller), box);
++  adw_toolbar_view_add_top_bar (ADW_TOOLBAR_VIEW (view), adw_header_bar_new ());
++  adw_toolbar_view_set_content (ADW_TOOLBAR_VIEW (view), scroller);
++  adw_dialog_set_title (dialog, title);
++  adw_dialog_set_content_width (dialog, 360);
++  adw_dialog_set_child (dialog, view);
++  adw_dialog_present (dialog, parent);
++}
++
++/* ---- Share ---- */
++
++static char *
++share_mail_uri (const char *text)
++{
++  g_autofree char *body = g_uri_escape_string (text, NULL, FALSE);
++
++  return g_strconcat ("mailto:?body=", body, NULL);
++}
++
++static void
++share_fail (GtkWidget *parent, const char *reason)
++{
++  AdwDialog *dialog = adw_alert_dialog_new (_("The Message Was Not Shared"), reason);
++
++  adw_alert_dialog_add_response (ADW_ALERT_DIALOG (dialog), "close", _("_Close"));
++  adw_dialog_present (dialog, parent);
++}
++
++static void
++share_mail_cb (GObject *object, GAsyncResult *result, gpointer user_data)
++{
++  g_autoptr(GtkWidget) parent = user_data;
++  g_autoptr(GError) error = NULL;
++
++  if (!gtk_uri_launcher_launch_finish (GTK_URI_LAUNCHER (object), result, &error) &&
++      !g_error_matches (error, GTK_DIALOG_ERROR, GTK_DIALOG_ERROR_DISMISSED))
++    share_fail (parent, error->message);
++}
++
++typedef struct {
++  GtkWidget *parent;
++  char      *text;
++} Share;
++
++static void
++share_free (Share *share)
++{
++  g_object_unref (share->parent);
++  g_free (share->text);
++  g_free (share);
++}
++
++static void
++share_written_cb (GObject *object, GAsyncResult *result, gpointer user_data)
++{
++  Share *share = user_data;
++  g_autoptr(GError) error = NULL;
++
++  if (!g_file_replace_contents_finish (G_FILE (object), result, NULL, &error))
++    share_fail (share->parent, error->message);
++  share_free (share);
++}
++
++static void
++share_file_cb (GObject *object, GAsyncResult *result, gpointer user_data)
++{
++  Share *share = user_data;
++  g_autoptr(GFile) file = gtk_file_dialog_save_finish (GTK_FILE_DIALOG (object), result, NULL);
++
++  if (!file) {
++    share_free (share);
++    return;
++  }
++  g_file_replace_contents_async (file, share->text, strlen (share->text), NULL, FALSE,
++                                 G_FILE_CREATE_PRIVATE | G_FILE_CREATE_REPLACE_DESTINATION,
++                                 NULL, share_written_cb, share);
++}
++
++static void
++share_chosen_cb (Share *share, GtkListBoxRow *row)
++{
++  GtkWindow *window = GTK_WINDOW (gtk_widget_get_root (share->parent));
++
++  if (gtk_list_box_row_get_index (row) == 0) {
++    g_autofree char *uri = share_mail_uri (share->text);
++    g_autoptr(GtkUriLauncher) launcher = gtk_uri_launcher_new (uri);
++
++    gtk_uri_launcher_launch (launcher, window, NULL, share_mail_cb, g_object_ref (share->parent));
++  } else {
++    g_autoptr(GtkFileDialog) chooser = gtk_file_dialog_new ();
++    Share *copy = g_new0 (Share, 1);
++
++    copy->parent = g_object_ref (share->parent);
++    copy->text = g_strdup (share->text);
++    /* Translators: suggested name of a text file. */
++    gtk_file_dialog_set_initial_name (chooser, _("message.txt"));
++    gtk_file_dialog_save (chooser, window, NULL, share_file_cb, copy);
++  }
++  /* Frees @share. */
++  adw_dialog_close (ADW_DIALOG (gtk_widget_get_ancestor (GTK_WIDGET (row), ADW_TYPE_DIALOG)));
++}
++
++void
++chatty_share_dialog_present (GtkWidget *parent, const char *text)
++{
++  AdwDialog *dialog = adw_dialog_new ();
++  GtkWidget *box = page_box ();
++  GtkListBox *list = choice_list ();
++  Share *share = g_new0 (Share, 1);
++
++  share->parent = g_object_ref (parent);
++  share->text = g_strdup (text);
++  g_object_set_data_full (G_OBJECT (dialog), "share", share, (GDestroyNotify)share_free);
++  choice_add (list, _("Send by E-Mail…"), NULL);
++  choice_add (list, _("Save as File…"), NULL);
++  g_signal_connect_swapped (list, "row-activated", G_CALLBACK (share_chosen_cb), share);
++  gtk_box_append (GTK_BOX (box), GTK_WIDGET (list));
++  page_present (dialog, box, _("Share Message"), parent);
++}
++
++/* ---- Remind ---- */
++
++typedef struct {
++  ChattyMmReminder  *reminder;
++  ChattyChat        *chat;
++  char              *uid;
++  AdwDialog         *dialog;  /* owns this */
++  ChattyTimeChooser *time;
++  GtkWidget         *save;
++} Remind;
++
++static void
++remind_free (gpointer data)
++{
++  Remind *remind = data;
++
++  g_object_unref (remind->reminder);
++  g_object_unref (remind->chat);
++  g_free (remind->uid);
++  g_free (remind);
++}
++
++static void
++remind_set (Remind *remind, gint64 due)
++{
++  AdwDialog *failed;
++
++  if (chatty_mm_reminder_set (remind->reminder, remind->chat, remind->uid, due)) {
++    adw_dialog_close (remind->dialog);
++    return;
++  }
++  failed = adw_alert_dialog_new (_("Reminder"), _("The reminder could not be changed."));
++  adw_alert_dialog_add_response (ADW_ALERT_DIALOG (failed), "close", _("_Close"));
++  adw_dialog_present (failed, GTK_WIDGET (remind->dialog));
++}
++
++static void
++remind_preset_cb (Remind *remind, GtkListBoxRow *row)
++{
++  remind_set (remind, *(gint64 *)g_object_get_data (G_OBJECT (row), "due"));
++}
++
++static void
++remind_save_cb (Remind *remind)
++{
++  g_autoptr(GDateTime) time = chatty_time_chooser_get_time (remind->time);
++
++  if (time)
++    remind_set (remind, g_date_time_to_unix (time));
++}
++
++static void
++remind_remove_cb (Remind *remind)
++{
++  remind_set (remind, 0);
++}
++
++static void
++remind_time_cb (Remind *remind)
++{
++  g_autoptr(GDateTime) time = chatty_time_chooser_get_time (remind->time);
++  g_autoptr(GDateTime) now = g_date_time_new_now_local ();
++
++  gtk_widget_set_sensitive (remind->save, time && g_date_time_compare (time, now) > 0);
++}
++
++static void
++remind_add_preset (GtkListBox *list, const char *name, GDateTime *time)
++{
++  g_autofree char *when = chatty_time_chooser_format (time);
++  gint64 due = g_date_time_to_unix (time);
++
++  g_object_set_data_full (G_OBJECT (choice_add (list, name, when)), "due",
++                          g_memdup2 (&due, sizeof due), g_free);
++}
++
++static GtkWidget *
++remind_button (Remind *remind, const char *text, const char *style, GCallback clicked)
++{
++  GtkWidget *button = gtk_button_new ();
++  GtkWidget *label = wrapping_label (text, NULL);
++
++  gtk_label_set_xalign (GTK_LABEL (label), 0.5);
++  gtk_label_set_justify (GTK_LABEL (label), GTK_JUSTIFY_CENTER);
++  gtk_button_set_child (GTK_BUTTON (button), label);
++  gtk_widget_add_css_class (button, style);
++  g_signal_connect_swapped (button, "clicked", clicked, remind);
++
++  return button;
++}
++
++void
++chatty_reminder_dialog_present (GtkWidget        *parent,
++                                ChattyMmReminder *reminder,
++                                ChattyChat       *chat,
++                                ChattyMessage    *message)
++{
++  Remind *remind = g_new0 (Remind, 1);
++  AdwDialog *dialog = adw_dialog_new ();
++  GtkWidget *box = page_box ();
++  GtkListBox *list = choice_list ();
++  GtkWidget *text = wrapping_label (chatty_message_get_text (message), "dim-label");
++  g_autoptr(GDateTime) now = g_date_time_new_now_local ();
++  g_autoptr(GDateTime) hour = g_date_time_add_hours (now, 1);
++  g_autoptr(GDateTime) next = g_date_time_add_days (now, 1);
++  g_autoptr(GDateTime) evening = NULL, morning = NULL, start = NULL;
++  gint64 due;
++
++  remind->reminder = g_object_ref (reminder);
++  remind->chat = g_object_ref (chat);
++  remind->uid = g_strdup (chatty_message_get_uid (message));
++  remind->dialog = dialog;
++  g_object_set_data_full (G_OBJECT (dialog), "remind", remind, remind_free);
++  due = chatty_mm_reminder_get (reminder, chat, remind->uid);
++
++  gtk_label_set_lines (GTK_LABEL (text), 3);
++  gtk_label_set_ellipsize (GTK_LABEL (text), PANGO_ELLIPSIZE_END);
++
++  g_signal_connect_swapped (list, "row-activated", G_CALLBACK (remind_preset_cb), remind);
++  remind_add_preset (list, _("In one hour"), hour);
++  evening = g_date_time_new_local (g_date_time_get_year (now), g_date_time_get_month (now),
++                                   g_date_time_get_day_of_month (now), 19, 0, 0);
++  if (evening && g_date_time_compare (evening, hour) > 0)
++    remind_add_preset (list, _("This evening"), evening);
++  morning = g_date_time_new_local (g_date_time_get_year (next), g_date_time_get_month (next),
++                                   g_date_time_get_day_of_month (next), 9, 0, 0);
++  if (morning)
++    remind_add_preset (list, _("Tomorrow morning"), morning);
++
++  start = due ? g_date_time_new_from_unix_local (due) : g_date_time_ref (hour);
++  remind->time = CHATTY_TIME_CHOOSER (chatty_time_chooser_new (start));
++  g_signal_connect_swapped (remind->time, "changed", G_CALLBACK (remind_time_cb), remind);
++  remind->save = remind_button (remind, _("Set Reminder"), "suggested-action",
++                                G_CALLBACK (remind_save_cb));
++
++  gtk_box_append (GTK_BOX (box), text);
++  gtk_box_append (GTK_BOX (box), GTK_WIDGET (list));
++  gtk_box_append (GTK_BOX (box), wrapping_label (_("Another time"), "heading"));
++  gtk_box_append (GTK_BOX (box), GTK_WIDGET (remind->time));
++  gtk_box_append (GTK_BOX (box), remind->save);
++  if (due)
++    gtk_box_append (GTK_BOX (box), remind_button (remind, _("Remove Reminder"),
++                                                  "destructive-action",
++                                                  G_CALLBACK (remind_remove_cb)));
++  remind_time_cb (remind);
++
++  page_present (dialog, box, _("Reminder"), parent);
++}
+diff --git a/src/dialogs/chatty-message-dialogs.h b/src/dialogs/chatty-message-dialogs.h
+new file mode 100644
+index 0000000..c936db9
+--- /dev/null
++++ b/src/dialogs/chatty-message-dialogs.h
+@@ -0,0 +1,23 @@
++/* chatty-message-dialogs.h
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#pragma once
++
++#include <adwaita.h>
++
++#include "chatty-message.h"
++#include "chatty-mm-reminder.h"
++
++G_BEGIN_DECLS
++
++/* Things to do with one message. Nothing happens before the user chooses. */
++void  chatty_share_dialog_present    (GtkWidget        *parent,
++                                      const char       *text);
++void  chatty_reminder_dialog_present (GtkWidget        *parent,
++                                      ChattyMmReminder *reminder,
++                                      ChattyChat       *chat,
++                                      ChattyMessage    *message);
++
++G_END_DECLS
+diff --git a/src/meson.build b/src/meson.build
+index 73d1e3d..220796b 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -21,6 +21,7 @@ libsrc += [
+   'dialogs/chatty-ma-account-details.c',
+   'dialogs/chatty-ma-chat-info.c',
+   'dialogs/chatty-mm-chat-info.c',
++  'dialogs/chatty-message-dialogs.c',
+   'dialogs/chatty-new-chat-dialog.c',
+   'dialogs/chatty-new-muc-dialog.c',
+   'dialogs/chatty-pp-account-details.c',
+diff --git a/src/mm/chatty-mm-account.c b/src/mm/chatty-mm-account.c
+index 737c310..35cc5fd 100644
+--- a/src/mm/chatty-mm-account.c
++++ b/src/mm/chatty-mm-account.c
+@@ -29,6 +29,7 @@
+ #include "chatty-log.h"
+ #include "chatty-mmsd.h"
+ #include "chatty-mm-notify.h"
++#include "chatty-mm-reminder.h"
+ #include "chatty-mm-schedule.h"
+ #include "chatty-mm-trash.h"
+ 
+@@ -190,6 +191,7 @@ struct _ChattyMmAccount
+ 
+   ChattyMmsd       *mmsd;
+   ChattyMmSchedule *schedule;
++  ChattyMmReminder *reminder;
+ };
+ 
+ /* A route lives only through the confirmation and the queued send. */
+@@ -2599,6 +2601,7 @@ chatty_mm_account_finalize (GObject *object)
+     g_cancellable_cancel (self->cancellable);
+   g_clear_object (&self->cancellable);
+   g_clear_object (&self->schedule);
++  g_clear_object (&self->reminder);
+   g_list_store_remove_all (self->device_list);
+ 
+   g_clear_handle_id (&self->mm_watch_id, g_bus_unwatch_name);
+@@ -2859,6 +2862,7 @@ mm_get_chats_cb (GObject      *object,
+ 
+   chatty_mm_trash_expire (self);
+   chatty_mm_schedule_start (self->schedule);
++  chatty_mm_reminder_start (self->reminder);
+ 
+   cancellable = g_task_get_cancellable (task);
+   g_bus_get (G_BUS_TYPE_SYSTEM, cancellable, get_bus_cb, task);
+@@ -2881,6 +2885,7 @@ chatty_mm_account_load_async (ChattyMmAccount     *self,
+ 
+   self->mm_loaded = TRUE;
+   self->schedule = chatty_mm_schedule_new (self, self->history_db);
++  self->reminder = chatty_mm_reminder_new (self, self->history_db);
+   task = g_task_new (self, self->cancellable, callback, user_data);
+   CHATTY_TRACE_MSG ("Loading chats from history db");
+   chatty_history_get_chats_async (self->history_db, CHATTY_ACCOUNT (self),
+@@ -3025,6 +3030,14 @@ chatty_mm_account_get_schedule (ChattyMmAccount *self)
+   return self->schedule;
+ }
+ 
++ChattyMmReminder *
++chatty_mm_account_get_reminder (ChattyMmAccount *self)
++{
++  g_return_val_if_fail (CHATTY_IS_MM_ACCOUNT (self), NULL);
++
++  return self->reminder;
++}
++
+ gboolean
+ chatty_mm_account_has_mms_feature (ChattyMmAccount *self)
+ {
+diff --git a/src/mm/chatty-mm-reminder.c b/src/mm/chatty-mm-reminder.c
+new file mode 100644
+index 0000000..a96e522
+--- /dev/null
++++ b/src/mm/chatty-mm-reminder.c
+@@ -0,0 +1,356 @@
++/* chatty-mm-reminder.c
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#define G_LOG_DOMAIN "chatty-mm-reminder"
++
++#ifdef HAVE_CONFIG_H
++# include "config.h"
++#endif
++
++#include <glib/gi18n.h>
++
++#include "chatty-alarm.h"
++#include "chatty-mm-chat.h"
++#include "chatty-mm-reminder.h"
++#include "chatty-sql.h"
++
++struct _ChattyMmReminder {
++  GObject          parent_instance;
++
++  ChattyMmAccount *account; /* weak */
++  ChattyHistory   *history;
++  GPtrArray       *items;
++  ChattyAlarm     *alarm;
++};
++
++G_DEFINE_TYPE (ChattyMmReminder, chatty_mm_reminder, G_TYPE_OBJECT)
++
++static guint changed_signal;
++
++static gint64
++reminder_real_now (void)
++{
++  return g_get_real_time () / G_USEC_PER_SEC;
++}
++
++/* Replaced by the tests. */
++static gint64 (*reminder_now) (void) = reminder_real_now;
++
++typedef struct {
++  int       message_id;
++  char     *uid;
++  char     *chat_name;
++  char     *text;
++  gboolean  is_im;
++  gint64    due;
++} Reminder;
++
++static void
++reminder_free (gpointer data)
++{
++  Reminder *item = data;
++
++  g_free (item->uid);
++  g_free (item->chat_name);
++  g_free (item->text);
++  g_free (item);
++}
++
++/* ---- On the history thread ---- */
++
++/* An additional table, removed with the message by every version. */
++static const char schema[] =
++  "CREATE TABLE IF NOT EXISTS chatty_reminders_v1 ("
++  "message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,"
++  "due INTEGER NOT NULL);"
++  "CREATE TRIGGER IF NOT EXISTS chatty_reminders_delete_v1 "
++  "AFTER DELETE ON messages BEGIN "
++  "DELETE FROM chatty_reminders_v1 WHERE message_id=OLD.id; END;";
++
++static gboolean
++db_load (sqlite3 *db, gpointer data)
++{
++  GPtrArray *items = data;
++  sqlite3_stmt *stmt;
++
++  if (sqlite3_exec (db, schema, NULL, NULL, NULL) != SQLITE_OK)
++    return FALSE;
++  /* Not for deleted conversations (hidden, 1): their time comes when they
++   * are restored. */
++  stmt = sql_prepare (db, "SELECT m.id,m.uid,t.name,m.body,t.type,r.due "
++                      "FROM chatty_reminders_v1 AS r "
++                      "INNER JOIN messages AS m ON m.id=r.message_id "
++                      "INNER JOIN threads AS t ON t.id=m.thread_id AND t.visibility!=1 "
++                      "ORDER BY r.due,m.id");
++  if (!stmt)
++    return FALSE;
++  while (sqlite3_step (stmt) == SQLITE_ROW) {
++    Reminder *item = g_new0 (Reminder, 1);
++
++    item->message_id = sqlite3_column_int (stmt, 0);
++    item->uid = sql_dup_text (stmt, 1);
++    item->chat_name = sql_dup_text (stmt, 2);
++    item->text = sql_dup_text (stmt, 3);
++    item->is_im = sqlite3_column_int (stmt, 4) == 0;
++    item->due = sqlite3_column_int64 (stmt, 5);
++    g_ptr_array_add (items, item);
++  }
++
++  return sqlite3_finalize (stmt) == SQLITE_OK;
++}
++
++typedef struct {
++  const char *username;
++  Reminder    item;
++} Change;
++
++static gboolean
++db_set (sqlite3 *db, gpointer data)
++{
++  Change *change = data;
++  sqlite3_stmt *stmt;
++
++  stmt = sql_prepare (db, "INSERT OR REPLACE INTO chatty_reminders_v1(message_id,due) "
++                      "SELECT m.id,?1 FROM messages AS m "
++                      "INNER JOIN threads AS t ON t.id=m.thread_id "
++                      "INNER JOIN accounts AS a ON a.id=t.account_id "
++                      "INNER JOIN users AS u ON u.id=a.user_id AND u.username=?2 "
++                      "WHERE m.uid=?3 AND t.name=?4 AND t.type=?5 LIMIT 1");
++  if (!stmt)
++    return FALSE;
++  sqlite3_bind_int64 (stmt, 1, change->item.due);
++  sql_bind_text (stmt, 2, change->username);
++  sql_bind_text (stmt, 3, change->item.uid);
++  sql_bind_text (stmt, 4, change->item.chat_name);
++  sqlite3_bind_int (stmt, 5, change->item.is_im ? 0 : 1);
++
++  return sql_finish (db, stmt) == 1;
++}
++
++static gboolean
++db_remove (sqlite3 *db, gpointer data)
++{
++  Reminder *item = data;
++  sqlite3_stmt *stmt = sql_prepare (db, "DELETE FROM chatty_reminders_v1 WHERE message_id=?1");
++
++  if (!stmt)
++    return FALSE;
++  sqlite3_bind_int (stmt, 1, item->message_id);
++
++  return sql_finish (db, stmt) == 1;
++}
++
++/* ---- Main thread ---- */
++
++static void
++reminder_reload (ChattyMmReminder *self)
++{
++  g_autoptr(GPtrArray) items = g_ptr_array_new_with_free_func (reminder_free);
++
++  if (!chatty_history_run (self->history, db_load, items))
++    return;
++  g_clear_pointer (&self->items, g_ptr_array_unref);
++  self->items = g_steal_pointer (&items);
++  g_signal_emit (self, changed_signal, 0);
++}
++
++static ChattyChat *
++reminder_find_chat (ChattyMmReminder *self, Reminder *item)
++{
++  GListModel *chats;
++
++  if (!self->account)
++    return NULL;
++  chats = chatty_mm_account_get_chat_list (self->account);
++  for (guint i = 0; i < g_list_model_get_n_items (chats); i++) {
++    g_autoptr(ChattyChat) chat = g_list_model_get_item (chats, i);
++
++    if (chatty_chat_is_im (chat) == item->is_im &&
++        g_str_equal (chatty_chat_get_chat_name (chat), item->chat_name))
++      return chat;
++  }
++
++  return NULL;
++}
++
++static gboolean
++reminder_notify (ChattyMmReminder *self, Reminder *item)
++{
++  GApplication *app = g_application_get_default ();
++  ChattyChat *chat = reminder_find_chat (self, item);
++  g_autoptr(GNotification) notification = NULL;
++  g_autofree char *title = NULL;
++  g_autofree char *id = NULL;
++
++  if (!app || !chat)
++    return FALSE;
++
++  /* Translators: %s is the name of a conversation. */
++  title = g_strdup_printf (_("Reminder: %s"), chatty_item_get_name (CHATTY_ITEM (chat)));
++  notification = g_notification_new (title);
++  g_notification_set_body (notification, item->text);
++  g_notification_set_priority (notification, G_NOTIFICATION_PRIORITY_HIGH);
++  g_notification_set_default_action_and_target (notification, "app.open-message", "(ssis)",
++                                                chatty_chat_get_chat_name (chat),
++                                                chatty_item_get_username (CHATTY_ITEM (chat)),
++                                                chatty_item_get_protocols (CHATTY_ITEM (chat)),
++                                                item->uid);
++  id = g_strdup_printf ("reminder-%d", item->message_id);
++  g_application_send_notification (app, id, notification);
++
++  return TRUE;
++}
++
++/* A reminder that was missed while the phone was off is shown at once. */
++static void
++reminder_tick (gpointer data)
++{
++  ChattyMmReminder *self = data;
++  gint64 now = reminder_now (), next = G_MAXINT64;
++  gboolean changed = FALSE;
++
++  if (!self->items || !self->alarm)
++    return;
++  /* The message may have been replaced or deleted since it was loaded. */
++  if (self->items->len && ((Reminder *)g_ptr_array_index (self->items, 0))->due <= now)
++    reminder_reload (self);
++
++  for (guint i = 0; i < self->items->len; i++) {
++    Reminder *item = g_ptr_array_index (self->items, i);
++
++    if (item->due > now) {
++      next = item->due;
++      break;
++    }
++    /* Shown first: better twice after a crash than never. */
++    if (reminder_notify (self, item))
++      changed |= chatty_history_run (self->history, db_remove, item);
++  }
++  if (changed)
++    reminder_reload (self);
++  chatty_alarm_set (self->alarm, next);
++}
++
++static void
++reminder_chats_changed_cb (GListModel       *chats,
++                           guint             position,
++                           guint             removed,
++                           guint             added,
++                           ChattyMmReminder *self)
++{
++  if (removed == added)
++    return;
++  reminder_reload (self);
++  reminder_tick (self);
++}
++
++static void
++chatty_mm_reminder_finalize (GObject *object)
++{
++  ChattyMmReminder *self = CHATTY_MM_REMINDER (object);
++
++  g_clear_pointer (&self->alarm, chatty_alarm_free);
++  g_clear_weak_pointer (&self->account);
++  g_clear_object (&self->history);
++  g_clear_pointer (&self->items, g_ptr_array_unref);
++
++  G_OBJECT_CLASS (chatty_mm_reminder_parent_class)->finalize (object);
++}
++
++static void
++chatty_mm_reminder_class_init (ChattyMmReminderClass *klass)
++{
++  G_OBJECT_CLASS (klass)->finalize = chatty_mm_reminder_finalize;
++
++  changed_signal = g_signal_new ("changed", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST,
++                                 0, NULL, NULL, NULL, G_TYPE_NONE, 0);
++}
++
++static void
++chatty_mm_reminder_init (ChattyMmReminder *self)
++{
++}
++
++ChattyMmReminder *
++chatty_mm_reminder_new (ChattyMmAccount *account, ChattyHistory *history)
++{
++  ChattyMmReminder *self = g_object_new (CHATTY_TYPE_MM_REMINDER, NULL);
++
++  g_set_weak_pointer (&self->account, account);
++  self->history = g_object_ref (history);
++
++  return self;
++}
++
++/* Call once when the conversations of the account are loaded. */
++void
++chatty_mm_reminder_start (ChattyMmReminder *self)
++{
++  g_return_if_fail (CHATTY_IS_MM_REMINDER (self));
++  g_return_if_fail (self->account && !self->alarm);
++
++  reminder_reload (self);
++  self->alarm = chatty_alarm_new (reminder_tick, self);
++  g_signal_connect_object (chatty_mm_account_get_chat_list (self->account), "items-changed",
++                           G_CALLBACK (reminder_chats_changed_cb), self, 0);
++  reminder_tick (self);
++}
++
++static Reminder *
++reminder_find (ChattyMmReminder *self, ChattyChat *chat, const char *uid)
++{
++  for (guint i = 0; self->items && i < self->items->len; i++) {
++    Reminder *item = g_ptr_array_index (self->items, i);
++
++    if (!g_strcmp0 (item->uid, uid) && item->is_im == chatty_chat_is_im (chat) &&
++        g_str_equal (item->chat_name, chatty_chat_get_chat_name (chat)))
++      return item;
++  }
++
++  return NULL;
++}
++
++gint64
++chatty_mm_reminder_get (ChattyMmReminder *self, ChattyChat *chat, const char *uid)
++{
++  Reminder *item;
++
++  g_return_val_if_fail (CHATTY_IS_MM_REMINDER (self), 0);
++
++  item = reminder_find (self, chat, uid);
++
++  return item ? item->due : 0;
++}
++
++gboolean
++chatty_mm_reminder_set (ChattyMmReminder *self,
++                        ChattyChat       *chat,
++                        const char       *uid,
++                        gint64            due)
++{
++  Reminder *item;
++  gboolean done;
++
++  g_return_val_if_fail (CHATTY_IS_MM_REMINDER (self), FALSE);
++
++  item = reminder_find (self, chat, uid);
++  if (due) {
++    Change change = {
++      .username = chatty_item_get_username (CHATTY_ITEM (chat)),
++      .item = { .uid = (char *)uid, .chat_name = (char *)chatty_chat_get_chat_name (chat),
++                .is_im = chatty_chat_is_im (chat), .due = due },
++    };
++
++    done = due > reminder_now () && chatty_history_run (self->history, db_set, &change);
++  } else {
++    done = item && chatty_history_run (self->history, db_remove, item);
++  }
++  if (done) {
++    reminder_reload (self);
++    reminder_tick (self);
++  }
++
++  return done;
++}
+diff --git a/src/mm/chatty-mm-reminder.h b/src/mm/chatty-mm-reminder.h
+new file mode 100644
+index 0000000..50355fc
+--- /dev/null
++++ b/src/mm/chatty-mm-reminder.h
+@@ -0,0 +1,36 @@
++/* chatty-mm-reminder.h
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#pragma once
++
++#include <glib-object.h>
++
++#include "chatty-chat.h"
++#include "chatty-history.h"
++#include "chatty-mm-account.h"
++
++G_BEGIN_DECLS
++
++#define CHATTY_TYPE_MM_REMINDER (chatty_mm_reminder_get_type ())
++G_DECLARE_FINAL_TYPE (ChattyMmReminder, chatty_mm_reminder, CHATTY, MM_REMINDER, GObject)
++
++/* Notifications about stored messages at a time the user chose.
++ * Emits ::changed. */
++ChattyMmReminder *chatty_mm_reminder_new   (ChattyMmAccount  *account,
++                                            ChattyHistory    *history);
++void              chatty_mm_reminder_start (ChattyMmReminder *self);
++/* Seconds since the epoch, or 0 without a reminder. */
++gint64            chatty_mm_reminder_get   (ChattyMmReminder *self,
++                                            ChattyChat       *chat,
++                                            const char       *uid);
++/* @due 0 removes it. */
++gboolean          chatty_mm_reminder_set   (ChattyMmReminder *self,
++                                            ChattyChat       *chat,
++                                            const char       *uid,
++                                            gint64            due);
++
++ChattyMmReminder *chatty_mm_account_get_reminder (ChattyMmAccount *account);
++
++G_END_DECLS
+diff --git a/src/mm/meson.build b/src/mm/meson.build
+index 85007ec..a176637 100644
+--- a/src/mm/meson.build
++++ b/src/mm/meson.build
+@@ -6,6 +6,7 @@ libsrc += files([
+   'chatty-mm-chat.c',
+   'chatty-mm-line-label.c',
+   'chatty-mm-notify.c',
++  'chatty-mm-reminder.c',
+   'chatty-mm-schedule.c',
+   'chatty-mm-trash.c',
+   'chatty-mmsd.c',
+diff --git a/src/ui/chatty-message-row.ui b/src/ui/chatty-message-row.ui
+index 221e442..e6628f0 100644
+--- a/src/ui/chatty-message-row.ui
++++ b/src/ui/chatty-message-row.ui
+@@ -162,6 +162,33 @@
+             <property name="action-name">win.copy-text</property>
+           </object>
+         </child>
++        <child>
++          <object class="GtkModelButton" id="forward_button">
++            <property name="visible">0</property>
++            <property name="can-focus">0</property>
++            <property name="receives-default">0</property>
++            <property name="text" translatable="yes">Forward…</property>
++            <property name="action-name">page.forward-message</property>
++          </object>
++        </child>
++        <child>
++          <object class="GtkModelButton" id="share_button">
++            <property name="visible">0</property>
++            <property name="can-focus">0</property>
++            <property name="receives-default">0</property>
++            <property name="text" translatable="yes">Share…</property>
++            <property name="action-name">page.share-message</property>
++          </object>
++        </child>
++        <child>
++          <object class="GtkModelButton" id="remind_button">
++            <property name="visible">0</property>
++            <property name="can-focus">0</property>
++            <property name="receives-default">0</property>
++            <property name="text" translatable="yes">Remind Me…</property>
++            <property name="action-name">page.remind-message</property>
++          </object>
++        </child>
+       </object>
+     </property>
+   </object>
+diff --git a/tests/meson.build b/tests/meson.build
+index 4fbfa5a..9a0069d 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -51,6 +51,7 @@ test_items_shared_lib = [
+   'mm-trash',
+   'schedule-page',
+   'utils',
++  'window-actions',
+   'mm-line-label',
+ ]
+ 
+@@ -88,3 +89,14 @@ mm_send = executable(
+   link_args: ['-Wl,--wrap=g_application_send_notification'],
+ )
+ test('mm-send', mm_send, env: env, timeout: 300)
++
++# Watch what would be shown or opened outside of Chatty.
++message_actions = executable(
++  'message-actions',
++  'message-actions.c',
++  include_directories: tests_inc,
++  link_with: libchatty.get_static_lib(),
++  dependencies: libchatty_dep,
++  link_args: ['-Wl,--wrap=g_application_send_notification', '-Wl,--wrap=gtk_uri_launcher_launch'],
++)
++test('message-actions', message_actions, env: env, timeout: 300)
+diff --git a/tests/message-actions.c b/tests/message-actions.c
+new file mode 100644
+index 0000000..76bf5ed
+--- /dev/null
++++ b/tests/message-actions.c
+@@ -0,0 +1,273 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++/* The menu of one message: forward, share and remind. Nothing leaves the phone
++ * and nothing is stored before the user decides. */
++#undef NDEBUG
++#undef G_DISABLE_ASSERT
++#undef G_LOG_DOMAIN
++
++#include "chatty-chat-page.c"
++#undef G_LOG_DOMAIN
++#include "chatty-mm-reminder.c"
++#include "chatty-attachments-bar.h"
++#include "page-shots.h"
++
++static gint64 test_time;
++static guint notices, launches;
++
++void __wrap_g_application_send_notification (GApplication *, const char *, GNotification *);
++void __wrap_gtk_uri_launcher_launch (GtkUriLauncher *, GtkWindow *, GCancellable *,
++                                     GAsyncReadyCallback, gpointer);
++
++void
++__wrap_g_application_send_notification (GApplication *app, const char *id, GNotification *notice)
++{
++  g_assert_true (g_str_has_prefix (id, "reminder-"));
++  notices++;
++}
++
++static char *launched;
++
++void
++__wrap_gtk_uri_launcher_launch (GtkUriLauncher *launcher, GtkWindow *window, GCancellable *cancel,
++                                GAsyncReadyCallback callback, gpointer data)
++{
++  launches++;
++  g_free (launched);
++  launched = g_strdup (gtk_uri_launcher_get_uri (launcher));
++}
++
++static gint64 fake_now (void) { return test_time; }
++
++static ChattyChatPage *
++open_page (Phone *phone, ChattyChat *chat, GtkWidget **window)
++{
++  ChattyChatPage *page = CHATTY_CHAT_PAGE (chatty_chat_page_new ());
++
++  *window = adw_window_new ();
++  gtk_window_set_default_size (GTK_WINDOW (*window), 360, 660);
++  adw_window_set_content (ADW_WINDOW (*window), GTK_WIDGET (page));
++  chatty_chat_page_set_db (page, phone->history);
++  chatty_chat_page_set_chat (page, chat);
++  gtk_window_present (GTK_WINDOW (*window));
++  spin (700);
++
++  return page;
++}
++
++static void
++close_page (GtkWidget *window)
++{
++  gtk_window_destroy (GTK_WINDOW (window));
++  spin (200);
++}
++
++static char *
++draft (ChattyChatPage *page)
++{
++  char *text;
++
++  g_object_get (gtk_text_view_get_buffer (GTK_TEXT_VIEW (await (page->message_bar, GTK_TYPE_TEXT_VIEW, NULL))),
++                "text", &text, NULL);
++  return text;
++}
++
++static char *forwarded;
++
++static void
++forward_cb (GSimpleAction *action, GVariant *text, gpointer data)
++{
++  g_free (forwarded);
++  forwarded = g_variant_dup_string (text, NULL);
++}
++
++/* The menu item as the user would press it: its action, found from the row. */
++static void
++press (ChattyChatPage *page, const char *uid, const char *name)
++{
++  g_autofree char *action = g_strconcat ("page.", name, "-message", NULL);
++  GtkWidget *row = GTK_WIDGET (chat_page_find_row (page, uid));
++
++  g_assert_true (gtk_widget_activate_action (row, action, "s", uid));
++  spin (600);
++}
++
++static void
++test_forward (void)
++{
++  g_autofree char *dir = g_dir_make_tmp ("chatty-actions-XXXXXX", NULL);
++  Phone phone = phone_start (dir);
++  ChattyChat *chat = chatty_mm_account_start_chat (phone.account, "Orchid");
++  ChattyChat *other = chatty_mm_account_start_chat (phone.account, "Fern");
++  g_autofree char *uid = phone_write (&phone, chat, "leaf & <reed>", 1000, CHATTY_DIRECTION_IN, "SIM 1");
++  g_autoptr (ChattyMessage) kept = chatty_message_new (NULL, "begun", "draft", 1, CHATTY_MESSAGE_TEXT,
++                                                       CHATTY_DIRECTION_OUT, CHATTY_STATUS_DRAFT);
++  static const GActionEntry entries[] = { { "forward-text", forward_cb, "s" } };
++  g_autoptr (GSimpleActionGroup) group = g_simple_action_group_new ();
++  g_autofree char *first = NULL, *second = NULL, *third = NULL;
++  ChattyChatPage *page;
++  GtkWidget *window;
++
++  g_assert_true (chatty_history_add_message (phone.history, other, kept));
++  page = open_page (&phone, chat, &window);
++  g_action_map_add_action_entries (G_ACTION_MAP (group), entries, 1, NULL);
++  gtk_widget_insert_action_group (window, "win", G_ACTION_GROUP (group));
++  press (page, uid, "forward");
++  g_assert_cmpstr (forwarded, ==, "leaf & <reed>");
++
++  /* The window opens the chosen conversation and adds the text at once, while
++   * the draft that waits there is still being read. Both must survive. */
++  chatty_chat_page_set_chat (page, other);
++  chatty_chat_page_add_text (page, forwarded);
++  spin (600);
++  first = draft (page);
++  g_assert_cmpstr (first, ==, "begun\nleaf & <reed>");
++  /* Back without sending: the original has no draft, the other keeps it. */
++  chatty_chat_page_set_chat (page, chat);
++  spin (500);
++  second = draft (page);
++  g_assert_cmpstr (second, ==, "");
++  chatty_chat_page_set_chat (page, other);
++  spin (500);
++  third = draft (page);
++  g_assert_cmpstr (third, ==, "begun\nleaf & <reed>");
++  g_assert_cmpuint (modem_count (&modem.creates), ==, 0);
++  g_assert_cmpuint (g_list_model_get_n_items (chatty_chat_get_messages (other)), ==, 0);
++
++  close_page (window);
++  phone_stop (&phone);
++  remove_dir (dir);
++}
++
++static void
++test_share (void)
++{
++  g_autofree char *dir = g_dir_make_tmp ("chatty-actions-XXXXXX", NULL);
++  Phone phone = phone_start (dir);
++  ChattyChat *chat = chatty_mm_account_start_chat (phone.account, "Orchid");
++  g_autofree char *uid = phone_write (&phone, chat, "їжак & 5% ?", 1000, CHATTY_DIRECTION_IN, "SIM 1");
++  GtkWidget *window, *rows;
++  ChattyChatPage *page = open_page (&phone, chat, &window);
++  AdwDialog *dialog;
++
++  press (page, uid, "share");
++  dialog = await_dialog (window);
++  shots (window, "share");
++  adw_dialog_close (dialog);
++  spin (600);
++  g_assert_cmpuint (launches, ==, 0);
++
++  press (page, uid, "share");
++  dialog = await_dialog (window);
++  rows = await (GTK_WIDGET (dialog), GTK_TYPE_LIST_BOX, "boxed-list");
++  gtk_widget_activate (GTK_WIDGET (gtk_list_box_get_row_at_index (GTK_LIST_BOX (rows), 0)));
++  spin (600);
++  WAIT_FOR (!current_dialog (window));
++  g_assert_cmpuint (launches, ==, 1);
++  g_assert_cmpstr (launched, ==, "mailto:?body=%D1%97%D0%B6%D0%B0%D0%BA%20%26%205%25%20%3F");
++
++  close_page (window);
++  phone_stop (&phone);
++  remove_dir (dir);
++}
++
++static void
++test_remind (void)
++{
++  g_autofree char *dir = g_dir_make_tmp ("chatty-actions-XXXXXX", NULL);
++  Phone phone = phone_start (dir);
++  ChattyMmReminder *reminder = chatty_mm_account_get_reminder (phone.account);
++  ChattyChat *chat = chatty_mm_account_start_chat (phone.account, "Orchid");
++  g_autofree char *uid = phone_write (&phone, chat, "leaf", 1000, CHATTY_DIRECTION_IN, "SIM 1");
++  g_autofree char *reed = phone_write (&phone, chat, "reed", 1001, CHATTY_DIRECTION_IN, "SIM 1");
++  gint64 real = g_get_real_time () / G_USEC_PER_SEC, due;
++  GtkWidget *window, *rows, *footer;
++  ChattyChatPage *page;
++  AdwDialog *dialog;
++
++  test_time = real;
++  page = open_page (&phone, chat, &window);
++  press (page, uid, "remind");
++  dialog = await_dialog (window);
++  shots (window, "remind");
++  adw_dialog_force_close (dialog);
++  spin (400);
++  g_assert_cmpint (chatty_mm_reminder_get (reminder, chat, uid), ==, 0);
++
++  press (page, uid, "remind");
++  dialog = await_dialog (window);
++  rows = await (GTK_WIDGET (dialog), GTK_TYPE_LIST_BOX, "boxed-list");
++  gtk_widget_activate (GTK_WIDGET (gtk_list_box_get_row_at_index (GTK_LIST_BOX (rows), 0)));
++  spin (600);
++  due = chatty_mm_reminder_get (reminder, chat, uid);
++  g_assert_cmpint (ABS (due - real - 3600), <, 30);
++  g_assert_cmpint (chatty_mm_reminder_get (reminder, chat, reed), ==, 0);
++  footer = await (GTK_WIDGET (chat_page_find_row (page, uid)), GTK_TYPE_LABEL, "message_footer");
++  /* The SIM, the time and now the reminder. */
++  g_assert_nonnull (strstr (strstr (gtk_label_get_text (GTK_LABEL (footer)), " · ") + 1, " · "));
++  shots (window, "reminder-set");
++  g_assert_false (chatty_mm_reminder_set (reminder, chat, reed, test_time));
++  g_assert_false (chatty_mm_reminder_set (reminder, chat, "unknown", due));
++
++  /* Off at that time: said once at the next start. */
++  g_assert_true (chatty_mm_reminder_set (reminder, chat, reed, due + 3600));
++  close_page (window);
++  phone_stop (&phone);
++  g_assert_cmpuint (notices, ==, 0);
++  test_time = due + 60;
++  phone = phone_start (dir);
++  reminder = chatty_mm_account_get_reminder (phone.account);
++  chat = chatty_mm_account_find_chat (phone.account, "Orchid");
++  g_assert_cmpuint (notices, ==, 1);
++  g_assert_cmpint (chatty_mm_reminder_get (reminder, chat, uid), ==, 0);
++  g_assert_cmpint (chatty_mm_reminder_get (reminder, chat, reed), ==, due + 3600);
++  phone_stop (&phone);
++  phone = phone_start (dir);
++  g_assert_cmpuint (notices, ==, 1);
++
++  /* Removed, it stays silent. */
++  reminder = chatty_mm_account_get_reminder (phone.account);
++  chat = chatty_mm_account_find_chat (phone.account, "Orchid");
++  g_assert_true (chatty_mm_reminder_set (reminder, chat, reed, 0));
++  g_assert_false (chatty_mm_reminder_set (reminder, chat, reed, 0));
++  test_time = due + 7200;
++  reminder_tick (reminder);
++  g_assert_cmpuint (notices, ==, 1);
++
++  /* A message that another one has replaced is not brought up again. */
++  g_assert_true (chatty_mm_reminder_set (reminder, chat, reed, test_time + 60));
++  {
++    g_autofree char *file = g_build_filename (dir, "history", NULL);
++    sqlite3 *db;
++
++    g_assert_cmpint (sqlite3_open (file, &db), ==, SQLITE_OK);
++    g_assert_cmpint (sqlite3_exec (db, "UPDATE threads SET last_read_id=NULL;"
++                                   "DELETE FROM messages WHERE body='reed'",
++                                   NULL, NULL, NULL), ==, SQLITE_OK);
++    sqlite3_close (db);
++  }
++  test_time += 60;
++  reminder_tick (reminder);
++  g_assert_cmpuint (notices, ==, 1);
++  phone_stop (&phone);
++
++  g_assert_cmpuint (modem_count (&modem.creates), ==, 0);
++  remove_dir (dir);
++}
++
++int
++main (int argc, char **argv)
++{
++  int status;
++
++  modem_up ();
++  page_init (&argc, &argv);
++  g_type_ensure (CHATTY_TYPE_ATTACHMENTS_BAR);
++  reminder_now = fake_now;
++  g_test_add_func ("/actions/forward", test_forward);
++  g_test_add_func ("/actions/share", test_share);
++  g_test_add_func ("/actions/remind", test_remind);
++  status = g_test_run ();
++  modem_down ();
++
++  return status;
++}
+diff --git a/tests/window-actions.c b/tests/window-actions.c
+new file mode 100644
+index 0000000..7ef841a
+--- /dev/null
++++ b/tests/window-actions.c
+@@ -0,0 +1,164 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++/* The commands of the menus in the real main window, with the SMS account of
++ * the manager and the stand-in service behind it. */
++#undef NDEBUG
++#undef G_DISABLE_ASSERT
++#undef G_LOG_DOMAIN
++
++#include "chatty-window.c"
++#include "chatty-attachments-bar.h"
++#include "chatty-chat-page.h"
++#include "page-shots.h"
++
++static void
++act (GtkWidget *window, const char *name)
++{
++  g_assert_true (gtk_widget_activate_action (window, name, NULL));
++  spin (700);
++}
++
++static AdwDialog *
++visible_dialog (GtkWidget *window, const char *title)
++{
++  AdwDialog *dialog = await_dialog (window);
++
++  g_assert_nonnull (dialog);
++  if (title)
++    g_assert_cmpstr (adw_dialog_get_title (dialog), ==, title);
++
++  return dialog;
++}
++
++static void
++close_dialog (GtkWidget *window, const char *title)
++{
++  adw_dialog_force_close (visible_dialog (window, title));
++  spin (400);
++  WAIT_FOR (!current_dialog (window));
++}
++
++static char *
++draft (GtkWidget *window)
++{
++  char *text;
++
++  g_object_get (gtk_text_view_get_buffer (GTK_TEXT_VIEW (await (window, GTK_TYPE_TEXT_VIEW, NULL))),
++                "text", &text, NULL);
++  return text;
++}
++
++static void
++assert_draft (GtkWidget *window, const char *expected)
++{
++  g_autofree char *text = NULL;
++
++  spin (600);
++  text = draft (window);
++  g_assert_cmpstr (text, ==, expected);
++}
++
++static void
++test_window (void)
++{
++  g_autofree char *dir = g_dir_make_tmp ("chatty-window-XXXXXX", NULL);
++  ChattyManager *manager = chatty_manager_get_default ();
++  Phone phone = {
++    .history = chatty_manager_get_history (manager),
++    .account = CHATTY_MM_ACCOUNT (chatty_manager_get_mm_account (manager)),
++  };
++  GtkApplication *app = GTK_APPLICATION (g_application_get_default ());
++  g_autofree char *uid = NULL;
++  g_autoptr (GPtrArray) trash = NULL;
++  ChattyChat *orchid, *fern;
++  GtkWidget *window, *picker;
++  gboolean done = FALSE;
++
++  chatty_history_open (phone.history, dir, "history");
++  chatty_mm_account_set_history_db (phone.account, phone.history);
++  chatty_mm_account_load_async (phone.account, phone_loaded_cb, &done);
++  WAIT_FOR (done);
++  phone.schedule = chatty_mm_account_get_schedule (phone.account);
++  WAIT_FOR (phone_cards (&phone) == 2);
++  orchid = chatty_mm_account_start_chat (phone.account, "Orchid");
++  fern = chatty_mm_account_start_chat (phone.account, "Fern");
++  uid = phone_write (&phone, orchid, "leaf", 1000, CHATTY_DIRECTION_IN, "SIM 1");
++  g_free (phone_write (&phone, fern, "reed", 1001, CHATTY_DIRECTION_IN, "SIM 1"));
++
++  window = chatty_window_new (app);
++  gtk_window_set_default_size (GTK_WINDOW (window), 360, 660);
++  gtk_window_present (GTK_WINDOW (window));
++  chatty_window_open_message (CHATTY_WINDOW (window), orchid, uid);
++  spin (900);
++
++  g_assert_null (find (window, GTK_TYPE_SEARCH_ENTRY, NULL));
++  act (window, "win.find-in-chat");
++  g_assert_nonnull (await (window, GTK_TYPE_SEARCH_ENTRY, NULL));
++  act (window, "win.schedule-message");
++  close_dialog (window, _("Schedule Message"));
++  act (window, "win.show-scheduled");
++  close_dialog (window, _("Scheduled Messages"));
++  act (window, "win.search-messages");
++  close_dialog (window, _("Search Messages"));
++
++  /* Given up, the text must not turn up in the next opened conversation. */
++  picker = CHATTY_WINDOW (window)->new_chat_dialog;
++  g_assert_true (gtk_widget_activate_action (window, "win.forward-text", "s", "moss"));
++  g_assert_true (gtk_widget_get_visible (picker));
++  gtk_widget_set_visible (picker, FALSE);
++  chatty_window_open_chat (CHATTY_WINDOW (window), fern);
++  assert_draft (window, "");
++  chatty_window_open_chat (CHATTY_WINDOW (window), orchid);
++  spin (300);
++  g_assert_true (gtk_widget_activate_action (window, "win.forward-text", "s", "moss"));
++  g_list_store_append (G_LIST_STORE (chatty_new_chat_dialog_get_selected_items (
++                         CHATTY_NEW_CHAT_DIALOG (picker))), fern);
++  g_signal_emit_by_name (picker, "selection-changed");
++  g_assert_false (gtk_widget_get_visible (picker));
++  g_assert_true (CHATTY_WINDOW (window)->item == CHATTY_ITEM (fern));
++  assert_draft (window, "moss");
++  g_assert_cmpuint (modem_count (&modem.creates), ==, 0);
++
++  /* Deleted with a draft that is not saved yet: it must not come back. */
++  gtk_text_buffer_set_text (gtk_text_view_get_buffer (GTK_TEXT_VIEW (await (window, GTK_TYPE_TEXT_VIEW, NULL))),
++                            "unsaved", -1);
++  g_assert_true (gtk_widget_activate_action (window, "win.delete-chat", NULL));
++  g_signal_emit_by_name (visible_dialog (window, NULL), "response", "delete");
++  adw_dialog_force_close (visible_dialog (window, NULL));
++  spin (900);
++  g_assert_null (CHATTY_WINDOW (window)->item);
++  g_assert_null (chatty_mm_account_find_chat (phone.account, "Fern"));
++  trash = chatty_mm_trash_list (phone.account);
++  g_assert_cmpuint (trash->len, ==, 1);
++  g_assert_cmpuint (((ChattyMmTrashed *)trash->pdata[0])->n_messages, ==, 1);
++  chatty_mm_account_reload_chats (phone.account, "nobody");
++  spin (300);
++  g_assert_null (chatty_mm_account_find_chat (phone.account, "Fern"));
++  act (window, "win.show-trash");
++  close_dialog (window, _("Trash"));
++
++  gtk_window_destroy (GTK_WINDOW (window));
++  spin (300);
++  chatty_history_close (phone.history);
++  remove_dir (dir);
++}
++
++int
++main (int argc, char **argv)
++{
++  AdwApplication *app;
++  int status;
++
++  modem_up ();
++  page_init (&argc, &argv);
++  /* No address book and no keyring here, only their warnings. */
++  g_log_set_always_fatal (G_LOG_LEVEL_CRITICAL | G_LOG_LEVEL_ERROR);
++  app = adw_application_new ("org.example.ChattyWindow", G_APPLICATION_NON_UNIQUE);
++  g_assert_true (g_application_register (G_APPLICATION (app), NULL, NULL));
++  g_application_set_default (G_APPLICATION (app));
++  g_type_ensure (CHATTY_TYPE_ATTACHMENTS_BAR);
++  g_test_add_func ("/window/actions", test_window);
++  status = g_test_run ();
++  modem_down ();
++
++  return status;
++}
+-- 
+2.56.1
+

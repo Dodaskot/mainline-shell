@@ -1,0 +1,782 @@
+--- a/panels/wwan/cc-wwan-device.c
++++ b/panels/wwan/cc-wwan-device.c
+@@ -814,6 +814,16 @@
+                      g_steal_pointer (&task));
+ }
+ 
++/* The technologies the modem reports now. FALSE: nothing is known. */
++/* The operator the modem is registered on; NULL when it is not known. */
++const gchar *
++cc_wwan_device_get_operator_code (CcWwanDevice *self)
++{
++    g_return_val_if_fail (CC_IS_WWAN_DEVICE (self), NULL);
++
++    return self->modem_3gpp ? mm_modem_3gpp_get_operator_code (self->modem_3gpp) : NULL;
++}
++
+ gboolean
+ cc_wwan_device_change_pin_finish (CcWwanDevice  *self,
+                                   GAsyncResult  *result,
+--- a/panels/wwan/cc-wwan-device.h
++++ b/panels/wwan/cc-wwan-device.h
+@@ -98,6 +98,7 @@
+                                                   GAsyncResult        *result,
+                                                   GError             **error);
+ const gchar   *cc_wwan_device_get_operator_name  (CcWwanDevice        *self);
++const gchar *cc_wwan_device_get_operator_code (CcWwanDevice *self);
+ gchar         *cc_wwan_device_dup_own_numbers    (CcWwanDevice        *self);
+ gchar         *cc_wwan_device_dup_network_type_string (CcWwanDevice   *self);
+ gchar         *cc_wwan_device_dup_signal_string  (CcWwanDevice        *self);
+--- a/panels/wwan/cc-wwan-network-dialog.c
++++ b/panels/wwan/cc-wwan-network-dialog.c
+@@ -32,6 +32,7 @@
+ #include "cc-wwan-errors-private.h"
+ #include "cc-wwan-network-dialog.h"
+ #include "cc-wwan-resources.h"
++#include "cc-wwan-scan-result.h"
+ 
+ /**
+  * @short_description: WWAN network operator selection dialog
+@@ -58,9 +59,24 @@
+   CcWwanNetworkRow *selected_row;
+ 
+   GCancellable *search_cancellable;
++  CcWwanScanTicket scan;
+ 
+   gboolean      no_update_network;
++  gboolean      registering;
+ };
++
++typedef struct
++{
++  CcWwanNetworkDialog *dialog;
++  guint ticket;
++} ScanCall;
++
++typedef struct
++{
++  CcWwanNetworkDialog *dialog;
++  char *wanted;
++  gboolean automatic;
++} RegisterCall;
+ 
+ G_DEFINE_TYPE (CcWwanNetworkDialog, cc_wwan_network_dialog, ADW_TYPE_DIALOG)
+ 
+@@ -78,6 +94,7 @@
+   GtkListBoxRow  parent_instance;
+   GtkImage      *ok_emblem;
+   gchar         *operator_code;
++  gboolean       selectable;
+ };
+ 
+ G_DEFINE_TYPE (CcWwanNetworkRow, cc_wwan_network_row, GTK_TYPE_LIST_BOX_ROW)
+@@ -106,19 +123,18 @@
+ }
+ 
+ static void
+-cc_wwan_network_changed_cb (CcWwanNetworkDialog *self,
+-                            CcWwanNetworkRow    *row)
+-{
+-  if (row == self->selected_row)
+-    return;
+-
+-  gtk_widget_set_sensitive (GTK_WIDGET (self->button_apply), TRUE);
+-  gtk_widget_set_visible (GTK_WIDGET (row->ok_emblem), TRUE);
+-
+-  if (self->selected_row)
+-    gtk_widget_set_visible (GTK_WIDGET (self->selected_row->ok_emblem), FALSE);
+-
+-  self->selected_row = row;
++cc_wwan_network_changed_cb (CcWwanNetworkDialog *self, CcWwanNetworkRow *row)
++{
++    if (row == self->selected_row || !row->selectable || self->registering)
++        return;
++
++    gtk_widget_set_sensitive (GTK_WIDGET (self->button_apply), TRUE);
++    gtk_widget_set_visible (GTK_WIDGET (row->ok_emblem), TRUE);
++
++    if (self->selected_row)
++        gtk_widget_set_visible (GTK_WIDGET (self->selected_row->ok_emblem), FALSE);
++
++    self->selected_row = row;
+ }
+ 
+ /*
+@@ -128,203 +144,294 @@
+  * @operator_id: (transfer full): operator id
+  */
+ static CcWwanNetworkRow *
+-cc_wwan_network_dialog_row_new (CcWwanNetworkDialog *self,
+-                                const gchar         *operator_name,
+-                                const gchar         *operator_code)
+-{
+-  CcWwanNetworkRow *row;
+-  GtkWidget *box, *label, *image;
+-
+-  row = g_object_new (CC_TYPE_WWAN_NETWORK_ROW, NULL);
+-
+-  box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 12);
+-  g_object_set (box,
+-                "margin-top", 18,
+-                "margin-bottom", 18,
+-                "margin-start", 18,
+-                "margin-end", 18,
+-                NULL);
+-  gtk_list_box_row_set_child (GTK_LIST_BOX_ROW (row), box);
+-
+-  label = gtk_label_new (operator_name);
+-  gtk_widget_set_hexpand (label, TRUE);
+-  gtk_widget_set_halign (label, GTK_ALIGN_START);
+-  gtk_box_append (GTK_BOX (box), label);
+-
+-  image = gtk_image_new_from_icon_name ("check-plain-symbolic");
+-  gtk_widget_set_visible (image, FALSE);
+-  row->ok_emblem = GTK_IMAGE (image);
+-  gtk_box_append (GTK_BOX (box), image);
+-
+-  row->operator_code = g_strdup (operator_code);
+-
+-  return row;
++cc_wwan_network_dialog_row_new (CcWwanNetworkDialog *self, const gchar *operator_name, const gchar *operator_code,
++                                CcWwanScanKind kind)
++{
++    CcWwanNetworkRow *row;
++    GtkWidget *box, *label, *image, *text;
++    const char *remark = cc_wwan_scan_kind_remark (kind);
++
++    row = g_object_new (CC_TYPE_WWAN_NETWORK_ROW, NULL);
++
++    box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 12);
++    g_object_set (box, "margin-top", 18, "margin-bottom", 18, "margin-start", 18, "margin-end", 18, NULL);
++    gtk_list_box_row_set_child (GTK_LIST_BOX_ROW (row), box);
++
++    text = gtk_box_new (GTK_ORIENTATION_VERTICAL, 2);
++    gtk_widget_set_hexpand (text, TRUE);
++    gtk_widget_set_halign (text, GTK_ALIGN_START);
++    label = gtk_label_new (operator_name);
++    gtk_widget_set_halign (label, GTK_ALIGN_START);
++    gtk_box_append (GTK_BOX (text), label);
++    if (remark) {
++        GtkWidget *note = gtk_label_new (remark);
++
++        gtk_widget_set_halign (note, GTK_ALIGN_START);
++        gtk_widget_add_css_class (note, "dim-label");
++        gtk_widget_add_css_class (note, "caption");
++        gtk_box_append (GTK_BOX (text), note);
++    }
++    gtk_box_append (GTK_BOX (box), text);
++
++    image = gtk_image_new_from_icon_name ("check-plain-symbolic");
++    gtk_widget_set_visible (image, FALSE);
++    row->ok_emblem = GTK_IMAGE (image);
++    gtk_box_append (GTK_BOX (box), image);
++
++    row->operator_code = g_strdup (operator_code);
++    row->selectable = cc_wwan_scan_can_select (kind) && operator_code && *operator_code;
++    gtk_list_box_row_set_activatable (GTK_LIST_BOX_ROW (row), row->selectable);
++    if (!row->selectable)
++        gtk_widget_set_sensitive (GTK_WIDGET (row), FALSE);
++
++    return row;
+ }
+ 
+ static void
+ cc_wwan_network_dialog_update_current_network (CcWwanNetworkDialog *self)
+ {
+-  CcWwanNetworkRow *row;
+-  GtkWidget *child;
+-  const gchar *operator_name;
+-
+-  operator_name = cc_wwan_device_get_operator_name (self->device);
+-
+-  if (!operator_name || operator_name[0] == '\0')
+-    return;
+-
+-  child = gtk_widget_get_first_child (GTK_WIDGET (self->operator_list_box));
+-
+-  while (child)
++    CcWwanNetworkRow *row;
++    GtkWidget *child;
++    const gchar *operator_name;
++
++    operator_name = cc_wwan_device_get_operator_name (self->device);
++
++    if (!operator_name || operator_name[0] == '\0')
++        return;
++
++    child = gtk_widget_get_first_child (GTK_WIDGET (self->operator_list_box));
++
++    while (child) {
++        GtkWidget *next;
++
++        next = gtk_widget_get_next_sibling (child);
++        gtk_list_box_remove (GTK_LIST_BOX (self->operator_list_box), child);
++
++        child = next;
++    }
++
++    row = cc_wwan_network_dialog_row_new (self, operator_name, "", CC_WWAN_SCAN_CURRENT);
++    self->selected_row = row;
++    gtk_widget_set_visible (GTK_WIDGET (row->ok_emblem), TRUE);
++    gtk_list_box_append (GTK_LIST_BOX (self->operator_list_box), GTK_WIDGET (row));
++}
++
++static guint
++cc_wwan_network_dialog_update (CcWwanNetworkDialog *self)
++{
++    CcWwanNetworkRow *row;
++    guint listed = 0;
++    GtkWidget *child;
++    GList *item;
++    const gchar *operator_code, *operator_name;
++
++    child = gtk_widget_get_first_child (GTK_WIDGET (self->operator_list_box));
++
++    while (child) {
++        GtkWidget *next;
++
++        next = gtk_widget_get_next_sibling (child);
++        gtk_list_box_remove (GTK_LIST_BOX (self->operator_list_box), child);
++
++        child = next;
++    }
++
++    /* One row per operator. A scan reports an operator once for each
++     * technology; the entry that can be chosen, or is current, wins. */
+     {
+-      GtkWidget *next;
+-
+-      next = gtk_widget_get_next_sibling (child);
+-      gtk_list_box_remove (GTK_LIST_BOX (self->operator_list_box), child);
+-
+-      child = next;
+-    }
+-
+-  row = cc_wwan_network_dialog_row_new (self, operator_name, "");
+-  self->selected_row = row;
+-  gtk_widget_set_visible (GTK_WIDGET (row->ok_emblem), TRUE);
+-  gtk_list_box_append (GTK_LIST_BOX (self->operator_list_box), GTK_WIDGET (row));
+-}
+-
+-static void
+-cc_wwan_network_dialog_update (CcWwanNetworkDialog *self)
+-{
+-  CcWwanNetworkRow *row;
+-  GtkWidget *child;
+-  GList *item;
+-  const gchar *operator_code, *operator_name;
+-
+-  child = gtk_widget_get_first_child (GTK_WIDGET (self->operator_list_box));
+-
+-  while (child)
+-    {
+-      GtkWidget *next;
+-
+-      next = gtk_widget_get_next_sibling (child);
+-      gtk_list_box_remove (GTK_LIST_BOX (self->operator_list_box), child);
+-
+-      child = next;
+-    }
+-
+-  for (item = self->operator_list; item; item = item->next)
+-    {
+-      operator_code = mm_modem_3gpp_network_get_operator_code (item->data);
+-      operator_name = mm_modem_3gpp_network_get_operator_long (item->data);
+-
+-      row = cc_wwan_network_dialog_row_new (self, operator_name, operator_code);
+-      gtk_list_box_append (GTK_LIST_BOX (self->operator_list_box), GTK_WIDGET (row));
+-    }
+-}
+-
+-static void
+-cc_wwan_network_scan_complete_cb (GObject      *object,
+-                                  GAsyncResult *result,
+-                                  gpointer      user_data)
+-{
+-  g_autoptr(CcWwanNetworkDialog) self = user_data;
+-  g_autoptr(GError) error = NULL;
+-
+-  if (self->operator_list)
+-    g_list_free_full (self->operator_list, (GDestroyNotify)mm_modem_3gpp_network_free);
+-
+-  gtk_widget_set_sensitive (GTK_WIDGET (self->refresh_button), TRUE);
+-  gtk_widget_set_visible (GTK_WIDGET (self->loading_spinner), FALSE);
+-  self->operator_list = cc_wwan_device_scan_networks_finish (self->device, result, &error);
+-  gtk_widget_set_sensitive (GTK_WIDGET (self->operator_list_box), !error);
+-
+-  if (!error)
+-    {
+-      cc_wwan_network_dialog_update (self);
+-      gtk_widget_set_visible (GTK_WIDGET (self->operator_list_box), TRUE);
+-    }
+-  else if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+-    {
+-      AdwToast *toast;
+-
+-      self->no_update_network = TRUE;
+-      gtk_widget_activate (GTK_WIDGET (self->automatic_row));
+-      gtk_widget_set_sensitive (GTK_WIDGET (self->operator_list_box), FALSE);
+-
+-      toast = adw_toast_new (cc_wwan_error_get_message (error));
+-      adw_toast_overlay_add_toast (self->toast_overlay, toast);
+-
+-      gtk_widget_set_visible (GTK_WIDGET (self->operator_list_box), TRUE);
+-      g_warning ("Error: scanning networks failed: %s", error->message);
++        g_autoptr(GHashTable) best = g_hash_table_new (g_str_hash, g_str_equal);
++
++        for (item = self->operator_list; item; item = item->next) {
++            gpointer other;
++            CcWwanScanKind kind = cc_wwan_scan_kind (mm_modem_3gpp_network_get_availability (item->data));
++
++            operator_code = mm_modem_3gpp_network_get_operator_code (item->data);
++            if (!operator_code || !*operator_code)
++                continue;
++            if (!g_hash_table_lookup_extended (best, operator_code, NULL, &other) ||
++                cc_wwan_scan_strength (kind) >
++                cc_wwan_scan_strength (cc_wwan_scan_kind (mm_modem_3gpp_network_get_availability (other))))
++                g_hash_table_insert (best, (gpointer) operator_code, item->data);
++        }
++        for (item = self->operator_list; item; item = item->next) {
++            CcWwanScanKind kind = cc_wwan_scan_kind (mm_modem_3gpp_network_get_availability (item->data));
++
++            operator_code = mm_modem_3gpp_network_get_operator_code (item->data);
++            if (!operator_code || !*operator_code || g_hash_table_lookup (best, operator_code) != item->data)
++                continue;
++            operator_name = mm_modem_3gpp_network_get_operator_long (item->data);
++            if (!operator_name || !*operator_name)
++                operator_name = operator_code;
++            row = cc_wwan_network_dialog_row_new (self, operator_name, operator_code, kind);
++            gtk_list_box_append (GTK_LIST_BOX (self->operator_list_box), GTK_WIDGET (row));
++            listed++;
++            if (kind == CC_WWAN_SCAN_CURRENT) {
++                gtk_widget_set_visible (GTK_WIDGET (row->ok_emblem), TRUE);
++                /* Already registered there: nothing to apply until another row is chosen. */
++                gtk_widget_set_sensitive (GTK_WIDGET (self->button_apply), FALSE);
++            }
++        }
++    }
++    return listed;
++}
++
++static void
++cc_wwan_network_scan_complete_cb (GObject *object, GAsyncResult *result, gpointer user_data)
++{
++    ScanCall *call = user_data;
++    g_autoptr(CcWwanNetworkDialog) self = call->dialog;
++    g_autoptr(GError) error = NULL;
++    guint ticket = call->ticket;
++
++    g_free (call);
++    /* Free the reply of a search that was cancelled, replaced or closed. It
++     * must not touch the list or the buttons that a newer search owns. */
++    if (!cc_wwan_scan_accept (&self->scan, ticket))
++        return; /* the unclaimed list is freed with the task */
++    if (self->operator_list)
++        g_list_free_full (self->operator_list, (GDestroyNotify) mm_modem_3gpp_network_free);
++    self->operator_list = NULL;
++
++    gtk_widget_set_sensitive (GTK_WIDGET (self->refresh_button), TRUE);
++    gtk_widget_set_visible (GTK_WIDGET (self->loading_spinner), FALSE);
++    self->operator_list = cc_wwan_device_scan_networks_finish (self->device, result, &error);
++    gtk_widget_set_sensitive (GTK_WIDGET (self->operator_list_box), !error);
++
++    if (!error) {
++        const char *empty;
++        guint listed = cc_wwan_network_dialog_update (self);
++
++        gtk_widget_set_visible (GTK_WIDGET (self->operator_list_box), TRUE);
++        empty = cc_wwan_scan_empty_text (listed, cc_wwan_device_get_network_state (self->device) !=
++                                                 CC_WWAN_REGISTRATION_STATE_IDLE);
++        if (empty)
++            adw_toast_overlay_add_toast (self->toast_overlay, adw_toast_new (empty));
++    } else if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
++        AdwToast *toast;
++
++        self->no_update_network = TRUE;
++        gtk_widget_activate (GTK_WIDGET (self->automatic_row));
++        gtk_widget_set_sensitive (GTK_WIDGET (self->operator_list_box), FALSE);
++
++        toast = adw_toast_new (cc_wwan_error_get_message (error));
++        adw_toast_overlay_add_toast (self->toast_overlay, toast);
++
++        gtk_widget_set_visible (GTK_WIDGET (self->operator_list_box), TRUE);
++        g_warning ("Error: scanning networks failed: %s", error->message);
+     }
+ }
+ 
+ static void
+ cc_wwan_network_dialog_refresh_networks (CcWwanNetworkDialog *self)
+ {
+-  gtk_widget_set_sensitive (GTK_WIDGET (self->refresh_button), FALSE);
+-  gtk_widget_set_visible (GTK_WIDGET (self->loading_spinner), TRUE);
+-  cc_wwan_device_scan_networks (self->device, self->search_cancellable,
+-                                (GAsyncReadyCallback)cc_wwan_network_scan_complete_cb,
+-                                g_object_ref (self));
++    ScanCall *call;
++
++    if (self->registering)
++        return;
++    /* A new search replaces the running one; the old reply is dropped. */
++    g_cancellable_cancel (self->search_cancellable);
++    g_clear_object (&self->search_cancellable);
++    self->search_cancellable = g_cancellable_new ();
++    call = g_new0 (ScanCall, 1);
++    call->dialog = g_object_ref (self);
++    call->ticket = cc_wwan_scan_begin (&self->scan);
++    gtk_widget_set_sensitive (GTK_WIDGET (self->refresh_button), FALSE);
++    gtk_widget_set_visible (GTK_WIDGET (self->loading_spinner), TRUE);
++    cc_wwan_device_scan_networks (self->device, self->search_cancellable,
++                                  (GAsyncReadyCallback) cc_wwan_network_scan_complete_cb, call);
++}
++
++static void
++cc_wwan_network_registered_cb (GObject *object, GAsyncResult *result, gpointer user_data)
++{
++    RegisterCall *call = user_data;
++    g_autoptr(CcWwanNetworkDialog) self = call->dialog;
++    g_autoptr(GError) error = NULL;
++    CcWwanState state = cc_wwan_device_get_network_state (self->device);
++
++    self->registering = FALSE;
++    gtk_widget_set_sensitive (GTK_WIDGET (self->refresh_button), TRUE);
++    gtk_widget_set_visible (GTK_WIDGET (self->loading_spinner), FALSE);
++    if (!cc_wwan_device_register_network_finish (self->device, result, &error)) {
++        /* The request failed: keep the dialog open so nothing looks applied. */
++        gtk_widget_set_sensitive (GTK_WIDGET (self->button_apply), TRUE);
++        if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
++            adw_toast_overlay_add_toast (self->toast_overlay, adw_toast_new (cc_wwan_error_get_message (error)));
++    } else if (cc_wwan_register_check (call->wanted, call->automatic, cc_wwan_device_get_operator_code (self->device),
++                                       state == CC_WWAN_REGISTRATION_STATE_REGISTERED ||
++                                       state == CC_WWAN_REGISTRATION_STATE_ROAMING) == CC_WWAN_REG_OTHER) {
++        /* Accepted, but the modem registered somewhere else. */
++        gtk_widget_set_sensitive (GTK_WIDGET (self->button_apply), TRUE);
++        adw_toast_overlay_add_toast (self->toast_overlay,
++                                     adw_toast_new (_("The network was not selected. The modem registered on another one.")));
++    } else {
++        adw_dialog_close (ADW_DIALOG (self));
++    }
++    g_free (call->wanted);
++    g_free (call);
+ }
+ 
+ static void
+ cc_wwan_network_dialog_apply_clicked_cb (CcWwanNetworkDialog *self)
+ {
+-  gboolean is_auto;
+-
+-  g_assert (CC_IS_WWAN_NETWORK_DIALOG (self));
+-
+-  is_auto = adw_switch_row_get_active (self->automatic_row);
+-
+-  if (is_auto)
+-    cc_wwan_device_register_network (self->device, "", NULL, NULL, NULL);
+-  else if (self->selected_row)
+-    cc_wwan_device_register_network (self->device, self->selected_row->operator_code, NULL, NULL, self);
+-  else
+-    g_warn_if_reached ();
+-
++    RegisterCall *call;
++    gboolean is_auto;
++
++    g_assert (CC_IS_WWAN_NETWORK_DIALOG (self));
++
++    is_auto = adw_switch_row_get_active (self->automatic_row);
++    /* A row without an operator code is the current network. Sending an
++     * empty code would silently switch back to automatic selection. */
++    if (self->registering || (!is_auto && (!self->selected_row || !self->selected_row->selectable)))
++        return;
++
++    call = g_new0 (RegisterCall, 1);
++    call->dialog = g_object_ref (self);
++    call->automatic = is_auto;
++    call->wanted = g_strdup (is_auto ? "" : self->selected_row->operator_code);
++    self->registering = TRUE;
++    gtk_widget_set_sensitive (GTK_WIDGET (self->button_apply), FALSE);
++    gtk_widget_set_sensitive (GTK_WIDGET (self->refresh_button), FALSE);
++    gtk_widget_set_visible (GTK_WIDGET (self->loading_spinner), TRUE);
++    cc_wwan_device_register_network (self->device, call->wanted, NULL, cc_wwan_network_registered_cb, call);
++}
++
++static void
++cc_wwan_network_dialog_cancel_clicked_cb (CcWwanNetworkDialog *self)
++{
+   adw_dialog_close (ADW_DIALOG (self));
+ }
+ 
+ static void
+-cc_wwan_network_dialog_cancel_clicked_cb (CcWwanNetworkDialog *self)
+-{
+-  adw_dialog_close (ADW_DIALOG (self));
+-}
+-
+-static void
+-cc_wwan_auto_network_changed_cb (CcWwanNetworkDialog *self,
+-                                 GParamSpec          *pspec,
+-                                 AdwSwitchRow        *auto_network_row)
+-{
+-  gboolean is_auto;
+-
+-  g_assert (CC_IS_WWAN_NETWORK_DIALOG (self));
+-  g_assert (ADW_IS_SWITCH_ROW (auto_network_row));
+-
+-  is_auto = adw_switch_row_get_active (auto_network_row);
+-  gtk_widget_set_sensitive (GTK_WIDGET (self->button_apply), is_auto);
+-
+-  if (self->no_update_network)
+-    {
+-      self->no_update_network = FALSE;
+-      return;
+-    }
+-
+-  self->selected_row = NULL;
+-  gtk_widget_set_visible (GTK_WIDGET (self->network_search_title), !is_auto);
+-  gtk_widget_set_sensitive (GTK_WIDGET (self->operator_list_box), !is_auto);
+-  gtk_widget_set_visible (GTK_WIDGET (self->operator_list_box), FALSE);
+-
+-  if (is_auto)
+-    {
+-      g_cancellable_cancel (self->search_cancellable);
+-      g_cancellable_reset (self->search_cancellable);
+-    }
+-  else
+-    {
+-      cc_wwan_network_dialog_refresh_networks (self);
++cc_wwan_auto_network_changed_cb (CcWwanNetworkDialog *self, GParamSpec *pspec, AdwSwitchRow *auto_network_row)
++{
++    gboolean is_auto;
++
++    g_assert (CC_IS_WWAN_NETWORK_DIALOG (self));
++    g_assert (ADW_IS_SWITCH_ROW (auto_network_row));
++
++    is_auto = adw_switch_row_get_active (auto_network_row);
++    gtk_widget_set_sensitive (GTK_WIDGET (self->button_apply), is_auto);
++
++    if (self->no_update_network) {
++        self->no_update_network = FALSE;
++        return;
++    }
++
++    self->selected_row = NULL;
++    gtk_widget_set_visible (GTK_WIDGET (self->network_search_title), !is_auto);
++    gtk_widget_set_sensitive (GTK_WIDGET (self->operator_list_box), !is_auto);
++    gtk_widget_set_visible (GTK_WIDGET (self->operator_list_box), FALSE);
++
++    if (is_auto) {
++        g_cancellable_cancel (self->search_cancellable);
++        g_clear_object (&self->search_cancellable);
++        self->search_cancellable = g_cancellable_new ();
++        cc_wwan_scan_cancel (&self->scan);
++        gtk_widget_set_sensitive (GTK_WIDGET (self->refresh_button), TRUE);
++        gtk_widget_set_visible (GTK_WIDGET (self->loading_spinner), FALSE);
++    } else {
++        cc_wwan_network_dialog_refresh_networks (self);
+     }
+ }
+ 
+@@ -368,14 +475,15 @@
+ static void
+ cc_wwan_network_dialog_dispose (GObject *object)
+ {
+-  CcWwanNetworkDialog *self = (CcWwanNetworkDialog *)object;
+-
+-  g_cancellable_cancel (self->search_cancellable);
+-
+-  g_clear_object (&self->search_cancellable);
+-  g_clear_object (&self->device);
+-
+-  G_OBJECT_CLASS (cc_wwan_network_dialog_parent_class)->dispose (object);
++    CcWwanNetworkDialog *self = (CcWwanNetworkDialog *) object;
++
++    g_cancellable_cancel (self->search_cancellable);
++    cc_wwan_scan_cancel (&self->scan);
++
++    g_clear_object (&self->search_cancellable);
++    g_clear_object (&self->device);
++
++    G_OBJECT_CLASS (cc_wwan_network_dialog_parent_class)->dispose (object);
+ }
+ 
+ static void
+--- /dev/null
++++ b/panels/wwan/cc-wwan-scan-result.h
+@@ -0,0 +1,133 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * Pure bookkeeping for a manual network search: which scan reply may still
++ * be shown, which operators can be chosen, and what the result means. */
++#pragma once
++
++#include <glib.h>
++#include <glib/gi18n.h>
++#include <libmm-glib.h>
++
++typedef struct {
++    guint generation; /* bumped by each search, cancel, close and line change */
++    guint current;    /* generation of the search that may still report */
++    gboolean running;
++} CcWwanScanTicket;
++
++/* Return the ticket for a new search and invalidate every older one. */
++static inline guint
++cc_wwan_scan_begin (CcWwanScanTicket *t)
++{
++    t->current = ++t->generation;
++    t->running = TRUE;
++    return t->current;
++}
++
++/* A search that finished after cancel/close/restart must be dropped silently. */
++static inline gboolean
++cc_wwan_scan_accept (CcWwanScanTicket *t, guint ticket)
++{
++    if (!t->running || ticket != t->current)
++        return FALSE;
++    t->running = FALSE;
++    return TRUE;
++}
++
++static inline void
++cc_wwan_scan_cancel (CcWwanScanTicket *t)
++{
++    t->current = ++t->generation;
++    t->running = FALSE;
++}
++
++typedef enum {
++    CC_WWAN_SCAN_SELECTABLE,
++    CC_WWAN_SCAN_CURRENT,   /* already registered on it */
++    CC_WWAN_SCAN_FORBIDDEN, /* the SIM or the modem refuses it */
++    CC_WWAN_SCAN_UNKNOWN,   /* availability not reported */
++} CcWwanScanKind;
++
++static inline CcWwanScanKind
++cc_wwan_scan_kind (MMModem3gppNetworkAvailability availability)
++{
++    switch (availability) {
++    case MM_MODEM_3GPP_NETWORK_AVAILABILITY_AVAILABLE:
++        return CC_WWAN_SCAN_SELECTABLE;
++    case MM_MODEM_3GPP_NETWORK_AVAILABILITY_CURRENT:
++        return CC_WWAN_SCAN_CURRENT;
++    case MM_MODEM_3GPP_NETWORK_AVAILABILITY_FORBIDDEN:
++        return CC_WWAN_SCAN_FORBIDDEN;
++    default:
++        return CC_WWAN_SCAN_UNKNOWN;
++    }
++}
++
++/* Only an operator that is reported available can be requested. Unknown
++ * availability is shown but not offered. */
++static inline gboolean
++cc_wwan_scan_can_select (CcWwanScanKind kind)
++{
++    return kind == CC_WWAN_SCAN_SELECTABLE;
++}
++
++static inline const char *
++cc_wwan_scan_kind_remark (CcWwanScanKind kind)
++{
++    switch (kind) {
++    case CC_WWAN_SCAN_CURRENT:
++        return _("Connected now");
++    case CC_WWAN_SCAN_FORBIDDEN:
++        return _("Not allowed for this SIM");
++    case CC_WWAN_SCAN_UNKNOWN:
++        return _("Availability unknown");
++    case CC_WWAN_SCAN_SELECTABLE:
++        return NULL;
++    }
++    g_return_val_if_reached (NULL);
++}
++
++/* A scan lists one operator once per technology. Keep one row per
++ * operator code and let a selectable entry or the current one win. */
++static inline int
++cc_wwan_scan_strength (CcWwanScanKind kind)
++{
++    switch (kind) {
++    case CC_WWAN_SCAN_CURRENT:
++        return 3;
++    case CC_WWAN_SCAN_SELECTABLE:
++        return 2;
++    case CC_WWAN_SCAN_UNKNOWN:
++        return 1;
++    case CC_WWAN_SCAN_FORBIDDEN:
++        return 0;
++    }
++    g_return_val_if_reached (0);
++}
++
++/* The text for a finished search: NULL when the list has something to show. */
++static inline const char *
++cc_wwan_scan_empty_text (guint listed, gboolean registered)
++{
++    if (listed)
++        return NULL;
++    return registered ? _("No other networks were found.")
++                      : _("No networks were found. Check the signal and try again.");
++}
++
++/* Manual selection is confirmed only when the modem reports registration on
++ * the requested operator. Return codes of the register call say the request
++ * was accepted, not that it took effect. */
++typedef enum {
++    CC_WWAN_REG_CONFIRMED,
++    CC_WWAN_REG_PENDING,
++    CC_WWAN_REG_OTHER, /* registered somewhere else */
++} CcWwanRegCheck;
++
++static inline CcWwanRegCheck
++cc_wwan_register_check (const char *wanted, gboolean automatic, const char *operator_code, gboolean registered)
++{
++    if (!registered || !operator_code || !*operator_code)
++        return CC_WWAN_REG_PENDING;
++    if (automatic)
++        return CC_WWAN_REG_CONFIRMED;
++    return g_strcmp0 (wanted, operator_code) ? CC_WWAN_REG_OTHER : CC_WWAN_REG_CONFIRMED;
++}
+--- a/po/POTFILES.in
++++ b/po/POTFILES.in
+@@ -284,9 +284,11 @@
+ panels/wwan/cc-wwan-device-page.ui
+ panels/wwan/cc-wwan-errors-private.h
+ panels/wwan/cc-wwan-mode-dialog.ui
++panels/wwan/cc-wwan-network-dialog.c
+ panels/wwan/cc-wwan-network-dialog.ui
+ panels/wwan/cc-wwan-panel.c
+ panels/wwan/cc-wwan-panel.ui
++panels/wwan/cc-wwan-scan-result.h
+ panels/wwan/cc-wwan-sim-lock-dialog.c
+ panels/wwan/cc-wwan-sim-lock-dialog.ui
+ panels/wwan/gnome-wwan-panel.desktop.in
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -13369,6 +13369,30 @@
+ msgid "Other access points"
+ msgstr "Інші точки доступу"
+ 
++#: panels/wwan/cc-wwan-scan-result.h
++msgid "Connected now"
++msgstr "Підключено зараз"
++
++#: panels/wwan/cc-wwan-scan-result.h
++msgid "Not allowed for this SIM"
++msgstr "Не дозволено для цієї SIM"
++
++#: panels/wwan/cc-wwan-scan-result.h
++msgid "Availability unknown"
++msgstr "Доступність невідома"
++
++#: panels/wwan/cc-wwan-scan-result.h
++msgid "No other networks were found."
++msgstr "Інших мереж не знайдено."
++
++#: panels/wwan/cc-wwan-scan-result.h
++msgid "No networks were found. Check the signal and try again."
++msgstr "Мереж не знайдено. Перевірте сигнал і спробуйте ще раз."
++
++#: panels/wwan/cc-wwan-network-dialog.c
++msgid "The network was not selected. The modem registered on another one."
++msgstr "Мережу не вибрано. Модем зареєструвався в іншій."
++
+ #: panels/wwan/cc-wwan-panel.c
+ msgid "A SIM has several mobile data profiles and Settings can’t tell which one it uses. Choose the one to use in Access Points."
+ msgstr "У SIM кілька профілів мобільного інтернету, і Налаштування не можуть визначити, який із них використовується. Виберіть потрібний у «Точках доступу»."

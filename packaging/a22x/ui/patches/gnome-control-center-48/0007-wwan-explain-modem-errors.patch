@@ -1,0 +1,78 @@
+Description: Explain ModemManager errors in plain words
+ ModemManager core errors were shown as the raw service text, for
+ example "operation refused". Show a translatable explanation for each
+ core error code, and say which setting failed when the network mode
+ cannot be changed. Unknown codes keep the service text.
+Author: Dodaskot <Dodaskot@users.noreply.github.com>
+Forwarded: no
+Last-Update: 2026-12-19
+
+diff --git a/panels/wwan/cc-wwan-device.c b/panels/wwan/cc-wwan-device.c
+index 6401373..7406669 100644
+--- a/panels/wwan/cc-wwan-device.c
++++ b/panels/wwan/cc-wwan-device.c
+@@ -837,11 +837,17 @@ cc_wwan_device_network_mode_set_cb (GObject      *object,
+ 
+   if (!mm_modem_set_current_modes_finish (modem, result, &error))
+     {
++      g_autoptr(GError) reason = g_error_copy (error);
++
+       self = g_task_get_source_object (G_TASK (task));
+ 
+-      g_clear_error (&self->error);
+-      self->error = g_error_copy (error);
+       g_warning ("Error: %s", error->message);
++      g_clear_error (&self->error);
++      /* Say which setting failed. The reason alone can be very terse. */
++      g_dbus_error_strip_remote_error (reason);
++      /* Translators: %s is the reason, such as "Not supported by this modem or SIM" */
++      self->error = g_error_new (G_IO_ERROR, G_IO_ERROR_FAILED, _("Could not change the network mode: %s"),
++                                 cc_wwan_error_get_message (reason));
+       g_object_notify_by_pspec (G_OBJECT (self), properties[PROP_ERROR]);
+ 
+       g_task_return_error (task, g_steal_pointer (&error));
+diff --git a/panels/wwan/cc-wwan-errors-private.h b/panels/wwan/cc-wwan-errors-private.h
+index 15cc76a..443a561 100644
+--- a/panels/wwan/cc-wwan-errors-private.h
++++ b/panels/wwan/cc-wwan-errors-private.h
+@@ -84,6 +84,25 @@ static ErrorTable me_errors[] = {
+   { MM_MOBILE_EQUIPMENT_ERROR_GPRS_INVALID_MOBILE_CLASS,          "Invalid mobile class" },
+ };
+ 
++/* ModemManager core errors carry only a short English description. */
++static ErrorTable core_errors[] = {
++  { MM_CORE_ERROR_FAILED, N_("The modem could not complete the operation") },
++  { MM_CORE_ERROR_CANCELLED, N_("Action Cancelled") },
++  { MM_CORE_ERROR_ABORTED, N_("The operation was interrupted") },
++  { MM_CORE_ERROR_UNSUPPORTED, N_("Not supported by this modem or SIM") },
++  { MM_CORE_ERROR_UNAUTHORIZED, N_("Not allowed to change this setting") },
++  { MM_CORE_ERROR_INVALID_ARGS, N_("The modem did not accept this value") },
++  { MM_CORE_ERROR_IN_PROGRESS, N_("Another operation is in progress. Try again shortly.") },
++  { MM_CORE_ERROR_WRONG_STATE, N_("Not possible in the current state of this line. Try again shortly.") },
++  { MM_CORE_ERROR_CONNECTED, N_("Not possible while connected") },
++  { MM_CORE_ERROR_TOO_MANY, N_("Too many requests. Try again later.") },
++  { MM_CORE_ERROR_NOT_FOUND, N_("Not found") },
++  { MM_CORE_ERROR_RETRY, N_("Temporarily unavailable. Try again later.") },
++#if MM_CHECK_VERSION (1, 20, 0)
++  { MM_CORE_ERROR_WRONG_SIM_STATE, N_("Not possible in the current state of this SIM") },
++#endif
++};
++
+ static inline const gchar *
+ cc_wwan_error_get_message (GError *error)
+ {
+@@ -96,6 +115,14 @@ cc_wwan_error_get_message (GError *error)
+  if (g_error_matches (error, G_DBUS_ERROR, G_DBUS_ERROR_ACCESS_DENIED))
+    return _("Access denied");
+ 
++  if (error->domain == MM_CORE_ERROR)
++    {
++      for (guint i = 0; i < G_N_ELEMENTS (core_errors); i++)
++        if (core_errors[i].code == error->code)
++          return _(core_errors[i].message);
++      return error->message;
++    }
++
+   if (error->domain != MM_MOBILE_EQUIPMENT_ERROR)
+     return error->message;
+ 

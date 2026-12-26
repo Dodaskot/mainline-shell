@@ -1,0 +1,240 @@
+From 6671dd10b7ad1dbae2cc65733adc446e8ccd68e8 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 00:22:15 +0100
+Subject: [PATCH 1/3] mm: Show an SMS with an unknown submission result as
+ unconfirmed
+
+A Send that timed out, was aborted or lost its reply was shown as "Sending failed", inviting a second copy. It now gets its own status, kept in history, and the notification asks to check with the recipient. A refusal stays "failed".
+---
+ po/de.po                   | 11 +++++++++++
+ po/uk.po                   | 11 +++++++++++
+ src/chatty-enums.h         |  4 +++-
+ src/chatty-history.c       |  7 +++++++
+ src/chatty-message-row.c   |  4 ++++
+ src/mm/chatty-mm-account.c | 34 ++++++++++++++++++++++++++++++----
+ tests/message-row.c        |  1 +
+ tests/mm-account.c         | 27 +++++++++++++++++++++++++++
+ 8 files changed, 94 insertions(+), 5 deletions(-)
+
+diff --git a/po/de.po b/po/de.po
+index ceb1132..2dbdd0d 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -2248,3 +2248,14 @@ msgstr "Weitere:"
+ 
+ #~ msgid "Home"
+ #~ msgstr "Zu Hause"
++
++msgctxt "Outgoing message status"
++msgid "Result unknown"
++msgstr "Ergebnis unbekannt"
++
++#, c-format
++msgid "SMS to %s may or may not have been sent"
++msgstr "SMS an %s wurde vielleicht nicht gesendet"
++
++msgid "Check with the recipient before sending it again."
++msgstr "Vor erneutem Senden beim Empfänger nachfragen."
+diff --git a/po/uk.po b/po/uk.po
+index 2f76078..487f02b 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -2276,3 +2276,14 @@ msgstr[2] "≈ %u частин SMS · %s · %u/%u"
+ #: src/ui/chatty-message-bar.ui
+ msgid "Estimated SMS parts, encoding and units used in the last part. Some characters use two units."
+ msgstr "Орієнтовна кількість частин SMS, кодування й заповнення останньої частини. Деякі символи займають дві одиниці."
++
++msgctxt "Outgoing message status"
++msgid "Result unknown"
++msgstr "Результат невідомий"
++
++#, c-format
++msgid "SMS to %s may or may not have been sent"
++msgstr "SMS до %s, можливо, не надіслано"
++
++msgid "Check with the recipient before sending it again."
++msgstr "Перш ніж надсилати повторно, уточніть у одержувача."
+diff --git a/src/chatty-enums.h b/src/chatty-enums.h
+index b5a5bb7..58b228e 100644
+--- a/src/chatty-enums.h
++++ b/src/chatty-enums.h
+@@ -116,7 +116,9 @@ typedef enum
+   CHATTY_STATUS_DELIVERED,
+   CHATTY_STATUS_READ,
+   CHATTY_STATUS_SENDING_FAILED,
+-  CHATTY_STATUS_DELIVERY_FAILED
++  CHATTY_STATUS_DELIVERY_FAILED,
++  /* The request may have left the device; nothing proves either way. */
++  CHATTY_STATUS_SENDING_UNCONFIRMED
+ } ChattyMsgStatus;
+ 
+ typedef enum
+diff --git a/src/chatty-history.c b/src/chatty-history.c
+index 6f3990b..883e35b 100644
+--- a/src/chatty-history.c
++++ b/src/chatty-history.c
+@@ -108,6 +108,8 @@
+ #define MESSAGE_STATUS_READ             5
+ #define MESSAGE_STATUS_SENDING_FAILED   6
+ #define MESSAGE_STATUS_DELIVERY_FAILED  7
++/* Older versions read an unrecognised value as unknown. */
++#define MESSAGE_STATUS_SENDING_UNCONFIRMED 8
+ 
+ struct _ChattyHistory
+ {
+@@ -365,6 +367,9 @@ history_msg_status_to_value (ChattyMsgStatus status)
+   case CHATTY_STATUS_DELIVERY_FAILED:
+     return MESSAGE_STATUS_DELIVERY_FAILED;
+ 
++  case CHATTY_STATUS_SENDING_UNCONFIRMED:
++    return MESSAGE_STATUS_SENDING_UNCONFIRMED;
++
+   default:
+     g_return_val_if_reached (MESSAGE_STATUS_UNKNOWN);
+   }
+@@ -391,6 +396,8 @@ history_msg_status_from_value (int value)
+     return CHATTY_STATUS_SENDING_FAILED;
+   if (value == MESSAGE_STATUS_DELIVERY_FAILED)
+     return CHATTY_STATUS_DELIVERY_FAILED;
++  if (value == MESSAGE_STATUS_SENDING_UNCONFIRMED)
++    return CHATTY_STATUS_SENDING_UNCONFIRMED;
+ 
+   return CHATTY_STATUS_UNKNOWN;
+ }
+diff --git a/src/chatty-message-row.c b/src/chatty-message-row.c
+index c4ad9c9..5e0dd13 100644
+--- a/src/chatty-message-row.c
++++ b/src/chatty-message-row.c
+@@ -220,6 +220,8 @@ message_row_mobile_status (ChattyMsgStatus status)
+     return C_("Outgoing message status", "Sending failed");
+   case CHATTY_STATUS_DELIVERY_FAILED:
+     return C_("Outgoing message status", "Delivery failed");
++  case CHATTY_STATUS_SENDING_UNCONFIRMED:
++    return C_("Outgoing message status", "Result unknown");
+   case CHATTY_STATUS_UNKNOWN:
+   case CHATTY_STATUS_DRAFT:
+   case CHATTY_STATUS_RECEIVED:
+@@ -276,6 +278,8 @@ chatty_message_row_update_footer (ChattyMessageRow *self)
+       status_str = " ✓";
+     else if (status == CHATTY_STATUS_DELIVERED)
+       status_str = "<span color='#6cba3d'> ✓</span>";
++    else if (status == CHATTY_STATUS_SENDING_UNCONFIRMED)
++      status_str = " ?";
+ 
+     footer = g_strconcat (time_str, status_str, NULL);
+     gtk_label_set_markup (GTK_LABEL (self->footer_label), footer);
+diff --git a/src/mm/chatty-mm-account.c b/src/mm/chatty-mm-account.c
+index 1335bd5..14b8623 100644
+--- a/src/mm/chatty-mm-account.c
++++ b/src/mm/chatty-mm-account.c
+@@ -1093,6 +1093,24 @@ get_message_reference (gpointer user_data)
+   return G_SOURCE_REMOVE;
+ }
+ 
++/* A refusal proves the message did not leave. A lost or expired answer
++ * proves nothing: the network may already have it, so it is not "failed"
++ * and must never be sent again on its own. */
++static ChattyMsgStatus
++sms_submission_status (const GError *error)
++{
++  if (g_error_matches (error, MM_CORE_ERROR, MM_CORE_ERROR_TIMEOUT) ||
++      g_error_matches (error, MM_CORE_ERROR, MM_CORE_ERROR_ABORTED) ||
++      g_error_matches (error, G_DBUS_ERROR, G_DBUS_ERROR_NO_REPLY) ||
++      g_error_matches (error, G_DBUS_ERROR, G_DBUS_ERROR_TIMEOUT) ||
++      g_error_matches (error, G_DBUS_ERROR, G_DBUS_ERROR_DISCONNECTED) ||
++      g_error_matches (error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT) ||
++      g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
++    return CHATTY_STATUS_SENDING_UNCONFIRMED;
++
++  return CHATTY_STATUS_SENDING_FAILED;
++}
++
+ static void
+ sms_send_cb (GObject      *object,
+              GAsyncResult *result,
+@@ -1116,13 +1134,21 @@ sms_send_cb (GObject      *object,
+ 
+   if (!mm_sms_send_finish (sms, result, &error)) {
+     g_autofree char *title = NULL;
++    ChattyMsgStatus status = sms_submission_status (error);
++    const char *body = "";
+ 
+     finish_sms_reference (g_object_get_data (G_OBJECT (task), "device"));
+-    chatty_message_set_status (message, CHATTY_STATUS_SENDING_FAILED, 0);
++    chatty_message_set_status (message, status, 0);
+     chatty_history_add_message (self->history_db, chat, message);
+-    title = g_strdup_printf (_("Error Sending SMS to %s"),
+-                             chatty_item_get_name (CHATTY_ITEM (chat)));
+-    chatty_mm_notify_message (title, ERROR_MM_SMS_SEND_RECEIVE, "");
++    if (status == CHATTY_STATUS_SENDING_UNCONFIRMED) {
++      title = g_strdup_printf (_("SMS to %s may or may not have been sent"),
++                               chatty_item_get_name (CHATTY_ITEM (chat)));
++      body = _("Check with the recipient before sending it again.");
++    } else {
++      title = g_strdup_printf (_("Error Sending SMS to %s"),
++                               chatty_item_get_name (CHATTY_ITEM (chat)));
++    }
++    chatty_mm_notify_message (title, ERROR_MM_SMS_SEND_RECEIVE, body);
+     g_debug ("Failed to send sms: %s", error->message);
+     g_task_return_error (task, error);
+     return;
+diff --git a/tests/message-row.c b/tests/message-row.c
+index ac0db85..6025d39 100644
+--- a/tests/message-row.c
++++ b/tests/message-row.c
+@@ -132,6 +132,7 @@ test_sms_footer (void)
+     { CHATTY_STATUS_READ, "Read" },
+     { CHATTY_STATUS_SENDING_FAILED, "Sending failed" },
+     { CHATTY_STATUS_DELIVERY_FAILED, "Delivery failed" },
++    { CHATTY_STATUS_SENDING_UNCONFIRMED, "Result unknown" },
+     { CHATTY_STATUS_UNKNOWN, NULL },
+     { CHATTY_STATUS_DRAFT, NULL },
+     { CHATTY_STATUS_RECEIVED, NULL },
+diff --git a/tests/mm-account.c b/tests/mm-account.c
+index 77a1cb3..021c68e 100644
+--- a/tests/mm-account.c
++++ b/tests/mm-account.c
+@@ -193,6 +193,32 @@ test_sms_receipt_key (void)
+   g_assert_null (sms_receipt_key (sms, "alpha"));
+ }
+ 
++/* The names the service really sends for a lost or refused Send. */
++static void
++test_sms_submission_status (void)
++{
++  static const struct {
++    const char *name;
++    ChattyMsgStatus status;
++  } cases[] = {
++    { "org.freedesktop.ModemManager1.Error.Core.Timeout", CHATTY_STATUS_SENDING_UNCONFIRMED },
++    { "org.freedesktop.ModemManager1.Error.Core.Aborted", CHATTY_STATUS_SENDING_UNCONFIRMED },
++    { "org.freedesktop.DBus.Error.NoReply", CHATTY_STATUS_SENDING_UNCONFIRMED },
++    { "org.freedesktop.ModemManager1.Error.Core.Failed", CHATTY_STATUS_SENDING_FAILED },
++    { "org.freedesktop.ModemManager1.Error.Core.WrongState", CHATTY_STATUS_SENDING_FAILED },
++    { "org.freedesktop.ModemManager1.Error.Core.InvalidArgs", CHATTY_STATUS_SENDING_FAILED },
++  };
++
++  /* Registers the ModemManager error domain, as the proxies do. */
++  g_assert_true (MM_CORE_ERROR != 0);
++
++  for (guint i = 0; i < G_N_ELEMENTS (cases); i++) {
++    g_autoptr (GError) error = g_dbus_error_new_for_dbus_error (cases[i].name, "x");
++
++    g_assert_cmpint (sms_submission_status (error), ==, cases[i].status);
++  }
++}
++
+ static void
+ test_sms_report_status (void)
+ {
+@@ -334,6 +360,7 @@ main (int   argc,
+   g_test_add_func ("/mm/account/receipt-scope", test_sms_receipt_scope);
+   g_test_add_func ("/mm/account/receipt-size", test_sms_single_part);
+ 
++  g_test_add_func ("/mm/account/submission-status", test_sms_submission_status);
+   g_test_add_func ("/mm/account/report-status", test_sms_report_status);
+   g_test_add_func ("/mm/account/report-wrong-line", test_sms_report_wrong_line);
+ 
+-- 
+2.56.1
+

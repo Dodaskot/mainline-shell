@@ -1,0 +1,1505 @@
+From 02fbc4078c14c4cbca9ad595a94475cb8a16311c Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 02:46:57 +0100
+Subject: [PATCH 58/64] mm: Keep deleted conversations in a trash for 30 days
+
+Deleting an SMS or MMS conversation hides and renames its thread, so a new message from the same sender starts afresh. Restoring brings it back to the list, the archive or the blocked ones and joins it with what came meanwhile. Nothing expires by a clock that is not synchronized. The way back for older versions is described in chatty-mm-trash.c.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ po/POTFILES.in                    |   1 +
+ po/de.po                          |  59 +++++
+ po/uk.po                          |  62 +++++
+ src/chatty-window.c               |  60 ++++-
+ src/dialogs/chatty-trash-dialog.c | 249 ++++++++++++++++++++
+ src/dialogs/chatty-trash-dialog.h |  17 ++
+ src/meson.build                   |   1 +
+ src/mm/chatty-mm-account.c        | 100 ++++++--
+ src/mm/chatty-mm-trash.c          | 364 ++++++++++++++++++++++++++++++
+ src/mm/chatty-mm-trash.h          |  40 ++++
+ src/mm/meson.build                |   1 +
+ src/ui/chatty-side-bar.ui         |   4 +
+ tests/meson.build                 |   1 +
+ tests/mm-trash.c                  | 326 ++++++++++++++++++++++++++
+ 14 files changed, 1266 insertions(+), 19 deletions(-)
+ create mode 100644 src/dialogs/chatty-trash-dialog.c
+ create mode 100644 src/dialogs/chatty-trash-dialog.h
+ create mode 100644 src/mm/chatty-mm-trash.c
+ create mode 100644 src/mm/chatty-mm-trash.h
+ create mode 100644 tests/mm-trash.c
+
+diff --git a/po/POTFILES.in b/po/POTFILES.in
+index f7c862e..422ee68 100644
+--- a/po/POTFILES.in
++++ b/po/POTFILES.in
+@@ -64,6 +64,7 @@ src/dialogs/chatty-pp-account-details.h
+ src/dialogs/chatty-schedule-dialog.c
+ src/dialogs/chatty-settings-dialog.c
+ src/dialogs/chatty-settings-dialog.h
++src/dialogs/chatty-trash-dialog.c
+ src/main.c
+ src/matrix/chatty-ma-account.c
+ src/matrix/chatty-ma-account.h
+diff --git a/po/de.po b/po/de.po
+index f8707ae..7cf200e 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -2379,3 +2379,62 @@ msgstr "Nachricht _planen …"
+ 
+ msgid "_Scheduled Messages"
+ msgstr "_Geplante Nachrichten"
++
++msgid "The Conversation Was Not Deleted"
++msgstr "Die Unterhaltung wurde nicht gelöscht"
++
++msgid "The message history could not be changed."
++msgstr "Der Nachrichtenverlauf konnte nicht geändert werden."
++
++#, c-format
++msgid "The conversation stays in the trash for %d day. Until then you can restore it."
++msgid_plural "The conversation stays in the trash for %d days. Until then you can restore it."
++msgstr[0] "Die Unterhaltung bleibt %d Tag im Papierkorb. Bis dahin können Sie sie wiederherstellen."
++msgstr[1] "Die Unterhaltung bleibt %d Tage im Papierkorb. Bis dahin können Sie sie wiederherstellen."
++
++#, c-format
++msgid "%B %-d, %Y"
++msgstr "%-d. %B %Y"
++
++#, c-format
++msgid "Deleted on %s"
++msgstr "Gelöscht am %s"
++
++#, c-format
++msgid "%u message"
++msgid_plural "%u messages"
++msgstr[0] "%u Nachricht"
++msgstr[1] "%u Nachrichten"
++
++msgid "Trash"
++msgstr "Papierkorb"
++
++msgid "The messages cannot be restored."
++msgstr "Die Nachrichten können nicht wiederhergestellt werden."
++
++msgid "Empty Trash?"
++msgstr "Papierkorb leeren?"
++
++msgid "Delete Forever?"
++msgstr "Endgültig löschen?"
++
++msgid "Delete _Forever"
++msgstr "_Endgültig löschen"
++
++msgid "_Restore"
++msgstr "_Wiederherstellen"
++
++msgid "Empty Trash"
++msgstr "Papierkorb leeren"
++
++#, c-format
++msgid "Conversations are deleted for good after %d day in the trash."
++msgid_plural "Conversations are deleted for good after %d days in the trash."
++msgstr[0] "Unterhaltungen werden nach %d Tag im Papierkorb endgültig gelöscht."
++msgstr[1] "Unterhaltungen werden nach %d Tagen im Papierkorb endgültig gelöscht."
++
++msgid "Trash Is Empty"
++msgstr "Papierkorb ist leer"
++
++msgid "_Trash"
++msgstr "_Papierkorb"
+diff --git a/po/uk.po b/po/uk.po
+index 88a436c..c598f82 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -2407,3 +2407,65 @@ msgstr "_Запланувати повідомлення…"
+ 
+ msgid "_Scheduled Messages"
+ msgstr "_Заплановані повідомлення"
++
++msgid "The Conversation Was Not Deleted"
++msgstr "Розмову не видалено"
++
++msgid "The message history could not be changed."
++msgstr "Не вдалося змінити історію повідомлень."
++
++#, c-format
++msgid "The conversation stays in the trash for %d day. Until then you can restore it."
++msgid_plural "The conversation stays in the trash for %d days. Until then you can restore it."
++msgstr[0] "Розмова залишиться в кошику на %d день. Доти її можна відновити."
++msgstr[1] "Розмова залишиться в кошику на %d дні. Доти її можна відновити."
++msgstr[2] "Розмова залишиться в кошику на %d днів. Доти її можна відновити."
++
++#, c-format
++msgid "%B %-d, %Y"
++msgstr "%-d %B %Y"
++
++#, c-format
++msgid "Deleted on %s"
++msgstr "Видалено: %s"
++
++#, c-format
++msgid "%u message"
++msgid_plural "%u messages"
++msgstr[0] "%u повідомлення"
++msgstr[1] "%u повідомлення"
++msgstr[2] "%u повідомлень"
++
++msgid "Trash"
++msgstr "Кошик"
++
++msgid "The messages cannot be restored."
++msgstr "Повідомлення не можна буде відновити."
++
++msgid "Empty Trash?"
++msgstr "Очистити кошик?"
++
++msgid "Delete Forever?"
++msgstr "Видалити назавжди?"
++
++msgid "Delete _Forever"
++msgstr "Видалити _назавжди"
++
++msgid "_Restore"
++msgstr "_Відновити"
++
++msgid "Empty Trash"
++msgstr "Очистити кошик"
++
++#, c-format
++msgid "Conversations are deleted for good after %d day in the trash."
++msgid_plural "Conversations are deleted for good after %d days in the trash."
++msgstr[0] "Розмови остаточно видаляються через %d день у кошику."
++msgstr[1] "Розмови остаточно видаляються через %d дні в кошику."
++msgstr[2] "Розмови остаточно видаляються через %d днів у кошику."
++
++msgid "Trash Is Empty"
++msgstr "Кошик порожній"
++
++msgid "_Trash"
++msgstr "_Кошик"
+diff --git a/src/chatty-window.c b/src/chatty-window.c
+index df60100..b2d2a2f 100644
+--- a/src/chatty-window.c
++++ b/src/chatty-window.c
+@@ -30,6 +30,7 @@
+ #include "chatty-utils.h"
+ #include "dialogs/chatty-info-dialog.h"
+ #include "dialogs/chatty-schedule-dialog.h"
++#include "dialogs/chatty-trash-dialog.h"
+ #include "dialogs/chatty-settings-dialog.h"
+ #include "dialogs/chatty-new-chat-dialog.h"
+ #include "dialogs/chatty-new-muc-dialog.h"
+@@ -498,6 +499,31 @@ chatty_window_unblock_chat (GtkWidget  *widget,
+ 
+ }
+ 
++static void
++window_trash_chat (ChattyWindow *self,
++                   ChattyChat   *chat)
++{
++  g_autoptr(ChattyChat) hold = g_object_ref (chat);
++  ChattyAccount *account = chatty_chat_get_account (chat);
++
++  /* Close it first: a draft that is still to be saved belongs to it. */
++  chatty_chat_withdraw_notification (chat);
++  window_set_item (self, NULL);
++
++  if (!chatty_mm_trash_move (CHATTY_MM_ACCOUNT (account), chat)) {
++    AdwDialog *dialog;
++
++    dialog = adw_alert_dialog_new (_("The Conversation Was Not Deleted"),
++                                   _("The message history could not be changed."));
++    adw_alert_dialog_add_response (ADW_ALERT_DIALOG (dialog), "close", _("_Close"));
++    adw_dialog_present (dialog, GTK_WIDGET (self));
++    return;
++  }
++
++  if (!adw_navigation_split_view_get_collapsed (ADW_NAVIGATION_SPLIT_VIEW (self->split_view)))
++    chatty_chat_list_select_first (CHATTY_CHAT_LIST (self->chat_list));
++}
++
+ static void
+ window_delete_chat_response_cb (AdwMessageDialog *dialog,
+                                 const char       *response,
+@@ -512,6 +538,11 @@ window_delete_chat_response_cb (AdwMessageDialog *dialog,
+ 
+     chat = (ChattyChat *)chatty_main_view_get_item (CHATTY_MAIN_VIEW (self->main_view));
+ 
++    if (CHATTY_IS_MM_CHAT (chat)) {
++      window_trash_chat (self, chat);
++      return;
++    }
++
+     chatty_history_delete_chat (chatty_manager_get_history (self->manager),
+                                 chat);
+ #ifdef PURPLE_ENABLED
+@@ -519,9 +550,7 @@ window_delete_chat_response_cb (AdwMessageDialog *dialog,
+       chatty_pp_chat_delete (CHATTY_PP_CHAT (chat));
+     } else
+ #endif
+-    if (CHATTY_IS_MM_CHAT (chat)) {
+-      chatty_mm_chat_delete (CHATTY_MM_CHAT (chat));
+-    } else {
++    {
+       g_return_if_reached ();
+     }
+ 
+@@ -553,7 +582,16 @@ chatty_window_delete_chat (GtkWidget  *widget,
+   window = gtk_application_get_active_window (GTK_APPLICATION (g_application_get_default ()));
+   dialog = adw_alert_dialog_new (NULL, NULL);
+ 
+-  if (chatty_chat_is_im (chat)) {
++  if (CHATTY_IS_MM_CHAT (chat)) {
++    adw_alert_dialog_format_heading (ADW_ALERT_DIALOG (dialog), _("Delete chat with “%s”"), name);
++    adw_alert_dialog_format_body (ADW_ALERT_DIALOG (dialog),
++                                  ngettext ("The conversation stays in the trash for %d day. "
++                                            "Until then you can restore it.",
++                                            "The conversation stays in the trash for %d days. "
++                                            "Until then you can restore it.",
++                                            CHATTY_TRASH_DAYS),
++                                  CHATTY_TRASH_DAYS);
++  } else if (chatty_chat_is_im (chat)) {
+     adw_alert_dialog_format_heading (ADW_ALERT_DIALOG (dialog), _("Delete chat with “%s”"), name);
+     adw_alert_dialog_format_body (ADW_ALERT_DIALOG (dialog), _("This deletes the conversation history"));
+   } else {
+@@ -639,6 +677,19 @@ chatty_window_show_scheduled (GtkWidget  *widget,
+     chatty_schedule_dialog_present (widget, schedule, NULL);
+ }
+ 
++static void
++chatty_window_show_trash (GtkWidget  *widget,
++                          const char *action_name,
++                          GVariant   *param)
++{
++  ChattyWindow *self = CHATTY_WINDOW (widget);
++
++  /* Restoring may join the open conversation with an older part. */
++  window_set_item (self, NULL);
++  chatty_trash_dialog_present (widget,
++                               CHATTY_MM_ACCOUNT (chatty_manager_get_mm_account (self->manager)));
++}
++
+ static void
+ chatty_window_show_chat_details (GtkWidget  *widget,
+                                  const char *action_name,
+@@ -896,6 +947,7 @@ chatty_window_class_init (ChattyWindowClass *klass)
+   gtk_widget_class_install_action (widget_class, "win.show-chat-details", NULL, chatty_window_show_chat_details);
+   gtk_widget_class_install_action (widget_class, "win.schedule-message", NULL, chatty_window_schedule_message);
+   gtk_widget_class_install_action (widget_class, "win.show-scheduled", NULL, chatty_window_show_scheduled);
++  gtk_widget_class_install_action (widget_class, "win.show-trash", NULL, chatty_window_show_trash);
+   gtk_widget_class_install_action (widget_class, "win.show-settings", NULL, chatty_window_show_settings);
+   gtk_widget_class_install_action (widget_class, "win.go-back", NULL, chatty_window_go_back);
+   gtk_widget_class_install_action (widget_class, "win.search-chat", NULL, on_search_chat_activated);
+diff --git a/src/dialogs/chatty-trash-dialog.c b/src/dialogs/chatty-trash-dialog.c
+new file mode 100644
+index 0000000..14a98a0
+--- /dev/null
++++ b/src/dialogs/chatty-trash-dialog.c
+@@ -0,0 +1,249 @@
++/* chatty-trash-dialog.c
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#define G_LOG_DOMAIN "chatty-trash-dialog"
++
++#ifdef HAVE_CONFIG_H
++# include "config.h"
++#endif
++
++#include <glib/gi18n.h>
++
++#include "chatty-trash-dialog.h"
++
++#define CHATTY_TYPE_TRASH_DIALOG (chatty_trash_dialog_get_type ())
++G_DECLARE_FINAL_TYPE (ChattyTrashDialog, chatty_trash_dialog, CHATTY, TRASH_DIALOG, AdwDialog)
++
++struct _ChattyTrashDialog {
++  AdwDialog        parent_instance;
++
++  ChattyMmAccount *account;
++  GtkStack        *stack;
++  GtkListBox      *list;
++  GPtrArray       *items;
++  int              chosen;  /* the conversation in question, 0 for all */
++};
++
++G_DEFINE_FINAL_TYPE (ChattyTrashDialog, chatty_trash_dialog, ADW_TYPE_DIALOG)
++
++static GtkWidget *
++wrapping_label (const char *text, const char *style)
++{
++  GtkWidget *label = gtk_label_new (text);
++
++  gtk_label_set_wrap (GTK_LABEL (label), TRUE);
++  gtk_label_set_wrap_mode (GTK_LABEL (label), PANGO_WRAP_WORD_CHAR);
++  gtk_label_set_xalign (GTK_LABEL (label), 0);
++  if (style)
++    gtk_widget_add_css_class (label, style);
++
++  return label;
++}
++
++static void
++trash_dialog_update (ChattyTrashDialog *self)
++{
++  g_clear_pointer (&self->items, g_ptr_array_unref);
++  self->items = chatty_mm_trash_list (self->account);
++  gtk_list_box_remove_all (self->list);
++
++  for (guint i = 0; i < self->items->len; i++) {
++    ChattyMmTrashed *item = g_ptr_array_index (self->items, i);
++    g_autoptr(GDateTime) time = g_date_time_new_from_unix_local (item->deleted_at);
++    /* Translators: the date a conversation was deleted, see strftime(3). */
++    g_autofree char *date = g_date_time_format (time, _("%B %-d, %Y"));
++    /* Translators: %s is a date. */
++    g_autofree char *deleted = g_strdup_printf (_("Deleted on %s"), date);
++    g_autofree char *count = g_strdup_printf (ngettext ("%u message", "%u messages",
++                                                        item->n_messages), item->n_messages);
++    g_autofree char *details = g_strjoin (" · ", deleted, count, NULL);
++    GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 3);
++    GtkWidget *row = gtk_list_box_row_new ();
++
++    gtk_widget_set_margin_start (box, 12);
++    gtk_widget_set_margin_end (box, 12);
++    gtk_widget_set_margin_top (box, 9);
++    gtk_widget_set_margin_bottom (box, 9);
++    gtk_box_append (GTK_BOX (box), wrapping_label (item->title, "heading"));
++    if (item->last_text && *item->last_text) {
++      GtkWidget *text = wrapping_label (item->last_text, NULL);
++
++      gtk_label_set_lines (GTK_LABEL (text), 2);
++      gtk_label_set_ellipsize (GTK_LABEL (text), PANGO_ELLIPSIZE_END);
++      gtk_box_append (GTK_BOX (box), text);
++    }
++    gtk_box_append (GTK_BOX (box), wrapping_label (details, "caption"));
++    gtk_list_box_row_set_child (GTK_LIST_BOX_ROW (row), box);
++    gtk_list_box_append (self->list, row);
++  }
++  gtk_stack_set_visible_child_name (self->stack, self->items->len ? "list" : "empty");
++}
++
++static void
++trash_dialog_fail (ChattyTrashDialog *self)
++{
++  AdwDialog *dialog = adw_alert_dialog_new (_("Trash"),
++                                            _("The message history could not be changed."));
++
++  adw_alert_dialog_add_response (ADW_ALERT_DIALOG (dialog), "close", _("_Close"));
++  adw_dialog_present (dialog, GTK_WIDGET (self));
++}
++
++static void
++trash_dialog_delete_cb (ChattyTrashDialog *self, const char *response)
++{
++  gboolean done = TRUE;
++
++  if (!g_str_equal (response, "delete"))
++    return;
++  for (guint i = 0; i < self->items->len; i++) {
++    ChattyMmTrashed *item = g_ptr_array_index (self->items, i);
++
++    if (!self->chosen || item->id == self->chosen)
++      done &= chatty_mm_trash_delete (self->account, item->id);
++  }
++  trash_dialog_update (self);
++  if (!done)
++    trash_dialog_fail (self);
++}
++
++/* Here the messages are gone for good, so ask once more. */
++static void
++trash_dialog_confirm (ChattyTrashDialog *self, const char *title)
++{
++  AdwDialog *dialog = adw_alert_dialog_new (title, _("The messages cannot be restored."));
++
++  adw_alert_dialog_add_responses (ADW_ALERT_DIALOG (dialog),
++                                  "cancel", _("_Cancel"),
++                                  "delete", _("Delete"), NULL);
++  adw_alert_dialog_set_response_appearance (ADW_ALERT_DIALOG (dialog), "delete",
++                                            ADW_RESPONSE_DESTRUCTIVE);
++  adw_alert_dialog_set_default_response (ADW_ALERT_DIALOG (dialog), "cancel");
++  adw_alert_dialog_set_close_response (ADW_ALERT_DIALOG (dialog), "cancel");
++  g_signal_connect_object (dialog, "response", G_CALLBACK (trash_dialog_delete_cb), self,
++                           G_CONNECT_SWAPPED);
++  adw_dialog_present (dialog, GTK_WIDGET (self));
++}
++
++static void
++trash_dialog_empty_cb (ChattyTrashDialog *self)
++{
++  self->chosen = 0;
++  trash_dialog_confirm (self, _("Empty Trash?"));
++}
++
++static void
++trash_dialog_response_cb (ChattyTrashDialog *self, const char *response)
++{
++  if (g_str_equal (response, "restore")) {
++    if (!chatty_mm_trash_restore (self->account, self->chosen))
++      trash_dialog_fail (self);
++    trash_dialog_update (self);
++  } else if (g_str_equal (response, "delete")) {
++    trash_dialog_confirm (self, _("Delete Forever?"));
++  }
++}
++
++static void
++trash_dialog_row_cb (ChattyTrashDialog *self, GtkListBoxRow *row)
++{
++  ChattyMmTrashed *item = g_ptr_array_index (self->items, gtk_list_box_row_get_index (row));
++  AdwDialog *dialog = adw_alert_dialog_new (item->title, NULL);
++
++  self->chosen = item->id;
++  adw_alert_dialog_add_responses (ADW_ALERT_DIALOG (dialog),
++                                  "cancel", _("_Cancel"),
++                                  "delete", _("Delete _Forever"),
++                                  "restore", _("_Restore"), NULL);
++  adw_alert_dialog_set_response_appearance (ADW_ALERT_DIALOG (dialog), "delete",
++                                            ADW_RESPONSE_DESTRUCTIVE);
++  adw_alert_dialog_set_response_appearance (ADW_ALERT_DIALOG (dialog), "restore",
++                                            ADW_RESPONSE_SUGGESTED);
++  adw_alert_dialog_set_close_response (ADW_ALERT_DIALOG (dialog), "cancel");
++  g_signal_connect_object (dialog, "response", G_CALLBACK (trash_dialog_response_cb), self,
++                           G_CONNECT_SWAPPED);
++  adw_dialog_present (dialog, GTK_WIDGET (self));
++}
++
++static void
++chatty_trash_dialog_finalize (GObject *object)
++{
++  ChattyTrashDialog *self = CHATTY_TRASH_DIALOG (object);
++
++  g_clear_object (&self->account);
++  g_clear_pointer (&self->items, g_ptr_array_unref);
++
++  G_OBJECT_CLASS (chatty_trash_dialog_parent_class)->finalize (object);
++}
++
++static void
++chatty_trash_dialog_class_init (ChattyTrashDialogClass *klass)
++{
++  G_OBJECT_CLASS (klass)->finalize = chatty_trash_dialog_finalize;
++}
++
++static void
++chatty_trash_dialog_init (ChattyTrashDialog *self)
++{
++  GtkWidget *view = adw_toolbar_view_new ();
++  GtkWidget *scroller = gtk_scrolled_window_new ();
++  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 12);
++  GtkWidget *empty = adw_status_page_new ();
++  GtkWidget *button = gtk_button_new ();
++  GtkWidget *label = wrapping_label (_("Empty Trash"), NULL);
++  g_autofree char *note = NULL;
++
++  note = g_strdup_printf (ngettext ("Conversations are deleted for good after %d day in the trash.",
++                                    "Conversations are deleted for good after %d days in the trash.",
++                                    CHATTY_TRASH_DAYS), CHATTY_TRASH_DAYS);
++  self->list = GTK_LIST_BOX (gtk_list_box_new ());
++  gtk_list_box_set_selection_mode (self->list, GTK_SELECTION_NONE);
++  gtk_widget_add_css_class (GTK_WIDGET (self->list), "boxed-list");
++  g_signal_connect_object (self->list, "row-activated", G_CALLBACK (trash_dialog_row_cb), self,
++                           G_CONNECT_SWAPPED);
++  gtk_label_set_xalign (GTK_LABEL (label), 0.5);
++  gtk_label_set_justify (GTK_LABEL (label), GTK_JUSTIFY_CENTER);
++  gtk_button_set_child (GTK_BUTTON (button), label);
++  gtk_widget_add_css_class (button, "destructive-action");
++  g_signal_connect_object (button, "clicked", G_CALLBACK (trash_dialog_empty_cb), self,
++                           G_CONNECT_SWAPPED);
++
++  gtk_widget_set_margin_start (box, 12);
++  gtk_widget_set_margin_end (box, 12);
++  gtk_widget_set_margin_top (box, 12);
++  gtk_widget_set_margin_bottom (box, 12);
++  gtk_box_append (GTK_BOX (box), wrapping_label (note, NULL));
++  gtk_box_append (GTK_BOX (box), GTK_WIDGET (self->list));
++  gtk_box_append (GTK_BOX (box), button);
++  gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (scroller),
++                                  GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
++  gtk_scrolled_window_set_child (GTK_SCROLLED_WINDOW (scroller), box);
++
++  adw_status_page_set_title (ADW_STATUS_PAGE (empty), _("Trash Is Empty"));
++  adw_status_page_set_icon_name (ADW_STATUS_PAGE (empty), "user-trash-symbolic");
++  self->stack = GTK_STACK (gtk_stack_new ());
++  gtk_stack_add_named (self->stack, scroller, "list");
++  gtk_stack_add_named (self->stack, empty, "empty");
++
++  adw_toolbar_view_add_top_bar (ADW_TOOLBAR_VIEW (view), adw_header_bar_new ());
++  adw_toolbar_view_set_content (ADW_TOOLBAR_VIEW (view), GTK_WIDGET (self->stack));
++  adw_dialog_set_title (ADW_DIALOG (self), _("Trash"));
++  adw_dialog_set_content_width (ADW_DIALOG (self), 360);
++  adw_dialog_set_content_height (ADW_DIALOG (self), 480);
++  adw_dialog_set_child (ADW_DIALOG (self), view);
++}
++
++void
++chatty_trash_dialog_present (GtkWidget *parent, ChattyMmAccount *account)
++{
++  ChattyTrashDialog *self;
++
++  g_return_if_fail (CHATTY_IS_MM_ACCOUNT (account));
++
++  self = g_object_new (CHATTY_TYPE_TRASH_DIALOG, NULL);
++  self->account = g_object_ref (account);
++  trash_dialog_update (self);
++  adw_dialog_present (ADW_DIALOG (self), parent);
++}
+diff --git a/src/dialogs/chatty-trash-dialog.h b/src/dialogs/chatty-trash-dialog.h
+new file mode 100644
+index 0000000..2038f56
+--- /dev/null
++++ b/src/dialogs/chatty-trash-dialog.h
+@@ -0,0 +1,17 @@
++/* chatty-trash-dialog.h
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#pragma once
++
++#include <adwaita.h>
++
++#include "chatty-mm-trash.h"
++
++G_BEGIN_DECLS
++
++void chatty_trash_dialog_present (GtkWidget       *parent,
++                                  ChattyMmAccount *account);
++
++G_END_DECLS
+diff --git a/src/meson.build b/src/meson.build
+index e9ee7c5..1696198 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -26,6 +26,7 @@ libsrc += [
+   'dialogs/chatty-pp-account-details.c',
+   'dialogs/chatty-schedule-dialog.c',
+   'dialogs/chatty-settings-dialog.c',
++  'dialogs/chatty-trash-dialog.c',
+   'dialogs/chatty-wrong-pw-dialog.c',
+   'users/chatty-account.c',
+   'users/chatty-contact.c',
+diff --git a/src/mm/chatty-mm-account.c b/src/mm/chatty-mm-account.c
+index c9c09fe..737c310 100644
+--- a/src/mm/chatty-mm-account.c
++++ b/src/mm/chatty-mm-account.c
+@@ -30,6 +30,7 @@
+ #include "chatty-mmsd.h"
+ #include "chatty-mm-notify.h"
+ #include "chatty-mm-schedule.h"
++#include "chatty-mm-trash.h"
+ 
+ #define RECIEVE_TIMEOUT_SECONDS  7*24*60*60 /* 1 week in seconds */
+ #define RECIEVE_TIMEOUT_SECONDS_UNKNOWN_RECEIVE_TIME  3*24*60*60 /* 3 days in seconds */
+@@ -2752,6 +2753,86 @@ mm_chat_changed_cb (ChattyMmAccount *self,
+     chatty_utils_remove_list_item (self->blocked_chat_list, chat);
+ }
+ 
++/* Skips the conversations that are loaded already. */
++static void
++mm_adopt_chats (ChattyMmAccount *self,
++                GPtrArray       *chats)
++{
++  g_autoptr(GPtrArray) added = g_ptr_array_new ();
++
++  for (guint i = 0; i < chats->len; i++) {
++    ChattyChat *chat = chats->pdata[i];
++    gboolean known = FALSE;
++
++    for (guint j = 0; !known && j < g_list_model_get_n_items (G_LIST_MODEL (self->chat_list)); j++) {
++      g_autoptr(ChattyChat) other = g_list_model_get_item (G_LIST_MODEL (self->chat_list), j);
++
++      known = chatty_chat_is_im (other) == chatty_chat_is_im (chat) &&
++        g_str_equal (chatty_chat_get_chat_name (other), chatty_chat_get_chat_name (chat));
++    }
++    if (known)
++      continue;
++
++    if (chatty_item_get_state (CHATTY_ITEM (chat)) == CHATTY_ITEM_BLOCKED)
++      g_list_store_append (self->blocked_chat_list, chat);
++
++    g_signal_connect_object (chat, "changed",
++                             G_CALLBACK (mm_chat_changed_cb),
++                             self, G_CONNECT_SWAPPED);
++    chatty_chat_set_data (chat, self, self->history_db);
++    chatty_mm_chat_set_eds (CHATTY_MM_CHAT (chat), self->chatty_eds);
++    g_ptr_array_add (added, chat);
++  }
++
++  g_list_store_splice (self->chat_list, 0, 0, added->pdata, added->len);
++}
++
++static void
++mm_reload_chats_cb (GObject      *object,
++                    GAsyncResult *result,
++                    gpointer      user_data)
++{
++  g_autoptr(ChattyMmAccount) self = user_data;
++  g_autoptr(GPtrArray) chats = NULL;
++
++  chats = chatty_history_get_chats_finish (CHATTY_HISTORY (object), result, NULL);
++  if (chats)
++    mm_adopt_chats (self, chats);
++}
++
++/* The stored conversations with @name changed: load them again. */
++void
++chatty_mm_account_reload_chats (ChattyMmAccount *self,
++                                const char      *name)
++{
++  g_return_if_fail (CHATTY_IS_MM_ACCOUNT (self));
++
++  for (guint i = g_list_model_get_n_items (G_LIST_MODEL (self->chat_list)); i > 0; i--) {
++    g_autoptr(ChattyChat) chat = g_list_model_get_item (G_LIST_MODEL (self->chat_list), i - 1);
++
++    if (g_str_equal (chatty_chat_get_chat_name (chat), name))
++      chatty_mm_account_delete_chat (self, chat);
++  }
++  chatty_history_get_chats_async (self->history_db, CHATTY_ACCOUNT (self),
++                                  mm_reload_chats_cb, g_object_ref (self));
++}
++
++ChattyEds *
++chatty_mm_account_get_eds (ChattyMmAccount *self)
++{
++  g_return_val_if_fail (CHATTY_IS_MM_ACCOUNT (self), NULL);
++
++  return self->chatty_eds;
++}
++
++ChattyHistory *
++chatty_mm_account_get_history (ChattyMmAccount *self)
++{
++  g_return_val_if_fail (CHATTY_IS_MM_ACCOUNT (self), NULL);
++
++  return self->history_db;
++}
++
+ static void
+ mm_get_chats_cb (GObject      *object,
+                  GAsyncResult *result,
+@@ -2773,22 +2854,10 @@ mm_get_chats_cb (GObject      *object,
+ 
+   CHATTY_TRACE_MSG ("Loaded %d chats from history db", !chats ? 0 : chats->len);
+ 
+-  if (chats) {
+-    for (guint i = 0; i < chats->len; i++) {
+-
+-      if (chatty_item_get_state (chats->pdata[i]) == CHATTY_ITEM_BLOCKED)
+-        g_list_store_append (self->blocked_chat_list, chats->pdata[i]);
+-
+-      g_signal_connect_object (chats->pdata[i], "changed",
+-                               G_CALLBACK (mm_chat_changed_cb),
+-                               self, G_CONNECT_SWAPPED);
+-      chatty_chat_set_data (chats->pdata[i], self, self->history_db);
+-      chatty_mm_chat_set_eds (chats->pdata[i], self->chatty_eds);
+-    }
+-
+-    g_list_store_splice (self->chat_list, 0, 0, chats->pdata, chats->len);
+-  }
++  if (chats)
++    mm_adopt_chats (self, chats);
+ 
++  chatty_mm_trash_expire (self);
+   chatty_mm_schedule_start (self->schedule);
+ 
+   cancellable = g_task_get_cancellable (task);
+@@ -2943,6 +3012,7 @@ chatty_mm_account_delete_chat (ChattyMmAccount *self,
+   g_return_if_fail (CHATTY_IS_MM_ACCOUNT (self));
+   g_return_if_fail (CHATTY_IS_MM_CHAT (chat));
+ 
++  chatty_utils_remove_list_item (self->blocked_chat_list, chat);
+   chatty_utils_remove_list_item (self->chat_list, chat);
+ }
+ 
+diff --git a/src/mm/chatty-mm-trash.c b/src/mm/chatty-mm-trash.c
+new file mode 100644
+index 0000000..8a90830
+--- /dev/null
++++ b/src/mm/chatty-mm-trash.c
+@@ -0,0 +1,364 @@
++/* chatty-mm-trash.c
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++/* Deleted SMS and MMS conversations stay for a while and can come back.
++ *
++ * The conversation keeps its row and all messages. It is only hidden and
++ * renamed, so that a new message from the same sender starts a conversation of
++ * its own, like after a real deletion. Restoring joins the two again.
++ *
++ * An older Chatty ignores the additional table and does not show the hidden
++ * conversations. This brings them all back, unless a new one took the name:
++ *
++ *   UPDATE OR IGNORE threads SET
++ *     name=(SELECT name FROM chatty_trash_v1 WHERE thread_id=threads.id),
++ *     visibility=(SELECT visibility FROM chatty_trash_v1 WHERE thread_id=threads.id)
++ *   WHERE id IN (SELECT thread_id FROM chatty_trash_v1); */
++
++#define G_LOG_DOMAIN "chatty-mm-trash"
++
++#ifdef HAVE_CONFIG_H
++# include "config.h"
++#endif
++
++#include <string.h>
++#include <sys/timex.h>
++
++#include "chatty-mm-chat.h"
++#include "chatty-mm-trash.h"
++#include "chatty-sql.h"
++
++#define DAY (24 * 60 * 60)
++
++static const char schema[] =
++  "CREATE TABLE IF NOT EXISTS chatty_trash_v1 ("
++  "thread_id INTEGER PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,"
++  "name TEXT NOT NULL, visibility INTEGER NOT NULL, deleted_at INTEGER NOT NULL);"
++  "CREATE TRIGGER IF NOT EXISTS chatty_trash_delete_v1 "
++  "AFTER DELETE ON threads BEGIN "
++  "DELETE FROM chatty_trash_v1 WHERE thread_id=OLD.id; END;";
++
++static gint64
++trash_real_now (void)
++{
++  return g_get_real_time () / G_USEC_PER_SEC;
++}
++
++/* A phone may start with a wrong date. Nothing expires by a clock that no
++ * time server has confirmed. */
++static gboolean
++trash_clock_synchronized (void)
++{
++  struct timex state = { 0 };
++
++  return adjtimex (&state) != TIME_ERROR && !(state.status & STA_UNSYNC);
++}
++
++/* Replaced by the tests. */
++static gint64 (*trash_now) (void) = trash_real_now;
++static gboolean (*trash_clock_trusted) (void) = trash_clock_synchronized;
++
++/* ---- On the history thread ---- */
++
++typedef struct {
++  const char *name;
++  const char *username;
++  int         type;
++  int         id;
++  gint64      time;
++  char       *restored;
++  GPtrArray  *list;
++} Work;
++
++static int
++sql_one_int (sqlite3_stmt *stmt)
++{
++  int value = sqlite3_step (stmt) == SQLITE_ROW ? sqlite3_column_int (stmt, 0) : 0;
++
++  sqlite3_finalize (stmt);
++
++  return value;
++}
++
++/* Run @sql with ?1 and ?2. */
++static gboolean
++sql_run (sqlite3 *db, const char *sql, int first, int second)
++{
++  sqlite3_stmt *stmt = sql_prepare (db, sql);
++
++  if (!stmt)
++    return FALSE;
++  sqlite3_bind_int (stmt, 1, first);
++  if (sqlite3_bind_parameter_count (stmt) > 1)
++    sqlite3_bind_int (stmt, 2, second);
++
++  return sql_finish (db, stmt) >= 0;
++}
++
++static gboolean
++db_move (sqlite3 *db, gpointer data)
++{
++  Work *work = data;
++  sqlite3_stmt *stmt;
++
++  if (sqlite3_exec (db, schema, NULL, NULL, NULL) != SQLITE_OK)
++    return FALSE;
++  stmt = sql_prepare (db, "SELECT threads.id FROM threads "
++                      "INNER JOIN accounts ON accounts.id=threads.account_id "
++                      "INNER JOIN users ON users.id=accounts.user_id "
++                      "WHERE threads.name=?1 AND threads.type=?2 AND users.username=?3");
++  if (!stmt)
++    return FALSE;
++  sql_bind_text (stmt, 1, work->name);
++  sqlite3_bind_int (stmt, 2, work->type);
++  sql_bind_text (stmt, 3, work->username);
++  work->id = sql_one_int (stmt);
++  /* Never stored: nothing to keep. */
++  if (!work->id)
++    return TRUE;
++
++  stmt = sql_prepare (db, "INSERT INTO chatty_trash_v1 SELECT id,name,visibility,?2 "
++                      "FROM threads WHERE id=?1");
++  if (!stmt)
++    return FALSE;
++  sqlite3_bind_int (stmt, 1, work->id);
++  sqlite3_bind_int64 (stmt, 2, work->time);
++  if (sql_finish (db, stmt) != 1)
++    return FALSE;
++
++  /* 1 is the "hidden" visibility: every version skips it when loading. */
++  return sql_run (db, "UPDATE threads SET name='trash:' || id,visibility=1 WHERE id=?1",
++                  work->id, 0);
++}
++
++static void
++trashed_free (gpointer data)
++{
++  ChattyMmTrashed *item = data;
++
++  g_free (item->name);
++  g_free (item->title);
++  g_free (item->last_text);
++  g_free (item);
++}
++
++static gboolean
++db_list (sqlite3 *db, gpointer data)
++{
++  Work *work = data;
++  sqlite3_stmt *stmt;
++
++  if (sqlite3_exec (db, schema, NULL, NULL, NULL) != SQLITE_OK)
++    return FALSE;
++  /* Drafts (status 1) are not messages. */
++  stmt = sql_prepare (db, "SELECT t.id,b.name,t.alias,b.deleted_at,"
++                      "(SELECT count(*) FROM messages AS m WHERE m.thread_id=t.id "
++                      "AND coalesce(m.status,0)!=1),"
++                      "(SELECT body FROM messages AS m WHERE m.thread_id=t.id "
++                      "AND coalesce(m.status,0)!=1 ORDER BY m.time DESC,m.id DESC LIMIT 1) "
++                      "FROM chatty_trash_v1 AS b INNER JOIN threads AS t ON t.id=b.thread_id "
++                      "ORDER BY b.deleted_at DESC,t.id DESC");
++  if (!stmt)
++    return FALSE;
++  while (sqlite3_step (stmt) == SQLITE_ROW) {
++    ChattyMmTrashed *item = g_new0 (ChattyMmTrashed, 1);
++
++    item->id = sqlite3_column_int (stmt, 0);
++    item->name = sql_dup_text (stmt, 1);
++    item->title = sql_dup_text (stmt, 2);
++    item->deleted_at = sqlite3_column_int64 (stmt, 3);
++    item->n_messages = sqlite3_column_int (stmt, 4);
++    item->last_text = sql_dup_text (stmt, 5);
++    g_ptr_array_add (work->list, item);
++  }
++
++  return sqlite3_finalize (stmt) == SQLITE_OK;
++}
++
++static gboolean
++has_table (sqlite3 *db, const char *name)
++{
++  sqlite3_stmt *stmt = sql_prepare (db, "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1");
++
++  if (!stmt)
++    return FALSE;
++  sql_bind_text (stmt, 1, name);
++
++  return sql_one_int (stmt);
++}
++
++static gboolean
++db_restore (sqlite3 *db, gpointer data)
++{
++  Work *work = data;
++  sqlite3_stmt *stmt;
++  int current;
++
++  stmt = sql_prepare (db, "SELECT name FROM chatty_trash_v1 WHERE thread_id=?1");
++  if (!stmt)
++    return FALSE;
++  sqlite3_bind_int (stmt, 1, work->id);
++  if (sqlite3_step (stmt) == SQLITE_ROW)
++    work->restored = sql_dup_text (stmt, 0);
++  sqlite3_finalize (stmt);
++  if (!work->restored)
++    return FALSE;
++
++  /* A conversation that began after the deletion. */
++  stmt = sql_prepare (db, "SELECT now.id FROM threads AS now "
++                      "INNER JOIN threads AS old ON old.id=?1 "
++                      "AND now.account_id=old.account_id AND now.type=old.type "
++                      "WHERE now.name=?2");
++  if (!stmt)
++    return FALSE;
++  sqlite3_bind_int (stmt, 1, work->id);
++  sql_bind_text (stmt, 2, work->restored);
++  current = sql_one_int (stmt);
++
++  if (!current)
++    return sql_run (db, "UPDATE threads SET "
++                    "name=(SELECT name FROM chatty_trash_v1 WHERE thread_id=?1),"
++                    "visibility=(SELECT visibility FROM chatty_trash_v1 WHERE thread_id=?1) "
++                    "WHERE id=?1", work->id, 0) &&
++      sql_run (db, "DELETE FROM chatty_trash_v1 WHERE thread_id=?1", work->id, 0);
++
++  /* Join. Only an identical copy of a message (same id, text and time) and a
++   * draft that would hide the present one stay behind and go. */
++  return sql_run (db, "UPDATE OR IGNORE messages SET thread_id=?2 WHERE thread_id=?1 "
++                  "AND (coalesce(status,0)!=1 OR NOT EXISTS "
++                  "(SELECT 1 FROM messages WHERE thread_id=?2 AND status=1 AND body!=''))",
++                  work->id, current) &&
++    (!has_table (db, "chatty_scheduled_v1") ||
++     sql_run (db, "UPDATE chatty_scheduled_v1 SET thread_id=?2 WHERE thread_id=?1",
++              work->id, current)) &&
++    sql_run (db, "INSERT OR IGNORE INTO thread_members(thread_id,user_id) "
++             "SELECT ?2,user_id FROM thread_members WHERE thread_id=?1", work->id, current) &&
++    sql_run (db, "DELETE FROM threads WHERE id=?1", work->id, 0);
++}
++
++/* Only what is in the trash can be deleted from here. */
++static gboolean
++db_delete (sqlite3 *db, gpointer data)
++{
++  Work *work = data;
++  sqlite3_stmt *stmt;
++
++  stmt = sql_prepare (db, "DELETE FROM threads WHERE id IN "
++                      "(SELECT thread_id FROM chatty_trash_v1 WHERE thread_id=?1)");
++  if (!stmt)
++    return FALSE;
++  sqlite3_bind_int (stmt, 1, work->id);
++
++  return sql_finish (db, stmt) == 1;
++}
++
++static gboolean
++db_expire (sqlite3 *db, gpointer data)
++{
++  Work *work = data;
++  sqlite3_stmt *stmt;
++
++  if (sqlite3_exec (db, schema, NULL, NULL, NULL) != SQLITE_OK)
++    return FALSE;
++  stmt = sql_prepare (db, "DELETE FROM threads WHERE id IN "
++                      "(SELECT thread_id FROM chatty_trash_v1 WHERE deleted_at<?1)");
++  if (!stmt)
++    return FALSE;
++  sqlite3_bind_int64 (stmt, 1, work->time);
++
++  return sql_finish (db, stmt) >= 0;
++}
++
++/* ---- Main thread ---- */
++
++/* FALSE leaves everything as it was. */
++gboolean
++chatty_mm_trash_move (ChattyMmAccount *account, ChattyChat *chat)
++{
++  g_autoptr(ChattyChat) hold = NULL;
++  Work work = { 0 };
++
++  g_return_val_if_fail (CHATTY_IS_MM_ACCOUNT (account), FALSE);
++  g_return_val_if_fail (CHATTY_IS_MM_CHAT (chat), FALSE);
++
++  hold = g_object_ref (chat);
++  work.name = chatty_chat_get_chat_name (chat);
++  work.username = chatty_item_get_username (CHATTY_ITEM (chat));
++  /* The two types of threads in the database: direct and group. */
++  work.type = chatty_chat_is_im (chat) ? 0 : 1;
++  work.time = trash_now ();
++  if (!chatty_history_run (chatty_mm_account_get_history (account), db_move, &work))
++    return FALSE;
++  chatty_mm_account_delete_chat (account, chat);
++  chatty_mm_trash_expire (account);
++
++  return TRUE;
++}
++
++GPtrArray *
++chatty_mm_trash_list (ChattyMmAccount *account)
++{
++  Work work = { .list = g_ptr_array_new_with_free_func (trashed_free) };
++
++  g_return_val_if_fail (CHATTY_IS_MM_ACCOUNT (account), work.list);
++
++  chatty_mm_trash_expire (account);
++  chatty_history_run (chatty_mm_account_get_history (account), db_list, &work);
++
++  for (guint i = 0; i < work.list->len; i++) {
++    ChattyMmTrashed *item = g_ptr_array_index (work.list, i);
++    ChattyEds *eds = chatty_mm_account_get_eds (account);
++    ChattyContact *contact = NULL;
++
++    if (item->title && *item->title)
++      continue;
++    if (eds && !strchr (item->name, ','))
++      contact = chatty_eds_find_by_number (eds, item->name);
++    g_free (item->title);
++    item->title = g_strdup (contact ? chatty_item_get_name (CHATTY_ITEM (contact)) : item->name);
++  }
++
++  return work.list;
++}
++
++/* The conversation returns to where it was: the list, the archive or the
++ * blocked ones. */
++gboolean
++chatty_mm_trash_restore (ChattyMmAccount *account, int id)
++{
++  Work work = { .id = id };
++  g_autofree char *name = NULL;
++  gboolean restored;
++
++  g_return_val_if_fail (CHATTY_IS_MM_ACCOUNT (account), FALSE);
++
++  restored = chatty_history_run (chatty_mm_account_get_history (account), db_restore, &work);
++  name = work.restored;
++  if (restored)
++    chatty_mm_account_reload_chats (account, name);
++
++  return restored;
++}
++
++gboolean
++chatty_mm_trash_delete (ChattyMmAccount *account, int id)
++{
++  Work work = { .id = id };
++
++  g_return_val_if_fail (CHATTY_IS_MM_ACCOUNT (account), FALSE);
++
++  return chatty_history_run (chatty_mm_account_get_history (account), db_delete, &work);
++}
++
++void
++chatty_mm_trash_expire (ChattyMmAccount *account)
++{
++  Work work = { .time = trash_now () - CHATTY_TRASH_DAYS * (gint64)DAY };
++
++  g_return_if_fail (CHATTY_IS_MM_ACCOUNT (account));
++
++  if (trash_clock_trusted ())
++    chatty_history_run (chatty_mm_account_get_history (account), db_expire, &work);
++}
+diff --git a/src/mm/chatty-mm-trash.h b/src/mm/chatty-mm-trash.h
+new file mode 100644
+index 0000000..55ab5cc
+--- /dev/null
++++ b/src/mm/chatty-mm-trash.h
+@@ -0,0 +1,40 @@
++/* chatty-mm-trash.h
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#pragma once
++
++#include "chatty-chat.h"
++#include "chatty-history.h"
++#include "chatty-mm-account.h"
++
++G_BEGIN_DECLS
++
++#define CHATTY_TRASH_DAYS 30
++
++typedef struct {
++  int     id;
++  char   *name;      /* the recipients, as in chatty_chat_get_chat_name() */
++  char   *title;     /* what the list calls it */
++  char   *last_text;
++  guint   n_messages;
++  gint64  deleted_at;
++} ChattyMmTrashed;
++
++gboolean   chatty_mm_trash_move    (ChattyMmAccount *account,
++                                    ChattyChat      *chat);
++GPtrArray *chatty_mm_trash_list    (ChattyMmAccount *account);
++gboolean   chatty_mm_trash_restore (ChattyMmAccount *account,
++                                    int              id);
++gboolean   chatty_mm_trash_delete  (ChattyMmAccount *account,
++                                    int              id);
++void       chatty_mm_trash_expire  (ChattyMmAccount *account);
++
++/* Provided by the account. */
++ChattyHistory *chatty_mm_account_get_history  (ChattyMmAccount *self);
++ChattyEds     *chatty_mm_account_get_eds      (ChattyMmAccount *self);
++void           chatty_mm_account_reload_chats (ChattyMmAccount *self,
++                                               const char      *name);
++
++G_END_DECLS
+diff --git a/src/mm/meson.build b/src/mm/meson.build
+index 5482cf9..85007ec 100644
+--- a/src/mm/meson.build
++++ b/src/mm/meson.build
+@@ -7,6 +7,7 @@ libsrc += files([
+   'chatty-mm-line-label.c',
+   'chatty-mm-notify.c',
+   'chatty-mm-schedule.c',
++  'chatty-mm-trash.c',
+   'chatty-mmsd.c',
+   'chatty-sms-uri.c',
+ ])
+diff --git a/src/ui/chatty-side-bar.ui b/src/ui/chatty-side-bar.ui
+index 5e32a1e..5067e11 100644
+--- a/src/ui/chatty-side-bar.ui
++++ b/src/ui/chatty-side-bar.ui
+@@ -136,6 +136,10 @@
+         <attribute name="label" translatable="yes" context="show archived chat list when clicked">_Archived</attribute>
+         <attribute name="action">win.show-archived</attribute>
+       </item>
++      <item>
++        <attribute name="label" translatable="yes">_Trash</attribute>
++        <attribute name="action">win.show-trash</attribute>
++      </item>
+       <item>
+         <attribute name="label" translatable="yes">_Scheduled Messages</attribute>
+         <attribute name="action">win.show-scheduled</attribute>
+diff --git a/tests/meson.build b/tests/meson.build
+index b6feb39..eb9f6f6 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -47,6 +47,7 @@ test_items_shared_lib = [
+   'sound',
+   'message-bar',
+   'message-row',
++  'mm-trash',
+   'schedule-page',
+   'utils',
+   'mm-line-label',
+diff --git a/tests/mm-trash.c b/tests/mm-trash.c
+new file mode 100644
+index 0000000..be68c3f
+--- /dev/null
++++ b/tests/mm-trash.c
+@@ -0,0 +1,326 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++/* Deleted, archived and blocked conversations and the way back: the real
++ * account and database, started again as after closing Chatty. */
++#undef NDEBUG
++#undef G_DISABLE_ASSERT
++
++#include "chatty-mm-trash.c"
++#include "dialogs/chatty-trash-dialog.h"
++#include "page-shots.h"
++
++static gint64 test_time = 1900000000;
++static gboolean test_trusted = TRUE;
++
++static gint64 fake_now (void) { return test_time; }
++static gboolean fake_trusted (void) { return test_trusted; }
++
++static ChattyChat *
++write_messages (Phone *phone, const char *name, const char *prefix, guint count)
++{
++  ChattyChat *chat = chatty_mm_account_start_chat (phone->account, name);
++
++  for (guint i = 0; i < count; i++) {
++    g_autofree char *text = g_strdup_printf ("%s %u", prefix, i);
++    g_autofree char *uid = g_uuid_string_random ();
++    g_autoptr (ChattyMessage) message =
++      chatty_message_new (NULL, text, uid, test_time++, CHATTY_MESSAGE_TEXT,
++                          i % 2 ? CHATTY_DIRECTION_OUT : CHATTY_DIRECTION_IN,
++                          i % 2 ? CHATTY_STATUS_SENT : CHATTY_STATUS_RECEIVED);
++
++    chatty_message_set_sms_line (message, "line", "SIM 1 · Maple");
++    g_assert_true (chatty_history_add_message (phone->history, chat, message));
++    chatty_mm_chat_append_message (CHATTY_MM_CHAT (chat), message);
++  }
++
++  return chat;
++}
++
++static ChattyChat *
++loaded (Phone *phone, const char *name)
++{
++  return chatty_mm_account_find_chat (phone->account, name);
++}
++
++static void
++assert_texts (Phone *phone, const char *name, const char *expected)
++{
++  g_autoptr (GPtrArray) messages = phone_messages (phone, loaded (phone, name));
++  g_autoptr (GString) texts = g_string_new (NULL);
++
++  for (guint i = 0; i < messages->len; i++) {
++    g_string_append_printf (texts, "%s,", chatty_message_get_text (messages->pdata[i]));
++    g_assert_cmpstr (chatty_message_get_sms_line_label (messages->pdata[i]), ==, "SIM 1 · Maple");
++  }
++  g_assert_cmpstr (texts->str, ==, expected);
++}
++
++static int
++only_id (Phone *phone)
++{
++  g_autoptr (GPtrArray) list = chatty_mm_trash_list (phone->account);
++
++  g_assert_cmpuint (list->len, ==, 1);
++
++  return ((ChattyMmTrashed *)list->pdata[0])->id;
++}
++
++static guint
++trashed (Phone *phone)
++{
++  g_autoptr (GPtrArray) list = chatty_mm_trash_list (phone->account);
++
++  return list->len;
++}
++
++static Phone
++restart (Phone *phone, const char *dir)
++{
++  phone_stop (phone);
++  return phone_start (dir);
++}
++
++static void
++test_restore (void)
++{
++  g_autofree char *dir = g_dir_make_tmp ("chatty-trash-XXXXXX", NULL);
++  g_autoptr (GPtrArray) list = NULL;
++  Phone phone = phone_start (dir);
++  ChattyMmTrashed *item;
++  ChattyChat *chat;
++
++  write_messages (&phone, "Fern", "fern", 2);
++  chat = write_messages (&phone, "Orchid", "leaf", 3);
++  chatty_item_set_state (CHATTY_ITEM (chat), CHATTY_ITEM_ARCHIVED);
++  g_assert_true (chatty_mm_trash_move (phone.account, chat));
++  g_assert_null (loaded (&phone, "Orchid"));
++  phone = restart (&phone, dir);
++  g_assert_null (loaded (&phone, "Orchid"));
++  g_assert_nonnull (loaded (&phone, "Fern"));
++
++  list = chatty_mm_trash_list (phone.account);
++  g_assert_cmpuint (list->len, ==, 1);
++  item = list->pdata[0];
++  g_assert_cmpstr (item->name, ==, "Orchid");
++  g_assert_cmpstr (item->title, ==, "Orchid");
++  g_assert_cmpstr (item->last_text, ==, "leaf 2");
++  g_assert_cmpuint (item->n_messages, ==, 3);
++
++  g_assert_true (chatty_mm_trash_restore (phone.account, item->id));
++  WAIT_FOR (loaded (&phone, "Orchid"));
++  g_assert_false (chatty_mm_trash_restore (phone.account, item->id));
++  for (int i = 0; i < 2; i++) {
++    /* Back where it was. */
++    g_assert_cmpint (chatty_item_get_state (CHATTY_ITEM (loaded (&phone, "Orchid"))), ==,
++                     CHATTY_ITEM_ARCHIVED);
++    assert_texts (&phone, "Orchid", "leaf 0,leaf 1,leaf 2,");
++    assert_texts (&phone, "Fern", "fern 0,fern 1,");
++    g_assert_cmpuint (trashed (&phone), ==, 0);
++    phone = restart (&phone, dir);
++  }
++  phone_stop (&phone);
++  remove_dir (dir);
++}
++
++/* The sender writes again while the old conversation is in the trash. */
++static void
++test_join (void)
++{
++  g_autofree char *dir = g_dir_make_tmp ("chatty-trash-XXXXXX", NULL);
++  g_autofree char *card = NULL, *label = NULL;
++  g_autoptr (GPtrArray) list = NULL;
++  Phone phone = phone_start (dir);
++  ChattyChat *chat = write_messages (&phone, "Orchid", "leaf", 2);
++  gint64 due = g_get_real_time () / G_USEC_PER_SEC + 3600;
++
++  card = phone_card (&phone, "Maple", &label);
++  g_assert_true (chatty_mm_schedule_save (phone.schedule, 0, chat, "later", due, card, label));
++  g_assert_true (chatty_mm_trash_move (phone.account, chat));
++  /* Nothing is sent for a deleted conversation. */
++  list = chatty_mm_schedule_list (phone.schedule, NULL);
++  g_assert_cmpuint (list->len, ==, 0);
++  g_clear_pointer (&list, g_ptr_array_unref);
++
++  write_messages (&phone, "Orchid", "reed", 2);
++  phone = restart (&phone, dir);
++  assert_texts (&phone, "Orchid", "reed 0,reed 1,");
++  g_assert_true (chatty_mm_trash_restore (phone.account, only_id (&phone)));
++  WAIT_FOR (loaded (&phone, "Orchid"));
++  phone = restart (&phone, dir);
++  assert_texts (&phone, "Orchid", "leaf 0,leaf 1,reed 0,reed 1,");
++  g_assert_cmpuint (trashed (&phone), ==, 0);
++  g_assert_cmpuint (g_list_model_get_n_items (chatty_mm_account_get_chat_list (phone.account)),
++                    ==, 1);
++  list = chatty_mm_schedule_list (phone.schedule, NULL);
++  g_assert_cmpuint (list->len, ==, 1);
++
++  phone_stop (&phone);
++  remove_dir (dir);
++}
++
++static void
++test_expire (void)
++{
++  g_autofree char *dir = g_dir_make_tmp ("chatty-trash-XXXXXX", NULL);
++  Phone phone = phone_start (dir);
++  int id;
++
++  write_messages (&phone, "Fern", "fern", 1);
++  g_assert_true (chatty_mm_trash_move (phone.account, write_messages (&phone, "Orchid", "leaf", 2)));
++  id = only_id (&phone);
++  g_assert_true (chatty_mm_trash_move (phone.account, write_messages (&phone, "Moss", "moss", 2)));
++  g_assert_cmpuint (trashed (&phone), ==, 2);
++
++  /* Forever is only for what is in the trash. */
++  g_assert_false (chatty_mm_trash_delete (phone.account, 1));
++  g_assert_false (chatty_mm_trash_delete (phone.account, 9999));
++  g_assert_true (chatty_mm_trash_delete (phone.account, id));
++  g_assert_cmpuint (trashed (&phone), ==, 1);
++
++  test_time += (CHATTY_TRASH_DAYS - 1) * DAY;
++  g_assert_cmpuint (trashed (&phone), ==, 1);
++  test_trusted = FALSE;
++  test_time += 1000 * DAY;
++  g_assert_cmpuint (trashed (&phone), ==, 1);
++  test_trusted = TRUE;
++  g_assert_cmpuint (trashed (&phone), ==, 0);
++  test_time -= 1029 * DAY;
++
++  phone = restart (&phone, dir);
++  g_assert_null (loaded (&phone, "Orchid"));
++  assert_texts (&phone, "Fern", "fern 0,");
++  phone_stop (&phone);
++  remove_dir (dir);
++}
++
++/* None of these may touch the messages. */
++static void
++test_states (void)
++{
++  static const ChattyItemState states[] = {
++    CHATTY_ITEM_ARCHIVED, CHATTY_ITEM_VISIBLE, CHATTY_ITEM_BLOCKED, CHATTY_ITEM_VISIBLE,
++  };
++  g_autofree char *dir = g_dir_make_tmp ("chatty-trash-XXXXXX", NULL);
++  Phone phone = phone_start (dir);
++
++  write_messages (&phone, "Orchid", "leaf", 2);
++  for (guint i = 0; i < G_N_ELEMENTS (states); i++) {
++    GListModel *blocked;
++
++    chatty_item_set_state (CHATTY_ITEM (loaded (&phone, "Orchid")), states[i]);
++    phone = restart (&phone, dir);
++    g_assert_cmpint (chatty_item_get_state (CHATTY_ITEM (loaded (&phone, "Orchid"))), ==, states[i]);
++    assert_texts (&phone, "Orchid", "leaf 0,leaf 1,");
++    blocked = chatty_mm_account_get_blocked_chat_list (phone.account);
++    g_assert_cmpuint (g_list_model_get_n_items (blocked), ==, states[i] == CHATTY_ITEM_BLOCKED);
++  }
++  phone_stop (&phone);
++  remove_dir (dir);
++}
++
++/* What the comment in chatty-mm-trash.c promises for the way back. */
++static void
++test_older_version (void)
++{
++  g_autofree char *dir = g_dir_make_tmp ("chatty-trash-XXXXXX", NULL);
++  g_autofree char *file = g_build_filename (dir, "history", NULL);
++  Phone phone = phone_start (dir);
++  sqlite3 *db;
++
++  g_assert_true (chatty_mm_trash_move (phone.account, write_messages (&phone, "Orchid", "leaf", 2)));
++  phone_stop (&phone);
++  g_assert_cmpint (sqlite3_open (file, &db), ==, SQLITE_OK);
++  g_assert_cmpint (sqlite3_exec (db,
++    "UPDATE OR IGNORE threads SET "
++    "name=(SELECT name FROM chatty_trash_v1 WHERE thread_id=threads.id),"
++    "visibility=(SELECT visibility FROM chatty_trash_v1 WHERE thread_id=threads.id) "
++    "WHERE id IN (SELECT thread_id FROM chatty_trash_v1);"
++    "DROP TRIGGER chatty_trash_delete_v1; DROP TABLE chatty_trash_v1",
++    NULL, NULL, NULL), ==, SQLITE_OK);
++  sqlite3_close (db);
++  phone = phone_start (dir);
++  assert_texts (&phone, "Orchid", "leaf 0,leaf 1,");
++  phone_stop (&phone);
++  remove_dir (dir);
++}
++
++static void
++answer (GtkWidget *window, const char *response)
++{
++  AdwDialog *dialog = await_dialog (window);
++
++  g_assert_true (ADW_IS_ALERT_DIALOG (dialog));
++  g_signal_emit_by_name (dialog, "response", response);
++  adw_dialog_force_close (dialog);
++  spin (600);
++}
++
++static void
++open_first (GtkWidget *window)
++{
++  AdwDialog *dialog = await_dialog (window);
++  GtkWidget *rows = await (GTK_WIDGET (dialog), GTK_TYPE_LIST_BOX, "boxed-list");
++
++  gtk_widget_activate (GTK_WIDGET (gtk_list_box_get_row_at_index (GTK_LIST_BOX (rows), 0)));
++  spin (600);
++}
++
++static void
++test_page (void)
++{
++  g_autofree char *dir = g_dir_make_tmp ("chatty-trash-XXXXXX", NULL);
++  Phone phone = phone_start (dir);
++  GtkWidget *window = adw_window_new ();
++
++  g_assert_true (chatty_mm_trash_move (phone.account, write_messages (&phone, "Fern", "fern", 1)));
++  test_time++;
++  g_assert_true (chatty_mm_trash_move (phone.account, write_messages (&phone, "Orchid", "leaf", 3)));
++  gtk_window_set_default_size (GTK_WINDOW (window), 360, 660);
++  adw_window_set_content (ADW_WINDOW (window), gtk_label_new (NULL));
++  gtk_window_present (GTK_WINDOW (window));
++  chatty_trash_dialog_present (window, phone.account);
++  spin (800);
++  shots (window, "trash");
++  open_first (window);
++  shots (window, "trash-choice");
++  answer (window, "cancel");
++  g_assert_cmpuint (trashed (&phone), ==, 2);
++
++  open_first (window);
++  answer (window, "restore");
++  WAIT_FOR (loaded (&phone, "Orchid"));
++  g_assert_cmpuint (trashed (&phone), ==, 1);
++
++  /* Gone only after the second question. */
++  open_first (window);
++  answer (window, "delete");
++  g_assert_cmpuint (trashed (&phone), ==, 1);
++  answer (window, "delete");
++  g_assert_cmpuint (trashed (&phone), ==, 0);
++  shot (window, "trash-empty");
++
++  gtk_window_destroy (GTK_WINDOW (window));
++  spin (300);
++  phone_stop (&phone);
++  remove_dir (dir);
++}
++
++int
++main (int argc, char **argv)
++{
++  int status;
++
++  modem_up ();
++  page_init (&argc, &argv);
++  trash_now = fake_now;
++  trash_clock_trusted = fake_trusted;
++  g_test_add_func ("/trash/restore", test_restore);
++  g_test_add_func ("/trash/join", test_join);
++  g_test_add_func ("/trash/expire", test_expire);
++  g_test_add_func ("/trash/states", test_states);
++  g_test_add_func ("/trash/older-version", test_older_version);
++  g_test_add_func ("/trash/page", test_page);
++  status = g_test_run ();
++  modem_down ();
++
++  return status;
++}
+-- 
+2.56.1
+

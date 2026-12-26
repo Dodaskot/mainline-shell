@@ -1,0 +1,94 @@
+From 723cf1b5057ff858a0e7d8cb9284fb43a1b8736e Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Thu, 24 Dec 2026 20:31:16 +0100
+Subject: [PATCH] a22x: one sign for each line while the cards change
+
+For some seconds after a card came the top bar showed an aerial with a question
+mark, and bars with a cross beside another cross. A line which is not known yet
+has only the aerial now, and one without a network only the bars with the cross.
+A missing SIM card is a card which is struck out, without a question mark.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ data/icons/phosh-sim-missing-symbolic.svg |  1 +
+ src/phosh.gresources.xml                  |  1 +
+ src/wwan-info.c                           | 12 ++++++------
+ tests/test-wwan-info.c                    |  4 ++--
+ 4 files changed, 10 insertions(+), 8 deletions(-)
+ create mode 100644 data/icons/phosh-sim-missing-symbolic.svg
+
+diff --git a/data/icons/phosh-sim-missing-symbolic.svg b/data/icons/phosh-sim-missing-symbolic.svg
+new file mode 100644
+index 0000000..b1a82cf
+--- /dev/null
++++ b/data/icons/phosh-sim-missing-symbolic.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><path fill="#bebebe" fill-rule="evenodd" d="M5 1h5.4L13 3.6V13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V3a2 2 0 0 1 2-2zm0 1.5a.5.5 0 0 0-.5.5v10c0 .28.22.5.5.5h6a.5.5 0 0 0 .5-.5V4.2L9.8 2.500z"/><path fill="#bebebe" d="M1.700.6 15.400 14.300l-1.100 1.100L.6 1.700z"/></svg>
+diff --git a/src/phosh.gresources.xml b/src/phosh.gresources.xml
+index 17ba304..52e7257 100644
+--- a/src/phosh.gresources.xml
++++ b/src/phosh.gresources.xml
+@@ -65,6 +65,7 @@
+     <file alias="audio-handsfree-symbolic.svg">../data/icons/audio-handsfree-symbolic.svg</file>
+     <file alias="auth-sim-locked-symbolic.svg">../data/icons/auth-sim-locked-symbolic.svg</file>
+     <file alias="auth-sim-missing-symbolic.svg">../data/icons/auth-sim-missing-symbolic.svg</file>
++    <file alias="phosh-sim-missing-symbolic.svg">../data/icons/phosh-sim-missing-symbolic.svg</file>
+     <file alias="auto-brightness-symbolic.svg">../data/icons/auto-brightness-symbolic.svg</file>
+     <file alias="camera-hardware-disabled-symbolic.svg">../data/icons/camera-hardware-disabled-symbolic.svg</file>
+     <file alias="chat-symbolic.svg">../data/icons/chat-symbolic.svg</file>
+diff --git a/src/wwan-info.c b/src/wwan-info.c
+index 31e467a..3b8e77d 100644
+--- a/src/wwan-info.c
++++ b/src/wwan-info.c
+@@ -196,13 +196,13 @@ line_status (PhoshWWanLines     *lines,
+     line->icon_name = "auth-sim-locked-symbolic";
+     break;
+   case PHOSH_WWAN_LINE_STATE_OFFLINE:
++    /* The icon has the cross already. */
+     line->icon_name = "network-cellular-offline-symbolic";
+-    g_strlcpy (line->label, "×", sizeof line->label);
+     break;
+   case PHOSH_WWAN_LINE_STATE_RADIO_UNKNOWN:
+   case PHOSH_WWAN_LINE_STATE_UNKNOWN:
+-    line->icon_name = "network-cellular-symbolic";
+-    g_strlcpy (line->label, "?", sizeof line->label);
++    /* For a few seconds after a card came or the service started */
++    line->icon_name = "network-cellular-acquiring-symbolic";
+     break;
+   case PHOSH_WWAN_LINE_STATE_REGISTERED:
+   case PHOSH_WWAN_LINE_STATE_MEASURED:
+@@ -237,8 +237,8 @@ radio_unsettled (PhoshWWanLineState state)
+ 
+ /*
+  * Status of the modems besides the tracked one (e.g. one modem per SIM).
+- * No slot numbers are shown, just signal and access technology, "×"
+- * when not registered, "?" when unknown and "…" during a radio transition.
++ * No slot numbers are shown, just signal and access technology, and "…"
++ * during a radio transition. One sign for each line says all the rest.
+  */
+ static GArray *
+ get_extra_modems (PhoshWWanInfo     *self,
+@@ -572,7 +572,7 @@ update_icon_data (PhoshWWanInfo *self, GParamSpec *pspec, PhoshWWan *wwan)
+   } else if (!present) {
+     icon_name = "network-cellular-disabled-symbolic";
+   } else if (!phosh_wwan_has_sim (self->wwan)) {
+-    icon_name = "auth-sim-missing-symbolic";
++    icon_name = "phosh-sim-missing-symbolic";
+   } else {
+     if (data == PHOSH_WWAN_DATA_DEFAULT)
+       data_enabled = enabled &&
+diff --git a/tests/test-wwan-info.c b/tests/test-wwan-info.c
+index 97373d2..e2fd592 100644
+--- a/tests/test-wwan-info.c
++++ b/tests/test-wwan-info.c
+@@ -134,8 +134,8 @@ main (int argc, char **argv)
+     { PHOSH_TEST_WWAN_HOME, PHOSH_TEST_WWAN_HOME, "Maple", "signal-good-symbolic", "4G|4G" },
+     { PHOSH_TEST_WWAN_STALE_SIGNAL, PHOSH_TEST_WWAN_HOME, "Maple", "cellular-symbolic", "4G|4G" },
+     { PHOSH_TEST_WWAN_HOME, PHOSH_TEST_WWAN_HOME, "Maple", "signal-good-symbolic", "4G|4G" },
+-    { PHOSH_TEST_WWAN_OFFLINE, PHOSH_TEST_WWAN_HOME, NULL, "cellular-offline-symbolic", "×|4G" },
+-    { PHOSH_TEST_WWAN_NONE, PHOSH_TEST_WWAN_OFFLINE, NULL, "cellular-offline-symbolic", "×" },
++    { PHOSH_TEST_WWAN_OFFLINE, PHOSH_TEST_WWAN_HOME, NULL, "cellular-offline-symbolic", "4G" },
++    { PHOSH_TEST_WWAN_NONE, PHOSH_TEST_WWAN_OFFLINE, NULL, "cellular-offline-symbolic", "" },
+     { 0 },
+   };
+   g_autofree char *display = g_strdup (g_getenv ("DISPLAY"));

@@ -1,0 +1,116 @@
+Description: wwan: Offer rejecting calls only as a saved intention
+ The label says that such a call still rings.
+Group: 3
+Forwarded: no
+Last-Update: 2026-12-22
+---
+diff --git a/panels/wwan/cc-wwan-incoming-rules.c b/panels/wwan/cc-wwan-incoming-rules.c
+index 0e3e0b6d914bc2512157a62297948723fd8713ff..944b943c78442687bd2b5df24ce615bab4db36bd 100644
+--- a/panels/wwan/cc-wwan-incoming-rules.c
++++ b/panels/wwan/cc-wwan-incoming-rules.c
+@@ -114,6 +114,14 @@ rule_kind_title (const char *kind)
+     return NULL;
+ }
+ 
++/* The service keeps this choice, but nothing confirms yet that a call was
++ * really refused. Say what happens now instead of promising it. */
++static const char *
++reject_title (void)
++{
++    return _("Reject calls (saved, still rings)");
++}
++
+ /* A rule for part of a sender or for words, not for one exact sender. */
+ static gboolean
+ rule_kind_is_pattern (const char *kind)
+@@ -417,7 +425,7 @@ rule_edit (GtkWidget *row, CcWwanRulesDialog *self)
+     GVariant *entry = g_object_get_data (G_OBJECT (row), "entry");
+     const char *kind = "address", *value = "", *voice = "", *sms = "";
+     const char *inherit = self->scope ? _("Use shared rule") : _("Use app default");
+-    const char *calls[] = { inherit, _("Allow ringing"), _("Silence calls"), NULL, NULL };
++    const char *calls[] = { inherit, _("Allow ringing"), _("Silence calls"), reject_title (), NULL };
+     const char *messages[] = { inherit, _("Allow notifications"), _("Filter SMS"), NULL };
+     AdwPreferencesGroup *group;
+     AdwAlertDialog *dialog;
+@@ -445,9 +453,6 @@ rule_edit (GtkWidget *row, CcWwanRulesDialog *self)
+             body = g_strdup_printf (_("%s: %s"), pattern_title (kind), value);
+         adw_alert_dialog_set_body_use_markup (dialog, FALSE);
+         adw_alert_dialog_set_body (dialog, body ? body : *value ? value : rule_kind_title (kind));
+-        /* Preserve an existing preference, without offering it as a new action. */
+-        if (g_str_equal (voice, "reject"))
+-            calls[3] = _("Reject calls (unavailable)");
+     } else {
+         const char *kinds[] = { _("Exact number"),
+                                   _("Starts with"),
+@@ -499,7 +504,7 @@ static void
+ rules_show_page (CcWwanRulesDialog *self)
+ {
+     guint count = self->rows ? g_variant_n_children (self->rows) : 0;
+-    const char *calls[] = { NULL, _("Allow ringing"), _("Silence calls"), _("Reject calls (unavailable)")};
++    const char *calls[] = { NULL, _("Allow ringing"), _("Silence calls"), reject_title () };
+     const char *messages[] = { NULL, _("Allow notifications"), _("Filter SMS")};
+ 
+     while (gtk_widget_get_first_child (GTK_WIDGET (self->list)))
+@@ -1049,7 +1054,7 @@ cc_wwan_rules_dialog_init (CcWwanRulesDialog *self)
+ 
+     adw_preferences_group_set_title (rules, _("Calls and SMS"));
+     adw_preferences_group_set_description (
+-        rules, _("Apps may not apply these rules yet. Network call rejection is unavailable."));
++        rules, _("A rule never deletes a call or SMS. Rejecting is only saved for now: such a call still rings."));
+     self->add = rule_button ("list-add-symbolic", _("Add Rule"));
+     gtk_widget_set_valign (self->add, GTK_ALIGN_START);
+     gtk_widget_set_size_request (self->add, 40, 40);
+diff --git a/po/de.po b/po/de.po
+index 4c7a5dc0881758cfdde4a6355fb85c86d26b9b00..949f0bf957eae52f4049f03ec154ace7af3b7cdf 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -9458,8 +9458,8 @@ msgstr "Regel hinzufügen"
+ 
+ #: panels/wwan/cc-wwan-incoming-rules.c:285
+ #: panels/wwan/cc-wwan-incoming-rules.c:316
+-msgid "Reject calls (unavailable)"
+-msgstr "Anrufe abweisen (nicht verfügbar)"
++msgid "Reject calls (saved, still rings)"
++msgstr "Anrufe abweisen (gespeichert, klingelt noch)"
+ 
+ #: panels/wwan/cc-wwan-incoming-rules.c:287
+ msgid "Enter a new number using digits and an optional leading +."
+@@ -9553,8 +9553,9 @@ msgstr "Anrufe und SMS"
+ 
+ #: panels/wwan/cc-wwan-incoming-rules.c:829
+ msgid ""
+-"Apps may not apply these rules yet. Network call rejection is unavailable."
+-msgstr "Apps unterstützen diese Regeln möglicherweise noch nicht. Anrufe können im Netz nicht abgewiesen werden."
++"A rule never deletes a call or SMS. Rejecting is only saved for now: such a "
++"call still rings."
++msgstr "Eine Regel löscht nie einen Anruf oder eine SMS. Abweisen wird vorerst nur gespeichert: Ein solcher Anruf klingelt weiterhin."
+ 
+ #: panels/wwan/cc-wwan-incoming-rules.c:846
+ msgid "Previous Rules"
+diff --git a/po/uk.po b/po/uk.po
+index 54d614093529125289ebd84a1f2e238257413a7f..e6aee1a0b8dc1115610087d6525d7eef2ee2fa8b 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -10550,8 +10550,8 @@ msgstr "Додати правило"
+ 
+ #: panels/wwan/cc-wwan-incoming-rules.c:285
+ #: panels/wwan/cc-wwan-incoming-rules.c:316
+-msgid "Reject calls (unavailable)"
+-msgstr "Відхиляти виклики (недоступно)"
++msgid "Reject calls (saved, still rings)"
++msgstr "Відхиляти виклики (збережено, але ще дзвонить)"
+ 
+ #: panels/wwan/cc-wwan-incoming-rules.c:287
+ msgid "Enter a new number using digits and an optional leading +."
+@@ -10639,8 +10639,9 @@ msgstr "Виклики й SMS"
+ 
+ #: panels/wwan/cc-wwan-incoming-rules.c:829
+ msgid ""
+-"Apps may not apply these rules yet. Network call rejection is unavailable."
+-msgstr "Застосунки можуть ще не підтримувати ці правила. Відхилення викликів у мережі недоступне."
++"A rule never deletes a call or SMS. Rejecting is only saved for now: such a "
++"call still rings."
++msgstr "Правило ніколи не видаляє виклик чи SMS. Відхилення поки лише зберігається: такий виклик усе ще дзвонить."
+ 
+ #: panels/wwan/cc-wwan-incoming-rules.c:846
+ msgid "Previous Rules"

@@ -1,0 +1,523 @@
+From ae472bab1ef3003dd5d862137d017ee5074e8e22 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Fri, 25 Dec 2026 02:10:33 +0100
+Subject: [PATCH 202/203] a22x: calls: let a phone without a usable SIM call
+ for help
+
+ModemManager offers Modem.Voice with EmergencyOnly on a modem whose SIM is
+missing or waits for its PIN. Such a line still offers no ordinary call, and
+the window goes on saying that no calls can be placed, or that the modem has
+stopped. But a number for help now reaches the service there.
+
+Follow that call past the dial, too. When the modem or the network refuses
+it, say in plain words that another phone is needed, and ask no other line:
+the first one has perhaps dialed. When the SIM changes before the Start was
+accepted, nothing was dialed, and the next line is asked. Until now nothing
+at all happened then.
+
+Tested on a private bus only. No emergency number was ever dialed.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ plugins/provider/mm/calls-mm-origin.c   |  45 ++++++
+ plugins/provider/mm/calls-mm-origin.h   |   1 +
+ plugins/provider/mm/calls-mm-provider.c |  20 ++-
+ tests/test-e2e-emergency.c              |  27 +++-
+ tests/test-mm-draft.c                   | 197 +++++++++++++++++++++++-
+ 5 files changed, 280 insertions(+), 10 deletions(-)
+
+diff --git a/plugins/provider/mm/calls-mm-origin.c b/plugins/provider/mm/calls-mm-origin.c
+index 886ce27..73b1e79 100644
+--- a/plugins/provider/mm/calls-mm-origin.c
++++ b/plugins/provider/mm/calls-mm-origin.c
+@@ -57,6 +57,7 @@ struct _CallsMMOrigin {
+   GCancellable    *cancel;
+   gboolean         retired;
+   gboolean         creating;
++  gboolean         help_dialed; /* the service has handed the call to the modem */
+   gboolean         can_claim_draft;
+   gboolean         emergency; /* the number dialed last */
+   char            *help;      /* that number, if it is one */
+@@ -431,6 +432,10 @@ line_usable (CallsMMOrigin *self,
+       (self->authority && (self->authority->closed ||
+                            (self->authority->pending && !refreshing))))
+     return FALSE;
++  /* No card, or one which waits for its PIN. The service takes a call for
++   * help there, and nothing else. */
++  if (help && mm_modem_voice_get_emergency_only (self->voice))
++    return TRUE;
+   if (!help && self->authority && self->authority->lines) {
+     g_autofree char *allowed = line_authority_key (self->authority, self->authority->modem,
+                                                    LINE_VOICE);
+@@ -516,6 +521,7 @@ forget_help (CallsMMOrigin *self)
+   g_signal_handlers_disconnect_by_func (self->help_call, help_changed_cb, self);
+   g_clear_object (&self->help_call);
+   self->help_begun = FALSE;
++  self->help_dialed = FALSE;
+   return TRUE;
+ }
+ 
+@@ -529,6 +535,21 @@ help_changed_cb (MMCall        *call,
+ 
+   if (state == MM_CALL_STATE_UNKNOWN)
+     return;
++  if (state == MM_CALL_STATE_DIALING) {
++    /* No other line is asked from here on. */
++    self->help_dialed = TRUE;
++    calls_emergency_settled ();
++    return;
++  }
++  if (state == MM_CALL_STATE_TERMINATED && self->help_dialed &&
++      mm_call_get_state_reason (call) == MM_CALL_STATE_REASON_ERROR) {
++    /* The modem or the network has refused it, and nobody has answered. The
++     * user needs another phone, not only a call which has ended. */
++    forget_help (self);
++    if (!self->retired)
++      tell_not_started (self);
++    return;
++  }
+   if (state == MM_CALL_STATE_TERMINATED &&
+       mm_call_get_state_reason (call) == MM_CALL_STATE_REASON_ERROR) {
+     /* The Start that was refused has its own answer. */
+@@ -2327,6 +2348,16 @@ calls_mm_origin_get_modem (CallsMMOrigin *self)
+ }
+ 
+ 
++/* Without a usable SIM the modem takes a call for help and nothing else. */
++gboolean
++calls_mm_origin_is_help_only (CallsMMOrigin *self)
++{
++  g_return_val_if_fail (CALLS_IS_MM_ORIGIN (self), FALSE);
++
++  return self->voice && mm_modem_voice_get_emergency_only (self->voice);
++}
++
++
+ /**
+  * calls_mm_origin_retire:
+  * @self: a modem origin
+@@ -2340,6 +2371,20 @@ calls_mm_origin_retire (CallsMMOrigin *self)
+   if (self->retired)
+     return;
+ 
++  /* The SIM has changed before the call for help was dialed, and its draft is
++   * gone. Before its Start was accepted nothing can have been dialed, and the
++   * next line is asked. Otherwise say so while somebody listens. */
++  if (self->emergency && !self->help_dialed && (self->creating || self->help_call)) {
++    gboolean begun = self->help_begun;
++
++    forget_help (self);
++    if (begun) {
++      calls_emergency_settled ();
++      tell_not_started (self);
++    } else {
++      report_not_started (self);
++    }
++  }
+   self->retired = TRUE;
+   g_object_set_data (G_OBJECT (self), "mobile-line-authority", NULL);
+   g_object_set_data (G_OBJECT (self), "mobile-line-defaults", NULL);
+diff --git a/plugins/provider/mm/calls-mm-origin.h b/plugins/provider/mm/calls-mm-origin.h
+index b87fdd9..10f949d 100644
+--- a/plugins/provider/mm/calls-mm-origin.h
++++ b/plugins/provider/mm/calls-mm-origin.h
+@@ -47,5 +47,6 @@ void           calls_mm_origin_set_assigned_slot (CallsMMOrigin *self,
+ 
+ void           calls_mm_origin_retire          (CallsMMOrigin *self);
+ MMObject *     calls_mm_origin_get_modem       (CallsMMOrigin *self);
++gboolean       calls_mm_origin_is_help_only    (CallsMMOrigin *self);
+ 
+ G_END_DECLS
+diff --git a/plugins/provider/mm/calls-mm-provider.c b/plugins/provider/mm/calls-mm-provider.c
+index c4f274c..1323774 100644
+--- a/plugins/provider/mm/calls-mm-provider.c
++++ b/plugins/provider/mm/calls-mm-provider.c
+@@ -80,6 +80,23 @@ set_status (CallsMMProvider *self,
+ }
+ 
+ 
++/* A line only for calls for help is no way to place calls. The window goes on
++ * saying so, and an emergency number finds that line all the same. */
++static gboolean
++calls_mm_provider_is_operational (CallsProvider *provider)
++{
++  GListModel *origins = G_LIST_MODEL (CALLS_MM_PROVIDER (provider)->origins);
++
++  for (guint i = 0; i < g_list_model_get_n_items (origins); i++) {
++    g_autoptr (CallsMMOrigin) origin = g_list_model_get_item (origins, i);
++
++    if (!calls_mm_origin_is_help_only (origin))
++      return TRUE;
++  }
++  return FALSE;
++}
++
++
+ static void
+ update_status (CallsMMProvider *self)
+ {
+@@ -89,7 +106,7 @@ update_status (CallsMMProvider *self)
+     s = calls_modem_stopped_get_text ();
+   } else if (!self->mm) {
+     s = _("ModemManager unavailable");
+-  } else if (g_list_model_get_n_items (G_LIST_MODEL (self->origins)) == 0) {
++  } else if (!calls_mm_provider_is_operational (CALLS_PROVIDER (self))) {
+     s = _("No voice-capable modem available");
+   } else {
+     s = _("Normal");
+@@ -629,6 +646,7 @@ calls_mm_provider_class_init (CallsMMProviderClass *klass)
+   provider_class->get_origins = calls_mm_provider_get_origins;
+   provider_class->get_protocols = calls_mm_provider_get_protocols;
+   provider_class->is_modem = calls_mm_provider_is_modem;
++  provider_class->is_operational = calls_mm_provider_is_operational;
+ }
+ 
+ 
+diff --git a/tests/test-e2e-emergency.c b/tests/test-e2e-emergency.c
+index b0e626c..9577765 100644
+--- a/tests/test-e2e-emergency.c
++++ b/tests/test-e2e-emergency.c
+@@ -10,6 +10,8 @@
+ #include "calls-message-source.h"
+ #include "calls-new-call-box.h"
+ #include "calls-origin.h"
++#include "calls-plugin-manager.h"
++#include "calls-provider.h"
+ #include "mobile-line-authority.h"
+ 
+ #include <adwaita.h>
+@@ -46,6 +48,7 @@ typedef struct {
+   gboolean mobile_part; /* its mobile part */
+   gboolean swapped;     /* the cards are in the other slots */
+   gboolean stopped;     /* the modem has failed, and no line is left */
++  gboolean help_only;   /* but one still offers itself for calls for help */
+ } World;
+ 
+ /* Only the thread of the service uses this, except for the log. */
+@@ -464,6 +467,13 @@ show_stopped (gboolean stopped)
+     mm_gdbus_modem_set_sim (modem, "/");
+     mm_gdbus_object_skeleton_set_modem (object, modem);
+     g_object_unref (modem);
++    if (service.world.help_only && i == 0) {
++      MmGdbusModemVoice *voice = g_object_new (stand_in_voice_get_type (), NULL);
++
++      mm_gdbus_modem_voice_set_emergency_only (voice, TRUE);
++      mm_gdbus_object_skeleton_set_modem_voice (object, voice);
++      g_object_unref (voice);
++    }
+     g_dbus_object_manager_server_export (service.manager, G_DBUS_OBJECT_SKELETON (object));
+   }
+ }
+@@ -558,7 +568,7 @@ set_world (World world)
+   g_source_attach (source, service.context);
+   while (!g_source_is_destroyed (source))
+     g_usleep (1000);
+-  WAIT_UNTIL (g_list_model_get_n_items (origins) == lines, 10);
++  WAIT_UNTIL (g_list_model_get_n_items (origins) == lines + world.help_only, 10);
+   /* the cards and the rights of the lines are read */
+   e2e_pump (0.3);
+   for (guint i = 0; i < lines; i++) {
+@@ -1144,6 +1154,21 @@ check_stopped (GApplication *app)
+     g_assert_cmpstr (answer, ==, REFUSAL_RESTART);
+     expect_log ("");
+   }
++  /* A line only for calls for help does not hide it. */
++  set_world ((World) { { { TRUE }, { TRUE } }, .network = TRUE });
++  set_world ((World) { .stopped = TRUE, .help_only = TRUE });
++  WAIT_UNTIL (e2e_find (is_banner, STOPPED), 10);
++  {
++    GListModel *providers = calls_plugin_manager_get_providers (calls_plugin_manager_get_default ());
++    gboolean told = FALSE;
++
++    for (guint i = 0; i < g_list_model_get_n_items (providers); i++) {
++      g_autoptr (CallsProvider) provider = g_list_model_get_item (providers, i);
++
++      told |= !g_strcmp0 (calls_provider_get_status (provider), STOPPED);
++    }
++    g_assert_true (told);
++  }
+   /* As after the phone has started again. */
+   set_world ((World) { { { TRUE }, { TRUE } }, .network = TRUE });
+   WAIT_UNTIL (!e2e_find (is_banner, STOPPED), 10);
+diff --git a/tests/test-mm-draft.c b/tests/test-mm-draft.c
+index f700791..97eda59 100644
+--- a/tests/test-mm-draft.c
++++ b/tests/test-mm-draft.c
+@@ -1,6 +1,7 @@
+ /* SPDX-License-Identifier: GPL-3.0-or-later */
+ /* A new call from its CreateCall to the end of its Start. Only a draft which
+  * this client starts is shown, at once, and it can be hung up. */
++#include "calls-emergency-dial.h"
+ #include "calls-message-source.h"
+ #include "calls-mm-origin.h"
+ #include "calls-origin.h"
+@@ -246,12 +247,12 @@ on_visible (CallsOrigin *origin, CallsCall *call, Fixture *f)
+ 
+ 
+ static void
+-end_draft (GDBusConnection *bus, const char *path, MMCallStateReason reason)
++change_call (GDBusConnection *bus, const char *path, MMCallState state, MMCallStateReason reason)
+ {
+   GVariantBuilder values = G_VARIANT_BUILDER_INIT (G_VARIANT_TYPE_VARDICT);
+   g_autoptr (GError) error = NULL;
+ 
+-  g_variant_builder_add (&values, "{sv}", "State", g_variant_new_int32 (MM_CALL_STATE_TERMINATED));
++  g_variant_builder_add (&values, "{sv}", "State", g_variant_new_int32 (state));
+   g_variant_builder_add (&values, "{sv}", "StateReason",
+                          g_variant_new_int32 (reason));
+   g_dbus_connection_emit_signal (bus, NULL, path, "org.freedesktop.DBus.Properties",
+@@ -262,12 +263,19 @@ end_draft (GDBusConnection *bus, const char *path, MMCallStateReason reason)
+   g_assert_no_error (error);
+   g_dbus_connection_emit_signal (bus, NULL, path, MM_DBUS_INTERFACE_CALL, "StateChanged",
+                                  g_variant_new ("(iiu)", MM_CALL_STATE_UNKNOWN,
+-                                                MM_CALL_STATE_TERMINATED, reason),
++                                                state, reason),
+                                  &error);
+   g_assert_no_error (error);
+ }
+ 
+ 
++static void
++end_draft (GDBusConnection *bus, const char *path, MMCallStateReason reason)
++{
++  change_call (bus, path, MM_CALL_STATE_TERMINATED, reason);
++}
++
++
+ static void
+ fail_draft (GDBusConnection *bus, const char *path)
+ {
+@@ -329,6 +337,131 @@ expect_waiting (Fixture *f, CallsOrigin *origin, GDBusConnection *bus, gboolean
+ }
+ 
+ 
++/* Another line of the phone. It only counts who asks it. */
++#define SPARE_TYPE_ORIGIN (spare_origin_get_type ())
++G_DECLARE_FINAL_TYPE (SpareOrigin, spare_origin, SPARE, ORIGIN, GObject)
++
++struct _SpareOrigin {
++  GObject parent;
++  guint   dials;
++};
++
++
++static void
++spare_dial (CallsOrigin *origin, const char *number)
++{
++  SPARE_ORIGIN (origin)->dials++;
++}
++
++
++static gboolean
++spare_protocol (CallsOrigin *origin, const char *protocol)
++{
++  return g_str_equal (protocol, "tel");
++}
++
++
++static void
++spare_origin_iface (CallsOriginInterface *iface)
++{
++  iface->dial = spare_dial;
++  iface->supports_protocol = spare_protocol;
++}
++
++
++G_DEFINE_TYPE_WITH_CODE (SpareOrigin, spare_origin, G_TYPE_OBJECT,
++                         G_IMPLEMENT_INTERFACE (CALLS_TYPE_MESSAGE_SOURCE, NULL)
++                         G_IMPLEMENT_INTERFACE (CALLS_TYPE_ORIGIN, spare_origin_iface))
++
++
++static void
++spare_get (GObject *object, guint id, GValue *value, GParamSpec *pspec)
++{
++}
++
++
++static void
++spare_set (GObject *object, guint id, const GValue *value, GParamSpec *pspec)
++{
++}
++
++
++static void
++spare_origin_class_init (SpareOriginClass *klass)
++{
++  const char *names[] = { "id", "name", "calls", "country-code", "emergency-numbers" };
++  GObjectClass *object_class = G_OBJECT_CLASS (klass);
++
++  object_class->get_property = spare_get;
++  object_class->set_property = spare_set;
++  for (guint i = 0; i < G_N_ELEMENTS (names); i++)
++    g_object_class_override_property (object_class, i + 1, names[i]);
++}
++
++
++static void
++spare_origin_init (SpareOrigin *self)
++{
++}
++
++
++/* No card can make an ordinary call here. The line does not offer itself, but
++ * a call for help reaches the service, and a refusal of the modem behind it is
++ * told in plain words. The call was dialed then, so the other line which is
++ * there must not be asked for a second one. Nothing but this private bus hears of it. */
++static void
++expect_help_only (Fixture *f, CallsOrigin *origin, GDBusConnection *bus, gboolean *expired)
++{
++  g_autoptr (SpareOrigin) spare = g_object_new (SPARE_TYPE_ORIGIN, NULL);
++  g_autoptr (GListStore) lines = g_list_store_new (CALLS_TYPE_ORIGIN);
++
++  g_list_store_append (lines, origin);
++  g_list_store_append (lines, spare);
++  calls_emergency_set_lines (G_LIST_MODEL (lines));
++  for (guint i = 0; i < 100; i++) {
++    g_usleep (1000);
++    while (g_main_context_iteration (NULL, FALSE))
++      ;
++  }
++  g_assert_false (calls_origin_is_available (origin));
++  calls_origin_dial (origin, "fixture");
++  for (guint i = 0; i < 50; i++) {
++    g_usleep (1000);
++    while (g_main_context_iteration (NULL, FALSE))
++      ;
++  }
++  g_assert_cmpuint (f->created, ==, 0);
++
++  calls_origin_dial (origin, "112");
++  while (!*expired && (!f->started || f->own_reads < 2 || !f->other_reads))
++    g_main_context_iteration (NULL, TRUE);
++  g_assert_false (*expired);
++  g_assert_cmpuint (f->created, ==, 1);
++  g_assert_cmpuint (f->errors, ==, 0);
++  change_call (bus, OWN_PATH, MM_CALL_STATE_DIALING, MM_CALL_STATE_REASON_OUTGOING_STARTED);
++  for (guint i = 0; i < 50; i++) {
++    g_usleep (1000);
++    while (g_main_context_iteration (NULL, FALSE))
++      ;
++  }
++  g_assert_cmpuint (f->errors, ==, 0);
++  fail_draft (bus, OTHER_PATH);
++  fail_draft (bus, OWN_PATH);
++  while (!*expired && (!f->deleted || !f->errors) && !spare->dials)
++    g_main_context_iteration (NULL, TRUE);
++  g_assert_cmpuint (spare->dials, ==, 0);
++  g_assert_false (*expired);
++  for (guint i = 0; i < 50; i++) {
++    g_usleep (1000);
++    while (g_main_context_iteration (NULL, FALSE))
++      ;
++  }
++  g_assert_cmpuint (f->errors, ==, 1);
++  g_assert_cmpuint (f->created, ==, 1);
++  g_assert_cmpuint (spare->dials, ==, 0);
++}
++
++
+ static gboolean
+ expire (gpointer data)
+ {
+@@ -349,6 +482,9 @@ typedef struct {
+   gboolean         hang_up;
+   gboolean         emergency;
+   gboolean         away; /* the line has lost its network */
++  gboolean         locked; /* the card waits for its PIN */
++  gboolean         no_card;
++  gboolean         swapped; /* the card changes while the Start waits */
+   GDBusConnection *bus;
+ } Case;
+ 
+@@ -388,12 +524,16 @@ test_draft (gconstpointer data)
+   /* the names that the service gives to the two lines */
+   mm_gdbus_modem_set_plugin (modem, slot == 1 ? "a22x" : "a22x-ipc1");
+   mm_gdbus_modem_set_model (modem, "Fixture");
+-  mm_gdbus_modem_set_state (modem, MM_MODEM_STATE_REGISTERED);
+-  mm_gdbus_modem_set_unlock_required (modem, MM_MODEM_LOCK_NONE);
+-  mm_gdbus_modem_set_sim (modem, SIM_PATH);
++  mm_gdbus_modem_set_state (modem, c->locked ? MM_MODEM_STATE_LOCKED :
++                            c->no_card ? MM_MODEM_STATE_FAILED : MM_MODEM_STATE_REGISTERED);
++  mm_gdbus_modem_set_unlock_required (modem, c->locked ? MM_MODEM_LOCK_SIM_PIN :
++                                      c->no_card ? MM_MODEM_LOCK_UNKNOWN : MM_MODEM_LOCK_NONE);
++  mm_gdbus_modem_set_sim (modem, c->no_card ? "/" : SIM_PATH);
++  mm_gdbus_modem_voice_set_emergency_only (voice, c->locked || c->no_card);
+ #if MM_CHECK_VERSION (1, 16, 0)
+   {
+-    const char *slots[] = { slot == 1 ? SIM_PATH : "/", slot == 2 ? SIM_PATH : "/", NULL };
++    const char *slots[] = { slot == 1 && !c->no_card ? SIM_PATH : "/",
++                            slot == 2 && !c->no_card ? SIM_PATH : "/", NULL };
+ 
+     mm_gdbus_modem_set_sim_slots (modem, slots);
+     mm_gdbus_modem_set_primary_sim_slot (modem, slot);
+@@ -445,6 +585,10 @@ test_draft (gconstpointer data)
+   origin = calls_mm_origin_new (MM_OBJECT (proxy), "fixture");
+   g_signal_connect (origin, "call-added", G_CALLBACK (on_visible), &f);
+   g_signal_connect (origin, "message", G_CALLBACK (on_message), &f);
++  if (c->locked || c->no_card) {
++    expect_help_only (&f, CALLS_ORIGIN (origin), bus, &expired);
++    goto retire;
++  }
+   while (!expired && !calls_origin_is_available (CALLS_ORIGIN (origin)))
+     g_main_context_iteration (NULL, TRUE);
+   g_assert_false (expired);
+@@ -473,6 +617,38 @@ test_draft (gconstpointer data)
+     expect_overtaken (&f, CALLS_ORIGIN (origin), &expired);
+     goto retire;
+   }
++  if (c->swapped) {
++    g_autoptr (SpareOrigin) spare = g_object_new (SPARE_TYPE_ORIGIN, NULL);
++    g_autoptr (GListStore) all = g_list_store_new (CALLS_TYPE_ORIGIN);
++
++    /* The service has dropped the draft with its card. The other line is asked
++     * then, once. Without one the user hears that there was no call. */
++    g_list_store_append (all, origin);
++    if (slot == 2)
++      g_list_store_append (all, spare);
++    calls_emergency_set_lines (G_LIST_MODEL (all));
++    while (!expired && (!f.start || !f.call))
++      g_main_context_iteration (NULL, TRUE);
++    g_assert_cmpuint (f.errors, ==, 0);
++    calls_mm_origin_retire (origin);
++    g_assert_cmpuint (f.errors, ==, slot == 1);
++    g_assert_cmpuint (spare->dials, ==, slot == 2);
++    g_dbus_method_invocation_return_dbus_error (g_steal_pointer (&f.start),
++                                                "org.freedesktop.ModemManager1.Error.Core.Cancelled",
++                                                "operation refused");
++    for (guint i = 0; i < 50; i++) {
++      g_usleep (1000);
++      while (g_main_context_iteration (NULL, FALSE))
++        ;
++    }
++    g_assert_cmpuint (f.errors, ==, slot == 1);
++    g_assert_cmpuint (spare->dials, ==, slot == 2);
++    g_assert_cmpuint (f.created, ==, 1);
++    /* The stand-in never dials, so the lines asked so far are let go here. */
++    calls_emergency_settled ();
++    calls_emergency_set_lines (NULL);
++    goto retire;
++  }
+   if (c->held) {
+     expect_waiting (&f, CALLS_ORIGIN (origin), bus, c->hang_up, &expired);
+     goto retire;
+@@ -521,7 +697,7 @@ test_draft (gconstpointer data)
+   g_assert_false (expired);
+   g_source_remove (deadline);
+   g_assert_cmpuint (f.started, ==, !overtaken && !c->away);
+-  g_assert_cmpuint (f.deleted, ==, !c->away);
++  g_assert_cmpuint (f.deleted, ==, !c->away && !c->swapped);
+   g_assert_cmpuint (f.visible, ==, !overtaken && !c->away);
+   g_dbus_connection_unregister_object (bus, lines);
+   g_dbus_connection_unregister_object (bus, other);
+@@ -559,6 +735,11 @@ main (int argc, char **argv)
+     { "/mm/emergency-without-a-network/sim2", 2, .emergency = TRUE, .away = TRUE },
+     { "/mm/emergency-refused/sim1", 1, .refused = TRUE, .emergency = TRUE },
+     { "/mm/emergency-refused/sim2", 2, .refused = TRUE, .emergency = TRUE },
++    { "/mm/emergency-and-the-card-changes/sim1", 1, .held = TRUE, .emergency = TRUE, .swapped = TRUE },
++    { "/mm/emergency-and-the-card-changes/sim2", 2, .held = TRUE, .emergency = TRUE, .swapped = TRUE },
++    { "/mm/emergency-with-a-locked-card/sim1", 1, .emergency = TRUE, .locked = TRUE },
++    { "/mm/emergency-with-a-locked-card/sim2", 2, .emergency = TRUE, .locked = TRUE },
++    { "/mm/emergency-without-a-card", 1, .emergency = TRUE, .no_card = TRUE },
+   };
+   int result;
+ 

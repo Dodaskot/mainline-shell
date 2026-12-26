@@ -1,0 +1,156 @@
+Description: background: paint the user's primary color without a background image
+ The primary output drew the CSS color of the shell (black) when no image was
+ loaded, other outputs drew the configured primary color. With a missing or
+ failing image the background was first blue (the configured color) and
+ turned black once an output became the primary one. Paint the configured
+ primary color whenever there is no image, on every output.
+Forwarded: no
+Last-Update: 2026-12-22
+---
+diff --git a/src/background-fallback.h b/src/background-fallback.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..4d14914f885190eb85a8330168f54f71e431e0f1
+--- /dev/null
++++ b/src/background-fallback.h
+@@ -0,0 +1,31 @@
++/*
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * What to paint when there is no usable background image. Header-only and
++ * free of the shell so it can be tested.
++ */
++
++#pragma once
++
++#include <gtk/gtk.h>
++
++G_BEGIN_DECLS
++
++/*
++ * Without an image (missing file, failed load, not loaded yet) the user's
++ * primary color is the background, on every output, always. The primary
++ * output used the CSS color of the shell instead, so the color changed from
++ * the configured one to black as soon as an output became the primary one.
++ */
++static inline void
++phosh_background_paint_fallback (cairo_t *cr, const GdkRGBA *color, int width, int height)
++{
++  cairo_save (cr);
++  cairo_set_operator (cr, CAIRO_OPERATOR_OVER);
++  cairo_set_source_rgb (cr, color->red, color->green, color->blue);
++  cairo_rectangle (cr, 0, 0, width, height);
++  cairo_fill (cr);
++  cairo_restore (cr);
++}
++
++G_END_DECLS
+diff --git a/src/background.c b/src/background.c
+index dcb9f2e5ad8189ec64bce672a0a4a4116a02f0c7..af35768033eec5bf91c8b6f3e60d3003a81ad231 100644
+--- a/src/background.c
++++ b/src/background.c
+@@ -15,6 +15,7 @@
+ #define G_LOG_DOMAIN "phosh-background"
+ 
+ #include "background.h"
++#include "background-fallback.h"
+ #include "background-cache.h"
+ #include "background-image.h"
+ #include "background-manager.h"
+@@ -220,6 +221,9 @@ phosh_background_draw (GtkWidget *widget, cairo_t *cr)
+     width = gtk_widget_get_allocated_width (GTK_WIDGET (self));
+     height = gtk_widget_get_allocated_height (GTK_WIDGET (self));
+     gtk_render_background (context, cr, 0, 0, width, height);
++    /* No image: the user's primary color, not the CSS color of the shell */
++    if (!self->pixbuf)
++      phosh_background_paint_fallback (cr, &self->color, width, height);
+   } else {
+     cairo_set_operator (cr, CAIRO_OPERATOR_OVER);
+     cairo_set_source_rgb (cr, self->color.red, self->color.green, self->color.blue);
+diff --git a/tests/meson.build b/tests/meson.build
+index 73fed3333e0d192a4945b760bc5620ea9a2043ed..7ef38c2a93cbefe4b86a04dd78dbdccc16c3236c 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -349,6 +349,21 @@ test(
+   suite: ['unit'],
+ )
+ 
++t = executable(
++  'test-background-fallback',
++  'test-background-fallback.c',
++  c_args: test_cflags,
++  pie: true,
++  include_directories: include_directories('../src'),
++  dependencies: [gtk_dep],
++)
++test(
++  'background-fallback',
++  t,
++  env: test_env_unit,
++  suite: ['unit'],
++)
++
+ t = executable(
+   'test-proximity-gate',
+   'test-proximity-gate.c',
+diff --git a/tests/test-background-fallback.c b/tests/test-background-fallback.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..b9300f0f230dd5b476008a955b496f8435ea31a2
+--- /dev/null
++++ b/tests/test-background-fallback.c
+@@ -0,0 +1,56 @@
++/*
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#include "background-fallback.h"
++
++static guint32
++pixel_after_paint (const GdkRGBA *color)
++{
++  cairo_surface_t *surface = cairo_image_surface_create (CAIRO_FORMAT_ARGB32, 8, 8);
++  cairo_t *cr = cairo_create (surface);
++  guint32 pixel;
++
++  /* start from the dark CSS color the shell used before */
++  cairo_set_source_rgb (cr, 0, 0, 0);
++  cairo_paint (cr);
++  phosh_background_paint_fallback (cr, color, 8, 8);
++  cairo_surface_flush (surface);
++  pixel = *(guint32 *) cairo_image_surface_get_data (surface);
++  cairo_destroy (cr);
++  cairo_surface_destroy (surface);
++  return pixel;
++}
++
++
++/* The configured primary color covers the shell's own color, every time */
++static void
++test_primary_color (void)
++{
++  GdkRGBA blue;
++
++  g_assert_true (gdk_rgba_parse (&blue, "#023c88"));
++  g_assert_cmphex (pixel_after_paint (&blue), ==, 0xff023c88);
++  /* repeated paints give the same color */
++  g_assert_cmphex (pixel_after_paint (&blue), ==, 0xff023c88);
++}
++
++
++static void
++test_other_color (void)
++{
++  GdkRGBA green;
++
++  g_assert_true (gdk_rgba_parse (&green, "#3a944a"));
++  g_assert_cmphex (pixel_after_paint (&green), ==, 0xff3a944a);
++}
++
++
++int
++main (int argc, char **argv)
++{
++  g_test_init (&argc, &argv, NULL);
++  g_test_add_func ("/phosh/background-fallback/primary-color", test_primary_color);
++  g_test_add_func ("/phosh/background-fallback/other-color", test_other_color);
++  return g_test_run ();
++}

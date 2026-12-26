@@ -1,0 +1,510 @@
+From 6352e960f83c98af8988f98ab34bc57e178549cd Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 08:12:22 +0100
+Subject: [PATCH] calls: Ring in the ordinary way when the rising sound fails
+
+With "Vibration first, then louder" the sound of a call is ours alone. If it
+could not be played, the phone vibrated for five seconds and then stayed silent,
+and the vibration was all that was left of the call.
+
+Tell the ringer when the sound fails and let feedbackd ring at once, with its
+own sound: the chosen file can be the very reason. That covers a missing player,
+a file that is damaged or has no decoder, an output that breaks, an output that
+is not there (the player only warns and plays to nobody), a player that hangs,
+and a sound that cannot be repeated. Without a player nobody waits five seconds.
+
+An error that arrives after the answer changes nothing. The headset in a silent
+phone stays as it was: silence is what the user wants there.
+---
+ src/calls-ring-extra.c  |  90 +++++++++++++++---
+ src/calls-ringer.c      |  29 +++++-
+ tests/test-ring-extra.c | 196 ++++++++++++++++++++++++++++++++++++++++
+ 3 files changed, 302 insertions(+), 13 deletions(-)
+
+diff --git a/src/calls-ring-extra.c b/src/calls-ring-extra.c
+index ecea045..e4189d0 100644
+--- a/src/calls-ring-extra.c
++++ b/src/calls-ring-extra.c
+@@ -20,6 +20,8 @@
+ #define RAMP_DELAY_MS 5000
+ #define RAMP_RISE_MS  5000
+ #define RAMP_STEP_MS  100
++/* By then a sound that works is audible. */
++#define RAMP_CHECK_MS 2000
+ 
+ static const CallsVibration vibrations[] = {
+   { "default", N_("Standard"), { 0 } },
+@@ -42,6 +44,7 @@ struct _CallsRingExtra {
+   guint                 bus_watch;
+   guint                 ramp_timer;
+   guint                 ramp_step;
++  gboolean              rising;        /* the only sound of this ring is ours */
+ 
+   GstDeviceMonitor     *monitor;
+   guint                 monitor_watch;
+@@ -50,6 +53,12 @@ struct _CallsRingExtra {
+ 
+ G_DEFINE_TYPE (CallsRingExtra, calls_ring_extra, G_TYPE_OBJECT)
+ 
++enum {
++  SOUND_FAILED,
++  N_SIGNALS,
++};
++static guint signals[N_SIGNALS];
++
+ 
+ /**
+  * calls_vibration_get:
+@@ -172,26 +181,47 @@ stop_player (CallsRingExtra *self)
+ }
+ 
+ 
++/* The rising sound replaces the ordinary ring, so its loss has to be told. The
++ * phone of someone who wants silence stays silent when the headset fails. */
++static void
++sound_failed (CallsRingExtra *self)
++{
++  gboolean rising = self->rising;
++
++  stop_player (self);
++  if (rising) {
++    calls_ring_extra_stop (self);
++    g_signal_emit (self, signals[SOUND_FAILED], 0);
++  }
++}
++
++
+ static gboolean
+ on_player_message (GstBus     *bus,
+                    GstMessage *message,
+                    gpointer    data)
+ {
+   CallsRingExtra *self = data;
++  g_autoptr (GError) error = NULL;
+ 
+   if (GST_MESSAGE_TYPE (message) == GST_MESSAGE_EOS) {
+-    gst_element_seek_simple (self->player, GST_FORMAT_TIME,
+-                             GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_KEY_UNIT, 0);
++    if (gst_element_seek_simple (self->player, GST_FORMAT_TIME,
++                                 GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_KEY_UNIT, 0))
++      return G_SOURCE_CONTINUE;
++    g_warning ("Ring sound: it cannot be repeated");
+   } else if (GST_MESSAGE_TYPE (message) == GST_MESSAGE_ERROR) {
+-    g_autoptr (GError) error = NULL;
+-
+     gst_message_parse_error (message, &error, NULL);
+     g_warning ("Ring sound: %s", error->message);
+-    self->bus_watch = 0;
+-    stop_player (self);
+-    return G_SOURCE_REMOVE;
++  } else if (GST_MESSAGE_TYPE (message) == GST_MESSAGE_WARNING && self->rising) {
++    /* Without any output the player only warns, and plays to nobody. */
++    gst_message_parse_warning (message, &error, NULL);
++    g_warning ("Ring sound: %s", error->message);
++  } else {
++    return G_SOURCE_CONTINUE;
+   }
+-  return G_SOURCE_CONTINUE;
++  self->bus_watch = 0;
++  sound_failed (self);
++  return G_SOURCE_REMOVE;
+ }
+ 
+ 
+@@ -216,7 +246,11 @@ start_player (CallsRingExtra *self,
+     g_object_set (self->player, "audio-sink", sink, NULL);
+   bus = gst_element_get_bus (self->player);
+   self->bus_watch = gst_bus_add_watch (bus, on_player_message, self);
+-  gst_element_set_state (self->player, GST_STATE_PLAYING);
++  if (gst_element_set_state (self->player, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
++    g_warning ("The player of the ring sound does not start");
++    stop_player (self);
++    return FALSE;
++  }
+   return TRUE;
+ }
+ 
+@@ -226,7 +260,17 @@ on_ramp (gpointer data)
+ {
+   CallsRingExtra *self = data;
+   double part = MIN (1.0, (double) ++self->ramp_step * RAMP_STEP_MS / RAMP_RISE_MS);
+-
++  GstState state = GST_STATE_NULL;
++
++  if (self->ramp_step == RAMP_CHECK_MS / RAMP_STEP_MS) {
++    gst_element_get_state (self->player, &state, NULL, 0);
++    if (state != GST_STATE_PLAYING) {
++      g_warning ("The player of the ring sound hangs");
++      self->ramp_timer = 0;
++      sound_failed (self);
++      return G_SOURCE_REMOVE;
++    }
++  }
+   /* Loudness is heard on a cubic scale. */
+   g_object_set (self->player, "volume", part * part * part, NULL);
+   if (part < 1.0)
+@@ -245,6 +289,8 @@ on_ramp_begins (gpointer data)
+   self->ramp_step = 0;
+   if (start_player (self, NULL, 0.0))
+     self->ramp_timer = g_timeout_add (RAMP_STEP_MS, on_ramp, self);
++  else
++    sound_failed (self);
+   return G_SOURCE_REMOVE;
+ }
+ 
+@@ -333,6 +379,16 @@ watch_headsets (CallsRingExtra *self)
+ }
+ 
+ 
++static gboolean
++have_player (void)
++{
++  g_autoptr (GstElementFactory) factory =
++    gst_is_initialized () ? gst_element_factory_find ("playbin") : NULL;
++
++  return factory != NULL;
++}
++
++
+ /* The default ring as a file, from the sound theme of the desktop. */
+ static char *
+ theme_ring (void)
+@@ -411,8 +467,7 @@ calls_ring_extra_start (CallsRingExtra *self,
+     return CALLS_RING_PLAN_THEME;  /* a light, at most */
+ 
+   ramp = full && !silent_line && vibrate_line && calls_vibration_pulses (vibration) &&
+-         self->uri && gst_is_initialized () &&
+-         g_settings_get_boolean (self->settings, "ring-rising");
++         self->uri && g_settings_get_boolean (self->settings, "ring-rising") && have_player ();
+   if (!own && !ramp)
+     return CALLS_RING_PLAN_THEME;
+   /* The theme couples the sound with its vibration. Without a file for the
+@@ -423,6 +478,7 @@ calls_ring_extra_start (CallsRingExtra *self,
+   if (vibrate_line)
+     start_vibration (self, vibration);
+   if (ramp) {
++    self->rising = TRUE;
+     self->ramp_timer = g_timeout_add (RAMP_DELAY_MS, on_ramp_begins, self);
+     return CALLS_RING_PLAN_NONE;
+   }
+@@ -450,6 +506,7 @@ calls_ring_extra_stop (CallsRingExtra *self)
+     g_clear_object (&self->monitor);
+   }
+   stop_player (self);
++  self->rising = FALSE;
+   if (self->vibration_timer) {
+     g_clear_handle_id (&self->vibration_timer, g_source_remove);
+     calls_vibration_stop ();
+@@ -475,6 +532,15 @@ static void
+ calls_ring_extra_class_init (CallsRingExtraClass *klass)
+ {
+   G_OBJECT_CLASS (klass)->dispose = calls_ring_extra_dispose;
++
++  /**
++   * CallsRingExtra::sound-failed:
++   *
++   * The plan was %CALLS_RING_PLAN_NONE, but the sound cannot be played. All
++   * extras have stopped: now feedbackd has to ring.
++   */
++  signals[SOUND_FAILED] = g_signal_new ("sound-failed", G_TYPE_FROM_CLASS (klass),
++                                        G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL, G_TYPE_NONE, 0);
+ }
+ 
+ 
+diff --git a/src/calls-ringer.c b/src/calls-ringer.c
+index 17093da..331c06c 100644
+--- a/src/calls-ringer.c
++++ b/src/calls-ringer.c
+@@ -293,6 +293,30 @@ apply_line_ring (CallsRinger *self)
+ }
+ 
+ 
++/* The rising sound was the whole ring, and it cannot be played. The call still
++ * rings, so feedbackd takes over with its own sound: the chosen file can be the
++ * very reason. An answer in the meantime ends it like every other ring. */
++static void
++on_sound_failed (CallsRinger *self)
++{
++  if (self->state != CALLS_RING_STATE_RINGING ||
++      self->target_state != CALLS_RING_STATE_RINGING ||
++      self->current_event)
++    return;
++
++  lfb_event_set_sound_file (self->ringing_event, NULL);
++  self->current_event = self->ringing_event;
++  self->freeze_state_notify = TRUE;
++  self->state = CALLS_RING_STATE_INACTIVE;
++  g_clear_object (&self->cancel);
++  self->cancel = g_cancellable_new ();
++  lfb_event_trigger_feedback_async (self->current_event,
++                                    self->cancel,
++                                    (GAsyncReadyCallback) on_event_triggered,
++                                    self);
++}
++
++
+ /**
+  * calls_ringer_set_line_key_func:
+  * @self: the ringer
+@@ -513,6 +537,7 @@ calls_ringer_init (CallsRinger *self)
+   if (self->line_ring)
+     self->preferences = g_settings_new ("org.gnome.Calls");
+   self->extra = calls_ring_extra_new ();
++  g_signal_connect_swapped (self->extra, "sound-failed", G_CALLBACK (on_sound_failed), self);
+   if (lfb_init (APP_ID, &err)) {
+     self->ringing_event = lfb_event_new ("phone-incoming-call");
+     /* Let feedbackd do the loop */
+@@ -602,8 +627,10 @@ dispose (GObject *object)
+   g_cancellable_cancel (self->cancel);
+   g_clear_object (&self->cancel);
+ 
+-  if (self->extra)
++  if (self->extra) {
++    g_signal_handlers_disconnect_by_data (self->extra, self);
+     calls_ring_extra_stop (self->extra);
++  }
+   g_clear_object (&self->extra);
+ 
+   G_OBJECT_CLASS (calls_ringer_parent_class)->dispose (object);
+diff --git a/tests/test-ring-extra.c b/tests/test-ring-extra.c
+index b086a76..0244143 100644
+--- a/tests/test-ring-extra.c
++++ b/tests/test-ring-extra.c
+@@ -18,6 +18,7 @@
+ #include <adwaita.h>
+ #include <gst/base/gstbasesink.h>
+ #include <gst/gst.h>
++#include <glib/gstdio.h>
+ 
+ #define WAIT 200
+ 
+@@ -132,6 +133,27 @@ GType ear_get_type (void);
+ G_DEFINE_TYPE (Ear, ear, GST_TYPE_BASE_SINK)
+ 
+ static gint loudest;
++static gint ear_fails;   /* the output breaks while it plays */
++static gint ear_hangs;   /* the output takes the first sound and never plays */
++static gint ear_free;    /* the player gives up on it */
++
++
++static GstFlowReturn
++ear_preroll (GstBaseSink *sink, GstBuffer *buffer)
++{
++  g_atomic_int_set (&ear_free, 0);
++  while (g_atomic_int_get (&ear_hangs) && !g_atomic_int_get (&ear_free))
++    g_usleep (1000);
++  return GST_FLOW_OK;
++}
++
++
++static gboolean
++ear_unlock (GstBaseSink *sink)
++{
++  g_atomic_int_set (&ear_free, 1);
++  return TRUE;
++}
+ 
+ 
+ static GstFlowReturn
+@@ -139,6 +161,10 @@ ear_render (GstBaseSink *sink, GstBuffer *buffer)
+ {
+   GstMapInfo map;
+ 
++  if (g_atomic_int_get (&ear_fails)) {
++    GST_ELEMENT_ERROR (sink, RESOURCE, WRITE, ("broken on purpose"), (NULL));
++    return GST_FLOW_ERROR;
++  }
+   gst_buffer_map (buffer, &map, GST_MAP_READ);
+   for (gsize i = 0; i + 1 < map.size; i += 2) {
+     int level = ABS ((int) (gint16) GST_READ_UINT16_LE (map.data + i));
+@@ -162,6 +188,8 @@ ear_class_init (EarClass *klass)
+   gst_element_class_set_static_metadata (GST_ELEMENT_CLASS (klass), "Ear", "Sink/Audio", "Fixture",
+                                          "Tests");
+   GST_BASE_SINK_CLASS (klass)->render = ear_render;
++  GST_BASE_SINK_CLASS (klass)->preroll = ear_preroll;
++  GST_BASE_SINK_CLASS (klass)->unlock = ear_unlock;
+ }
+ 
+ 
+@@ -386,6 +414,168 @@ test_rising (Fixture *f, gconstpointer unused)
+ }
+ 
+ 
++/* Whatever happens to the rising sound, a call that still rings is heard: the
++ * extras stop, and feedbackd gets the ordinary ring, once. */
++static void
++expect_ordinary_ring (Fixture *f)
++{
++  static const char *end = "vibrate0 phone-incoming-call:- ";
++  gint64 limit = g_get_monotonic_time () + 12 * G_TIME_SPAN_SECOND;
++  gboolean rings = FALSE;
++
++  while (!rings && g_get_monotonic_time () < limit) {
++    fake_wait (20);
++    g_mutex_lock (&fbd.lock);
++    if ((rings = g_str_has_suffix (fbd.log->str, end)))
++      g_string_truncate (fbd.log, 0);
++    g_mutex_unlock (&fbd.lock);
++  }
++  g_assert_true (rings);
++  g_test_assert_expected_messages ();
++  fake_expect (&fbd, 2500, "");
++  g_assert_cmpint (calls_ringer_get_state (f->ringer), ==, CALLS_RING_STATE_RINGING);
++  hang_up (f);
++  fake_expect (&fbd, WAIT, "end ");
++  g_assert_cmpint (calls_ringer_get_state (f->ringer), ==, CALLS_RING_STATE_INACTIVE);
++}
++
++
++static void
++rise (Fixture *f)
++{
++  g_settings_set_boolean (f->settings, "ring-rising", TRUE);
++  ring (f);
++  g_atomic_int_set (&loudest, 0);
++}
++
++
++static void
++until_heard (void)
++{
++  gint64 limit = g_get_monotonic_time () + 12 * G_TIME_SPAN_SECOND;
++
++  while (!g_atomic_int_get (&loudest) && g_get_monotonic_time () < limit)
++    fake_wait (5);
++  g_assert_cmpint (g_atomic_int_get (&loudest), >, 0);
++}
++
++
++static void
++test_no_player (Fixture *f, gconstpointer unused)
++{
++  GstRegistry *registry = gst_registry_get ();
++  GstPluginFeature *playbin = gst_registry_lookup_feature (registry, "playbin");
++
++  /* It disappears between the ring and its sound. */
++  rise (f);
++  fake_expect (&fbd, WAIT, "vibrate2 ");
++  gst_registry_remove_feature (registry, playbin);
++  g_test_expect_message ("CallsRingExtra", G_LOG_LEVEL_WARNING, "No player for the ring sound");
++  expect_ordinary_ring (f);
++
++  /* It was never there: nobody waits five seconds for nothing. */
++  ring (f);
++  fake_expect (&fbd, WAIT, "phone-incoming-call:- ");
++  hang_up (f);
++  fake_expect (&fbd, WAIT, "end ");
++  gst_registry_add_feature (registry, playbin);
++}
++
++
++static void
++test_sound_breaks (Fixture *f, gconstpointer unused)
++{
++  /* While it becomes louder. */
++  rise (f);
++  until_heard ();
++  g_test_expect_message ("CallsRingExtra", G_LOG_LEVEL_WARNING, "Ring sound: broken on purpose");
++  g_atomic_int_set (&ear_fails, 1);
++  expect_ordinary_ring (f);
++  g_atomic_int_set (&ear_fails, 0);
++
++  /* The output accepts the sound and never plays it. */
++  rise (f);
++  g_atomic_int_set (&ear_hangs, 1);
++  g_test_expect_message ("CallsRingExtra", G_LOG_LEVEL_WARNING, "The player * hangs");
++  expect_ordinary_ring (f);
++  g_atomic_int_set (&ear_hangs, 0);
++}
++
++
++static void
++test_no_output (Fixture *f, gconstpointer unused)
++{
++  GstRegistry *registry = gst_registry_get ();
++  GList *sinks = gst_registry_get_feature_list (registry, GST_TYPE_ELEMENT_FACTORY);
++
++  /* No element of this computer can play, as in a session without a server. */
++  for (GList *it = sinks; it; it = it->next) {
++    const char *kind = gst_element_factory_get_metadata (it->data, GST_ELEMENT_METADATA_KLASS);
++
++    if (strstr (kind, "Sink") && strstr (kind, "Audio") &&
++        !g_str_equal (gst_plugin_feature_get_name (it->data), "autoaudiosink"))
++      gst_registry_remove_feature (registry, it->data);
++  }
++  rise (f);
++  g_test_expect_message ("CallsRingExtra", G_LOG_LEVEL_WARNING, "Ring sound: *");
++  expect_ordinary_ring (f);
++  for (GList *it = sinks; it; it = it->next)
++    gst_registry_add_feature (registry, it->data);
++  gst_plugin_feature_list_free (sinks);
++}
++
++
++static void
++on_failed (CallsRingExtra *extra, guint *count)
++{
++  (*count)++;
++}
++
++
++static void
++test_damaged_file (Fixture *f, gconstpointer unused)
++{
++  g_autoptr (CallsRingExtra) extra = calls_ring_extra_new ();
++  g_autofree char *path = g_build_filename (g_get_tmp_dir (), "damaged-ring.oga", NULL);
++  g_autofree char *file = NULL;
++  g_autoptr (GError) error = NULL;
++  guint failed = 0;
++
++  g_file_set_contents (path, "this is not a sound at all", -1, &error);
++  g_assert_no_error (error);
++  g_settings_set_boolean (f->settings, "ring-rising", TRUE);
++  g_signal_connect (extra, "sound-failed", G_CALLBACK (on_failed), &failed);
++  g_assert_cmpint (calls_ring_extra_start (extra, "full", path, FALSE, TRUE, &file), ==,
++                   CALLS_RING_PLAN_NONE);
++  g_test_expect_message ("CallsRingExtra", G_LOG_LEVEL_WARNING, "Ring sound: *");
++  fake_wait (6000);
++  g_test_assert_expected_messages ();
++  g_assert_cmpint (failed, ==, 1);
++  g_assert_cmpint (g_unlink (path), ==, 0);
++  fake_expect (&fbd, WAIT, "vibrate2 vibrate2 vibrate2 vibrate0 ");
++}
++
++
++/* The error is already on its way when the person answers. */
++static void
++test_breaks_after_answer (Fixture *f, gconstpointer unused)
++{
++  rise (f);
++  until_heard ();
++  g_atomic_int_set (&ear_fails, 1);
++  g_usleep (300 * 1000);   /* the player reports it, nobody reads it yet */
++  g_mutex_lock (&fbd.lock);
++  g_string_truncate (fbd.log, 0);
++  g_mutex_unlock (&fbd.lock);
++  calls_call_set_state (f->call, CALLS_CALL_STATE_ACTIVE);
++  fake_expect (&fbd, 1000, "vibrate0 ");
++  g_assert_cmpint (calls_ringer_get_state (f->ringer), ==, CALLS_RING_STATE_INACTIVE);
++  hang_up (f);
++  fake_expect (&fbd, WAIT, "");
++  g_atomic_int_set (&ear_fails, 0);
++}
++
++
+ /* A call which writes down the tones that go to the network. */
+ typedef struct { CallsCall parent; } ToneCall;
+ typedef struct { CallsCallClass parent; } ToneCallClass;
+@@ -528,6 +718,12 @@ main (int argc, char **argv)
+   g_test_add ("/Calls/ring/profiles", Fixture, NULL, setup, test_profiles, teardown);
+   g_test_add ("/Calls/ring/headset", Fixture, NULL, setup, test_headset, teardown);
+   g_test_add ("/Calls/ring/rising", Fixture, NULL, setup, test_rising, teardown);
++  g_test_add ("/Calls/ring/no-player", Fixture, NULL, setup, test_no_player, teardown);
++  g_test_add ("/Calls/ring/sound-breaks", Fixture, NULL, setup, test_sound_breaks, teardown);
++  g_test_add ("/Calls/ring/no-output", Fixture, NULL, setup, test_no_output, teardown);
++  g_test_add ("/Calls/ring/damaged-file", Fixture, NULL, setup, test_damaged_file, teardown);
++  g_test_add ("/Calls/ring/breaks-after-answer", Fixture, NULL, setup, test_breaks_after_answer,
++              teardown);
+   status = g_test_run ();
+ 
+   if (lfb_is_initted ())

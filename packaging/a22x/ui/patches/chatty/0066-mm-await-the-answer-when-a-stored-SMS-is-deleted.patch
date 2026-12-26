@@ -1,0 +1,81 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 11:01:25 +0100
+Subject: [PATCH] mm: await the answer when a stored SMS is deleted
+
+A received SMS was not deleted from the mobile service after it was saved.
+The request was sent without a callback, so GDBus marked it as one that needs
+no answer, and the service drops such requests. Await the answer and log a
+refusal.
+---
+ src/mm/chatty-mm-account.c | 21 ++++++++++++++++++---
+ tests/mm-alert.c           |  3 +++
+ 2 files changed, 21 insertions(+), 3 deletions(-)
+
+diff --git a/src/mm/chatty-mm-account.c b/src/mm/chatty-mm-account.c
+index 597a8d9..7fa0a65 100644
+--- a/src/mm/chatty-mm-account.c
++++ b/src/mm/chatty-mm-account.c
+@@ -851,6 +851,21 @@ typedef struct _StuckSmSPayload {
+ 
+ G_DEFINE_TYPE (ChattyMmAccount, chatty_mm_account, CHATTY_TYPE_ACCOUNT)
+ 
++/* The mobile service ignores a request for which nobody awaits the answer,
++ * and without a callback GDBus marks it as such. */
++static void
++sms_deleted_cb (GObject      *object,
++                GAsyncResult *result,
++                gpointer      unused)
++{
++  g_autoptr (GError) error = NULL;
++
++  if (!mm_modem_messaging_delete_finish (MM_MODEM_MESSAGING (object), result, &error) &&
++      !g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
++    g_warning ("Could not delete a stored SMS: %s", error->message);
++}
++
++
+ 
+ static void
+ stuck_sms_payload_free (gpointer data)
+@@ -1639,7 +1654,7 @@ mm_account_add_sms (ChattyMmAccount *self,
+     if (!message_added)
+       g_hash_table_remove (device->processed, path);
+     else if (direction == CHATTY_DIRECTION_IN)
+-      mm_modem_messaging_delete (device->messaging, path, self->cancellable, NULL, NULL);
++      mm_modem_messaging_delete (device->messaging, path, self->cancellable, sms_deleted_cb, NULL);
+   }
+ 
+   return message_added;
+@@ -1802,7 +1817,7 @@ report_saved_cb (GObject      *object,
+     if (saved && !g_strcmp0 (save->session, device->session_line_id) &&
+         mm_sms_current (device->account, device, save->sms))
+       mm_modem_messaging_delete (device->messaging, path,
+-                                 device->account->cancellable, NULL, NULL);
++                                 device->account->cancellable, sms_deleted_cb, NULL);
+   }
+ 
+   g_object_unref (save->sms);
+@@ -1883,7 +1898,7 @@ apply_sms_report (ChattyMmAccount *self,
+   g_hash_table_remove (device->pending_sms, key);
+   if (status == CHATTY_STATUS_SENT) {
+     /* Forwarded without confirmation or replaced at the SMS centre. */
+-    mm_modem_messaging_delete (device->messaging, path, self->cancellable, NULL, NULL);
++    mm_modem_messaging_delete (device->messaging, path, self->cancellable, sms_deleted_cb, NULL);
+     return;
+   }
+ 
+diff --git a/tests/mm-alert.c b/tests/mm-alert.c
+index 2a4d7ce..62f499d 100644
+--- a/tests/mm-alert.c
++++ b/tests/mm-alert.c
+@@ -144,6 +144,9 @@ remove_sms (MmGdbusModemMessaging *inbox, GDBusMethodInvocation *invocation,
+ {
+   g_assert_cmpstr (path, ==, line->sms);
+   line->deletions++;
++  /* the service drops such a request without a word */
++  g_assert_false (g_dbus_message_get_flags (g_dbus_method_invocation_get_message (invocation)) &
++                  G_DBUS_MESSAGE_FLAGS_NO_REPLY_EXPECTED);
+   mm_gdbus_modem_messaging_complete_delete (inbox, invocation);
+   return TRUE;
+ }

@@ -1,0 +1,123 @@
+--- a/tests/test-record-store.c
++++ b/tests/test-record-store.c
+@@ -11,6 +11,7 @@
+ #include "mock-call.h"
+
+ #include <glib.h>
++#include <glib/gstdio.h>
+ #include <gom/gom.h>
+
+
+@@ -332,6 +333,98 @@
+ }
+
+
++static void
++observe_status (CallsRecordStore *store, gboolean success, guint *counter)
++{
++  g_assert_true (success == (*counter > 0));
++  ++*counter;
++}
++
++
++static void
++test_open_failure (gconstpointer data)
++{
++  guint scenario = GPOINTER_TO_UINT (data);
++  gboolean migration = !!(scenario & 1);
++  gboolean removed = !!(scenario & 2);
++  CallsManager *manager = calls_manager_get_default ();
++  g_autoptr (CallsMockCall) mock = new_incoming_call ();
++  CallsCall *call = CALLS_CALL (mock);
++  g_autoptr (CallsUiCallData) ui = NULL;
++  g_autoptr (CallsRecordStore) store = NULL;
++  g_autofree char *dir = g_build_filename (g_get_user_data_dir (), "calls", NULL);
++  g_autofree char *path = g_build_filename (dir, "records.db", NULL);
++  g_autoptr (GError) error = NULL;
++  gpointer weak = NULL;
++  guint count = 0;
++
++  /* G_TEST_OPTION_ISOLATE_DIRS provides a fresh data directory. */
++  g_assert_true (g_str_has_prefix (dir, g_get_tmp_dir ()));
++  g_assert_false (g_file_test (path, G_FILE_TEST_EXISTS));
++  g_assert_cmpint (g_mkdir_with_parents (dir, 0700), ==, 0);
++  if (migration) {
++    g_autoptr (GomAdapter) fixture = gom_adapter_new ();
++    g_autofree char *uri = g_strdup_printf ("file:%s", path);
++
++    /* A real schema where migration cannot ALTER calls. */
++    g_assert_true (gom_adapter_open_sync (fixture, uri, &error));
++    g_assert_no_error (error);
++    gom_adapter_queue_write (fixture, run_sql, "CREATE VIEW calls AS SELECT 1 AS id");
++    g_assert_true (gom_adapter_close_sync (fixture, &error));
++    g_assert_no_error (error);
++    g_test_expect_message ("CallsRecordStore", G_LOG_LEVEL_WARNING, "*Error migrating call record database*");
++  } else {
++    g_assert_cmpint (g_mkdir (path, 0700), ==, 0);
++    g_test_expect_message ("CallsRecordStore", G_LOG_LEVEL_WARNING, "*Error opening call record database*");
++  }
++  ui = calls_ui_call_data_new (call, "mock-west");
++  weak = ui;
++  g_object_add_weak_pointer (G_OBJECT (ui), &weak);
++  store = calls_record_store_new ();
++  g_signal_connect (store, "db-done", G_CALLBACK (observe_status), &count);
++  g_signal_emit_by_name (manager, "ui-call-added", ui);
++  calls_call_answer (call);
++  if (removed) {
++    calls_call_hang_up (call);
++    g_signal_emit_by_name (manager, "ui-call-removed", ui);
++    g_clear_object (&ui);
++    g_clear_object (&mock);
++  }
++  wait_for_store (store);
++  g_test_assert_expected_messages ();
++  g_assert_cmpuint (count, ==, 1);
++  g_assert_cmpuint (g_list_model_get_n_items (calls_record_store_get_list_model (store)), ==, 0);
++  if (!removed) {
++    calls_call_hang_up (call);
++    g_signal_emit_by_name (manager, "ui-call-removed", ui);
++    g_clear_object (&ui);
++    g_clear_object (&mock);
++  }
++  g_assert_null (weak);
++  g_assert_false (calls_record_store_is_busy (store));
++  if (migration)
++    g_assert_cmpint (g_remove (path), ==, 0);
++  else
++    g_assert_cmpint (g_rmdir (path), ==, 0);
++
++  mock = new_incoming_call ();
++  call = CALLS_CALL (mock);
++  ui = calls_ui_call_data_new (call, "mock-east");
++  g_signal_emit_by_name (manager, "ui-call-added", ui);
++  calls_call_answer (call);
++  calls_call_hang_up (call);
++  g_signal_emit_by_name (manager, "ui-call-removed", ui);
++  g_clear_object (&ui);
++  g_clear_object (&mock);
++  wait_for_store (store);
++  g_assert_cmpuint (count, ==, 2);
++  assert_latest_record (store, 1, TRUE);
++  g_clear_object (&store);
++  store = calls_record_store_new ();
++  assert_latest_record (store, 1, TRUE);
++}
++
++
+ int
+ main (int argc, char **argv)
+ {
+@@ -373,5 +466,13 @@
+     g_test_add_data_func (path, GUINT_TO_POINTER (i), test_opening);
+   }
+
++  for (guint i = 0; i < 4; i++) {
++    g_autofree char *path = g_strdup_printf ("/Calls/record-store/failure-%s-%s",
++                                             i & 1 ? "migration" : "open",
++                                             i & 2 ? "removed" : "present");
++
++    g_test_add_data_func (path, GUINT_TO_POINTER (i), test_open_failure);
++  }
++
+   return g_test_run ();
+ }

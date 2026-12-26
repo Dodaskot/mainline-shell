@@ -1,0 +1,641 @@
+From b85e81c314e603931b4758bf049f780882a44885 Mon Sep 17 00:00:00 2001
+From: Dodaskot <86083703+Dodaskot@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 06:24:01 +0100
+Subject: [PATCH] calls: remind the user to call back a missed call
+
+A missed-call notification can be repeated a few minutes later until the
+number is called or the notification is dismissed. Off by default,
+missed-call-reminder-minutes sets the delay.
+---
+ data/org.gnome.Calls.gschema.xml |   8 ++
+ po/de.po                         |   5 +
+ po/uk.po                         |   5 +
+ src/calls-callback-reminder.c    | 225 +++++++++++++++++++++++++++++++
+ src/calls-callback-reminder.h    |  38 ++++++
+ src/calls-notifier.c             |  74 ++++++++++
+ src/meson.build                  |   1 +
+ tests/meson.build                |   1 +
+ tests/test-callback-reminder.c   | 130 ++++++++++++++++++
+ 9 files changed, 487 insertions(+)
+ create mode 100644 src/calls-callback-reminder.c
+ create mode 100644 src/calls-callback-reminder.h
+ create mode 100644 tests/test-callback-reminder.c
+
+diff --git a/data/org.gnome.Calls.gschema.xml b/data/org.gnome.Calls.gschema.xml
+index 6f43e97..be17e05 100644
+--- a/data/org.gnome.Calls.gschema.xml
++++ b/data/org.gnome.Calls.gschema.xml
+@@ -30,6 +30,14 @@
+       <summary>When the call duration counter was reset</summary>
+       <description>Unix time in seconds. The call duration counter only counts calls answered at or after this time.</description>
+     </key>
++
++    <key name="missed-call-reminder-minutes" type="u">
++      <range min="0" max="60"/>
++      <default>0</default>
++      <summary>Minutes until a missed call is reminded</summary>
++      <description>A reminder to call back is sent this many minutes after the missed-call notification, until the number is called or the notification dismissed. 0 turns the reminder off.</description>
++    </key>
++
+     <key name="country-code" type="s">
+       <default>''</default>
+       <summary>The country code as reported by the modem</summary>
+diff --git a/po/de.po b/po/de.po
+index 6b7fff7..b89361f 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -790,6 +790,11 @@ msgstr "Anrufe durchsuchen"
+ #: src/calls-history-box.c
+ msgid "No Matching Calls"
+ msgstr "Keine passenden Anrufe"
++
++#: src/calls-notifier.c
++msgid "Reminder: missed call"
++msgstr "Erinnerung: verpasster Anruf"
++
+ #: src/calls-manager.c
+ msgid "Waiting to send tones"
+ msgstr "Warten auf das Senden der Töne"
+diff --git a/po/uk.po b/po/uk.po
+index c645402..8482101 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -930,6 +930,11 @@ msgstr "Пошук у журналі"
+ #: src/calls-history-box.c
+ msgid "No Matching Calls"
+ msgstr "Нічого не знайдено"
++
++#: src/calls-notifier.c
++msgid "Reminder: missed call"
++msgstr "Нагадування: пропущений дзвінок"
++
+ #: src/calls-manager.c
+ msgid "Waiting to send tones"
+ msgstr "Очікування для надсилання тонів"
+diff --git a/src/calls-callback-reminder.c b/src/calls-callback-reminder.c
+new file mode 100644
+index 0000000..65d7c7b
+--- /dev/null
++++ b/src/calls-callback-reminder.c
+@@ -0,0 +1,225 @@
++/*
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#include "calls-callback-reminder.h"
++
++#include <string.h>
++
++typedef struct {
++  char  *ref;
++  char  *digits;     /* normalised number, used for matching */
++  char  *number;
++  guint  repeat;
++  guint  timer;
++  CallsCallbackReminder *owner;
++} Entry;
++
++struct _CallsCallbackReminder {
++  GObject            parent_instance;
++
++  GPtrArray         *entries;
++  guint              delay_ms;
++  guint              max_repeats;
++  CallsReminderFunc  func;
++  gpointer           user_data;
++};
++
++G_DEFINE_TYPE (CallsCallbackReminder, calls_callback_reminder, G_TYPE_OBJECT)
++
++
++static void
++entry_free (Entry *e)
++{
++  g_clear_handle_id (&e->timer, g_source_remove);
++  g_free (e->ref);
++  g_free (e->digits);
++  g_free (e->number);
++  g_free (e);
++}
++
++
++static char *
++digits_of (const char *s)
++{
++  GString *out = g_string_new (NULL);
++
++  for (; s && *s; s++) {
++    if (g_ascii_isdigit (*s))
++      g_string_append_c (out, *s);
++  }
++  return g_string_free (out, FALSE);
++}
++
++
++/* +49 30 123 and 030 123 are the same number: compare the tail */
++static gboolean
++same_number (const char *a, const char *b)
++{
++  gsize la, lb;
++
++  if (!strcmp (a, b))
++    return *a != '\0';
++  /* A trunk prefix (0, 00) stands for a country code: compare the
++   * national part, at least seven digits. */
++  a += strspn (a, "0");
++  b += strspn (b, "0");
++  la = strlen (a);
++  lb = strlen (b);
++  return MIN (la, lb) >= 7 && g_str_has_suffix (la > lb ? a : b, la > lb ? b : a);
++}
++
++
++static gboolean
++fire (gpointer data)
++{
++  Entry *e = data;
++  CallsCallbackReminder *self = e->owner;
++
++  e->timer = 0;
++  e->repeat++;
++  /* Copy what the callback needs: it may resolve the entry itself. */
++  {
++    g_autofree char *ref = g_strdup (e->ref);
++    g_autofree char *number = g_strdup (e->number);
++    guint repeat = e->repeat;
++    gboolean more = e->repeat < self->max_repeats;
++
++    if (more)
++      e->timer = g_timeout_add (self->delay_ms, fire, e);
++    else
++      g_ptr_array_remove (self->entries, e);   /* frees e */
++
++    if (self->func)
++      self->func (ref, number, repeat, self->user_data);
++  }
++  return G_SOURCE_REMOVE;
++}
++
++
++static void
++calls_callback_reminder_dispose (GObject *object)
++{
++  CallsCallbackReminder *self = CALLS_CALLBACK_REMINDER (object);
++
++  g_clear_pointer (&self->entries, g_ptr_array_unref);
++  G_OBJECT_CLASS (calls_callback_reminder_parent_class)->dispose (object);
++}
++
++
++static void
++calls_callback_reminder_class_init (CallsCallbackReminderClass *klass)
++{
++  G_OBJECT_CLASS (klass)->dispose = calls_callback_reminder_dispose;
++}
++
++
++static void
++calls_callback_reminder_init (CallsCallbackReminder *self)
++{
++  self->entries = g_ptr_array_new_with_free_func ((GDestroyNotify) entry_free);
++}
++
++
++/**
++ * calls_callback_reminder_new:
++ * @delay_ms: time between the notification and each reminder; 0 disables
++ * @max_repeats: how many reminders are sent for one missed call
++ * @func: called for every reminder
++ */
++CallsCallbackReminder *
++calls_callback_reminder_new (guint delay_ms, guint max_repeats,
++                             CallsReminderFunc func, gpointer user_data)
++{
++  CallsCallbackReminder *self = g_object_new (CALLS_TYPE_CALLBACK_REMINDER, NULL);
++
++  self->delay_ms = delay_ms;
++  self->max_repeats = max_repeats;
++  self->func = func;
++  self->user_data = user_data;
++  return self;
++}
++
++
++/**
++ * calls_callback_reminder_add:
++ * @ref: the notification id the reminder replaces
++ * @number: the caller's number; unknown callers get no reminder
++ *
++ * A second missed call from the same number replaces the first entry.
++ *
++ * Returns: %TRUE if a reminder is scheduled
++ */
++gboolean
++calls_callback_reminder_add (CallsCallbackReminder *self, const char *ref, const char *number)
++{
++  Entry *e;
++  g_autofree char *digits = NULL;
++
++  g_return_val_if_fail (CALLS_IS_CALLBACK_REMINDER (self), FALSE);
++
++  if (!self->delay_ms || !self->max_repeats || !ref || !*ref)
++    return FALSE;
++  digits = digits_of (number);
++  if (!*digits)
++    return FALSE;
++
++  calls_callback_reminder_resolve_number (self, number);
++  if (self->entries->len >= CALLS_CALLBACK_REMINDER_MAX_ENTRIES)
++    g_ptr_array_remove_index (self->entries, 0);
++
++  e = g_new0 (Entry, 1);
++  e->owner = self;
++  e->ref = g_strdup (ref);
++  e->number = g_strdup (number);
++  e->digits = g_steal_pointer (&digits);
++  e->timer = g_timeout_add (self->delay_ms, fire, e);
++  g_ptr_array_add (self->entries, e);
++  return TRUE;
++}
++
++
++/** Cancel the reminders for a number, for example after a call back. */
++guint
++calls_callback_reminder_resolve_number (CallsCallbackReminder *self, const char *number)
++{
++  g_autofree char *digits = NULL;
++  guint removed = 0;
++
++  g_return_val_if_fail (CALLS_IS_CALLBACK_REMINDER (self), 0);
++  digits = digits_of (number);
++  for (guint i = self->entries->len; i > 0; i--) {
++    Entry *e = g_ptr_array_index (self->entries, i - 1);
++
++    if (same_number (e->digits, digits)) {
++      g_ptr_array_remove_index (self->entries, i - 1);
++      removed++;
++    }
++  }
++  return removed;
++}
++
++
++/** Cancel the reminder of a dismissed notification. */
++gboolean
++calls_callback_reminder_resolve_ref (CallsCallbackReminder *self, const char *ref)
++{
++  g_return_val_if_fail (CALLS_IS_CALLBACK_REMINDER (self), FALSE);
++  for (guint i = 0; i < self->entries->len; i++) {
++    Entry *e = g_ptr_array_index (self->entries, i);
++
++    if (!g_strcmp0 (e->ref, ref)) {
++      g_ptr_array_remove_index (self->entries, i);
++      return TRUE;
++    }
++  }
++  return FALSE;
++}
++
++
++guint
++calls_callback_reminder_get_pending (CallsCallbackReminder *self)
++{
++  g_return_val_if_fail (CALLS_IS_CALLBACK_REMINDER (self), 0);
++  return self->entries->len;
++}
+diff --git a/src/calls-callback-reminder.h b/src/calls-callback-reminder.h
+new file mode 100644
+index 0000000..4e04d8e
+--- /dev/null
++++ b/src/calls-callback-reminder.h
+@@ -0,0 +1,38 @@
++/*
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * Reminds the user to call back a missed call. A reminder is sent a few
++ * minutes after the missed-call notification, at most a few times, and
++ * stops as soon as the number was called back or the entry was dismissed.
++ */
++
++#pragma once
++
++#include <glib-object.h>
++
++G_BEGIN_DECLS
++
++#define CALLS_CALLBACK_REMINDER_MAX_ENTRIES 16
++
++typedef void (*CallsReminderFunc) (const char *ref,
++                                   const char *number,
++                                   guint       repeat,
++                                   gpointer    user_data);
++
++#define CALLS_TYPE_CALLBACK_REMINDER (calls_callback_reminder_get_type ())
++G_DECLARE_FINAL_TYPE (CallsCallbackReminder, calls_callback_reminder, CALLS, CALLBACK_REMINDER, GObject)
++
++CallsCallbackReminder *calls_callback_reminder_new         (guint delay_ms,
++                                                            guint max_repeats,
++                                                            CallsReminderFunc func,
++                                                            gpointer          user_data);
++gboolean               calls_callback_reminder_add         (CallsCallbackReminder *self,
++                                                            const char            *ref,
++                                                            const char            *number);
++guint                  calls_callback_reminder_resolve_number (CallsCallbackReminder *self,
++                                                            const char            *number);
++gboolean               calls_callback_reminder_resolve_ref (CallsCallbackReminder *self,
++                                                            const char            *ref);
++guint                  calls_callback_reminder_get_pending (CallsCallbackReminder *self);
++
++G_END_DECLS
+diff --git a/src/calls-notifier.c b/src/calls-notifier.c
+index 6933e37..9efbb85 100644
+--- a/src/calls-notifier.c
++++ b/src/calls-notifier.c
+@@ -32,6 +32,8 @@
+ #include "calls-ui-call-data.h"
+ #include "calls-util.h"
+ 
++#include "calls-callback-reminder.h"
++
+ #include <cui-call.h>
+ 
+ #include <glib/gi18n.h>
+@@ -41,11 +43,51 @@ struct _CallsNotifier {
+   GObject     parent_instance;
+ 
+   GListStore *unanswered;
++
++  GSettings             *settings;
++  CallsCallbackReminder *reminder;
++  GHashTable            *reminded;   /* notification ref -> GNotification */
+ };
+ 
++#define REMINDER_REPEATS 2
++
+ G_DEFINE_TYPE (CallsNotifier, calls_notifier, G_TYPE_OBJECT);
+ 
+ 
++static void
++send_reminder (const char *ref, const char *number, guint repeat, gpointer data)
++{
++  CallsNotifier *self = data;
++  GApplication *app = g_application_get_default ();
++  GNotification *notification = g_hash_table_lookup (self->reminded, ref);
++
++  if (!app || !notification)
++    return;
++
++  g_notification_set_title (notification, _("Reminder: missed call"));
++  g_notification_set_priority (notification, G_NOTIFICATION_PRIORITY_HIGH);
++  g_application_send_notification (app, ref, notification);
++
++  if (repeat >= REMINDER_REPEATS)
++    g_hash_table_remove (self->reminded, ref);
++}
++
++
++static void
++schedule_reminder (CallsNotifier *self, const char *ref, const char *id,
++                   GNotification *notification)
++{
++  if (!self->reminder || STR_IS_NULL_OR_EMPTY (id))
++    return;
++
++  if (g_hash_table_size (self->reminded) >= CALLS_CALLBACK_REMINDER_MAX_ENTRIES)
++    g_hash_table_remove_all (self->reminded);   /* oldest reminders are dropped by the reminder too */
++
++  if (calls_callback_reminder_add (self->reminder, ref, id))
++    g_hash_table_insert (self->reminded, g_strdup (ref), g_object_ref (notification));
++}
++
++
+ static void
+ notify (CallsNotifier *self, CuiCall *call)
+ {
+@@ -102,6 +144,7 @@ notify (CallsNotifier *self, CuiCall *call)
+   if (got_id && origin)
+     calls_sms_reply_notify (app, notification, origin, id, ref);
+   g_application_send_notification (app, ref, notification);
++  schedule_reminder (self, ref, id, notification);
+ }
+ 
+ 
+@@ -189,6 +232,15 @@ call_added_cb (CallsNotifier *self, CuiCall *call)
+     return;
+   }
+ 
++  /* Calling the number back ends the reminders for it. */
++  if (self->reminder) {
++    g_autoptr (CallsCall) outgoing = NULL;
++
++    g_object_get (call, "call", &outgoing, NULL);
++    if (outgoing && !calls_call_get_inbound (outgoing))
++      calls_callback_reminder_resolve_number (self->reminder, cui_call_get_id (call));
++  }
++
+   g_list_store_append (self->unanswered, call);
+ 
+   g_signal_connect_object (call, "state-changed", G_CALLBACK (state_changed_cb),
+@@ -200,6 +252,20 @@ static void
+ calls_notifier_init (CallsNotifier *self)
+ {
+   self->unanswered = g_list_store_new (CUI_TYPE_CALL);
++  self->reminded = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_object_unref);
++}
++
++
++/* The delay is read when a reminder is scheduled; 0 minutes means off. */
++static void
++update_reminder (CallsNotifier *self)
++{
++  guint minutes = g_settings_get_uint (self->settings, "missed-call-reminder-minutes");
++
++  g_clear_object (&self->reminder);
++  if (minutes)
++    self->reminder = calls_callback_reminder_new (minutes * 60 * 1000, REMINDER_REPEATS,
++                                                  send_reminder, self);
+ }
+ 
+ 
+@@ -212,6 +278,11 @@ calls_notifier_constructed (GObject *object)
+ 
+   G_OBJECT_CLASS (calls_notifier_parent_class)->constructed (object);
+ 
++  self->settings = g_settings_new ("org.gnome.Calls");
++  g_signal_connect_object (self->settings, "changed::missed-call-reminder-minutes",
++                           G_CALLBACK (update_reminder), self, G_CONNECT_SWAPPED);
++  update_reminder (self);
++
+   g_signal_connect_object (calls_manager_get_default (), "ui-call-added",
+                            G_CALLBACK (call_added_cb), self, G_CONNECT_SWAPPED);
+ 
+@@ -227,6 +298,9 @@ calls_notifier_dispose (GObject *object)
+   CallsNotifier *self = CALLS_NOTIFIER (object);
+ 
+   g_clear_object (&self->unanswered);
++  g_clear_object (&self->reminder);
++  g_clear_object (&self->settings);
++  g_clear_pointer (&self->reminded, g_hash_table_unref);
+ 
+   G_OBJECT_CLASS (calls_notifier_parent_class)->dispose (object);
+ }
+diff --git a/src/meson.build b/src/meson.build
+index 9910aaa..8e2616b 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -93,6 +93,7 @@ calls_sources = files(
+   'calls-best-match.c',
+   'calls-call-record-row.c',
+   'calls-call-record.c',
++  'calls-callback-reminder.c',
+   'calls-call-duration.c',
+   'calls-call-selector-item.c',
+   'calls-call-window.c',
+diff --git a/tests/meson.build b/tests/meson.build
+index c0afac7..0904d1d 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -115,6 +115,7 @@ tests = [
+     {'extra_test_deps': [calls_plugins, plugins_test_depends]},
+   ],
+   ['call-duration', ['test-call-duration.c']],
++  ['callback-reminder', ['test-callback-reminder.c']],
+   ['post-dial', ['test-post-dial.c']],
+   ['ringer', ['mock-call.c', 'test-ringer.c'], {'extra_link_with': libfeedback}],
+   ['speed-dial', ['test-speed-dial.c']],
+diff --git a/tests/test-callback-reminder.c b/tests/test-callback-reminder.c
+new file mode 100644
+index 0000000..424f3f4
+--- /dev/null
++++ b/tests/test-callback-reminder.c
+@@ -0,0 +1,130 @@
++/*
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#include "calls-callback-reminder.h"
++
++#include <glib.h>
++
++typedef struct {
++  GString *log;
++  CallsCallbackReminder *r;
++  const char *resolve_in_cb;
++} Ctx;
++
++static void
++send_cb (const char *ref, const char *number, guint repeat, gpointer data)
++{
++  Ctx *c = data;
++
++  g_string_append_printf (c->log, "%s:%s:%u;", ref, number, repeat);
++  if (c->resolve_in_cb)
++    calls_callback_reminder_resolve_number (c->r, c->resolve_in_cb);
++}
++
++static void
++spin (guint ms)
++{
++  gint64 end = g_get_monotonic_time () + (gint64) ms * 1000;
++
++  while (g_get_monotonic_time () < end)
++    g_main_context_iteration (NULL, FALSE);
++}
++
++static void
++test_repeats_then_stops (void)
++{
++  Ctx c = { g_string_new (NULL), NULL, NULL };
++
++  c.r = calls_callback_reminder_new (30, 2, send_cb, &c);
++  g_assert_true (calls_callback_reminder_add (c.r, "n1", "0301234567"));
++  g_assert_cmpuint (calls_callback_reminder_get_pending (c.r), ==, 1);
++  spin (200);
++  g_assert_cmpstr (c.log->str, ==, "n1:0301234567:1;n1:0301234567:2;");
++  g_assert_cmpuint (calls_callback_reminder_get_pending (c.r), ==, 0);
++  spin (100);
++  g_assert_cmpstr (c.log->str, ==, "n1:0301234567:1;n1:0301234567:2;");
++  g_object_unref (c.r);
++  g_string_free (c.log, TRUE);
++}
++
++static void
++test_cancel (void)
++{
++  Ctx c = { g_string_new (NULL), NULL, NULL };
++
++  c.r = calls_callback_reminder_new (40, 3, send_cb, &c);
++  calls_callback_reminder_add (c.r, "a", "+49 30 1234567");
++  calls_callback_reminder_add (c.r, "b", "0401111111");
++  calls_callback_reminder_add (c.r, "c", "0402222222");
++  g_assert_cmpuint (calls_callback_reminder_get_pending (c.r), ==, 3);
++
++  /* Calling back, even in another notation, ends the reminders. */
++  g_assert_cmpuint (calls_callback_reminder_resolve_number (c.r, "030 1234567"), ==, 1);
++  /* Dismissing the notification ends them too. */
++  g_assert_true (calls_callback_reminder_resolve_ref (c.r, "b"));
++  g_assert_false (calls_callback_reminder_resolve_ref (c.r, "b"));
++  g_assert_cmpuint (calls_callback_reminder_get_pending (c.r), ==, 1);
++  spin (60);
++  g_assert_cmpstr (c.log->str, ==, "c:0402222222:1;");
++
++  /* A short, unrelated number must not match by suffix. */
++  g_assert_cmpuint (calls_callback_reminder_resolve_number (c.r, "2222"), ==, 0);
++  g_assert_cmpuint (calls_callback_reminder_get_pending (c.r), ==, 1);
++  g_object_unref (c.r);
++  g_string_free (c.log, TRUE);
++}
++
++static void
++test_disabled_and_unknown (void)
++{
++  Ctx c = { g_string_new (NULL), NULL, NULL };
++
++  c.r = calls_callback_reminder_new (0, 2, send_cb, &c);
++  g_assert_false (calls_callback_reminder_add (c.r, "x", "0301234567"));
++  g_object_unref (c.r);
++
++  c.r = calls_callback_reminder_new (20, 2, send_cb, &c);
++  g_assert_false (calls_callback_reminder_add (c.r, "x", NULL));
++  g_assert_false (calls_callback_reminder_add (c.r, "x", "private"));
++  g_assert_false (calls_callback_reminder_add (c.r, "", "0301234567"));
++  g_assert_cmpuint (calls_callback_reminder_get_pending (c.r), ==, 0);
++
++  /* the same caller twice: one entry */
++  g_assert_true (calls_callback_reminder_add (c.r, "x", "0301234567"));
++  g_assert_true (calls_callback_reminder_add (c.r, "y", "0301234567"));
++  g_assert_cmpuint (calls_callback_reminder_get_pending (c.r), ==, 1);
++  spin (30);
++  g_assert_cmpstr (c.log->str, ==, "y:0301234567:1;");
++
++  /* the callback may cancel the rest */
++  c.resolve_in_cb = "0301234567";
++  spin (60);
++  g_assert_cmpuint (calls_callback_reminder_get_pending (c.r), ==, 0);
++  g_object_unref (c.r);
++  g_string_free (c.log, TRUE);
++}
++
++static void
++test_dispose_with_pending (void)
++{
++  Ctx c = { g_string_new (NULL), NULL, NULL };
++
++  c.r = calls_callback_reminder_new (20, 2, send_cb, &c);
++  calls_callback_reminder_add (c.r, "x", "0301234567");
++  g_object_unref (c.r);
++  spin (60);
++  g_assert_cmpstr (c.log->str, ==, "");
++  g_string_free (c.log, TRUE);
++}
++
++int
++main (int argc, char **argv)
++{
++  g_test_init (&argc, &argv, NULL);
++  g_test_add_func ("/Calls/CallbackReminder/repeats", test_repeats_then_stops);
++  g_test_add_func ("/Calls/CallbackReminder/cancel", test_cancel);
++  g_test_add_func ("/Calls/CallbackReminder/disabled", test_disabled_and_unknown);
++  g_test_add_func ("/Calls/CallbackReminder/dispose", test_dispose_with_pending);
++  return g_test_run ();
++}

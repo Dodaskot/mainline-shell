@@ -1,0 +1,30 @@
+From 621776b17e5b284f5c1fcccd5fa6784286bcc92c Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 01:13:21 +0100
+Subject: [PATCH 2/4] tests: Keep every mobile status row within 360 px
+
+---
+ tests/message-row.c | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/tests/message-row.c b/tests/message-row.c
+index 6025d39..82ea890 100644
+--- a/tests/message-row.c
++++ b/tests/message-row.c
+@@ -159,6 +159,13 @@ test_sms_footer (void)
+     chatty_message_set_status (message, states[i].status, 0);
+     text = gtk_label_get_text (footer);
+     g_assert_true (gtk_widget_get_visible (GTK_WIDGET (footer)));
++    {
++      int width;
++
++      gtk_widget_measure (widget, GTK_ORIENTATION_HORIZONTAL, -1,
++                          &width, NULL, NULL, NULL);
++      g_assert_cmpint (width, <=, 360);
++    }
+     gtk_test_accessible_assert_property (footer, GTK_ACCESSIBLE_PROPERTY_LABEL,
+                                          text);
+     g_assert_true (g_str_has_prefix (text, line));
+-- 
+2.56.1
+

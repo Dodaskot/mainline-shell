@@ -1,0 +1,20 @@
+# The program is built beforehand by build-arm.sh (offline, reproducible); this only packs it.
+pkgname=a22x-alarm
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Rings the alarms of GNOME Clocks, also when Clocks is closed and the phone sleeps"
+arch=(aarch64)
+license=(GPL-2.0-or-later)
+depends=(gnome-clocks dbus glib2 dconf pipewire-audio wireplumber gcc-libs)
+optdepends=('t2-powerd: wake the phone from its sleep' 'feedbackd: vibration')
+options=(!strip !debug)
+source=(a22x-alarm a22x-alarm.service org.a22x.alarm.gschema.xml README.uk.md)
+sha256sums=(SUM_BIN SUM_UNIT SUM_SCHEMA SUM_README)
+package() {
+	install -Dm755 a22x-alarm "$pkgdir/usr/bin/a22x-alarm"
+	install -Dm644 a22x-alarm.service "$pkgdir/usr/lib/systemd/user/a22x-alarm.service"
+	install -d "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants"
+	ln -s ../a22x-alarm.service "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants/"
+	install -Dm644 org.a22x.alarm.gschema.xml "$pkgdir/usr/share/glib-2.0/schemas/org.a22x.alarm.gschema.xml"
+	install -Dm644 README.uk.md "$pkgdir/usr/share/doc/a22x-alarm/README.uk.md"
+}

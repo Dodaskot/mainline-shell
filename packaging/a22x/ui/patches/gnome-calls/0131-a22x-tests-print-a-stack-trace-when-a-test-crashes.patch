@@ -1,0 +1,83 @@
+From 48b478eefa266f5e83b7fe3c80edd496b36890b7 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Tue, 22 Dec 2026 11:06:33 +0100
+Subject: [PATCH] tests: print a stack trace when a test crashes
+
+A rare SIGSEGV in a repeated run of ui-call-history left no trace. The
+record store test now installs a handler (not under the sanitizers) that
+prints the stack before the process dies.
+---
+ tests/crash-trace.h       | 42 +++++++++++++++++++++++++++++++++++++++
+ tests/test-record-store.c |  3 +++
+ 2 files changed, 45 insertions(+)
+ create mode 100644 tests/crash-trace.h
+
+diff --git a/tests/crash-trace.h b/tests/crash-trace.h
+new file mode 100644
+index 0000000..27e7393
+--- /dev/null
++++ b/tests/crash-trace.h
+@@ -0,0 +1,42 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * Print a stack trace when a test dies from SIGSEGV, SIGBUS, SIGFPE or
++ * SIGABRT, so that a rare crash in a repeated run is not lost. */
++
++#pragma once
++
++#include <glib.h>
++
++#include <execinfo.h>
++#include <signal.h>
++#include <string.h>
++#include <unistd.h>
++
++static void
++crash_trace_handler (int sig)
++{
++  void *frames[64];
++  int n = backtrace (frames, G_N_ELEMENTS (frames));
++  static const char msg[] = "\n*** test crashed, stack trace:\n";
++
++  (void) !write (STDERR_FILENO, msg, sizeof (msg) - 1);
++  backtrace_symbols_fd (frames, n, STDERR_FILENO);
++  signal (sig, SIG_DFL);
++  raise (sig);
++}
++
++
++static inline void
++crash_trace_install (void)
++{
++#ifndef __SANITIZE_ADDRESS__
++  void *warm[1];
++
++  /* The first call may allocate; do it now, not inside the handler. */
++  (void) backtrace (warm, 1);
++  /* The sanitizers print better traces and own these signals. */
++  static const int signals[] = { SIGSEGV, SIGBUS, SIGFPE };
++  for (guint i = 0; i < G_N_ELEMENTS (signals); i++)
++    signal (signals[i], crash_trace_handler);
++#endif
++}
+diff --git a/tests/test-record-store.c b/tests/test-record-store.c
+index 2de069a..0175c6f 100644
+--- a/tests/test-record-store.c
++++ b/tests/test-record-store.c
+@@ -4,6 +4,7 @@
+  * and data directories are local to the tests. No system bus is required.
+  */
+ 
++#include "crash-trace.h"
+ #include "calls-manager.h"
+ #include "calls-record-store.h"
+ #include "calls-call-record.h"
+@@ -432,6 +433,8 @@ main (int argc, char **argv)
+ {
+   static const char *names[] = { "answer", "held", "removed", "settled" };
+ 
++  crash_trace_install ();
++
+   /* Use a separate data directory for each case even in parallel Meson runs. */
+   g_unsetenv ("CALLS_RECORD_DIR");
+   /* Folks needs the system MIME database to identify its key-file backend.

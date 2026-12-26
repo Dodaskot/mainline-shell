@@ -1,0 +1,482 @@
+From 447e3d267f0ddce15e8e0174731eafde984ab51f Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Tue, 22 Dec 2026 11:18:34 +0100
+Subject: [PATCH] a22x: mm: Mark forwarded calls and explain network notices
+
+Read A22xForwarded of the call. Show a CallNotice of org.a22x.LineServices1
+for the current call only.
+---
+ plugins/provider/mm/calls-mm-call.c |  92 +++++++++++++++++++++
+ po/de.po                            |  64 +++++++++++++++
+ po/uk.po                            |  64 +++++++++++++++
+ src/calls-manager.c                 |  15 ++++
+ tests/test-mm-call.c                | 123 ++++++++++++++++++++++++++++
+ 5 files changed, 358 insertions(+)
+
+diff --git a/plugins/provider/mm/calls-mm-call.c b/plugins/provider/mm/calls-mm-call.c
+index c2d75c1..6347a8e 100644
+--- a/plugins/provider/mm/calls-mm-call.c
++++ b/plugins/provider/mm/calls-mm-call.c
+@@ -44,6 +44,8 @@ struct _CallsMMCall {
+   gboolean has_decline_hint;
+   gboolean local_decline;
+   gboolean local_hangup;
++  GDBusConnection *bus;
++  guint    notice_id;
+ };
+ 
+ static void calls_mm_call_message_source_interface_init (CallsMessageSourceInterface *iface);
+@@ -145,6 +147,78 @@ static const struct CallsMMCallStateMap STATE_MAP[] = {
+   { -1, -1 }
+ };
+ 
++/* The network's own words about this call. A withdrawn or false value says
++ * nothing, so a mark which was reported once stays. */
++static void
++apply_forwarded (CallsMMCall *self,
++                 GVariant    *value)
++{
++  if (value && g_variant_is_of_type (value, G_VARIANT_TYPE_BOOLEAN) && g_variant_get_boolean (value))
++    calls_call_mark_forwarded (CALLS_CALL (self));
++}
++
++
++/* What the network told about one call. Nothing here is the state of a
++ * service: that is shown in the settings, after an explicit check. */
++static const char *
++notice_text (const char *kind)
++{
++  static const struct {
++    const char *kind;
++    const char *text;
++  } notices[] = {
++    { "forwarded", N_("This call was forwarded to you") },
++    { "deflected", N_("This call was passed on to you") },
++    { "peer-waiting", N_("The other party is in another call. Your call is waiting") },
++    { "peer-forwarded", N_("Your call is being forwarded") },
++    { "peer-deflected", N_("Your call was passed on") },
++    { "peer-barred", N_("The other party does not accept incoming calls") },
++    { "own-barred", N_("Outgoing calls are blocked for this SIM") },
++    { "hiding-refused", N_("Your number could not be hidden") },
++    { "own-forward-always", N_("All incoming calls of this SIM are forwarded") },
++    { "own-forward-some", N_("Some incoming calls of this SIM are forwarded") },
++    { "held-by-peer", N_("The other party put the call on hold") },
++    { "resumed-by-peer", N_("The other party resumed the call") },
++    { "conference", N_("The call is now a conference") },
++    { "held-ended", N_("The held call ended") },
++    { "transferring", N_("The call is being transferred") },
++    { "transferred", N_("The call was transferred") },
++  };
++
++  for (guint i = 0; i < G_N_ELEMENTS (notices); i++) {
++    if (g_strcmp0 (notices[i].kind, kind) == 0)
++      return _(notices[i].text);
++  }
++  return NULL;
++}
++
++
++static void
++on_call_notice (GDBusConnection *bus,
++                const char      *sender,
++                const char      *path,
++                const char      *interface,
++                const char      *member,
++                GVariant        *parameters,
++                gpointer         user_data)
++{
++  CallsMMCall *self = CALLS_MM_CALL (user_data);
++  const char *call, *kind, *text;
++
++  if (!self->mm_call || !g_variant_is_of_type (parameters, G_VARIANT_TYPE ("(os)")))
++    return;
++
++  g_variant_get (parameters, "(&o&s)", &call, &kind);
++  text = notice_text (kind);
++  /* A late notice about an ended call would only confuse. */
++  if (!text || g_strcmp0 (call, mm_call_get_path (self->mm_call)) != 0 ||
++      calls_call_get_state (CALLS_CALL (self)) == CALLS_CALL_STATE_DISCONNECTED)
++    return;
++
++  CALLS_EMIT_MESSAGE (self, text, GTK_MESSAGE_INFO);
++}
++
++
+ /* The hint belongs to one terminal update. A previous cached true or a
+  * similarly named property on a replacement call is not a confirmation. */
+ static void
+@@ -154,9 +228,12 @@ on_call_properties (GDBusProxy         *proxy,
+                     CallsMMCall        *self)
+ {
+   g_autoptr (GVariant) hint = g_variant_lookup_value (changed, "A22xLocalDecline", NULL);
++  g_autoptr (GVariant) forwarded = g_variant_lookup_value (changed, "A22xForwarded", NULL);
+   gint32 state, reason;
+   gboolean local;
+ 
++  apply_forwarded (self, forwarded);
++
+   if (hint || (invalidated && g_strv_contains (invalidated, "A22xLocalDecline")))
+     self->has_decline_hint = TRUE;
+ 
+@@ -435,8 +512,19 @@ constructed (GObject *object)
+ 
+   g_autoptr (GVariant) hint =
+     g_dbus_proxy_get_cached_property (G_DBUS_PROXY (gdbus_call), "A22xLocalDecline");
++  g_autoptr (GVariant) forwarded =
++    g_dbus_proxy_get_cached_property (G_DBUS_PROXY (gdbus_call), "A22xForwarded");
+ 
++  apply_forwarded (self, forwarded);
+   self->owner = g_dbus_proxy_get_name_owner (G_DBUS_PROXY (gdbus_call));
++  if (self->owner) {
++    self->bus = g_object_ref (g_dbus_proxy_get_connection (G_DBUS_PROXY (gdbus_call)));
++    self->notice_id =
++      g_dbus_connection_signal_subscribe (self->bus, self->owner, "org.a22x.LineServices1", "CallNotice",
++                                          NULL, mm_call_get_path (self->mm_call),
++                                          G_DBUS_SIGNAL_FLAGS_MATCH_ARG0_PATH,
++                                          on_call_notice, self, NULL);
++  }
+   self->has_decline_hint = hint != NULL;
+   /* Disappearing objects without a terminal report have no known outcome. */
+   calls_call_set_incoming_disposition (CALLS_CALL (self), ended_unseen (self->mm_call) ?
+@@ -479,6 +567,10 @@ dispose (GObject *object)
+ {
+   CallsMMCall *self = CALLS_MM_CALL (object);
+ 
++  if (self->notice_id)
++    g_dbus_connection_signal_unsubscribe (self->bus, self->notice_id);
++  self->notice_id = 0;
++  g_clear_object (&self->bus);
+   if (self->mm_call)
+     g_signal_handlers_disconnect_by_data (self->mm_call, self);
+   g_clear_object (&self->mm_call);
+diff --git a/po/de.po b/po/de.po
+index 8480630..01705c9 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -572,6 +572,70 @@ msgstr "Automatisch verbinden"
+ msgid "Forwarded"
+ msgstr "Weitergeleitet"
+ 
++#: plugins/provider/mm/calls-mm-call.c
++msgid "This call was forwarded to you"
++msgstr "Dieser Anruf wurde an Sie weitergeleitet"
++
++#: plugins/provider/mm/calls-mm-call.c
++msgid "This call was passed on to you"
++msgstr "Dieser Anruf wurde an Sie übergeben"
++
++#: plugins/provider/mm/calls-mm-call.c
++msgid "The other party is in another call. Your call is waiting"
++msgstr "Der Teilnehmer telefoniert. Ihr Anruf wartet"
++
++#: plugins/provider/mm/calls-mm-call.c
++msgid "Your call is being forwarded"
++msgstr "Ihr Anruf wird weitergeleitet"
++
++#: plugins/provider/mm/calls-mm-call.c
++msgid "Your call was passed on"
++msgstr "Ihr Anruf wurde übergeben"
++
++#: plugins/provider/mm/calls-mm-call.c
++msgid "The other party does not accept incoming calls"
++msgstr "Der Teilnehmer nimmt keine Anrufe an"
++
++#: plugins/provider/mm/calls-mm-call.c
++msgid "Outgoing calls are blocked for this SIM"
++msgstr "Ausgehende Anrufe dieser SIM sind gesperrt"
++
++#: plugins/provider/mm/calls-mm-call.c
++msgid "Your number could not be hidden"
++msgstr "Ihre Nummer konnte nicht unterdrückt werden"
++
++#: plugins/provider/mm/calls-mm-call.c
++msgid "All incoming calls of this SIM are forwarded"
++msgstr "Alle eingehenden Anrufe dieser SIM werden weitergeleitet"
++
++#: plugins/provider/mm/calls-mm-call.c
++msgid "Some incoming calls of this SIM are forwarded"
++msgstr "Einige eingehende Anrufe dieser SIM werden weitergeleitet"
++
++#: plugins/provider/mm/calls-mm-call.c
++msgid "The other party put the call on hold"
++msgstr "Der Teilnehmer hält den Anruf"
++
++#: plugins/provider/mm/calls-mm-call.c
++msgid "The other party resumed the call"
++msgstr "Der Teilnehmer setzt den Anruf fort"
++
++#: plugins/provider/mm/calls-mm-call.c
++msgid "The call is now a conference"
++msgstr "Der Anruf ist jetzt eine Konferenz"
++
++#: plugins/provider/mm/calls-mm-call.c
++msgid "The held call ended"
++msgstr "Der gehaltene Anruf wurde beendet"
++
++#: plugins/provider/mm/calls-mm-call.c
++msgid "The call is being transferred"
++msgstr "Der Anruf wird übergeben"
++
++#: plugins/provider/mm/calls-mm-call.c
++msgid "The call was transferred"
++msgstr "Der Anruf wurde übergeben"
++
+ #~ msgid "Whether to present the main window on startup"
+ #~ msgstr "Legt fest, ob beim Start das Hauptfenster angezeigt werden soll"
+ 
+diff --git a/po/uk.po b/po/uk.po
+index 80f40de..30b21bd 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -575,6 +575,70 @@ msgstr "З'єднуватись автоматично"
+ msgid "Forwarded"
+ msgstr "Переадресований"
+ 
++#: plugins/provider/mm/calls-mm-call.c
++msgid "This call was forwarded to you"
++msgstr "Цей виклик переадресовано вам"
++
++#: plugins/provider/mm/calls-mm-call.c
++msgid "This call was passed on to you"
++msgstr "Цей виклик передано вам"
++
++#: plugins/provider/mm/calls-mm-call.c
++msgid "The other party is in another call. Your call is waiting"
++msgstr "Абонент розмовляє. Ваш виклик очікує"
++
++#: plugins/provider/mm/calls-mm-call.c
++msgid "Your call is being forwarded"
++msgstr "Ваш виклик переадресовується"
++
++#: plugins/provider/mm/calls-mm-call.c
++msgid "Your call was passed on"
++msgstr "Ваш виклик передано далі"
++
++#: plugins/provider/mm/calls-mm-call.c
++msgid "The other party does not accept incoming calls"
++msgstr "Абонент не приймає вхідних викликів"
++
++#: plugins/provider/mm/calls-mm-call.c
++msgid "Outgoing calls are blocked for this SIM"
++msgstr "Вихідні виклики цієї SIM заборонено"
++
++#: plugins/provider/mm/calls-mm-call.c
++msgid "Your number could not be hidden"
++msgstr "Не вдалося приховати ваш номер"
++
++#: plugins/provider/mm/calls-mm-call.c
++msgid "All incoming calls of this SIM are forwarded"
++msgstr "Усі вхідні виклики цієї SIM переадресовуються"
++
++#: plugins/provider/mm/calls-mm-call.c
++msgid "Some incoming calls of this SIM are forwarded"
++msgstr "Частина вхідних викликів цієї SIM переадресовується"
++
++#: plugins/provider/mm/calls-mm-call.c
++msgid "The other party put the call on hold"
++msgstr "Абонент утримує виклик"
++
++#: plugins/provider/mm/calls-mm-call.c
++msgid "The other party resumed the call"
++msgstr "Абонент повернувся до розмови"
++
++#: plugins/provider/mm/calls-mm-call.c
++msgid "The call is now a conference"
++msgstr "Розмова стала конференцією"
++
++#: plugins/provider/mm/calls-mm-call.c
++msgid "The held call ended"
++msgstr "Утримуваний виклик завершено"
++
++#: plugins/provider/mm/calls-mm-call.c
++msgid "The call is being transferred"
++msgstr "Виклик переводиться"
++
++#: plugins/provider/mm/calls-mm-call.c
++msgid "The call was transferred"
++msgstr "Виклик переведено"
++
+ #~ msgid "Whether to present the main window on startup"
+ #~ msgstr "Чи слід відкривати головне вікно після запуску"
+ 
+diff --git a/src/calls-manager.c b/src/calls-manager.c
+index 4a11f57..328c3dd 100644
+--- a/src/calls-manager.c
++++ b/src/calls-manager.c
+@@ -339,6 +339,19 @@ calls_manager_confirm_post_dial (CallsManager *self, const char *call_id)
+ }
+ 
+ 
++/* Only what the network told about a current call. The errors of a call
++ * keep their own handling where the action was started. */
++static void
++on_call_message (CallsMessageSource *source,
++                 const char         *message,
++                 GtkMessageType      message_type,
++                 CallsManager       *self)
++{
++  if (message_type == GTK_MESSAGE_INFO)
++    on_message (source, message, message_type, self);
++}
++
++
+ static void
+ add_call (CallsManager *self, CallsCall *call, CallsOrigin *origin)
+ {
+@@ -361,6 +374,8 @@ add_call (CallsManager *self, CallsCall *call, CallsOrigin *origin)
+       g_signal_connect_object (pd, "notify::state", G_CALLBACK (on_post_dial_state), self, 0);
+   }
+   g_signal_connect_object (call, "state-changed", G_CALLBACK (on_call_state), self, 0);
++  if (CALLS_IS_MESSAGE_SOURCE (call))
++    g_signal_connect_object (call, "message", G_CALLBACK (on_call_message), self, 0);
+   g_signal_connect_object (call_data, "notify::state", G_CALLBACK (refresh_call_contexts),
+                            self, G_CONNECT_SWAPPED);
+   if (g_object_get_data (G_OBJECT (call), "calls-a22x-leg")) {
+diff --git a/tests/test-mm-call.c b/tests/test-mm-call.c
+index cb25036..4809cff 100644
+--- a/tests/test-mm-call.c
++++ b/tests/test-mm-call.c
+@@ -4,6 +4,8 @@
+ 
+ #include "calls-mm-call.h"
+ 
++#include <gtk/gtk.h>
++
+ #define CALL_PATH "/org/gnome/Calls/Test"
+ #define CALL_IFACE "org.freedesktop.ModemManager1.Call"
+ 
+@@ -107,6 +109,125 @@ test_number (gconstpointer data)
+ }
+ 
+ 
++static void
++report (MMCall     *proxy,
++        const char *name,
++        gboolean    value)
++{
++  static const char * const none[] = { NULL };
++  GVariantDict fields;
++  g_autoptr (GVariant) changed = NULL;
++
++  g_variant_dict_init (&fields, NULL);
++  g_variant_dict_insert (&fields, name, "b", value);
++  changed = g_variant_ref_sink (g_variant_dict_end (&fields));
++  g_signal_emit_by_name (proxy, "g-properties-changed", changed, none);
++}
++
++
++static MMCall *
++new_incoming_proxy (GDBusConnection *bus)
++{
++  MMCall *proxy = new_proxy (bus);
++
++  g_dbus_proxy_set_cached_property (G_DBUS_PROXY (proxy), "Direction",
++                                    g_variant_new_int32 (MM_CALL_DIRECTION_INCOMING));
++  g_dbus_proxy_set_cached_property (G_DBUS_PROXY (proxy), "State",
++                                    g_variant_new_int32 (MM_CALL_STATE_RINGING_IN));
++  return proxy;
++}
++
++
++/* The mark comes with the call or later. It belongs to that call only, and
++ * a false value never says that the call was not forwarded. */
++static void
++test_forwarded (gconstpointer data)
++{
++  GDBusConnection *bus = G_DBUS_CONNECTION (data);
++  g_autoptr (MMCall) first = new_incoming_proxy (bus);
++  g_autoptr (MMCall) second = new_incoming_proxy (bus);
++  g_autoptr (MMCall) dialled = new_proxy (bus);
++  g_autoptr (CallsMMCall) early = NULL;
++  g_autoptr (CallsMMCall) late = NULL;
++  g_autoptr (CallsMMCall) own = NULL;
++
++  g_dbus_proxy_set_cached_property (G_DBUS_PROXY (first), "A22xForwarded",
++                                    g_variant_new_boolean (TRUE));
++  g_dbus_proxy_set_cached_property (G_DBUS_PROXY (second), "A22xForwarded",
++                                    g_variant_new_boolean (FALSE));
++  early = calls_mm_call_new (first);
++  late = calls_mm_call_new (second);
++  own = calls_mm_call_new (dialled);
++  g_assert_true (calls_call_get_forwarded (CALLS_CALL (early)));
++  g_assert_false (calls_call_get_forwarded (CALLS_CALL (late)));
++
++  report (second, "A22xLocalDecline", TRUE);
++  g_assert_false (calls_call_get_forwarded (CALLS_CALL (late)));
++  report (second, "A22xForwarded", TRUE);
++  report (second, "A22xForwarded", FALSE);
++  g_assert_true (calls_call_get_forwarded (CALLS_CALL (late)));
++  report (dialled, "A22xForwarded", TRUE);
++  g_assert_false (calls_call_get_forwarded (CALLS_CALL (own)));
++}
++
++
++static void
++count_message (CallsMMCall   *call,
++               const char    *text,
++               GtkMessageType type,
++               guint         *count)
++{
++  g_assert_cmpint (type, ==, GTK_MESSAGE_INFO);
++  g_assert_cmpuint (strlen (text), >, 0);
++  ++*count;
++}
++
++
++static void
++notice (GDBusConnection *bus,
++        const char      *call,
++        const char      *kind)
++{
++  g_autoptr (GError) error = NULL;
++
++  g_dbus_connection_emit_signal (bus, NULL, "/org/a22x/LineServices/1",
++                                 "org.a22x.LineServices1", "CallNotice",
++                                 g_variant_new ("(os)", call, kind), &error);
++  g_assert_no_error (error);
++  g_dbus_connection_flush_sync (bus, NULL, &error);
++  g_assert_no_error (error);
++  /* A round trip after the signal: its delivery was before this reply. */
++  g_variant_unref (g_dbus_connection_call_sync (bus, "org.freedesktop.DBus", "/", "org.freedesktop.DBus",
++                                                "GetId", NULL, NULL, G_DBUS_CALL_FLAGS_NONE, -1, NULL, &error));
++  while (g_main_context_iteration (NULL, FALSE));
++}
++
++
++static void
++test_notice (gconstpointer data)
++{
++  GDBusConnection *bus = G_DBUS_CONNECTION (data);
++  g_autoptr (MMCall) proxy = new_proxy (bus);
++  g_autoptr (CallsMMCall) call = calls_mm_call_new (proxy);
++  guint count = 0;
++
++  g_signal_connect (call, "message", G_CALLBACK (count_message), &count);
++  notice (bus, CALL_PATH, "held-by-peer");
++  g_assert_cmpuint (count, ==, 1);
++  /* Another call, or a word of a newer service, explains nothing here. */
++  notice (bus, CALL_PATH "/2", "held-by-peer");
++  notice (bus, CALL_PATH, "something-new");
++  g_assert_cmpuint (count, ==, 1);
++  notice (bus, CALL_PATH, "resumed-by-peer");
++  g_assert_cmpuint (count, ==, 2);
++  /* The report arrives after the end of the call. */
++  g_signal_emit_by_name (proxy, "state-changed", MM_CALL_STATE_ACTIVE,
++                         MM_CALL_STATE_TERMINATED, MM_CALL_STATE_REASON_TERMINATED);
++  notice (bus, CALL_PATH, "held-by-peer");
++  g_assert_cmpuint (count, ==, 2);
++}
++
++
+ int
+ main (int argc, char **argv)
+ {
+@@ -125,6 +246,8 @@ main (int argc, char **argv)
+   g_assert_no_error (error);
+   g_test_add_data_func ("/Calls/MM/dtmf", bus, test_dtmf);
+   g_test_add_data_func ("/Calls/MM/number", bus, test_number);
++  g_test_add_data_func ("/Calls/MM/forwarded", bus, test_forwarded);
++  g_test_add_data_func ("/Calls/MM/notice", bus, test_notice);
+   result = g_test_run ();
+   g_dbus_connection_close_sync (bus, NULL, &error);
+   g_assert_no_error (error);

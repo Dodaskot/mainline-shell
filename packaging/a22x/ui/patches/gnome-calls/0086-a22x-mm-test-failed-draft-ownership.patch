@@ -1,0 +1,313 @@
+diff --git a/tests/meson.build b/tests/meson.build
+index 406bec9..9533c83 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -85,6 +85,20 @@ mm_call_test = executable(
+ )
+ test('mm-call', mm_call_test, env: test_env)
+
++mm_draft_test = executable(
++  'mm-draft',
++  'test-mm-draft.c',
++  '../plugins/provider/mm/calls-mm-call.c',
++  '../plugins/provider/mm/calls-mm-origin.c',
++  include_directories: [
++    calls_includes,
++    include_directories('../plugins/provider/mm'),
++  ],
++  dependencies: calls_deps + mm_deps,
++  link_with: [calls_vala, libcalls],
++)
++test('mm-draft', mm_draft_test, env: test_env)
++
+ foreach t : tests
+   test_name = t[0]
+   test_sources = t[1]
+diff --git a/tests/test-mm-draft.c b/tests/test-mm-draft.c
+new file mode 100644
+index 0000000..f7a16ce
+--- /dev/null
++++ b/tests/test-mm-draft.c
+@@ -0,0 +1,282 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++/* A failed outgoing draft must never become a visible call. */
++#include "calls-mm-origin.h"
++#include "calls-origin.h"
++
++#define MODEM_PATH MM_DBUS_PATH "/Modem/1"
++#define SIM_PATH MM_DBUS_PATH "/SIM/1"
++#define OWN_PATH MM_DBUS_PATH "/Call/Owned"
++#define OTHER_PATH MM_DBUS_PATH "/Call/Other"
++
++static const char xml[] =
++  "<node>"
++  " <interface name='" MM_DBUS_INTERFACE_CALL "'>"
++  "  <method name='Start'/>"
++  "  <property name='State' type='i' access='read'/>"
++  "  <property name='StateReason' type='i' access='read'/>"
++  "  <property name='Direction' type='i' access='read'/>"
++  " </interface>"
++  "</node>";
++
++typedef struct {
++  MMManager *manager;
++  guint      own_reads;
++  guint      other_reads;
++  guint      started;
++  guint      deleted;
++  guint      visible;
++} Fixture;
++
++
++static void
++on_manager (GObject *object, GAsyncResult *result, gpointer user_data)
++{
++  Fixture *f = user_data;
++  g_autoptr (GError) error = NULL;
++
++  f->manager = mm_manager_new_finish (result, &error);
++  g_assert_no_error (error);
++}
++
++
++static gboolean
++on_create (MmGdbusModemVoice    *voice,
++           GDBusMethodInvocation *invocation,
++           GVariant             *properties,
++           gpointer              user_data)
++{
++  const char *paths[] = { OWN_PATH, OTHER_PATH, NULL };
++
++  mm_gdbus_modem_voice_set_calls (voice, paths);
++  g_dbus_interface_skeleton_flush (G_DBUS_INTERFACE_SKELETON (voice));
++  mm_gdbus_modem_voice_emit_call_added (voice, OWN_PATH);
++  mm_gdbus_modem_voice_emit_call_added (voice, OTHER_PATH);
++  mm_gdbus_modem_voice_complete_create_call (voice, invocation, OWN_PATH);
++  return TRUE;
++}
++
++
++static gboolean
++on_delete (MmGdbusModemVoice    *voice,
++           GDBusMethodInvocation *invocation,
++           const char           *path,
++           Fixture              *f)
++{
++  g_assert_cmpstr (path, ==, OWN_PATH);
++  f->deleted++;
++  mm_gdbus_modem_voice_complete_delete_call (voice, invocation);
++  return TRUE;
++}
++
++
++static GVariant *
++on_property (GDBusConnection  *bus,
++             const char       *sender,
++             const char       *path,
++             const char       *interface,
++             const char       *key,
++             GError          **error,
++             gpointer          user_data)
++{
++  Fixture *f = user_data;
++
++  if (g_str_equal (key, "Direction"))
++    return g_variant_new_int32 (MM_CALL_DIRECTION_OUTGOING);
++  if (g_str_equal (key, "State")) {
++    if (g_str_equal (path, OWN_PATH))
++      f->own_reads++;
++    else
++      f->other_reads++;
++  }
++  return g_variant_new_int32 (0);
++}
++
++
++static void
++on_start (GDBusConnection       *bus,
++          const char            *sender,
++          const char            *path,
++          const char            *interface,
++          const char            *method,
++          GVariant              *parameters,
++          GDBusMethodInvocation *invocation,
++          gpointer               user_data)
++{
++  Fixture *f = user_data;
++
++  g_assert_cmpstr (method, ==, "Start");
++  g_assert_cmpstr (path, ==, OWN_PATH);
++  f->started++;
++  g_dbus_method_invocation_return_value (invocation, NULL);
++}
++
++
++static void
++on_visible (CallsOrigin *origin, CallsCall *call, Fixture *f)
++{
++  f->visible++;
++}
++
++
++static void
++fail_draft (GDBusConnection *bus, const char *path)
++{
++  GVariantBuilder values = G_VARIANT_BUILDER_INIT (G_VARIANT_TYPE_VARDICT);
++  g_autoptr (GError) error = NULL;
++
++  g_variant_builder_add (&values, "{sv}", "State", g_variant_new_int32 (MM_CALL_STATE_TERMINATED));
++  g_variant_builder_add (&values, "{sv}", "StateReason",
++                         g_variant_new_int32 (MM_CALL_STATE_REASON_ERROR));
++  g_dbus_connection_emit_signal (bus, NULL, path, "org.freedesktop.DBus.Properties",
++                                 "PropertiesChanged",
++                                 g_variant_new ("(sa{sv}as)", MM_DBUS_INTERFACE_CALL,
++                                                &values, NULL),
++                                 &error);
++  g_assert_no_error (error);
++  g_dbus_connection_emit_signal (bus, NULL, path, MM_DBUS_INTERFACE_CALL, "StateChanged",
++                                 g_variant_new ("(iiu)", MM_CALL_STATE_UNKNOWN,
++                                                MM_CALL_STATE_TERMINATED,
++                                                MM_CALL_STATE_REASON_ERROR),
++                                 &error);
++  g_assert_no_error (error);
++}
++
++
++static gboolean
++expire (gpointer data)
++{
++  gboolean *expired = data;
++
++  *expired = TRUE;
++  return G_SOURCE_REMOVE;
++}
++
++
++static void
++test_failed_draft (gconstpointer data)
++{
++  GDBusConnection *bus = (GDBusConnection *) data;
++  g_autoptr (GDBusObjectManagerServer) server = g_dbus_object_manager_server_new (MM_DBUS_PATH);
++  g_autoptr (MmGdbusObjectSkeleton) object = mm_gdbus_object_skeleton_new (MODEM_PATH);
++  g_autoptr (GDBusInterfaceSkeleton) sim = G_DBUS_INTERFACE_SKELETON (mm_gdbus_sim_skeleton_new ());
++  g_autoptr (GDBusNodeInfo) node = NULL;
++  g_autoptr (GDBusObject) proxy = NULL;
++  g_autoptr (CallsMMOrigin) origin = NULL;
++  g_autoptr (GVariant) reply = NULL;
++  g_autoptr (GError) error = NULL;
++  MmGdbusModem *modem = mm_gdbus_modem_skeleton_new ();
++  MmGdbusModemVoice *voice = mm_gdbus_modem_voice_skeleton_new ();
++  const GDBusInterfaceVTable handlers = { .method_call = on_start, .get_property = on_property };
++  Fixture f = { 0 };
++  gpointer alive = NULL;
++  gboolean expired = FALSE;
++  guint deadline, own, other;
++
++  reply = g_dbus_connection_call_sync (bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
++                                       "org.freedesktop.DBus", "RequestName",
++                                       g_variant_new ("(su)", MM_DBUS_SERVICE, 0u),
++                                       G_VARIANT_TYPE ("(u)"), 0, 3000, NULL, &error);
++  g_assert_no_error (error);
++  mm_gdbus_modem_set_plugin (modem, "a22x");
++  mm_gdbus_modem_set_model (modem, "Fixture");
++  mm_gdbus_modem_set_state (modem, MM_MODEM_STATE_REGISTERED);
++  mm_gdbus_modem_set_unlock_required (modem, MM_MODEM_LOCK_NONE);
++  mm_gdbus_modem_set_sim (modem, SIM_PATH);
++#if MM_CHECK_VERSION (1, 16, 0)
++  {
++    const char *slots[] = { SIM_PATH, NULL };
++
++    mm_gdbus_modem_set_sim_slots (modem, slots);
++    mm_gdbus_modem_set_primary_sim_slot (modem, 1);
++  }
++#endif
++  if (g_object_class_find_property (G_OBJECT_GET_CLASS (sim), "active"))
++    g_object_set (sim, "active", TRUE, NULL);
++  g_dbus_interface_skeleton_export (sim, bus, SIM_PATH, &error);
++  g_assert_no_error (error);
++  g_signal_connect (voice, "handle-create-call", G_CALLBACK (on_create), &f);
++  g_signal_connect (voice, "handle-delete-call", G_CALLBACK (on_delete), &f);
++  mm_gdbus_object_skeleton_set_modem (object, modem);
++  mm_gdbus_object_skeleton_set_modem_voice (object, voice);
++  g_object_unref (modem);
++  g_object_unref (voice);
++  g_dbus_object_manager_server_export (server, G_DBUS_OBJECT_SKELETON (object));
++  g_dbus_object_manager_server_set_connection (server, bus);
++
++  node = g_dbus_node_info_new_for_xml (xml, &error);
++  g_assert_no_error (error);
++  own = g_dbus_connection_register_object (bus, OWN_PATH, node->interfaces[0],
++                                           &handlers, &f, NULL, &error);
++  g_assert_no_error (error);
++  other = g_dbus_connection_register_object (bus, OTHER_PATH, node->interfaces[0],
++                                             &handlers, &f, NULL, &error);
++  g_assert_no_error (error);
++
++  deadline = g_timeout_add_seconds (5, expire, &expired);
++  mm_manager_new (bus, G_DBUS_OBJECT_MANAGER_CLIENT_FLAGS_DO_NOT_AUTO_START, NULL, on_manager, &f);
++  while (!expired && !f.manager)
++    g_main_context_iteration (NULL, TRUE);
++  g_assert_nonnull (f.manager);
++  proxy = g_dbus_object_manager_get_object (G_DBUS_OBJECT_MANAGER (f.manager), MODEM_PATH);
++  g_assert_nonnull (proxy);
++  origin = calls_mm_origin_new (MM_OBJECT (proxy), "fixture");
++  g_signal_connect (origin, "call-added", G_CALLBACK (on_visible), &f);
++  while (!expired && !calls_origin_is_available (CALLS_ORIGIN (origin)))
++    g_main_context_iteration (NULL, TRUE);
++  g_assert_false (expired);
++  calls_origin_dial (CALLS_ORIGIN (origin), "fixture");
++  /* CreateCall and CallAdded resolve two proxies for the local path. */
++  while (!expired && (!f.started || f.own_reads < 2 || !f.other_reads))
++    g_main_context_iteration (NULL, TRUE);
++  g_assert_false (expired);
++  fail_draft (bus, OTHER_PATH);
++  fail_draft (bus, OWN_PATH);
++  while (!expired && !f.deleted)
++    g_main_context_iteration (NULL, TRUE);
++  g_assert_cmpuint (f.deleted, ==, 1);
++
++  /* Wait for DeleteCall's asynchronous completion and its reference. */
++  alive = origin;
++  g_object_add_weak_pointer (G_OBJECT (origin), &alive);
++  calls_mm_origin_retire (origin);
++  g_clear_object (&origin);
++  while (!expired && alive)
++    g_main_context_iteration (NULL, TRUE);
++  g_assert_null (alive);
++  g_assert_false (expired);
++  g_source_remove (deadline);
++  g_assert_cmpuint (f.started, ==, 1);
++  g_assert_cmpuint (f.deleted, ==, 1);
++  g_assert_cmpuint (f.visible, ==, 0);
++  g_dbus_connection_unregister_object (bus, other);
++  g_dbus_connection_unregister_object (bus, own);
++  g_dbus_interface_skeleton_unexport (sim);
++  g_dbus_object_manager_server_set_connection (server, NULL);
++  g_object_unref (f.manager);
++}
++
++
++int
++main (int argc, char **argv)
++{
++  g_autoptr (GTestDBus) sandbox = NULL;
++  g_autoptr (GDBusConnection) bus = NULL;
++  g_autoptr (GError) error = NULL;
++  int result;
++
++  g_test_init (&argc, &argv, NULL);
++  sandbox = g_test_dbus_new (G_TEST_DBUS_NONE);
++  g_test_dbus_up (sandbox);
++  bus = g_dbus_connection_new_for_address_sync (g_test_dbus_get_bus_address (sandbox),
++                                                G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT |
++                                                G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION,
++                                                NULL, NULL, &error);
++  g_assert_no_error (error);
++  g_test_add_data_func ("/mm/failed-outgoing-draft", bus, test_failed_draft);
++  result = g_test_run ();
++  g_dbus_connection_close_sync (bus, NULL, &error);
++  g_assert_no_error (error);
++  g_clear_object (&bus);
++  g_test_dbus_down (sandbox);
++  return result;
++}

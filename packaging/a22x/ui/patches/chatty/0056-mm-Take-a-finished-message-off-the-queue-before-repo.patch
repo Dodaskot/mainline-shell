@@ -1,0 +1,35 @@
+From 0e6211719a5f212ebd692e7c2335a9fe605c1377 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 02:46:56 +0100
+Subject: [PATCH 56/64] mm: Take a finished message off the queue before
+ reporting it
+
+A callback that sends the next message at once found the finished one still at the head of the queue and started it again, without a line, and the new one was reported twice. Checked by /schedule/several, added with the scheduled messages.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/mm/chatty-mm-chat.c | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/src/mm/chatty-mm-chat.c b/src/mm/chatty-mm-chat.c
+index 4985e96..d8b58d5 100644
+--- a/src/mm/chatty-mm-chat.c
++++ b/src/mm/chatty-mm-chat.c
+@@ -351,11 +351,13 @@ mm_chat_send_message_cb (GObject      *object,
+   if (error || !buddy || is_mms) {
+     self->sender_index = 0;
+     chatty_mm_route_finish (message);
++    /* The callback may send the next message right away. It must not find
++     * this one still at the head of the queue. */
++    g_object_unref (g_queue_pop_head (self->message_queue));
+     if (error)
+       g_task_return_error (task, g_steal_pointer (&error));
+     else
+       g_task_return_boolean (task, TRUE);
+-    g_object_unref (g_queue_pop_head (self->message_queue));
+   }
+ 
+   mm_chat_send_message_from_queue (self);
+-- 
+2.56.1
+

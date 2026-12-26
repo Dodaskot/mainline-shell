@@ -1,0 +1,1315 @@
+A quick setting with a switch for each SIM. Turning it off is one tap. As long
+as calls cannot go over Wi-Fi, turning it on leads to the explanation in
+Settings, and so does a question of the operator. Nothing is shown or changed
+on the lock screen. The test covers the mark in the top panel as well.
+Group: 3 (A22x). Needs 0063.
+---
+diff --git a/plugins/meson.build b/plugins/meson.build
+index ce8b004..2b7bfa5 100644
+--- a/plugins/meson.build
++++ b/plugins/meson.build
+@@ -80,6 +80,7 @@ quick_setting_plugins = [
+   'simple-custom-quick-setting',
+   'ssh-quick-setting',
+   'syncthing-quick-setting',
++  'wifi-calling-quick-setting',
+   'wifi-hotspot-quick-setting',
+ ]
+ 
+diff --git a/plugins/wifi-calling-quick-setting/meson.build b/plugins/wifi-calling-quick-setting/meson.build
+new file mode 100644
+index 0000000..7a56d49
+--- /dev/null
++++ b/plugins/wifi-calling-quick-setting/meson.build
+@@ -0,0 +1,42 @@
++name = 'wifi-calling-quick-setting'
++
++wifi_calling_quick_setting_resources = gnome.compile_resources(
++  'phosh-plugin-wifi-calling-quick-setting-resources',
++  'phosh-plugin-wifi-calling-quick-setting.gresources.xml',
++  c_name: 'phosh_plugin_wifi_calling_quick_setting',
++)
++
++wifi_calling_quick_setting_plugin_sources = files(
++  'wifi-calling-quick-setting.c',
++  'phosh-plugin-wifi-calling-quick-setting.c',
++)
++
++phosh_wifi_calling_quick_setting_plugin = shared_module(
++  'phosh-plugin-wifi-calling-quick-setting',
++  wifi_calling_quick_setting_plugin_sources,
++  wifi_calling_quick_setting_resources,
++  c_args: [
++    '-DG_LOG_DOMAIN="phosh-plugin-@0@"'.format(name),
++    '-DPLUGIN_NAME="@0@"'.format(name),
++  ],
++  dependencies: plugin_dep,
++  install: true,
++  install_dir: plugins_dir,
++)
++
++pluginconf = configuration_data()
++pluginconf.set('name', name)
++pluginconf.set('plugins_dir', plugins_dir)
++
++i18n.merge_file(
++  input: configure_file(
++    input: name + '.desktop.in.in',
++    output: name + '.desktop.in',
++    configuration: pluginconf,
++  ),
++  output: name + '.plugin',
++  po_dir: meson.project_source_root() / 'po',
++  install: true,
++  install_dir: plugins_dir,
++  type: 'desktop',
++)
+diff --git a/plugins/wifi-calling-quick-setting/phosh-plugin-wifi-calling-quick-setting.c b/plugins/wifi-calling-quick-setting/phosh-plugin-wifi-calling-quick-setting.c
+new file mode 100644
+index 0000000..d27342c
+--- /dev/null
++++ b/plugins/wifi-calling-quick-setting/phosh-plugin-wifi-calling-quick-setting.c
+@@ -0,0 +1,39 @@
++/*
++ * Copyright (C) 2024 The Phosh Developers
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * Author: Guido Günther <agx@sigxcpu.org>
++ */
++
++#include "wifi-calling-quick-setting.h"
++#include "phosh-plugin.h"
++
++
++char **g_io_phosh_plugin_wifi_calling_quick_setting_query (void);
++
++
++void
++g_io_module_load (GIOModule *module)
++{
++  g_type_module_use (G_TYPE_MODULE (module));
++
++  g_io_extension_point_implement (PHOSH_PLUGIN_EXTENSION_POINT_QUICK_SETTING_WIDGET,
++                                  PHOSH_TYPE_WIFI_CALLING_QUICK_SETTING,
++                                  PLUGIN_NAME,
++                                  10);
++}
++
++void
++g_io_module_unload (GIOModule *module)
++{
++}
++
++
++char **
++g_io_phosh_plugin_wifi_calling_quick_setting_query (void)
++{
++  char *extension_points[] = {PHOSH_PLUGIN_EXTENSION_POINT_QUICK_SETTING_WIDGET, NULL};
++
++  return g_strdupv (extension_points);
++}
+diff --git a/plugins/wifi-calling-quick-setting/phosh-plugin-wifi-calling-quick-setting.gresources.xml b/plugins/wifi-calling-quick-setting/phosh-plugin-wifi-calling-quick-setting.gresources.xml
+new file mode 100644
+index 0000000..5b6da2f
+--- /dev/null
++++ b/plugins/wifi-calling-quick-setting/phosh-plugin-wifi-calling-quick-setting.gresources.xml
+@@ -0,0 +1,6 @@
++<?xml version="1.0" encoding="utf-8"?>
++<gresources>
++  <gresource prefix="/mobi/phosh/plugins/wifi-calling-quick-setting/">
++    <file preprocess="xml-stripblanks">qs.ui</file>
++  </gresource>
++</gresources>
+diff --git a/plugins/wifi-calling-quick-setting/qs.ui b/plugins/wifi-calling-quick-setting/qs.ui
+new file mode 100644
+index 0000000..cdfd8ec
+--- /dev/null
++++ b/plugins/wifi-calling-quick-setting/qs.ui
+@@ -0,0 +1,58 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<interface>
++  <requires lib="gtk+" version="3.24"/>
++  <template class="PhoshWifiCallingQuickSetting" parent="PhoshQuickSetting">
++    <property name="status-icon">info</property>
++    <property name="status-page">status_page</property>
++    <property name="long-press-action-name">panel.launch-panel</property>
++    <property name="long-press-action-target">(&quot;wwan&quot;, [&lt;&quot;show-wifi-calling&quot;&gt;])</property>
++    <signal name="clicked" handler="on_clicked" object="PhoshWifiCallingQuickSetting" swapped="yes"/>
++  </template>
++  <object class="PhoshStatusIcon" id="info">
++    <property name="visible">1</property>
++    <property name="icon-name">wifi-calling-symbolic</property>
++    <property name="info" translatable="yes" comments="Quick setting for calls over Wi-Fi">Wi-Fi Calling</property>
++  </object>
++  <object class="PhoshStatusPage" id="status_page">
++    <property name="visible">1</property>
++    <property name="title" translatable="yes">Wi-Fi Calling</property>
++    <property name="content">content</property>
++    <property name="footer">settings</property>
++  </object>
++  <object class="GtkBox" id="content">
++    <property name="visible">1</property>
++    <property name="hexpand">1</property>
++    <property name="orientation">vertical</property>
++    <property name="spacing">6</property>
++    <child>
++      <object class="GtkLabel" id="notice">
++        <property name="no-show-all">1</property>
++        <property name="wrap">1</property>
++        <property name="wrap-mode">word-char</property>
++        <property name="xalign">0</property>
++      </object>
++    </child>
++    <child>
++      <object class="GtkListBox" id="lines">
++        <property name="visible">1</property>
++        <property name="selection-mode">none</property>
++        <signal name="row-activated" handler="on_row_activated"/>
++        <style>
++          <class name="content"/>
++        </style>
++      </object>
++    </child>
++  </object>
++  <object class="GtkButton" id="settings">
++    <property name="visible">1</property>
++    <property name="action-name">panel.launch-panel</property>
++    <property name="action-target">(&quot;wwan&quot;, [&lt;&quot;show-wifi-calling&quot;&gt;])</property>
++    <child>
++      <object class="GtkLabel">
++        <property name="visible">1</property>
++        <property name="label" translatable="yes" comments="Open Wi-Fi calling in Settings">Wi-Fi Calling Settings</property>
++        <property name="ellipsize">end</property>
++      </object>
++    </child>
++  </object>
++</interface>
+diff --git a/plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c b/plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
+new file mode 100644
+index 0000000..2267f6b
+--- /dev/null
++++ b/plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
+@@ -0,0 +1,287 @@
++/*
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#include "../line-choice-quick-setting/a22x-line-style.h"
++#include "plugin-shell.h"
++#include "wifi-calling-quick-setting.h"
++#include "wwan/phosh-wwan-lines.h"
++#include "wwan/phosh-wwan-mm.h"
++
++#include <glib/gi18n.h>
++#include <handy.h>
++
++/**
++ * PhoshWifiCallingQuickSetting:
++ *
++ * Wi-Fi calling for each SIM, while the panel is unlocked. Turning it off is
++ * one tap. Turning it on is one tap as soon as calls can go over Wi-Fi, and
++ * leads to the explanation in Settings before that. Questions of an operator
++ * are answered only in Settings.
++ */
++
++struct _PhoshWifiCallingQuickSetting {
++  PhoshQuickSetting parent;
++
++  PhoshStatusIcon  *info;
++  GtkLabel         *notice;
++  GtkListBox       *lines;
++
++  PhoshWifiCalling *calling;
++  GSettings        *styles;
++  gboolean          failed;
++  gboolean          destroyed;
++};
++
++G_DEFINE_TYPE (PhoshWifiCallingQuickSetting, phosh_wifi_calling_quick_setting,
++               PHOSH_TYPE_QUICK_SETTING)
++
++
++static gboolean
++can_show (PhoshWifiCallingQuickSetting *self)
++{
++  return !self->destroyed && phosh_quick_setting_get_can_show_status (PHOSH_QUICK_SETTING (self)) &&
++         !phosh_shell_get_locked (phosh_shell_get_default ());
++}
++
++
++static void
++on_clicked (PhoshWifiCallingQuickSetting *self)
++{
++  gboolean showing = phosh_quick_setting_get_showing_status (PHOSH_QUICK_SETTING (self));
++
++  if (can_show (self))
++    g_signal_emit_by_name (self, showing ? "hide-status" : "show-status");
++}
++
++
++static void
++open_settings (PhoshWifiCallingQuickSetting *self)
++{
++  GActionGroup *panel = gtk_widget_get_action_group (GTK_WIDGET (self), "panel");
++
++  if (panel && g_action_group_get_action_enabled (panel, "launch-panel"))
++    g_action_group_activate_action (panel, "launch-panel",
++                                    g_variant_new_parsed ("('wwan', [<'show-wifi-calling'>])"));
++}
++
++
++static const char *
++line_text (const PhoshWifiCallingLine *line)
++{
++  if (!line->known)
++    return _("SIM not read yet");
++  if (line->call)
++    return _("Call over Wi-Fi");
++  if (!line->can_change)
++    return _("Can be changed after the call");
++  if (!line->allowed)
++    return _("Off");
++  if (line->asks)
++    return _("The operator needs your answer");
++  if (line->refused)
++    return _("Refused by the operator");
++  if (!line->voice)
++    return _("Test only, calls use the mobile network");
++  return line->registered ? _("Calls go over Wi-Fi") : _("Ready when needed");
++}
++
++
++static void
++choose (PhoshWifiCallingQuickSetting *self, GtkListBoxRow *row)
++{
++  const char *modem = g_object_get_data (G_OBJECT (row), "modem");
++  const guint64 *epoch = g_object_get_data (G_OBJECT (row), "epoch");
++  const PhoshWifiCallingLine *line;
++
++  if (!self->calling || !can_show (self) || !modem)
++    return;
++
++  /* The row can be older than the card in the slot. */
++  line = phosh_wifi_calling_find (self->calling, modem);
++  if (!line || line->epoch != *epoch || !line->known || !line->can_change)
++    return;
++
++  if (line->asks || (!line->allowed && !line->voice)) {
++    open_settings (self);
++    return;
++  }
++  self->failed = FALSE;
++  phosh_wifi_calling_set_allowed (self->calling, modem, *epoch, !line->allowed);
++}
++
++
++static void
++on_row_activated (GtkListBox *list, GtkListBoxRow *row, PhoshWifiCallingQuickSetting *self)
++{
++  choose (self, row);
++}
++
++
++/* The switch never decides on its own: it shows what the service has saved. */
++static gboolean
++on_state_set (GtkSwitch *check, gboolean state, PhoshWifiCallingQuickSetting *self)
++{
++  const PhoshWifiCallingLine *line = NULL;
++  GtkWidget *row = gtk_widget_get_ancestor (GTK_WIDGET (check), GTK_TYPE_LIST_BOX_ROW);
++
++  if (row && self->calling)
++    line = phosh_wifi_calling_find (self->calling, g_object_get_data (G_OBJECT (row), "modem"));
++  if (line && state == line->allowed)
++    return TRUE;
++  if (line)
++    choose (self, GTK_LIST_BOX_ROW (row));
++  gtk_switch_set_active (check, line && line->allowed);
++  return TRUE;
++}
++
++
++static GtkWidget *
++row_new (PhoshWifiCallingQuickSetting *self, const PhoshWifiCallingLine *line)
++{
++  GtkWidget *row = hdy_action_row_new ();
++  GtkWidget *check = gtk_switch_new ();
++  g_autofree char *sim = g_strdup_printf (_("SIM %u"), line->slot);
++  g_autofree char *title = a22x_style_label (self->styles, line->slot, sim, NULL);
++
++  hdy_preferences_row_set_title (HDY_PREFERENCES_ROW (row), title);
++  hdy_action_row_set_subtitle (HDY_ACTION_ROW (row), line_text (line));
++  hdy_action_row_set_subtitle_lines (HDY_ACTION_ROW (row), 0);
++  gtk_list_box_row_set_activatable (GTK_LIST_BOX_ROW (row), TRUE);
++
++  gtk_switch_set_active (GTK_SWITCH (check), line->known && line->allowed);
++  gtk_widget_set_valign (check, GTK_ALIGN_CENTER);
++  gtk_container_add (GTK_CONTAINER (row), check);
++  gtk_widget_set_sensitive (row, line->known && line->can_change);
++
++  g_signal_connect_object (check, "state-set", G_CALLBACK (on_state_set), self, 0);
++  g_object_set_data_full (G_OBJECT (row), "modem", g_strdup (line->modem), g_free);
++  g_object_set_data_full (G_OBJECT (row), "epoch", g_memdup2 (&line->epoch, sizeof line->epoch),
++                          g_free);
++  gtk_widget_show_all (row);
++  return row;
++}
++
++
++static void
++clear_rows (PhoshWifiCallingQuickSetting *self)
++{
++  g_autoptr (GList) rows = gtk_container_get_children (GTK_CONTAINER (self->lines));
++
++  for (GList *row = rows; row; row = row->next)
++    gtk_widget_destroy (row->data);
++}
++
++
++static void
++update (PhoshWifiCallingQuickSetting *self)
++{
++  GPtrArray *lines = self->calling ? phosh_wifi_calling_get_lines (self->calling) : NULL;
++  const char *notice = NULL;
++  gboolean active = FALSE, showing;
++
++  if (self->destroyed)
++    return;
++
++  for (guint i = 0; lines && i < lines->len; i++) {
++    const PhoshWifiCallingLine *line = g_ptr_array_index (lines, i);
++
++    active |= line->known && line->allowed && line->voice;
++  }
++  phosh_quick_setting_set_active (PHOSH_QUICK_SETTING (self), active);
++
++  /* The names of the cards are not for the lock screen. */
++  showing = can_show (self) && phosh_quick_setting_get_showing_status (PHOSH_QUICK_SETTING (self));
++  clear_rows (self);
++  if (!showing) {
++    self->failed = FALSE;
++  } else if (!lines || !lines->len) {
++    notice = _("Wi-Fi calling is not available now.");
++  } else {
++    for (guint i = 0; i < lines->len; i++)
++      gtk_list_box_insert (self->lines, row_new (self, g_ptr_array_index (lines, i)), -1);
++    if (self->failed)
++      notice = _("The change was not accepted.");
++  }
++  gtk_widget_set_visible (GTK_WIDGET (self->lines), showing && lines && lines->len);
++  gtk_label_set_text (self->notice, notice);
++  gtk_widget_set_visible (GTK_WIDGET (self->notice), notice != NULL);
++}
++
++
++static void
++on_failed (PhoshWifiCallingQuickSetting *self)
++{
++  self->failed = TRUE;
++}
++
++
++/* The provider gets its bus some time after the start of the shell. */
++static void
++find_calling (PhoshWifiCallingQuickSetting *self)
++{
++  PhoshWWan *wwan = phosh_shell_get_wwan (phosh_shell_get_default ());
++  PhoshWifiCalling *calling = phosh_wwan_mm_get_wifi_calling (wwan);
++
++  if (self->calling || !calling || self->destroyed)
++    return;
++
++  self->calling = g_object_ref (calling);
++  g_signal_connect_object (calling, "changed", G_CALLBACK (update), self, G_CONNECT_SWAPPED);
++  g_signal_connect_object (calling, "failed", G_CALLBACK (on_failed), self, G_CONNECT_SWAPPED);
++  update (self);
++}
++
++
++static void
++phosh_wifi_calling_quick_setting_destroy (GtkWidget *widget)
++{
++  PhoshWifiCallingQuickSetting *self = PHOSH_WIFI_CALLING_QUICK_SETTING (widget);
++
++  self->destroyed = TRUE;
++  if (self->calling)
++    g_signal_handlers_disconnect_by_data (self->calling, self);
++  g_clear_object (&self->calling);
++  g_clear_object (&self->styles);
++
++  GTK_WIDGET_CLASS (phosh_wifi_calling_quick_setting_parent_class)->destroy (widget);
++}
++
++
++static void
++phosh_wifi_calling_quick_setting_class_init (PhoshWifiCallingQuickSettingClass *klass)
++{
++  GtkWidgetClass *widget_class = GTK_WIDGET_CLASS (klass);
++
++  widget_class->destroy = phosh_wifi_calling_quick_setting_destroy;
++
++  gtk_widget_class_set_template_from_resource (
++    widget_class, "/mobi/phosh/plugins/wifi-calling-quick-setting/qs.ui");
++  gtk_widget_class_bind_template_child (widget_class, PhoshWifiCallingQuickSetting, info);
++  gtk_widget_class_bind_template_child (widget_class, PhoshWifiCallingQuickSetting, notice);
++  gtk_widget_class_bind_template_child (widget_class, PhoshWifiCallingQuickSetting, lines);
++  gtk_widget_class_bind_template_callback (widget_class, on_clicked);
++  gtk_widget_class_bind_template_callback (widget_class, on_row_activated);
++}
++
++
++static void
++phosh_wifi_calling_quick_setting_init (PhoshWifiCallingQuickSetting *self)
++{
++  PhoshWWan *wwan = phosh_shell_get_wwan (phosh_shell_get_default ());
++
++  gtk_widget_init_template (GTK_WIDGET (self));
++
++  self->styles = a22x_line_styles ();
++  g_object_bind_property (self, "can-show-status", self, "sensitive", G_BINDING_SYNC_CREATE);
++  g_signal_connect_object (phosh_shell_get_default (), "notify::locked",
++                           G_CALLBACK (update), self, G_CONNECT_SWAPPED);
++  g_signal_connect (self, "notify::can-show-status", G_CALLBACK (update), NULL);
++  g_signal_connect (self, "notify::showing-status", G_CALLBACK (update), NULL);
++  if (PHOSH_IS_WWAN_LINES (wwan))
++    g_signal_connect_object (wwan, "lines-changed", G_CALLBACK (find_calling), self,
++                             G_CONNECT_SWAPPED);
++  find_calling (self);
++  update (self);
++}
+diff --git a/plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.desktop.in.in b/plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.desktop.in.in
+new file mode 100644
+index 0000000..ebca27d
+--- /dev/null
++++ b/plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.desktop.in.in
+@@ -0,0 +1,8 @@
++[Plugin]
++# Translators: This is an internal id, no need to translate it
++Id=@name@
++Name=Wi-Fi Calling
++Types=quick-setting;
++Comment=Turn calls over Wi-Fi on or off for each SIM
++Plugin=@plugins_dir@/libphosh-plugin-@name@.so
++Icon=wifi-calling-symbolic
+diff --git a/plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.h b/plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.h
+new file mode 100644
+index 0000000..17f6a2b
+--- /dev/null
++++ b/plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.h
+@@ -0,0 +1,21 @@
++/*
++ * Copyright (C) 2024 The Phosh Developers
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * Author: Guido Günther <agx@sigxcpu.org>
++ */
++
++#pragma once
++
++#include "quick-setting.h"
++
++G_BEGIN_DECLS
++
++#define PHOSH_TYPE_WIFI_CALLING_QUICK_SETTING phosh_wifi_calling_quick_setting_get_type ()
++
++G_DECLARE_FINAL_TYPE (PhoshWifiCallingQuickSetting,
++                      phosh_wifi_calling_quick_setting,
++                      PHOSH, WIFI_CALLING_QUICK_SETTING, PhoshQuickSetting)
++
++G_END_DECLS
+diff --git a/po/POTFILES.in b/po/POTFILES.in
+index 06d9ddf..42faf00 100644
+--- a/po/POTFILES.in
++++ b/po/POTFILES.in
+@@ -20,6 +20,7 @@ plugins/ssh-quick-setting/ssh-quick-setting.desktop.in.in
+ plugins/syncthing-quick-setting/syncthing-quick-setting.desktop.in.in
+ plugins/ticket-box/ticket-box.desktop.in.in
+ plugins/upcoming-events/upcoming-events.desktop.in.in
++plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.desktop.in.in
+ plugins/wifi-hotspot-quick-setting/wifi-hotspot-quick-setting.desktop.in.in
+ 
+ # Source files
+@@ -165,5 +166,7 @@ plugins/screenshot-quick-setting/screenshot-quick-setting.desktop.in.in
+ plugins/ssh-quick-setting/ssh-quick-setting.c
+ plugins/syncthing-quick-setting/qs.ui
+ plugins/syncthing-quick-setting/syncthing-quick-setting.c
++plugins/wifi-calling-quick-setting/qs.ui
++plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
+ plugins/wifi-hotspot-quick-setting/status-page.ui
+ plugins/wifi-hotspot-quick-setting/wifi-hotspot-quick-setting.c
+diff --git a/po/de.po b/po/de.po
+index f8925ae..104a291 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -1622,3 +1622,63 @@ msgstr "Mobile Daten sind nicht verbunden"
+ #: src/wwan/wwan-manager.c
+ msgid "Check in Settings which SIM is used for mobile data."
+ msgstr "Prüfen Sie in den Einstellungen, welche SIM für mobile Daten verwendet wird."
++
++#: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.desktop.in.in
++msgid "Wi-Fi Calling"
++msgstr "WLAN-Anrufe"
++
++#: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.desktop.in.in
++msgid "Turn calls over Wi-Fi on or off for each SIM"
++msgstr "Schaltet WLAN-Anrufe für jede SIM ein oder aus"
++
++#: plugins/wifi-calling-quick-setting/qs.ui
++msgid "Wi-Fi Calling Settings"
++msgstr "Einstellungen für WLAN-Anrufe"
++
++#: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
++msgid "SIM not read yet"
++msgstr "SIM noch nicht gelesen"
++
++#: src/wwan-info.c
++msgid "Call over Wi-Fi"
++msgstr "Anruf über WLAN"
++
++#: src/wwan-info.c
++msgid "Wi-Fi calling"
++msgstr "WLAN-Anrufe"
++
++#: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
++msgid "Can be changed after the call"
++msgstr "Änderung nach dem Anruf möglich"
++
++#: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
++msgid "Off"
++msgstr "Aus"
++
++#: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
++msgid "The operator needs your answer"
++msgstr "Der Anbieter braucht Ihre Antwort"
++
++#: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
++msgid "Refused by the operator"
++msgstr "Vom Anbieter abgelehnt"
++
++#: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
++msgid "Test only, calls use the mobile network"
++msgstr "Nur Test, Anrufe nutzen das Mobilfunknetz"
++
++#: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
++msgid "Calls go over Wi-Fi"
++msgstr "Anrufe laufen über WLAN"
++
++#: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
++msgid "Ready when needed"
++msgstr "Bereit, wenn nötig"
++
++#: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
++msgid "Wi-Fi calling is not available now."
++msgstr "WLAN-Anrufe sind gerade nicht verfügbar."
++
++#: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
++msgid "The change was not accepted."
++msgstr "Die Änderung wurde nicht angenommen."
+diff --git a/po/uk.po b/po/uk.po
+index 20616e9..eb783c7 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -1823,3 +1823,63 @@ msgstr "Мобільні дані не підключено"
+ #: src/wwan/wwan-manager.c
+ msgid "Check in Settings which SIM is used for mobile data."
+ msgstr "Перевірте в Налаштуваннях, яку SIM вибрано для мобільних даних."
++
++#: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.desktop.in.in
++msgid "Wi-Fi Calling"
++msgstr "Дзвінки через Wi-Fi"
++
++#: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.desktop.in.in
++msgid "Turn calls over Wi-Fi on or off for each SIM"
++msgstr "Вмикає або вимикає дзвінки через Wi-Fi для кожної SIM"
++
++#: plugins/wifi-calling-quick-setting/qs.ui
++msgid "Wi-Fi Calling Settings"
++msgstr "Налаштування дзвінків через Wi-Fi"
++
++#: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
++msgid "SIM not read yet"
++msgstr "SIM ще не прочитано"
++
++#: src/wwan-info.c
++msgid "Call over Wi-Fi"
++msgstr "Дзвінок через Wi-Fi"
++
++#: src/wwan-info.c
++msgid "Wi-Fi calling"
++msgstr "Дзвінки через Wi-Fi"
++
++#: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
++msgid "Can be changed after the call"
++msgstr "Змінити можна після дзвінка"
++
++#: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
++msgid "Off"
++msgstr "Вимкнено"
++
++#: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
++msgid "The operator needs your answer"
++msgstr "Оператор чекає на вашу відповідь"
++
++#: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
++msgid "Refused by the operator"
++msgstr "Оператор відмовив"
++
++#: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
++msgid "Test only, calls use the mobile network"
++msgstr "Лише перевірка, дзвінки йдуть через мобільну мережу"
++
++#: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
++msgid "Calls go over Wi-Fi"
++msgstr "Дзвінки йдуть через Wi-Fi"
++
++#: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
++msgid "Ready when needed"
++msgstr "Готово, коли знадобиться"
++
++#: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
++msgid "Wi-Fi calling is not available now."
++msgstr "Дзвінки через Wi-Fi зараз недоступні."
++
++#: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
++msgid "The change was not accepted."
++msgstr "Зміну не прийнято."
+diff --git a/tests/meson.build b/tests/meson.build
+index 69773a7..1cfdb25 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -652,4 +652,30 @@ if get_option('quick-setting-plugins')
+     ],
+     suite: ['unit'],
+   )
++
++  t = executable(
++    'test-wifi-calling',
++    'test-wifi-calling.c',
++    '../plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c',
++    wifi_calling_quick_setting_resources,
++    c_args: test_cflags,
++    pie: true,
++    link_args: test_link_args + [
++      '-Wl,--wrap=phosh_shell_get_default',
++      '-Wl,--wrap=phosh_shell_get_locked',
++      '-Wl,--wrap=phosh_shell_get_wwan',
++    ],
++    dependencies: [phosh_static_lib_dep, testlib_dep, plugin_dep],
++  )
++  test(
++    'wifi-calling',
++    t,
++    env: test_env_unit,
++    depends: [
++      compiled_schemas,
++      line_choice_schemas,
++      phosh_wifi_calling_quick_setting_plugin,
++    ],
++    suite: ['unit'],
++  )
+ endif
+diff --git a/tests/test-wifi-calling.c b/tests/test-wifi-calling.c
+new file mode 100644
+index 0000000..33abc26
+--- /dev/null
++++ b/tests/test-wifi-calling.c
+@@ -0,0 +1,597 @@
++/*
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * The badge and the quick setting of Wi-Fi calling with a mobile service on
++ * a private bus. No call and no radio is involved.
++ */
++
++#include "../plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.h"
++#include "plugin-shell.h"
++#include "wwan-info.h"
++#include "wwan/phosh-wwan-mm.h"
++
++#include <handy.h>
++#include <libmm-glib.h>
++
++#define AUTHORITY "org.a22x.ModemAuthority1"
++
++static PhoshWWan *provider;
++static GObject *shell;
++static gboolean locked;
++
++PhoshShell *__wrap_phosh_shell_get_default (void);
++gboolean    __wrap_phosh_shell_get_locked (PhoshShell *self);
++PhoshWWan * __wrap_phosh_shell_get_wwan (PhoshShell *self);
++
++
++PhoshShell *
++__wrap_phosh_shell_get_default (void)
++{
++  return (PhoshShell *) shell;
++}
++
++
++gboolean
++__wrap_phosh_shell_get_locked (PhoshShell *self)
++{
++  return locked;
++}
++
++
++PhoshWWan *
++__wrap_phosh_shell_get_wwan (PhoshShell *self)
++{
++  return provider;
++}
++
++
++/* Opaque paths, and the second slot comes first in the bus names. */
++static const char * const paths[] = { MM_DBUS_MODEM_PREFIX "/Z", MM_DBUS_MODEM_PREFIX "/A" };
++static const char * const sims[] = { MM_DBUS_PATH "/SIM/Blue", MM_DBUS_PATH "/SIM/Green" };
++static const char xml[] =
++  "<node><interface name='" AUTHORITY "'>"
++  "<method name='GetWifiCalling'>"
++  "<arg type='u' direction='out'/><arg type='a{oa{sv}}' direction='out'/></method>"
++  "<method name='SetWifiCalling'><arg type='o' direction='in'/><arg type='t' direction='in'/>"
++  "<arg type='a{sv}' direction='in'/></method>"
++  "<signal name='WifiCallingChanged'/></interface></node>";
++
++typedef struct {
++  guint64     epoch;
++  const char *state;
++  gboolean    allowed, early, voice, registered, call, fixed;
++} Line;
++
++typedef struct {
++  GDBusConnection          *bus;
++  GDBusObjectManagerServer *server;
++  GDBusMethodInvocation    *held;
++  GtkWidget                *window;
++  GtkWidget                *info;
++  GtkWidget                *tile;
++  GSimpleAction            *launch;
++  Line                      lines[2];
++  guint                     owner, registration, sets, launched;
++  gboolean                  acquired, unsupported, delay;
++} Fixture;
++
++
++static void
++on_method (GDBusConnection *bus, const char *sender, const char *path, const char *interface,
++           const char *method, GVariant *parameters, GDBusMethodInvocation *call, gpointer data)
++{
++  Fixture *f = data;
++  GVariantBuilder rows;
++  GDBusMessage *msg = g_dbus_method_invocation_get_message (call);
++
++  g_assert_true (g_dbus_message_get_flags (msg) & G_DBUS_MESSAGE_FLAGS_NO_AUTO_START);
++  g_assert_cmpstr (g_dbus_message_get_destination (msg), ==,
++                   g_dbus_connection_get_unique_name (bus));
++
++  if (g_str_equal (method, "SetWifiCalling")) {
++    g_autoptr (GVariant) wish = NULL;
++    const char *modem;
++    guint64 epoch;
++    gboolean allowed;
++    guint i;
++
++    f->sets++;
++    g_variant_get (parameters, "(&ot@a{sv})", &modem, &epoch, &wish);
++    i = !g_str_equal (modem, paths[0]);
++    g_assert_cmpstr (modem, ==, paths[i]);
++    g_assert_cmpuint (g_variant_n_children (wish), ==, 1);
++    g_assert_true (g_variant_lookup (wish, "Allowed", "b", &allowed));
++    if (epoch != f->lines[i].epoch || f->lines[i].fixed) {
++      g_dbus_method_invocation_return_dbus_error (call, "org.freedesktop.ModemManager1.Error.Core."
++                                                        "WrongState", "refused");
++      return;
++    }
++    f->lines[i].allowed = allowed;
++    f->lines[i].state = allowed ? "cellular" : "off";
++    g_dbus_method_invocation_return_value (call, NULL);
++    return;
++  }
++
++  if (f->unsupported) {
++    g_dbus_method_invocation_return_error_literal (call, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_METHOD,
++                                                   "No extension");
++    return;
++  }
++  if (f->delay) {
++    f->held = call;
++    return;
++  }
++
++  g_variant_builder_init (&rows, G_VARIANT_TYPE ("a{oa{sv}}"));
++  for (int i = 1; i >= 0; i--) {
++    Line *line = &f->lines[i];
++    GVariantBuilder row;
++
++    if (!line->epoch)
++      continue;
++    g_variant_builder_init (&row, G_VARIANT_TYPE_VARDICT);
++    g_variant_builder_add (&row, "{sv}", "Number", g_variant_new_uint32 (i + 1));
++    g_variant_builder_add (&row, "{sv}", "Epoch", g_variant_new_uint64 (line->epoch));
++    g_variant_builder_add (&row, "{sv}", "State", g_variant_new_string (line->state));
++    g_variant_builder_add (&row, "{sv}", "Allowed", g_variant_new_boolean (line->allowed));
++    g_variant_builder_add (&row, "{sv}", "EarlyIdentity", g_variant_new_boolean (line->early));
++    g_variant_builder_add (&row, "{sv}", "VoiceAvailable", g_variant_new_boolean (line->voice));
++    g_variant_builder_add (&row, "{sv}", "Registered", g_variant_new_boolean (line->registered));
++    g_variant_builder_add (&row, "{sv}", "CallOverWifi", g_variant_new_boolean (line->call));
++    g_variant_builder_add (&row, "{sv}", "CanChange", g_variant_new_boolean (!line->fixed));
++    g_variant_builder_add (&rows, "{oa{sv}}", paths[i], &row);
++  }
++  g_dbus_method_invocation_return_value (call, g_variant_new ("(ua{oa{sv}})", 1u, &rows));
++}
++
++
++static void
++on_acquired (GDBusConnection *bus, const char *name, gpointer data)
++{
++  ((Fixture *) data)->acquired = TRUE;
++}
++
++
++static void
++on_launch (GSimpleAction *action, GVariant *param, Fixture *f)
++{
++  g_autofree char *text = g_variant_print (param, FALSE);
++
++  g_assert_cmpstr (text, ==, "('wwan', [<'show-wifi-calling'>])");
++  f->launched++;
++}
++
++
++static void
++add_modem (Fixture *f, guint i, MMModemAccessTechnology tech)
++{
++  g_autoptr (MmGdbusObjectSkeleton) object = mm_gdbus_object_skeleton_new (paths[i]);
++  MmGdbusModem *modem = mm_gdbus_modem_skeleton_new ();
++  MmGdbusModem3gpp *network = mm_gdbus_modem3gpp_skeleton_new ();
++
++  mm_gdbus_modem_set_primary_sim_slot (modem, i + 1);
++  mm_gdbus_modem_set_sim (modem, sims[i]);
++  mm_gdbus_modem_set_sim_slots (modem, (const char *[]) { sims[0], sims[1], NULL });
++  mm_gdbus_modem_set_unlock_required (modem, MM_MODEM_LOCK_NONE);
++  mm_gdbus_modem_set_state (modem, MM_MODEM_STATE_REGISTERED);
++  mm_gdbus_modem_set_access_technologies (modem, tech);
++  mm_gdbus_modem_set_signal_quality (modem, g_variant_new ("(ub)", 70, TRUE));
++  mm_gdbus_modem3gpp_set_registration_state (network, MM_MODEM_3GPP_REGISTRATION_STATE_HOME);
++  mm_gdbus_modem3gpp_set_operator_name (network, i ? "Green" : "Blue");
++  mm_gdbus_object_skeleton_set_modem (object, modem);
++  mm_gdbus_object_skeleton_set_modem3gpp (object, network);
++  g_dbus_object_manager_server_export (f->server, G_DBUS_OBJECT_SKELETON (object));
++  g_object_unref (modem);
++  g_object_unref (network);
++}
++
++
++/* Every shown text, icon and switch, in the order of the screen. */
++static void
++describe (GtkWidget *widget, gpointer data)
++{
++  GString *out = data;
++
++  if (!gtk_widget_get_visible (widget))
++    return;
++  if (GTK_IS_LABEL (widget) && *gtk_label_get_text (GTK_LABEL (widget)))
++    g_string_append_printf (out, "%s|", gtk_label_get_text (GTK_LABEL (widget)));
++  if (GTK_IS_SWITCH (widget))
++    g_string_append_printf (out, "%s%s|", gtk_widget_is_sensitive (widget) ? "" : "locked ",
++                            gtk_switch_get_active (GTK_SWITCH (widget)) ? "on" : "off");
++  if (GTK_IS_IMAGE (widget)) {
++    const char *name = NULL;
++
++    gtk_image_get_icon_name (GTK_IMAGE (widget), &name, NULL);
++    if (!g_strcmp0 (name, "wifi-calling-symbolic"))
++      g_string_append_printf (out, "[%s]|",
++                              atk_object_get_name (gtk_widget_get_accessible (widget)));
++  }
++  if (GTK_IS_CONTAINER (widget))
++    gtk_container_forall (GTK_CONTAINER (widget), describe, data);
++}
++
++
++static char *
++screen (GtkWidget *widget)
++{
++  GString *out = g_string_new (NULL);
++
++  describe (widget, out);
++  return g_string_free (out, FALSE);
++}
++
++
++static void
++drain (guint milliseconds)
++{
++  gint64 deadline = g_get_monotonic_time () + 1000 * milliseconds;
++
++  do {
++    g_main_context_iteration (NULL, FALSE);
++    g_usleep (500);
++  } while (g_get_monotonic_time () < deadline);
++}
++
++
++static void
++expect (GtkWidget *widget, const char *wanted)
++{
++  gint64 deadline = g_get_monotonic_time () + 3 * G_TIME_SPAN_SECOND;
++  g_autofree char *text = screen (widget);
++
++  while (g_strcmp0 (text, wanted) && g_get_monotonic_time () < deadline) {
++    drain (2);
++    g_free (text);
++    text = screen (widget);
++  }
++  g_assert_cmpstr (text, ==, wanted);
++}
++
++
++static void
++tell (Fixture *f)
++{
++  g_autoptr (GError) err = NULL;
++
++  g_dbus_connection_emit_signal (f->bus, NULL, MM_DBUS_PATH, AUTHORITY, "WifiCallingChanged",
++                                 NULL, &err);
++  g_assert_no_error (err);
++  drain (30);
++}
++
++
++static GtkWidget *
++content (Fixture *f)
++{
++  PhoshStatusPage *page = phosh_quick_setting_get_status_page (PHOSH_QUICK_SETTING (f->tile));
++
++  return phosh_status_page_get_content (page);
++}
++
++
++static void
++setup (Fixture *f)
++{
++  static const GDBusInterfaceVTable vtable = { .method_call = on_method };
++  g_autoptr (GDBusNodeInfo) node = NULL;
++  g_autoptr (GSimpleActionGroup) panel = g_simple_action_group_new ();
++  g_autoptr (GError) err = NULL;
++  GtkWidget *box;
++
++  gtk_init (NULL, NULL);
++  hdy_init ();
++  shell = g_object_new (G_TYPE_OBJECT, NULL);
++  f->bus = g_bus_get_sync (G_BUS_TYPE_SYSTEM, NULL, &err);
++  g_assert_no_error (err);
++  node = g_dbus_node_info_new_for_xml (xml, &err);
++  g_assert_no_error (err);
++  f->registration = g_dbus_connection_register_object (f->bus, MM_DBUS_PATH, node->interfaces[0],
++                                                       &vtable, f, NULL, &err);
++  g_assert_no_error (err);
++  f->server = g_dbus_object_manager_server_new (MM_DBUS_PATH);
++  add_modem (f, 0, MM_MODEM_ACCESS_TECHNOLOGY_LTE);
++  add_modem (f, 1, MM_MODEM_ACCESS_TECHNOLOGY_5GNR);
++  g_dbus_object_manager_server_set_connection (f->server, f->bus);
++  f->owner = g_bus_own_name_on_connection (f->bus, MM_DBUS_SERVICE, G_BUS_NAME_OWNER_FLAGS_NONE,
++                                           on_acquired, NULL, f, NULL);
++  while (!f->acquired)
++    g_main_context_iteration (NULL, TRUE);
++
++  provider = PHOSH_WWAN (phosh_wwan_mm_new ());
++  f->window = gtk_window_new (GTK_WINDOW_TOPLEVEL);
++  f->launch = g_simple_action_new ("launch-panel", G_VARIANT_TYPE ("(sav)"));
++  g_signal_connect (f->launch, "activate", G_CALLBACK (on_launch), f);
++  g_action_map_add_action (G_ACTION_MAP (panel), G_ACTION (f->launch));
++  gtk_widget_insert_action_group (f->window, "panel", G_ACTION_GROUP (panel));
++  box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
++  f->info = phosh_wwan_info_new ();
++  phosh_wwan_info_set_show_detail (PHOSH_WWAN_INFO (f->info), TRUE);
++  f->tile = g_object_new (PHOSH_TYPE_WIFI_CALLING_QUICK_SETTING, NULL);
++  gtk_container_add (GTK_CONTAINER (box), f->info);
++  gtk_container_add (GTK_CONTAINER (box), f->tile);
++  gtk_container_add (GTK_CONTAINER (f->window), box);
++  gtk_widget_show (f->info);
++  gtk_widget_show (box);
++  gtk_widget_show (f->window);
++  phosh_quick_setting_set_can_show_status (PHOSH_QUICK_SETTING (f->tile), TRUE);
++}
++
++
++static void
++teardown (Fixture *f)
++{
++  gtk_widget_destroy (f->window);
++  drain (10);
++  g_clear_object (&f->launch);
++  g_assert_finalize_object (g_steal_pointer (&provider));
++  g_bus_unown_name (f->owner);
++  g_dbus_connection_unregister_object (f->bus, f->registration);
++  g_dbus_object_manager_server_set_connection (f->server, NULL);
++  g_clear_object (&f->server);
++  g_clear_object (&f->bus);
++  g_clear_object (&shell);
++  drain (20);
++}
++
++
++static gboolean
++in_child (void)
++{
++  if (g_test_subprocess ())
++    return TRUE;
++
++  g_test_trap_subprocess (NULL, 20 * G_TIME_SPAN_SECOND, G_TEST_SUBPROCESS_DEFAULT);
++  g_test_trap_assert_passed ();
++  return FALSE;
++}
++
++
++static void
++test_badge (void)
++{
++  Fixture f = { .lines = { { 7, "proven", TRUE }, { 9, "off" } } };
++  Line *one = &f.lines[0], *two = &f.lines[1];
++  g_autofree char *text = NULL;
++
++  if (!in_child ())
++    return;
++
++  setup (&f);
++  /* An attempt which was withdrawn is no registration. */
++  expect (f.info, "4G|5G|");
++  tell (&f);
++  expect (f.info, "4G|5G|");
++  /* A registration without voice, and a phone which only could. */
++  one->registered = TRUE;
++  tell (&f);
++  expect (f.info, "4G|5G|");
++  one->registered = FALSE;
++  one->voice = two->voice = TRUE;
++  tell (&f);
++  expect (f.info, "4G|5G|");
++
++  two->registered = two->allowed = TRUE;
++  tell (&f);
++  expect (f.info, "4G|5G|[Wi-Fi calling]|");
++  g_assert_cmpstr (gtk_widget_get_tooltip_text (f.info), ==, "Green · 5G · Wi-Fi calling");
++  one->registered = TRUE;
++  two->registered = FALSE;
++  tell (&f);
++  expect (f.info, "4G|[Wi-Fi calling]|5G|");
++
++  /* Only the line in the call loses its technology, and gets it back. */
++  one->call = TRUE;
++  tell (&f);
++  expect (f.info, "[Call over Wi-Fi]|5G|");
++  one->call = FALSE;
++  tell (&f);
++  expect (f.info, "4G|[Wi-Fi calling]|5G|");
++
++  /* A change during a read is not lost behind an old answer. */
++  f.delay = TRUE;
++  tell (&f);
++  g_assert_nonnull (f.held);
++  f.delay = FALSE;
++  one->registered = FALSE;
++  tell (&f);
++  g_dbus_method_invocation_return_value (
++    f.held, g_variant_new_parsed ("(uint32 1, {%o: {'Registered': <true>, 'VoiceAvailable': <true>,"
++                                  "'State': <'x'>, 'Epoch': <uint64 7>}})", paths[0]));
++  expect (f.info, "4G|5G|");
++
++  /* Nothing is left of a service which has gone, or has no such method. */
++  one->registered = TRUE;
++  tell (&f);
++  expect (f.info, "4G|[Wi-Fi calling]|5G|");
++  f.unsupported = TRUE;
++  tell (&f);
++  expect (f.info, "4G|5G|");
++  f.unsupported = FALSE;
++  tell (&f);
++  expect (f.info, "4G|[Wi-Fi calling]|5G|");
++  g_bus_unown_name (f.owner);
++  drain (50);
++  text = screen (f.info);
++  g_assert_null (strstr (text, "Wi-Fi"));
++  f.owner = g_bus_own_name_on_connection (f.bus, MM_DBUS_SERVICE, G_BUS_NAME_OWNER_FLAGS_NONE,
++                                          on_acquired, NULL, &f, NULL);
++  teardown (&f);
++}
++
++
++static GtkListBoxRow *
++row (Fixture *f, guint i)
++{
++  g_autoptr (GList) children = gtk_container_get_children (GTK_CONTAINER (content (f)));
++
++  return gtk_list_box_get_row_at_index (GTK_LIST_BOX (g_list_last (children)->data), i);
++}
++
++
++static void
++tap (Fixture *f, guint i)
++{
++  GtkListBoxRow *r = row (f, i);
++
++  g_signal_emit_by_name (gtk_widget_get_parent (GTK_WIDGET (r)), "row-activated", r);
++  drain (30);
++}
++
++
++static GtkWidget *
++find_switch (GtkWidget *widget)
++{
++  g_autoptr (GList) children = NULL;
++
++  if (GTK_IS_SWITCH (widget) || !GTK_IS_CONTAINER (widget))
++    return GTK_IS_SWITCH (widget) ? widget : NULL;
++  children = gtk_container_get_children (GTK_CONTAINER (widget));
++  for (GList *l = children; l; l = l->next) {
++    GtkWidget *found = find_switch (l->data);
++
++    if (found)
++      return found;
++  }
++  return NULL;
++}
++
++
++static void
++test_tile (void)
++{
++  Fixture f = { .lines = { { 7, "off" }, { 9, "off" } } };
++  Line *one = &f.lines[0], *two = &f.lines[1];
++  PhoshQuickSetting *tile;
++
++  if (!in_child ())
++    return;
++
++  setup (&f);
++  tile = PHOSH_QUICK_SETTING (f.tile);
++  drain (100);
++  /* No name of a card before the page is open. */
++  expect (content (&f), "");
++  phosh_quick_setting_set_showing_status (tile, TRUE);
++  expect (content (&f), "SIM 1|Off|off|SIM 2|Off|off|");
++
++  /* Without voice the explanation comes first, in Settings. */
++  tap (&f, 1);
++  g_assert_cmpuint (f.sets, ==, 0);
++  g_assert_cmpuint (f.launched, ==, 1);
++  gtk_switch_set_active (GTK_SWITCH (find_switch (GTK_WIDGET (row (&f, 0)))), TRUE);
++  drain (30);
++  g_assert_cmpuint (f.sets, ==, 0);
++  g_assert_cmpuint (f.launched, ==, 2);
++  expect (content (&f), "SIM 1|Off|off|SIM 2|Off|off|");
++
++  /* A test is not "on" for the tile, but one tap turns it off. */
++  one->allowed = TRUE;
++  one->state = "proven";
++  tell (&f);
++  expect (content (&f), "SIM 1|Test only, calls use the mobile network|on|SIM 2|Off|off|");
++  g_assert_false (phosh_quick_setting_get_active (tile));
++  tap (&f, 0);
++  g_assert_cmpuint (f.sets, ==, 1);
++  g_assert_false (one->allowed);
++  expect (content (&f), "SIM 1|Off|off|SIM 2|Off|off|");
++
++  /* The operator does not offer it. That is no "on" and no "test". */
++  one->allowed = TRUE;
++  one->state = "epdg-refused-10500-network-failure";
++  tell (&f);
++  expect (content (&f), "SIM 1|Refused by the operator|on|SIM 2|Off|off|");
++  one->allowed = FALSE;
++  one->state = "off";
++
++  /* With voice one tap is enough, for this card only. */
++  one->voice = two->voice = TRUE;
++  tell (&f);
++  tap (&f, 1);
++  g_assert_cmpuint (f.sets, ==, 2);
++  g_assert_true (two->allowed && !one->allowed);
++  expect (content (&f), "SIM 1|Off|off|SIM 2|Ready when needed|on|");
++  g_assert_true (phosh_quick_setting_get_active (tile));
++
++  /* A question of the operator is answered in Settings. */
++  two->state = "needs-early-identity";
++  tell (&f);
++  expect (content (&f), "SIM 1|Off|off|SIM 2|The operator needs your answer|on|");
++  tap (&f, 1);
++  g_assert_cmpuint (f.sets, ==, 2);
++  g_assert_cmpuint (f.launched, ==, 3);
++  two->state = "cellular";
++
++  /* A call locks both lines, and an unknown card is neither on nor off. */
++  one->fixed = two->fixed = TRUE;
++  two->call = TRUE;
++  tell (&f);
++  expect (content (&f), "SIM 1|Can be changed after the call|locked off|"
++          "SIM 2|Call over Wi-Fi|locked on|");
++  tap (&f, 1);
++  g_assert_cmpuint (f.sets, ==, 2);
++  one->fixed = two->fixed = two->call = FALSE;
++  one->state = "unknown";
++  tell (&f);
++  expect (content (&f), "SIM 1|SIM not read yet|locked off|SIM 2|Ready when needed|on|");
++  one->state = "off";
++  tell (&f);
++
++  /* Another card came, and the tap was for the old one. */
++  one->epoch = 8;
++  tap (&f, 0);
++  g_assert_cmpuint (f.sets, ==, 3);
++  g_assert_false (one->allowed);
++  expect (content (&f), "The change was not accepted.|SIM 1|Off|off|SIM 2|Ready when needed|on|");
++  tap (&f, 0);
++  g_assert_true (one->allowed);
++  expect (content (&f), "SIM 1|Ready when needed|on|SIM 2|Ready when needed|on|");
++
++  /* Locked: no names, no choice and no Settings. */
++  locked = TRUE;
++  g_signal_emit_by_name (tile, "notify::can-show-status", NULL);
++  expect (content (&f), "");
++  locked = FALSE;
++  g_signal_emit_by_name (tile, "notify::can-show-status", NULL);
++  expect (content (&f), "SIM 1|Ready when needed|on|SIM 2|Ready when needed|on|");
++
++  f.unsupported = TRUE;
++  tell (&f);
++  expect (content (&f), "Wi-Fi calling is not available now.|");
++  g_assert_false (phosh_quick_setting_get_active (tile));
++  /* The rows go with the service, before another owner of the name comes. */
++  f.unsupported = FALSE;
++  tell (&f);
++  expect (content (&f), "SIM 1|Ready when needed|on|SIM 2|Ready when needed|on|");
++  g_bus_unown_name (f.owner);
++  expect (content (&f), "Wi-Fi calling is not available now.|");
++  f.owner = g_bus_own_name_on_connection (f.bus, MM_DBUS_SERVICE, G_BUS_NAME_OWNER_FLAGS_NONE,
++                                          on_acquired, NULL, &f, NULL);
++  phosh_quick_setting_set_showing_status (tile, FALSE);
++  teardown (&f);
++}
++
++
++int
++main (int argc, char *argv[])
++{
++  g_autoptr (GTestDBus) bus = NULL;
++  int ret;
++
++  g_test_init (&argc, &argv, NULL);
++  if (!g_test_subprocess ()) {
++    g_autofree char *display = g_strdup (g_getenv ("DISPLAY"));
++
++    bus = g_test_dbus_new (G_TEST_DBUS_NONE);
++    g_test_dbus_up (bus);
++    g_setenv ("DBUS_SYSTEM_BUS_ADDRESS", g_test_dbus_get_bus_address (bus), TRUE);
++    g_setenv ("DISPLAY", display, TRUE);
++  }
++  g_test_add_func ("/phosh/wifi-calling/badge", test_badge);
++  g_test_add_func ("/phosh/wifi-calling/tile", test_tile);
++  ret = g_test_run ();
++  if (bus)
++    g_test_dbus_down (bus);
++  return ret;
++}

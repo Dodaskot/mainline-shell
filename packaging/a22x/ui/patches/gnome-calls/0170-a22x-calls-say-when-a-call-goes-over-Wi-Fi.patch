@@ -1,0 +1,467 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 10:43:43 +0100
+Subject: [PATCH] calls: say when a call goes over Wi-Fi
+
+Show "Wi-Fi call" beside the line of an incoming or running call while the
+service confirms it for this very call with A22xOverWifi. The words leave
+when the call moves to the mobile network. The shell gets the same label.
+Group: 3 (A22x). Patch of s24-wfc-ui, on top of 0169.
+---
+ plugins/provider/mm/calls-mm-call.c | 18 +++++++++
+ po/de.po                            |  5 +++
+ po/uk.po                            |  5 +++
+ src/calls-call.c                    | 57 +++++++++++++++++++++++++++
+ src/calls-call.h                    |  3 ++
+ src/calls-dbus-manager.c            |  6 ++-
+ src/calls-manager.c                 |  2 +
+ src/calls-ui-call-data.c            | 58 +++++++++++++++++++++++++++-
+ src/calls-ui-call-data.h            |  1 +
+ tests/test-mm-call.c                | 60 +++++++++++++++++++++++++++++
+ 10 files changed, 212 insertions(+), 3 deletions(-)
+
+diff --git a/plugins/provider/mm/calls-mm-call.c b/plugins/provider/mm/calls-mm-call.c
+index a45c7c0..2b43caa 100644
+--- a/plugins/provider/mm/calls-mm-call.c
++++ b/plugins/provider/mm/calls-mm-call.c
+@@ -160,6 +160,18 @@ apply_forwarded (CallsMMCall *self,
+ }
+ 
+ 
++/* The call has moved, or the service no longer knows its way. Only a true
++ * value of this very call is a confirmation. */
++static void
++apply_over_wifi (CallsMMCall *self,
++                 GVariant    *value)
++{
++  calls_call_set_over_wifi (CALLS_CALL (self), value &&
++                            g_variant_is_of_type (value, G_VARIANT_TYPE_BOOLEAN) &&
++                            g_variant_get_boolean (value));
++}
++
++
+ /* The service ended an unanswered call for a caller on the other SIM card.
+  * It says so just before the call terminates. */
+ static void
+@@ -258,12 +270,15 @@ on_call_properties (GDBusProxy         *proxy,
+   g_autoptr (GVariant) forwarded = g_variant_lookup_value (changed, "A22xForwarded", NULL);
+   g_autoptr (GVariant) yielded = g_variant_lookup_value (changed, "A22xYielded", NULL);
+   g_autoptr (GVariant) hd = g_variant_lookup_value (changed, "A22xHdVoice", NULL);
++  g_autoptr (GVariant) over_wifi = g_variant_lookup_value (changed, "A22xOverWifi", NULL);
+   gint32 state, reason;
+   gboolean local, held;
+ 
+   apply_forwarded (self, forwarded);
+   apply_yielded (self, yielded);
+   apply_hd (self, hd);
++  if (over_wifi || (invalidated && g_strv_contains (invalidated, "A22xOverWifi")))
++    apply_over_wifi (self, over_wifi);
+ 
+   /* A VoLTE call learns of the hold from SIP, not from a CallNotice. The
+    * end of the call takes the mark away without a word. */
+@@ -611,6 +626,8 @@ constructed (GObject *object)
+     g_dbus_proxy_get_cached_property (G_DBUS_PROXY (gdbus_call), "A22xLocalDecline");
+   g_autoptr (GVariant) forwarded =
+     g_dbus_proxy_get_cached_property (G_DBUS_PROXY (gdbus_call), "A22xForwarded");
++  g_autoptr (GVariant) over_wifi =
++    g_dbus_proxy_get_cached_property (G_DBUS_PROXY (gdbus_call), "A22xOverWifi");
+   /* The server of a conference calls. This is known with the first ring and
+    * never changes; the members are not known. */
+   g_autoptr (GVariant) conference =
+@@ -620,6 +637,7 @@ constructed (GObject *object)
+ 
+   apply_forwarded (self, forwarded);
+   apply_hd (self, hd);
++  apply_over_wifi (self, over_wifi);
+   self->owner = g_dbus_proxy_get_name_owner (G_DBUS_PROXY (gdbus_call));
+   if (self->owner) {
+     self->bus = g_object_ref (g_dbus_proxy_get_connection (G_DBUS_PROXY (gdbus_call)));
+diff --git a/po/de.po b/po/de.po
+index 178d3c2..fa07e2c 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -1333,3 +1333,8 @@ msgstr "Töne und Vibration"
+ #: src/ui/main-window.ui
+ msgid "_Sounds and Vibration"
+ msgstr "_Töne und Vibration"
++
++#. Translators: the current call goes over Wi-Fi and not over the mobile network.
++#: src/calls-ui-call-data.c
++msgid "Wi-Fi call"
++msgstr "WLAN-Anruf"
+diff --git a/po/uk.po b/po/uk.po
+index bf05de4..8eef159 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -1402,3 +1402,8 @@ msgstr "Звуки й вібрація"
+ #: src/ui/main-window.ui
+ msgid "_Sounds and Vibration"
+ msgstr "_Звуки й вібрація"
++
++#. Translators: the current call goes over Wi-Fi and not over the mobile network.
++#: src/calls-ui-call-data.c
++msgid "Wi-Fi call"
++msgstr "Дзвінок через Wi-Fi"
+diff --git a/src/calls-call.c b/src/calls-call.c
+index 1ad7941..89a820d 100644
+--- a/src/calls-call.c
++++ b/src/calls-call.c
+@@ -56,6 +56,7 @@ enum {
+   PROP_FORWARDED,
+   PROP_HD,
+   PROP_REMOTELY_HELD,
++  PROP_OVER_WIFI,
+   PROP_PROTOCOL,
+   PROP_CALL_TYPE,
+   PROP_ENCRYPTED,
+@@ -80,6 +81,7 @@ typedef struct {
+   gboolean       forwarded;
+   gboolean       hd;
+   gboolean       remotely_held;
++  gboolean       over_wifi;
+   gboolean       encrypted;
+   CallsCallType  call_type;
+   gboolean       hung_up;
+@@ -194,6 +196,10 @@ calls_call_get_property (GObject    *object,
+     g_value_set_boolean (value, calls_call_get_remotely_held (self));
+     break;
+ 
++  case PROP_OVER_WIFI:
++    g_value_set_boolean (value, calls_call_get_over_wifi (self));
++    break;
++
+   case PROP_STATE:
+     g_value_set_enum (value, calls_call_get_state (self));
+     break;
+@@ -327,6 +333,16 @@ calls_call_class_init (CallsCallClass *klass)
+                           FALSE,
+                           G_PARAM_READABLE | G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS);
+ 
++  /**
++   * CallsCall:over-wifi: (attributes org.gtk.Property.get=calls_call_get_over_wifi)
++   *
++   * %TRUE while the provider confirms that the call goes over Wi-Fi.
++   */
++  properties[PROP_OVER_WIFI] =
++    g_param_spec_boolean ("over-wifi", "", "",
++                          FALSE,
++                          G_PARAM_READABLE | G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS);
++
+   /**
+    * CallsCall:state: (attributes org.gtk.Property.get=calls_call_get_state org.gtk.Property.set=calls_call_set_state)
+    *
+@@ -623,6 +639,47 @@ calls_call_mark_forwarded (CallsCall *self)
+ }
+ 
+ 
++/**
++ * calls_call_get_over_wifi: (attributes org.gtk.Method.get_property=over-wifi)
++ * @self: a #CallsCall
++ *
++ * Returns: %TRUE while the call is confirmed to go over Wi-Fi. %FALSE for
++ *   the mobile network and while nobody knows.
++ */
++gboolean
++calls_call_get_over_wifi (CallsCall *self)
++{
++  CallsCallPrivate *priv = calls_call_get_instance_private (self);
++
++  g_return_val_if_fail (CALLS_IS_CALL (self), FALSE);
++
++  return priv->over_wifi;
++}
++
++
++/**
++ * calls_call_set_over_wifi:
++ * @self: a #CallsCall
++ * @over_wifi: whether the call goes over Wi-Fi now
++ *
++ * A call can move to the mobile network and back.
++ */
++void
++calls_call_set_over_wifi (CallsCall *self,
++                          gboolean   over_wifi)
++{
++  CallsCallPrivate *priv = calls_call_get_instance_private (self);
++
++  g_return_if_fail (CALLS_IS_CALL (self));
++
++  if (priv->over_wifi == !!over_wifi)
++    return;
++
++  priv->over_wifi = !!over_wifi;
++  g_object_notify_by_pspec (G_OBJECT (self), properties[PROP_OVER_WIFI]);
++}
++
++
+ /**
+  * calls_call_get_yielded:
+  * @self: a #CallsCall
+diff --git a/src/calls-call.h b/src/calls-call.h
+index 4eee06c..5bec838 100644
+--- a/src/calls-call.h
++++ b/src/calls-call.h
+@@ -104,6 +104,9 @@ void           calls_call_set_block_reason       (CallsCall  *self,
+                                                   const char *reason);
+ gboolean       calls_call_get_forwarded          (CallsCall *self);
+ void           calls_call_mark_forwarded         (CallsCall *self);
++gboolean       calls_call_get_over_wifi          (CallsCall *self);
++void           calls_call_set_over_wifi          (CallsCall *self,
++                                                  gboolean   over_wifi);
+ gboolean       calls_call_get_yielded            (CallsCall *self);
+ void           calls_call_mark_yielded           (CallsCall *self);
+ gboolean       calls_call_get_hd                 (CallsCall *self);
+diff --git a/src/calls-dbus-manager.c b/src/calls-dbus-manager.c
+index bd7a156..7efbee7 100644
+--- a/src/calls-dbus-manager.c
++++ b/src/calls-dbus-manager.c
+@@ -307,8 +307,10 @@ build_hints (CallsUiCallData *call)
+     g_variant_dict_insert (&dict, "audio-actions", "u", 1u);
+   if (calls_ui_call_data_get_origin_id (call) &&
+       g_uuid_string_is_valid (calls_ui_call_data_get_origin_id (call))) {
+-    g_autofree char *name = calls_ui_call_data_dup_origin_name (call);
++    g_autofree char *name = calls_ui_call_data_dup_line_label (call);
+ 
++    if (!name)
++      name = calls_ui_call_data_dup_origin_name (call);
+     if (!STR_IS_NULL_OR_EMPTY (name))
+       g_variant_dict_insert (&dict, "origin-label", "s", name);
+   }
+@@ -380,6 +382,8 @@ call_added_cb (CallsDBusManager *self, CuiCall *call)
+   export_audio_actions (self, object, call, path);
+   g_signal_connect_object (call, "notify::ui-active", G_CALLBACK (on_notify_update_hints),
+                            iface, 0);
++  g_signal_connect_object (call, "notify::over-wifi", G_CALLBACK (on_notify_update_hints),
++                           iface, 0);
+   g_signal_connect_object (call, "review-changed", G_CALLBACK (on_review_changed),
+                            iface, 0);
+   on_notify_update_hints (CALLS_UI_CALL_DATA (call), NULL, iface);
+diff --git a/src/calls-manager.c b/src/calls-manager.c
+index 5871815..c204118 100644
+--- a/src/calls-manager.c
++++ b/src/calls-manager.c
+@@ -377,6 +377,8 @@ add_call (CallsManager *self, CallsCall *call, CallsOrigin *origin)
+     g_signal_connect_object (call, "message", G_CALLBACK (on_call_message), self, 0);
+   g_signal_connect_object (call_data, "notify::state", G_CALLBACK (refresh_call_contexts),
+                            self, G_CONNECT_SWAPPED);
++  g_signal_connect_object (call_data, "notify::over-wifi", G_CALLBACK (refresh_call_contexts),
++                           self, G_CONNECT_SWAPPED);
+   if (g_object_get_data (G_OBJECT (call), "calls-a22x-leg")) {
+     g_signal_connect_object (g_object_get_data (G_OBJECT (call), "calls-a22x-leg"),
+                              "notify::state", G_CALLBACK (refresh_call_contexts),
+diff --git a/src/calls-ui-call-data.c b/src/calls-ui-call-data.c
+index 23388f7..27f0532 100644
+--- a/src/calls-ui-call-data.c
++++ b/src/calls-ui-call-data.c
+@@ -50,6 +50,7 @@ enum {
+   PROP_SILENCED,
+   PROP_FORWARDED,
+   PROP_HD,
++  PROP_OVER_WIFI,
+   PROP_UI_ACTIVE,
+   PROP_LAST_PROP
+ };
+@@ -454,6 +455,7 @@ calls_ui_call_data_refresh_context (CallsUiCallData *self, GList *calls)
+   gboolean route, keep_audio;
+   const char *mode, *note = NULL, *quiet_path = "/";
+   g_autofree char *hint = NULL;
++  g_autofree char *line = NULL;
+ 
+   if (!context)
+     return;
+@@ -471,8 +473,8 @@ calls_ui_call_data_refresh_context (CallsUiCallData *self, GList *calls)
+ 
+   /* A long network name may be shortened by the display. Keep the
+    * explanation for the available incoming actions at the beginning. */
+-  hint = note ? g_strjoin (" · ", note, self->origin_name,
+-                           NULL) : g_strdup (self->origin_name ?: "");
++  line = calls_ui_call_data_dup_line_label (self);
++  hint = note && line ? g_strjoin (" · ", note, line, NULL) : g_strdup (note ?: line ?: "");
+   g_simple_action_set_state (context,
+                              g_variant_new ("(ssbbo)", mode, hint, route, keep_audio, quiet_path));
+ }
+@@ -707,6 +709,15 @@ on_notify_hd (CallsUiCallData *self)
+ }
+ 
+ 
++static void
++on_notify_over_wifi (CallsUiCallData *self)
++{
++  g_assert (CALLS_IS_UI_CALL_DATA (self));
++
++  g_object_notify_by_pspec (G_OBJECT (self), props[PROP_OVER_WIFI]);
++}
++
++
+ static void
+ set_call_data (CallsUiCallData *self,
+                CallsCall       *call)
+@@ -747,6 +758,12 @@ set_call_data (CallsUiCallData *self,
+                            self,
+                            G_CONNECT_SWAPPED);
+ 
++  g_signal_connect_object (self->call,
++                           "notify::over-wifi",
++                           G_CALLBACK (on_notify_over_wifi),
++                           self,
++                           G_CONNECT_SWAPPED);
++
+   on_notify_state (self);
+ 
+   self->call_type = calls_call_get_call_type (call);
+@@ -985,6 +1002,10 @@ calls_ui_call_data_get_property (GObject    *object,
+     g_value_set_boolean (value, self->call && calls_call_get_hd (self->call));
+     break;
+ 
++  case PROP_OVER_WIFI:
++    g_value_set_boolean (value, self->call && calls_call_get_over_wifi (self->call));
++    break;
++
+   case PROP_UI_ACTIVE:
+     g_value_set_boolean (value, calls_ui_call_data_get_ui_active (self));
+     break;
+@@ -1098,6 +1119,17 @@ calls_ui_call_data_class_init (CallsUiCallDataClass *klass)
+                           G_PARAM_READABLE | G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS);
+   g_object_class_install_property (object_class, PROP_HD, props[PROP_HD]);
+ 
++  /**
++   * CallsUiCallData:over-wifi:
++   *
++   * %TRUE while the call is confirmed to go over Wi-Fi
++   */
++  props[PROP_OVER_WIFI] =
++    g_param_spec_boolean ("over-wifi", "", "",
++                          FALSE,
++                          G_PARAM_READABLE | G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS);
++  g_object_class_install_property (object_class, PROP_OVER_WIFI, props[PROP_OVER_WIFI]);
++
+   g_object_class_override_property (object_class, PROP_ID, "id");
+   props[PROP_ID] = g_object_class_find_property (object_class, "id");
+ 
+@@ -1283,6 +1315,28 @@ calls_ui_call_data_get_call (CallsUiCallData *self)
+ }
+ 
+ 
++/**
++ * calls_ui_call_data_dup_line_label:
++ * @self: a #CallsUiCallData
++ *
++ * What the display of a current call shows about its way: the line, and
++ * Wi-Fi for as long as the call goes there.
++ *
++ * Returns: (transfer full) (nullable): The label or %NULL if nothing is known
++ */
++char *
++calls_ui_call_data_dup_line_label (CallsUiCallData *self)
++{
++  g_return_val_if_fail (CALLS_IS_UI_CALL_DATA (self), NULL);
++
++  if (!self->call || !calls_call_get_over_wifi (self->call))
++    return g_strdup (self->origin_name);
++  /* Translators: the current call goes over Wi-Fi and not over the mobile network. */
++  return self->origin_name ? g_strjoin (" · ", self->origin_name, _("Wi-Fi call"), NULL)
++                           : g_strdup (_("Wi-Fi call"));
++}
++
++
+ /**
+  * calls_ui_call_data_get_forwarded:
+  * @self: a #CallsUiCallData
+diff --git a/src/calls-ui-call-data.h b/src/calls-ui-call-data.h
+index b9b6c46..b701a46 100644
+--- a/src/calls-ui-call-data.h
++++ b/src/calls-ui-call-data.h
+@@ -55,6 +55,7 @@ const char   *calls_ui_call_data_get_origin_id     (CallsUiCallData *self);
+ char         *calls_ui_call_data_dup_origin_name   (CallsUiCallData *self);
+ CallsCall    *calls_ui_call_data_get_call          (CallsUiCallData *self);
+ gboolean      calls_ui_call_data_get_forwarded     (CallsUiCallData *self);
++char         *calls_ui_call_data_dup_line_label    (CallsUiCallData *self);
+ 
+ CuiCallState  calls_call_state_to_cui_call_state   (CallsCallState state);
+ CuiCallType   calls_call_type_to_cui_call_type     (CallsCallType type);
+diff --git a/tests/test-mm-call.c b/tests/test-mm-call.c
+index e064908..d6d29c9 100644
+--- a/tests/test-mm-call.c
++++ b/tests/test-mm-call.c
+@@ -3,6 +3,7 @@
+  */
+ 
+ #include "calls-mm-call.h"
++#include "calls-ui-call-data.h"
+ 
+ #include <gtk/gtk.h>
+ 
+@@ -171,6 +172,64 @@ test_forwarded (gconstpointer data)
+ }
+ 
+ 
++static void
++count_notify (GObject    *object,
++              GParamSpec *pspec,
++              guint      *count)
++{
++  ++*count;
++}
++
++
++/* The way of a call can change, unlike the report of a forwarding. Without a
++ * confirmation for this very call the display says nothing about Wi-Fi. */
++static void
++test_over_wifi (gconstpointer data)
++{
++  GDBusConnection *bus = G_DBUS_CONNECTION (data);
++  g_autoptr (MMCall) first = new_incoming_proxy (bus);
++  g_autoptr (MMCall) second = new_proxy (bus);
++  g_autoptr (CallsMMCall) wifi = NULL;
++  g_autoptr (CallsMMCall) mobile = NULL;
++  g_autoptr (CallsUiCallData) one = NULL;
++  g_autoptr (CallsUiCallData) two = NULL;
++  g_autofree char *before = NULL;
++  g_autofree char *moved = NULL;
++  g_autofree char *other = NULL;
++  guint changes = 0;
++
++  g_dbus_proxy_set_cached_property (G_DBUS_PROXY (first), "A22xOverWifi",
++                                    g_variant_new_boolean (TRUE));
++  g_dbus_proxy_set_cached_property (G_DBUS_PROXY (second), "A22xOverWifi",
++                                    g_variant_new_string ("yes"));
++  wifi = calls_mm_call_new (first);
++  mobile = calls_mm_call_new (second);
++  g_assert_true (calls_call_get_over_wifi (CALLS_CALL (wifi)));
++  g_assert_false (calls_call_get_over_wifi (CALLS_CALL (mobile)));
++
++  one = calls_ui_call_data_new (CALLS_CALL (wifi), "test-line");
++  two = calls_ui_call_data_new (CALLS_CALL (mobile), "test-line");
++  g_signal_connect (one, "notify::over-wifi", G_CALLBACK (count_notify), &changes);
++  before = calls_ui_call_data_dup_line_label (one);
++  g_assert_cmpstr (before, ==, "Wi-Fi call");
++  other = calls_ui_call_data_dup_line_label (two);
++  g_assert_null (other);
++
++  /* An update about something else does not move the call. */
++  report (first, "A22xForwarded", TRUE);
++  g_assert_true (calls_call_get_over_wifi (CALLS_CALL (wifi)));
++  report (first, "A22xOverWifi", FALSE);
++  g_assert_false (calls_call_get_over_wifi (CALLS_CALL (wifi)));
++  moved = calls_ui_call_data_dup_line_label (one);
++  g_assert_null (moved);
++  g_assert_cmpuint (changes, ==, 1);
++  report (first, "A22xOverWifi", FALSE);
++  g_assert_cmpuint (changes, ==, 1);
++  report (first, "A22xOverWifi", TRUE);
++  g_assert_cmpuint (changes, ==, 2);
++}
++
++
+ static void
+ count_message (CallsMMCall   *call,
+                const char    *text,
+@@ -323,6 +382,7 @@ main (int argc, char **argv)
+   g_test_add_data_func ("/Calls/MM/dtmf", bus, test_dtmf);
+   g_test_add_data_func ("/Calls/MM/number", bus, test_number);
+   g_test_add_data_func ("/Calls/MM/forwarded", bus, test_forwarded);
++  g_test_add_data_func ("/Calls/MM/over-wifi", bus, test_over_wifi);
+   g_test_add_data_func ("/Calls/MM/notice", bus, test_notice);
+   g_test_add_data_func ("/Calls/MM/held-by-peer", bus, test_held_by_peer);
+   g_test_add_data_func ("/Calls/MM/blocked", bus, test_blocked);

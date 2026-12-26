@@ -1,0 +1,78 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 11:47:45 +0100
+Subject: [PATCH] calls: Keep the tones at the end and during a hold off by
+ default
+
+They are played beside the voice. With a Bluetooth headset that second
+sound can end the audio link of the conversation. Whoever wants the tones
+can still switch them on.
+---
+ data/org.gnome.Calls.gschema.xml |  4 ++--
+ tests/test-call-cues.c           | 14 +++++++++++---
+ 2 files changed, 13 insertions(+), 5 deletions(-)
+
+diff --git a/data/org.gnome.Calls.gschema.xml b/data/org.gnome.Calls.gschema.xml
+index 3a32e92..6113ef2 100644
+--- a/data/org.gnome.Calls.gschema.xml
++++ b/data/org.gnome.Calls.gschema.xml
+@@ -63,13 +63,13 @@
+     </key>
+ 
+     <key name="call-end-tone" type="b">
+-      <default>true</default>
++      <default>false</default>
+       <summary>Tone at the end of a conversation</summary>
+       <description>Play a short tone when a conversation ends. A call to the voicemail ends without it.</description>
+     </key>
+ 
+     <key name="call-hold-tone" type="b">
+-      <default>true</default>
++      <default>false</default>
+       <summary>Tone while the other side holds the call</summary>
+       <description>Repeat a quiet tone every ten seconds while the other side holds the call.</description>
+     </key>
+diff --git a/tests/test-call-cues.c b/tests/test-call-cues.c
+index 5edcf0f..585897c 100644
+--- a/tests/test-call-cues.c
++++ b/tests/test-call-cues.c
+@@ -85,6 +85,7 @@ test_end (void)
+   g_autoptr (CallsCallCues) cues = calls_call_cues_new ();
+   Item item, other;
+ 
++  g_settings_set_boolean (settings, "call-end-tone", TRUE);
+   for (guint inbound = 0; inbound < 2; inbound++) {
+     item = add (inbound, "1", inbound ? CALLS_CALL_STATE_INCOMING : CALLS_CALL_STATE_DIALING);
+     calls_call_set_state (item.call, CALLS_CALL_STATE_ACTIVE);
+@@ -140,6 +141,12 @@ test_hold (void)
+   Item item = add (FALSE, "1", CALLS_CALL_STATE_ACTIVE);
+   Item caller;
+ 
++  /* Off is the default: the sound can end the voice on a headset. */
++  calls_call_set_remotely_held (item.call, TRUE);
++  fake_expect (&fbd, WAIT, "");
++  calls_call_set_remotely_held (item.call, FALSE);
++  g_settings_set_boolean (settings, "call-hold-tone", TRUE);
++
+   calls_call_set_remotely_held (item.call, TRUE);
+   fake_expect (&fbd, WAIT, tone);
+   /* Ten seconds later again, and only then. */
+@@ -164,14 +171,15 @@ test_hold (void)
+   fake_expect (&fbd, WAIT, tone);
+   g_settings_set_boolean (settings, "call-hold-tone", FALSE);
+   fake_expect (&fbd, WAIT, "");
+-  g_settings_reset (settings, "call-hold-tone");
++  g_settings_set_boolean (settings, "call-hold-tone", TRUE);
+   fake_expect (&fbd, WAIT, tone);
+ 
+-  /* Nothing is left after the end of the call. */
++  /* Nothing is left after the end of the call, by default not even its tone. */
+   calls_call_set_state (item.call, CALLS_CALL_STATE_DISCONNECTED);
+-  fake_expect (&fbd, WAIT, "x-gnome-calls-cue:call-end.wav ");
++  fake_expect (&fbd, WAIT, "");
+   drop (&item);
+   fake_expect (&fbd, 10500, "");
++  g_settings_reset (settings, "call-hold-tone");
+ }
+ 
+ 

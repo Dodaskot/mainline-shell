@@ -203,5 +203,5 @@
     "gnome-control-center-data",
     "gsettings-desktop-schemas"
   ],
-  "revision": 7
+  "revision": 15
 }

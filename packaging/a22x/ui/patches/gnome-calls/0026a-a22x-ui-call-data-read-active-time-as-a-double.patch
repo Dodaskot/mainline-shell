@@ -1,0 +1,57 @@
+Description: Return the double active-time property without falling through
+ The next case sets a boolean on the same GValue. Stop after the double
+ setter so a property read cannot raise a critical warning.
+Forwarded: no
+Last-Update: 2026-12-20
+---
+diff --git a/src/calls-ui-call-data.c b/src/calls-ui-call-data.c
+index bbd28aef940ad44386a09c3e451cf1481fec7013..de3343b188f9dc971cc89d60a1e75cba02b43ecf 100644
+--- a/src/calls-ui-call-data.c
++++ b/src/calls-ui-call-data.c
+@@ -537,6 +537,7 @@ calls_ui_call_data_get_property (GObject    *object,
+
+   case PROP_ACTIVE_TIME:
+     g_value_set_double (value, self->active_time);
++    break;
+
+   case PROP_SILENCED:
+     g_value_set_boolean (value, calls_ui_call_data_get_silenced (self));
+diff --git a/tests/test-ui-call.c b/tests/test-ui-call.c
+index 78a58ae3c38daa702b65cada6b6faf37b8ee89cc..d1f271fa994888e74821e358059ef0970df74c6f 100644
+--- a/tests/test-ui-call.c
++++ b/tests/test-ui-call.c
+@@ -10,6 +10,7 @@
+ #include "calls-ui-call-data.h"
+ #include "mock-call.h"
+
++#include <float.h>
+ #include <glib.h>
+
+ static void
+@@ -42,6 +43,18 @@ test_cui_call_type_mapping (void)
+ }
+
+
++static void
++test_cui_call_active_time (void)
++{
++  g_autoptr (CallsMockCall) call = calls_mock_call_new ();
++  g_autoptr (CallsUiCallData) ui_call = calls_ui_call_data_new (CALLS_CALL (call), "test-id");
++  double active_time = -1;
++
++  g_object_get (ui_call, "active-time", &active_time, NULL);
++  g_assert_cmpfloat_with_epsilon (active_time, 0.0, DBL_EPSILON);
++}
++
++
+ static void
+ test_cui_call_properties (void)
+ {
+@@ -103,6 +116,7 @@ main (int   argc,
+   g_test_add_func ("/Calls/UI/state_mapping", (GTestFunc) test_cui_call_state_mapping);
+   g_test_add_func ("/Calls/UI/type_mapping", (GTestFunc) test_cui_call_type_mapping);
+   g_test_add_func ("/Calls/UI/call_properties", (GTestFunc) test_cui_call_properties);
++  g_test_add_func ("/Calls/UI/active_time", (GTestFunc) test_cui_call_active_time);
+
+   g_test_run ();
+ }

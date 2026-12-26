@@ -1,0 +1,550 @@
+From 5e6f0ac17561cc983774a99e2fcb75cb93b25a19 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Fri, 25 Dec 2026 16:04:32 +0100
+Subject: [PATCH] a22x: let an emergency call from the lock screen wait for the
+ modem
+
+For some seconds after a start, and after the last SIM card was taken out, the
+modem has no line. Calls refused then, and the lock screen told the user to
+look for another phone. Calls says now that it has not dialed and may be asked
+again. The shell does that once a second, up to a minute, and shows it with a
+button that takes the call back. It ends with the list of contacts, too: a call
+that nobody sees any more must not come later.
+
+A SIM card that does not accept a code may have counted a try. The text does
+not say any more that nothing has changed; the number of tries is next to it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ po/de.po                      |  13 +++-
+ po/uk.po                      |  13 +++-
+ src/emergency-calls-manager.c | 119 +++++++++++++++++++++++++++++++---
+ src/emergency-calls-manager.h |   1 +
+ src/emergency-menu.c          |  50 ++++++++++++++
+ src/wwan/sim-pin-text.h       |   4 +-
+ tests/meson.build             |   2 +-
+ tests/test-lockscreen.c       |  94 +++++++++++++++++++++++++++
+ tests/test-sim-unlock.c       |   4 +-
+ 9 files changed, 283 insertions(+), 17 deletions(-)
+
+diff --git a/po/de.po b/po/de.po
+index 84aafc4..1d328ce 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -1848,8 +1848,17 @@ msgid "The SIM has not answered. It may have taken the code, so wait a moment be
+ msgstr "Die SIM hat nicht geantwortet. Vielleicht hat sie den Code angenommen, warten Sie kurz vor einem neuen Versuch."
+ 
+ #: src/wwan/sim-pin-text.h
+-msgid "The SIM has not accepted the code. Nothing has changed."
+-msgstr "Die SIM hat den Code nicht angenommen. Nichts hat sich geändert."
++msgid "The SIM has not accepted the code."
++msgstr "Die SIM hat den Code nicht angenommen."
++
++#: src/emergency-menu.c
++#, c-format
++msgid "%s will be called as soon as the modem is ready. This can take up to a minute. If there is another phone, use it."
++msgstr "%s wird angerufen, sobald das Modem bereit ist. Das kann bis zu einer Minute dauern. Wenn es ein anderes Telefon gibt, benutzen Sie es."
++
++#: src/emergency-menu.c
++msgid "Waiting for the Modem"
++msgstr "Warten auf das Modem"
+ 
+ #: src/wwan/sim-pin-text.h
+ msgid "The last PUK may have counted as a try. After the last one this SIM card is blocked for good and you need a new one from the operator."
+diff --git a/po/uk.po b/po/uk.po
+index b6f0db8..23e2283 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -2049,8 +2049,17 @@ msgid "The SIM has not answered. It may have taken the code, so wait a moment be
+ msgstr "SIM не відповіла. Можливо, вона прийняла код, тож трохи зачекайте, перш ніж пробувати знову."
+ 
+ #: src/wwan/sim-pin-text.h
+-msgid "The SIM has not accepted the code. Nothing has changed."
+-msgstr "SIM не прийняла код. Нічого не змінилося."
++msgid "The SIM has not accepted the code."
++msgstr "SIM не прийняла код."
++
++#: src/emergency-menu.c
++#, c-format
++msgid "%s will be called as soon as the modem is ready. This can take up to a minute. If there is another phone, use it."
++msgstr "Подзвоню на %s, щойно модем буде готовий. Це може тривати до хвилини. Якщо поруч є інший телефон, скористайтеся ним."
++
++#: src/emergency-menu.c
++msgid "Waiting for the Modem"
++msgstr "Чекаю на модем"
+ 
+ #: src/wwan/sim-pin-text.h
+ msgid "The last PUK may have counted as a try. After the last one this SIM card is blocked for good and you need a new one from the operator."
+diff --git a/src/emergency-calls-manager.c b/src/emergency-calls-manager.c
+index 95b1f28..03d7acc 100644
+--- a/src/emergency-calls-manager.c
++++ b/src/emergency-calls-manager.c
+@@ -22,6 +22,11 @@
+ 
+ #define EMERGENCY_CALLS_SETTINGS "mobi.phosh.shell.emergency-calls"
+ 
++/* Calls has no line yet, and has not dialed: after a start, and when the last
++ * SIM card was taken out, the modem needs some seconds. */
++#define ERROR_NO_LINE_YET "org.gnome.Calls.Error.NoLineYet"
++#define WAIT_SECONDS      60
++
+ /**
+  * PhoshEmergencyCallsManager:
+  * @dbus_proxy: The DBus proxy object used for interacting with the emergency calls API.
+@@ -39,6 +44,9 @@
+  * If you are calling an emergency contact it is advised
+  * that you use `phosh_emergency_calls_call` or `phosh_emergency_calls_row_call` instead of
+  * calling `phosh_emergency_calls_manager_call` directly.
++ *
++ * As long as Calls has no line for a call, the manager asks again, up to a
++ * minute. The user sees that and can take the call back.
+  */
+ 
+ enum {
+@@ -50,6 +58,7 @@ static GParamSpec *props[LAST_PROP];
+ 
+ enum {
+   DIAL_ERROR,
++  WAITING,
+   N_SIGNALS
+ };
+ static guint signals[N_SIGNALS] = { 0 };
+@@ -65,6 +74,11 @@ struct _PhoshEmergencyCallsManager {
+   PhoshEmergencyMenu  *dialog;
+   GSettings           *settings;
+   gboolean             enabled;
++
++  guint                attempt;     /* what the user has asked for last */
++  char                *waiting;     /* the number which waits for a line, or NULL */
++  gint64               wait_until;
++  guint                again_id;
+ };
+ G_DEFINE_TYPE (PhoshEmergencyCallsManager, phosh_emergency_calls_manager, PHOSH_TYPE_MANAGER);
+ 
+@@ -91,9 +105,22 @@ phosh_emergency_calls_manager_set_if_enabled (PhoshEmergencyCallsManager *self,
+ }
+ 
+ 
++static void
++stop_waiting (PhoshEmergencyCallsManager *self)
++{
++  g_autofree char *number = g_steal_pointer (&self->waiting);
++
++  g_clear_handle_id (&self->again_id, g_source_remove);
++  if (number)
++    g_signal_emit (self, signals[WAITING], 0, NULL);
++}
++
++
+ static void
+ close_menu (PhoshEmergencyCallsManager *self)
+ {
++  /* Nobody sees the call any more, so it must not come later. */
++  phosh_emergency_calls_manager_cancel (self);
+   g_debug ("Closing emergency call menu");
+ 
+   g_clear_pointer ((PhoshSystemModalDialog**)&self->dialog, phosh_system_modal_dialog_close);
+@@ -180,6 +207,25 @@ on_update_finish (GObject *source_object, GAsyncResult *res, gpointer user_data)
+   phosh_emergency_calls_manager_set_if_enabled (self, success);
+ }
+ 
++typedef struct {
++  PhoshEmergencyCallsManager *self;
++  char                       *number;
++  guint                       attempt;
++} Request;
++
++static void ask_calls (PhoshEmergencyCallsManager *self, const char *number);
++
++
++static void
++on_ask_again (gpointer data)
++{
++  PhoshEmergencyCallsManager *self = data;
++
++  self->again_id = 0;
++  ask_calls (self, self->waiting);
++}
++
++
+ /**
+  * on_call_emergency_contact_finish:
+  *
+@@ -193,16 +239,35 @@ on_call_emergency_contact_finish (GObject      *object,
+                                   gpointer      data)
+ {
+   PhoshDBusEmergencyCalls *proxy;
+-  PhoshEmergencyCallsManager *self;
++  g_autofree Request *request = data;
++  g_autoptr (PhoshEmergencyCallsManager) self = request->self;
++  g_autofree char *number = request->number;
++  g_autofree char *name = NULL;
+   gboolean success;
+   g_autoptr (GError) err = NULL;
+ 
+   g_return_if_fail (PHOSH_DBUS_IS_EMERGENCY_CALLS (object));
+-  g_return_if_fail (PHOSH_IS_EMERGENCY_CALLS_MANAGER (data));
+   proxy = PHOSH_DBUS_EMERGENCY_CALLS (object);
+-  self = PHOSH_EMERGENCY_CALLS_MANAGER (data);
+ 
+   success = phosh_dbus_emergency_calls_call_call_emergency_contact_finish (proxy, res, &err);
++  /* Taken back. A call which is there all the same has to be seen. */
++  if (!success && request->attempt != self->attempt)
++    return;
++
++  name = err ? g_dbus_error_get_remote_error (err) : NULL;
++  if (!g_strcmp0 (name, ERROR_NO_LINE_YET) &&
++      (!self->waiting || g_get_monotonic_time () < self->wait_until)) {
++    if (!self->waiting) {
++      self->waiting = g_strdup (number);
++      self->wait_until = g_get_monotonic_time () + WAIT_SECONDS * G_TIME_SPAN_SECOND;
++      g_signal_emit (self, signals[WAITING], 0, number);
++    }
++    self->again_id = g_timeout_add_seconds_once (1, on_ask_again, self);
++    g_source_set_name_by_id (self->again_id, "[phosh] emergency call waits");
++    return;
++  }
++
++  stop_waiting (self);
+   if (!success) {
+     g_signal_emit (self, signals[DIAL_ERROR], 0, err);
+ 
+@@ -215,6 +280,19 @@ on_call_emergency_contact_finish (GObject      *object,
+ }
+ 
+ 
++static void
++ask_calls (PhoshEmergencyCallsManager *self, const char *number)
++{
++  Request *request = g_new0 (Request, 1);
++
++  request->self = g_object_ref (self);
++  request->number = g_strdup (number);
++  request->attempt = self->attempt;
++  phosh_dbus_emergency_calls_call_call_emergency_contact (self->dbus_proxy, number, NULL,
++                                                          on_call_emergency_contact_finish, request);
++}
++
++
+ /**
+  * phosh_emergency_calls_manager_update:
+  * @self: The #PhoshEmergencyCallsManager
+@@ -338,6 +416,8 @@ emergency_calls_manager_dispose (GObject *object)
+   g_action_map_remove_action (G_ACTION_MAP (phosh_shell_get_default ()),
+                               "emergency.toggle-menu");
+ 
++  g_clear_handle_id (&self->again_id, g_source_remove);
++  g_clear_pointer (&self->waiting, g_free);
+   g_cancellable_cancel (self->cancel);
+   g_clear_object (&self->cancel);
+   g_clear_object (&self->dbus_proxy);
+@@ -380,6 +460,16 @@ phosh_emergency_calls_manager_class_init (PhoshEmergencyCallsManagerClass *klass
+                                       G_TYPE_FROM_CLASS (klass),
+                                       G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
+                                       G_TYPE_NONE, 1, G_TYPE_ERROR);
++
++ /**
++  * PhoshEmergencyCalls::waiting:
++  * @number: (nullable): The number that is called as soon as there is a line,
++  *   or %NULL when nothing waits any more
++  */
++  signals[WAITING] = g_signal_new ("waiting",
++                                   G_TYPE_FROM_CLASS (klass),
++                                   G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
++                                   G_TYPE_NONE, 1, G_TYPE_STRING);
+ }
+ 
+ 
+@@ -445,11 +535,24 @@ phosh_emergency_calls_manager_call (PhoshEmergencyCallsManager *self,
+   g_return_if_fail (PHOSH_IS_EMERGENCY_CALLS_MANAGER (self));
+ 
+   g_debug ("Calling emergency contact ID: '%s'", id);
+-  phosh_dbus_emergency_calls_call_call_emergency_contact (self->dbus_proxy,
+-                                                          id,
+-                                                          NULL,
+-                                                          on_call_emergency_contact_finish,
+-                                                          self);
++  phosh_emergency_calls_manager_cancel (self);
++  ask_calls (self, id);
++}
++
++
++/**
++ * phosh_emergency_calls_manager_cancel:
++ * @self: The manager
++ *
++ * The user takes back a call that waits for a line.
++ */
++void
++phosh_emergency_calls_manager_cancel (PhoshEmergencyCallsManager *self)
++{
++  g_return_if_fail (PHOSH_IS_EMERGENCY_CALLS_MANAGER (self));
++
++  self->attempt++;
++  stop_waiting (self);
+ }
+ 
+ 
+diff --git a/src/emergency-calls-manager.h b/src/emergency-calls-manager.h
+index 47a1ed7..934c31a 100644
+--- a/src/emergency-calls-manager.h
++++ b/src/emergency-calls-manager.h
+@@ -23,6 +23,7 @@ G_DECLARE_FINAL_TYPE (PhoshEmergencyCallsManager, phosh_emergency_calls_manager,
+ PhoshEmergencyCallsManager *phosh_emergency_calls_manager_new (void);
+ GListStore *phosh_emergency_calls_manager_get_list_store (PhoshEmergencyCallsManager *self);
+ void        phosh_emergency_calls_manager_call (PhoshEmergencyCallsManager *self, const char *id);
++void        phosh_emergency_calls_manager_cancel (PhoshEmergencyCallsManager *self);
+ gboolean    phosh_emergency_calls_manager_get_open (PhoshEmergencyCallsManager *self);
+ 
+ G_END_DECLS
+diff --git a/src/emergency-menu.c b/src/emergency-menu.c
+index 50bf32d..7c49ac9 100644
+--- a/src/emergency-menu.c
++++ b/src/emergency-menu.c
+@@ -62,6 +62,7 @@ struct _PhoshEmergencyMenu {
+   GtkWidget                    *armed;     /* the contact which was tapped once */
+   guint                         armed_id;
+   GtkWidget                    *placeholder;
++  GtkWidget                    *wait;      /* a call waits for the modem */
+ 
+   GSimpleActionGroup           *actions;
+ };
+@@ -124,6 +125,53 @@ on_dial_error (PhoshEmergencyMenu *self, GError *error)
+ }
+ 
+ 
++static void
++on_wait_cancelled (PhoshEmergencyMenu *self)
++{
++  phosh_emergency_calls_manager_cancel (self->manager);
++}
++
++
++static void
++on_waiting (PhoshEmergencyMenu *self, const char *number)
++{
++  PhoshSystemModalDialog *dialog;
++  GtkWidget *box, *label, *spinner, *button;
++  g_autofree char *text = NULL;
++
++  g_clear_pointer (&self->wait, gtk_widget_destroy);
++  if (!number)
++    return;
++
++  /* Translators: %s is an emergency number, such as 112 */
++  text = g_strdup_printf (_("%s will be called as soon as the modem is ready. This can take up to a minute. If there is another phone, use it."),
++                          number);
++  label = gtk_label_new (text);
++  gtk_label_set_line_wrap (GTK_LABEL (label), TRUE);
++  gtk_label_set_max_width_chars (GTK_LABEL (label), 32);
++  gtk_label_set_justify (GTK_LABEL (label), GTK_JUSTIFY_CENTER);
++  spinner = gtk_spinner_new ();
++  gtk_spinner_start (GTK_SPINNER (spinner));
++  box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 18);
++  gtk_container_add (GTK_CONTAINER (box), label);
++  gtk_container_add (GTK_CONTAINER (box), spinner);
++  button = gtk_button_new_with_mnemonic (_("_Cancel"));
++
++  self->wait = phosh_system_modal_dialog_new ();
++  dialog = PHOSH_SYSTEM_MODAL_DIALOG (self->wait);
++  phosh_system_modal_dialog_set_title (dialog, _("Waiting for the Modem"));
++  phosh_system_modal_dialog_set_content (dialog, box);
++  phosh_system_modal_dialog_add_button (dialog, button, -1);
++  g_signal_connect_object (button, "clicked", G_CALLBACK (on_wait_cancelled), self, G_CONNECT_SWAPPED);
++  g_signal_connect_object (dialog, "dialog-canceled", G_CALLBACK (on_wait_cancelled), self,
++                           G_CONNECT_SWAPPED);
++
++  gtk_widget_show_all (box);
++  gtk_widget_set_visible (button, TRUE);
++  gtk_widget_set_visible (self->wait, TRUE);
++}
++
++
+ static GtkWidget *
+ create_emergency_contact_row (gpointer item, gpointer unused)
+ {
+@@ -177,6 +225,7 @@ emergency_menu_constructed (GObject *object)
+                             "dial-error",
+                             G_CALLBACK (on_dial_error),
+                             self);
++  g_signal_connect_object (self->manager, "waiting", G_CALLBACK (on_waiting), self, G_CONNECT_SWAPPED);
+ }
+ 
+ 
+@@ -187,6 +236,7 @@ emergency_menu_dispose (GObject *object)
+ 
+   g_clear_handle_id (&self->armed_id, g_source_remove);
+   self->armed = NULL;
++  g_clear_pointer (&self->wait, gtk_widget_destroy);
+   g_clear_object (&self->actions);
+ 
+   G_OBJECT_CLASS (phosh_emergency_menu_parent_class)->dispose (object);
+diff --git a/src/wwan/sim-pin-text.h b/src/wwan/sim-pin-text.h
+index 9b7cf33..2712de1 100644
+--- a/src/wwan/sim-pin-text.h
++++ b/src/wwan/sim-pin-text.h
+@@ -26,7 +26,7 @@ typedef enum {
+     SIM_PIN_NOT_NOW,     /* nothing was sent */
+     SIM_PIN_UNSUPPORTED, /* nothing was sent */
+     SIM_PIN_NO_ANSWER,   /* sent, and nobody knows what the card did */
+-    SIM_PIN_FAILED,      /* not accepted, and the card is as before */
++    SIM_PIN_FAILED,      /* not accepted; the count of the tries tells the rest */
+ } SimPinResult;
+ 
+ /* Tries which are left for this kind of lock, or -1 if the modem does not say.
+@@ -154,7 +154,7 @@ sim_pin_words (SimPinResult result, MMModemLock lock)
+     case SIM_PIN_NO_ANSWER:
+         return _("The SIM has not answered. It may have taken the code, so wait a moment before you try again.");
+     case SIM_PIN_FAILED:
+-        return _("The SIM has not accepted the code. Nothing has changed.");
++        return _("The SIM has not accepted the code.");
+     case SIM_PIN_DONE:
+     default:
+         return "";
+diff --git a/tests/meson.build b/tests/meson.build
+index 1993f1f..efdf2b4 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -228,7 +228,7 @@ tests_manager = [
+   ['gtk-mount-manager', true],
+   ['idle-manager', true],
+   ['locked-timeout', true, 400],
+-  ['lockscreen', true],
++  ['lockscreen', true, 90],
+   ['monitor-manager', true],
+   ['notify-manager', true],
+   ['screenshot-manager', true],
+diff --git a/tests/test-lockscreen.c b/tests/test-lockscreen.c
+index 9a02650..85e9cf1 100644
+--- a/tests/test-lockscreen.c
++++ b/tests/test-lockscreen.c
+@@ -274,6 +274,95 @@ on_call (PhoshDBusEmergencyCalls *skel, GDBusMethodInvocation *invocation, const
+ }
+ 
+ 
++/* How often Calls still says that it has no line yet */
++static int refusals;
++
++static gboolean
++on_early_call (PhoshDBusEmergencyCalls *skel, GDBusMethodInvocation *invocation, const char *id,
++               gpointer data)
++{
++  if (g_atomic_int_add (&refusals, -1) <= 0)
++    return on_call (skel, invocation, id, data);
++  g_dbus_method_invocation_return_dbus_error (invocation, "org.gnome.Calls.Error.NoLineYet", "early");
++  return TRUE;
++}
++
++
++static void
++dial_help (Fixture *fixture, gpointer data)
++{
++  phosh_emergency_calls_manager_call (phosh_shell_get_emergency_calls_manager (phosh_shell_get_default ()),
++                                      data);
++}
++
++
++static void
++look_for_cancel (Fixture *fixture, gpointer data)
++{
++  *(gboolean *) data = find (GTK_TYPE_BUTTON, "_Cancel", 0) != NULL;
++}
++
++
++static void
++click_cancel (Fixture *fixture, gpointer data)
++{
++  gtk_button_clicked (GTK_BUTTON (find (GTK_TYPE_BUTTON, "_Cancel", 0)));
++}
++
++
++static void
++toggle_menu (Fixture *fixture, gpointer data)
++{
++  phosh_shell_activate_action (phosh_shell_get_default (), "emergency.toggle-menu", NULL);
++}
++
++
++static void
++wait_for_cancel (Fixture *fixture, gboolean wanted)
++{
++  gboolean there = !wanted;
++
++  for (guint i = 0; i < 100 && there != wanted; i++) {
++    g_usleep (50000);
++    in_shell (fixture, look_for_cancel, &there);
++  }
++  g_assert_cmpint (there, ==, wanted);
++}
++
++
++/* The modem is not ready. The call waits, and the user can take it back. */
++static void
++check_early_call (Fixture *fixture, GAsyncQueue *called)
++{
++  g_autofree char *id = NULL;
++
++  /* The menu is open from here on. */
++  in_shell (fixture, toggle_menu, NULL);
++  g_atomic_int_set (&refusals, 3);
++  in_shell (fixture, dial_help, "112");
++  wait_for_cancel (fixture, TRUE);
++  g_assert_null (g_async_queue_timeout_pop (called, 1000000));
++  id = g_async_queue_timeout_pop (called, 10000000);
++  g_assert_cmpstr (id, ==, "112");
++  wait_for_cancel (fixture, FALSE);
++  g_assert_null (g_async_queue_timeout_pop (called, 2500000));
++
++  /* By the button, and with the menu */
++  for (guint i = 0; i < 2; i++) {
++    in_shell (fixture, toggle_menu, NULL);
++    g_atomic_int_set (&refusals, 1000);
++    in_shell (fixture, dial_help, "112");
++    wait_for_cancel (fixture, TRUE);
++    if (i == 0)
++      in_shell (fixture, click_cancel, NULL);
++    in_shell (fixture, toggle_menu, NULL);
++    wait_for_cancel (fixture, FALSE);
++    g_atomic_int_set (&refusals, 0);
++    g_assert_null (g_async_queue_timeout_pop (called, 3000000));
++  }
++}
++
++
+ static void
+ wait_for_button (Fixture *fixture, gboolean wanted)
+ {
+@@ -340,6 +429,11 @@ test_phosh_lockscreen_emergency (Fixture *fixture, gconstpointer unused)
+   g_assert_cmpstr (id, ==, "105");
+   g_assert_null (g_async_queue_timeout_pop (called, 200000));
+ 
++  /* The call has closed the menu. */
++  g_signal_handlers_disconnect_by_func (calls->skel, on_call, called);
++  g_signal_connect (calls->skel, "handle-call-emergency-contact", G_CALLBACK (on_early_call), called);
++  check_early_call (fixture, called);
++
+   phosh_test_emergency_calls_mock_dispose (calls);
+ }
+ 
+diff --git a/tests/test-sim-unlock.c b/tests/test-sim-unlock.c
+index f7381c6..f51f251 100644
+--- a/tests/test-sim-unlock.c
++++ b/tests/test-sim-unlock.c
+@@ -502,7 +502,7 @@ test_refused (void)
+     { MM_CORE_ERROR_WRONG_STATE, "Nothing was sent to the SIM" },
+     { MM_CORE_ERROR_UNSUPPORTED, "can’t do this with this SIM" },
+     { MM_CORE_ERROR_TIMEOUT, "It may have taken the code" },
+-    { MM_CORE_ERROR_FAILED, "has not accepted the code. Nothing has changed." },
++    { MM_CORE_ERROR_FAILED, "has not accepted the code." },
+   };
+   Fixture f = { 0 };
+ 
+@@ -603,7 +603,7 @@ test_doubt (void)
+     f.refuse = TRUE;
+     f.refusal = answers[i];
+     click ("Unlock");
+-    WAIT_FOR (says (i ? "It may have taken the code" : "Nothing has changed."));
++    WAIT_FOR (says (i ? "It may have taken the code" : "has not accepted the code."));
+     type_puk ("00000000");
+     click ("Unlock");
+     g_assert_true (says ("Is the PUK Right?") && says ("The last PUK may have counted as a try."));

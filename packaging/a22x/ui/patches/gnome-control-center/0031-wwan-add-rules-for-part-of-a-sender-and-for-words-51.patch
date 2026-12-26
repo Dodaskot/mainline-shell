@@ -1,0 +1,627 @@
+Description: wwan: Add rules for part of a sender, for words and for hidden callers
+ Kinds starts, ends, contains and phrase. A kind which the service refuses is
+ shown as unavailable. A kind which this dialog does not know stays visible.
+Group: 3
+Forwarded: no
+Last-Update: 2026-12-22
+---
+diff --git a/panels/wwan/cc-wwan-incoming-rules.c b/panels/wwan/cc-wwan-incoming-rules.c
+index 095af850661659e5526ca6c2af0f8c85d74e95e6..0e3e0b6d914bc2512157a62297948723fd8713ff 100644
+--- a/panels/wwan/cc-wwan-incoming-rules.c
++++ b/panels/wwan/cc-wwan-incoming-rules.c
+@@ -8,7 +8,8 @@
+ 
+ /* There is no public MM property or signal carrying these private entries.
+  * Fetch the selected list only when the user opens the dialog. */
+-#define MAX_RULES 1024
++/* The service keeps 1024 exact entries and 256 patterns in one list. */
++#define MAX_RULES 1280
+ #define PAGE_SIZE 10
+ #define MODEM_IFACE LINE_MM_NAME ".Modem"
+ 
+@@ -38,6 +39,8 @@ struct _CcWwanRulesDialog {
+     GtkLabel *status;
+     AdwAlertDialog *editor;
+     const char *notice;
++    /* Kinds that this owner of the service refused, one bit per new_kinds. */
++    guint refused;
+     gboolean changing;
+     gboolean stopped;
+ };
+@@ -65,17 +68,28 @@ typedef struct {
+ } RuleRequest;
+ 
+ typedef struct {
++    AdwComboRow *kind;
+     AdwEntryRow *number;
+     AdwComboRow *voice;
+     AdwComboRow *sms;
+     GVariant *original;
+ } RuleEdit;
+ 
++enum {
++    KIND_ADDRESS,
++    KIND_STARTS,
++    KIND_ENDS,
++    KIND_CONTAINS,
++    KIND_PHRASE,
++    KIND_WITHHELD
++};
++static const char *const new_kinds[] = { "address", "starts", "ends", "contains", "phrase", "withheld", NULL };
+ static const char *const voice_values[] = { "", "ring", "silence", "reject", NULL };
+ static const char *const sms_values[] = { "", "notify", "filter", NULL };
+ 
+ static void rules_start (CcWwanRulesDialog *self, GVariant *change);
+ static void rules_schedule (CcWwanRulesDialog *self);
++static void editor_changed (CcWwanRulesDialog *self);
+ static void rule_send (CcWwanRulesDialog *self, RuleRequest *request, RuleStep step);
+ 
+ static guint
+@@ -100,6 +114,39 @@ rule_kind_title (const char *kind)
+     return NULL;
+ }
+ 
++/* A rule for part of a sender or for words, not for one exact sender. */
++static gboolean
++rule_kind_is_pattern (const char *kind)
++{
++    guint index = action_index (new_kinds, kind);
++
++    return index >= KIND_STARTS && index <= KIND_PHRASE;
++}
++
++static const char *
++pattern_title (const char *kind)
++{
++    switch (action_index (new_kinds, kind)) {
++    case KIND_STARTS:
++        return _("Starts with");
++    case KIND_ENDS:
++        return _("Ends with");
++    case KIND_CONTAINS:
++        return _("Contains");
++    case KIND_PHRASE:
++        return _("Phrase in SMS");
++    default:
++        return NULL;
++    }
++}
++
++/* A newer service may keep kinds that this dialog cannot describe. */
++static gboolean
++rule_kind_known (const char *kind)
++{
++    return rule_kind_title (kind) || action_index (new_kinds, kind) != GTK_INVALID_LIST_POSITION;
++}
++
+ static gboolean
+ valid_address (const char *value)
+ {
+@@ -123,6 +170,7 @@ rules_valid (GVariant *rows)
+ {
+     g_autoptr(GHashTable) addresses = g_hash_table_new (g_str_hash, g_str_equal);
+     g_autoptr(GHashTable) hidden = g_hash_table_new (g_str_hash, g_str_equal);
++    g_autoptr(GHashTable) patterns = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+     GVariantIter iter;
+     const char *kind, *value, *voice, *sms;
+ 
+@@ -131,11 +179,17 @@ rules_valid (GVariant *rows)
+ 
+     g_variant_iter_init (&iter, rows);
+     while (g_variant_iter_next (&iter, "(&s&s&s&s)", &kind, &value, &voice, &sms)) {
++        if (*kind && !rule_kind_known (kind))
++            continue;
+         if ((!*voice && !*sms) || !g_strv_contains (voice_values, voice) || !g_strv_contains (sms_values, sms))
+             return FALSE;
+         if (g_str_equal (kind, "address")) {
+             if (!valid_address (value) || !g_hash_table_add (addresses, (gpointer) value))
+                 return FALSE;
++        } else if (rule_kind_is_pattern (kind)) {
++            if (!valid_address (value) || (*voice && g_str_equal (kind, "phrase"))
++                || !g_hash_table_add (patterns, g_strjoin ("\n", kind, value, NULL)))
++                return FALSE;
+         } else if (!rule_kind_title (kind) || *value || *sms || !g_hash_table_add (hidden, (gpointer) kind)) {
+             return FALSE;
+         }
+@@ -166,35 +220,134 @@ editor_close (CcWwanRulesDialog *self)
+ /* Only create unambiguous telephone keys here. Existing alphanumeric senders
+  * remain addressable using the exact opaque key returned by the service. */
+ static gboolean
+-number_is_new (CcWwanRulesDialog *self, const char *text)
++valid_number (const char *text)
+ {
+     const char *digits = text[0] == '+' ? text + 1 : text;
+-    const char *kind, *value, *voice, *sms;
+-    GVariantIter iter;
+ 
+-    if (!self->rows || !*digits || strlen (text) > 256)
++    if (!*digits || strlen (text) > 256)
+         return FALSE;
+     for (const char *p = digits; *p; p++) {
+         if (!g_ascii_isdigit (*p))
+             return FALSE;
+     }
++    return TRUE;
++}
++
++/* The service compares digits without separators and words without case.
++ * Send that form, so that the list shows what will be compared. */
++static char *
++pattern_key (guint kind, const char *text)
++{
++    g_autofree char *trimmed = g_strstrip (g_strdup (text));
++    g_autoptr(GString) key = g_string_new (NULL);
++
++    if (!valid_address (trimmed))
++        return NULL;
++    if (kind == KIND_PHRASE) {
++        g_autofree char *lower = g_utf8_strdown (trimmed, -1);
++
++        for (const char *p = lower; *p; p = g_utf8_next_char (p)) {
++            gunichar c = g_utf8_get_char (p);
++
++            if (g_unichar_isalnum (c))
++                g_string_append_unichar (key, c);
++            else if (key->len && key->str[key->len - 1] != ' ')
++                g_string_append_c (key, ' ');
++        }
++        g_strchomp (key->str);
++        return *key->str && strlen (key->str) <= 256 ? g_strdup (key->str) : NULL;
++    }
++    for (const char *p = trimmed; *p; p++) {
++        if (g_ascii_isdigit (*p) || (*p == '+' && p == trimmed))
++            g_string_append_c (key, *p);
++        else if (!strchr (" -()", *p))
++            return g_steal_pointer (&trimmed);
++    }
++    if (!strpbrk (key->str, "0123456789"))
++        return g_steal_pointer (&trimmed);
++    return g_strdup (key->str);
++}
++
++/* The text of a new rule, or NULL if it is unusable or already listed. */
++static char *
++editor_new_value (CcWwanRulesDialog *self, RuleEdit *edit, guint kind)
++{
++    const char *text = gtk_editable_get_text (GTK_EDITABLE (edit->number));
++    g_autofree char *result = NULL;
++    const char *row_kind, *value, *voice, *sms;
++    GVariantIter iter;
++
++    if (!self->rows || kind > KIND_WITHHELD || (self->refused & (1u << kind)))
++        return NULL;
++    if (kind == KIND_WITHHELD)
++        result = g_strdup ("");
++    else if (kind == KIND_ADDRESS)
++        result = valid_number (text) ? g_strdup (text) : NULL;
++    else
++        result = pattern_key (kind, text);
++    if (!result)
++        return NULL;
+     g_variant_iter_init (&iter, self->rows);
+-    while (g_variant_iter_next (&iter, "(&s&s&s&s)", &kind, &value, &voice, &sms)) {
+-        if (g_str_equal (value, text))
+-            return FALSE;
++    while (g_variant_iter_next (&iter, "(&s&s&s&s)", &row_kind, &value, &voice, &sms)) {
++        if (g_str_equal (row_kind, new_kinds[kind]) && g_str_equal (value, result))
++            return NULL;
+     }
+-    return TRUE;
++    return g_steal_pointer (&result);
+ }
+ 
+ static gboolean
+ editor_valid (CcWwanRulesDialog *self, RuleEdit *edit)
+ {
+-    guint call = adw_combo_row_get_selected (edit->voice);
++    guint call = edit->voice ? adw_combo_row_get_selected (edit->voice) : 0;
+     guint sms = edit->sms ? adw_combo_row_get_selected (edit->sms) : 0;
++    guint kind = edit->kind ? adw_combo_row_get_selected (edit->kind) : KIND_ADDRESS;
++    g_autofree char *value = NULL;
+ 
+-    return self->revision && !self->pending && !self->stopped && call < G_N_ELEMENTS (voice_values) - 1
+-           && sms < G_N_ELEMENTS (sms_values) - 1 && (call || sms)
+-           && (edit->original || number_is_new (self, gtk_editable_get_text (GTK_EDITABLE (edit->number))));
++    if (!self->revision || self->pending || self->stopped || call >= G_N_ELEMENTS (voice_values) - 1
++        || sms >= G_N_ELEMENTS (sms_values) - 1)
++        return FALSE;
++    if (edit->original)
++        return call || sms;
++    if (!(kind != KIND_PHRASE && call) && !(kind != KIND_WITHHELD && sms))
++        return FALSE;
++    value = editor_new_value (self, edit, kind);
++    return value != NULL;
++}
++
++/* A phrase never decides about a call. A hidden caller never sends an SMS. */
++static void
++editor_kind_changed (CcWwanRulesDialog *self)
++{
++    RuleEdit *edit;
++    guint kind;
++    const char *body;
++
++    if (!self->editor)
++        return;
++    edit = g_object_get_data (G_OBJECT (self->editor), "edit");
++    kind = adw_combo_row_get_selected (edit->kind);
++    if (kind > KIND_WITHHELD)
++        return;
++    gtk_widget_set_visible (GTK_WIDGET (edit->number), kind != KIND_WITHHELD);
++    gtk_widget_set_visible (GTK_WIDGET (edit->voice), kind != KIND_PHRASE);
++    gtk_widget_set_visible (GTK_WIDGET (edit->sms), kind != KIND_WITHHELD);
++    adw_entry_row_set_input_purpose (edit->number,
++                                     kind == KIND_ADDRESS ? GTK_INPUT_PURPOSE_PHONE : GTK_INPUT_PURPOSE_FREE_FORM);
++    adw_preferences_row_set_title (
++        ADW_PREFERENCES_ROW (edit->number),
++        kind == KIND_ADDRESS ? _("Phone Number") : kind == KIND_PHRASE ? _("Words") : _("Number or Name"));
++    if (self->refused & (1u << kind))
++        body = _("The mobile service does not support this kind of rule.");
++    else if (kind == KIND_ADDRESS)
++        body = _("Enter a new number using digits and an optional leading +.");
++    else if (kind == KIND_PHRASE)
++        body = _("Enter whole words. Upper and lower case do not matter. Filtered SMS stay in the conversation.");
++    else if (kind == KIND_WITHHELD)
++        body = _("For calls whose caller hides the number.");
++    else
++        body = _("Enter part of the number or name as shown, including any +. Short text matches many senders.");
++    adw_alert_dialog_set_body (self->editor, body);
++    editor_changed (self);
+ }
+ 
+ static void
+@@ -212,23 +365,30 @@ static void
+ editor_response (AdwAlertDialog *dialog, const char *response, CcWwanRulesDialog *self)
+ {
+     RuleEdit *edit = g_object_get_data (G_OBJECT (dialog), "edit");
+-    const char *kind = "address", *value, *voice, *sms;
++    g_autofree char *added = NULL;
++    const char *kind = "address", *value = NULL, *voice, *sms;
+ 
+     if (self->editor != dialog || self->stopped || self->pending || !self->revision)
+         return;
+     g_clear_weak_pointer (&self->editor);
+ 
+-    if (edit->original)
++    if (edit->original) {
+         g_variant_get (edit->original, "(&s&s&s&s)", &kind, &value, &voice, &sms);
+-    else
+-        value = gtk_editable_get_text (GTK_EDITABLE (edit->number));
++    } else if (adw_combo_row_get_selected (edit->kind) <= KIND_WITHHELD) {
++        guint selected = adw_combo_row_get_selected (edit->kind);
++
++        kind = new_kinds[selected];
++        value = added = editor_new_value (self, edit, selected);
++    }
+ 
+     if (g_str_equal (response, "remove") && edit->original) {
+         voice = "";
+         sms = "";
+     } else if (g_str_equal (response, "save") && editor_valid (self, edit)) {
+-        voice = voice_values[adw_combo_row_get_selected (edit->voice)];
+-        sms = edit->sms ? sms_values[adw_combo_row_get_selected (edit->sms)] : "";
++        /* A choice made before the kind changed must not travel along. */
++        voice =
++            edit->voice && !g_str_equal (kind, "phrase") ? voice_values[adw_combo_row_get_selected (edit->voice)] : "";
++        sms = edit->sms && !g_str_equal (kind, "withheld") ? sms_values[adw_combo_row_get_selected (edit->sms)] : "";
+     } else {
+         return;
+     }
+@@ -278,13 +438,32 @@ rule_edit (GtkWidget *row, CcWwanRulesDialog *self)
+ 
+     if (entry) {
+         edit->original = g_variant_ref (entry);
++        g_autofree char *body = NULL;
++
++        if (pattern_title (kind))
++            /* Translators: a kind of rule, then the text it looks for, such as "Starts with: +49". */
++            body = g_strdup_printf (_("%s: %s"), pattern_title (kind), value);
+         adw_alert_dialog_set_body_use_markup (dialog, FALSE);
+-        adw_alert_dialog_set_body (dialog, *value ? value : rule_kind_title (kind));
++        adw_alert_dialog_set_body (dialog, body ? body : *value ? value : rule_kind_title (kind));
+         /* Preserve an existing preference, without offering it as a new action. */
+         if (g_str_equal (voice, "reject"))
+             calls[3] = _("Reject calls (unavailable)");
+     } else {
+-        adw_alert_dialog_set_body (dialog, _("Enter a new number using digits and an optional leading +."));
++        const char *kinds[] = { _("Exact number"),
++                                  _("Starts with"),
++                                    _("Ends with"),
++                                      _("Contains"),
++                                        _("Phrase in SMS"),
++                                          _("Hidden number"),
++                                            NULL };
++        g_auto(GStrv) unsupported = g_new0 (char *, G_N_ELEMENTS (new_kinds) + 1);
++
++        for (guint i = 0, n = 0; new_kinds[i]; i++) {
++            if (self->refused & (1u << i))
++                /* Translators: a kind of rule which the mobile service does not support. */
++                kinds[i] = unsupported[n++] = g_strdup_printf (_("%s (unavailable)"), kinds[i]);
++        }
++        edit->kind = rule_choice (self, group, _("Applies to"), kinds, KIND_ADDRESS);
+         edit->number = ADW_ENTRY_ROW (adw_entry_row_new ());
+         adw_preferences_row_set_title (ADW_PREFERENCES_ROW (edit->number), _("Phone Number"));
+         adw_entry_row_set_input_purpose (edit->number, GTK_INPUT_PURPOSE_PHONE);
+@@ -292,8 +471,9 @@ rule_edit (GtkWidget *row, CcWwanRulesDialog *self)
+         adw_preferences_group_add (group, GTK_WIDGET (edit->number));
+         g_signal_connect_object (edit->number, "changed", G_CALLBACK (editor_changed), self, G_CONNECT_SWAPPED);
+     }
+-    edit->voice = rule_choice (self, group, _("Calls"), calls, action_index (voice_values, voice));
+-    if (g_str_equal (kind, "address"))
++    if (!g_str_equal (kind, "phrase"))
++        edit->voice = rule_choice (self, group, _("Calls"), calls, action_index (voice_values, voice));
++    if (g_str_equal (kind, "address") || rule_kind_is_pattern (kind))
+         edit->sms = rule_choice (self, group, _("SMS"), messages, action_index (sms_values, sms));
+ 
+     adw_alert_dialog_add_response (dialog, "cancel", _("_Cancel"));
+@@ -305,7 +485,13 @@ rule_edit (GtkWidget *row, CcWwanRulesDialog *self)
+     adw_alert_dialog_set_response_appearance (dialog, "save", ADW_RESPONSE_SUGGESTED);
+     adw_alert_dialog_set_close_response (dialog, "cancel");
+     g_signal_connect_object (dialog, "response", G_CALLBACK (editor_response), self, 0);
+-    editor_changed (self);
++    if (edit->kind) {
++        g_signal_connect_object (edit->kind, "notify::selected", G_CALLBACK (editor_kind_changed), self,
++                                 G_CONNECT_SWAPPED);
++        editor_kind_changed (self);
++    } else {
++        editor_changed (self);
++    }
+     adw_dialog_present (ADW_DIALOG (dialog), GTK_WIDGET (self));
+ }
+ 
+@@ -328,6 +514,17 @@ rules_show_page (CcWwanRulesDialog *self)
+         AdwActionRow *row = ADW_ACTION_ROW (adw_action_row_new ());
+ 
+         g_variant_get (entry, "(&s&s&s&s)", &kind, &value, &voice, &sms);
++        adw_preferences_row_set_use_markup (ADW_PREFERENCES_ROW (row), FALSE);
++        adw_action_row_set_title_lines (row, 2);
++        if (!rule_kind_known (kind)) {
++            /* Show that it exists. Neither guess its meaning nor offer an edit. */
++            adw_preferences_row_set_title (ADW_PREFERENCES_ROW (row), *value ? value : kind);
++            adw_action_row_set_subtitle (row, _("This kind of rule is not supported here."));
++            gtk_widget_set_sensitive (GTK_WIDGET (row), FALSE);
++            g_variant_unref (entry);
++            gtk_list_box_append (self->list, GTK_WIDGET (row));
++            continue;
++        }
+         call_text = calls[action_index (voice_values, voice)];
+         sms_text = messages[action_index (sms_values, sms)];
+         if (call_text && sms_text) {
+@@ -336,10 +533,14 @@ rules_show_page (CcWwanRulesDialog *self)
+         } else {
+             description = g_strdup (call_text ? call_text : sms_text);
+         }
+-        adw_preferences_row_set_use_markup (ADW_PREFERENCES_ROW (row), FALSE);
++        if (pattern_title (kind)) {
++            char *actions = g_steal_pointer (&description);
++
++            description = g_strdup_printf (_("%s · %s"), pattern_title (kind), actions);
++            g_free (actions);
++        }
+         adw_preferences_row_set_title (ADW_PREFERENCES_ROW (row), *value ? value : rule_kind_title (kind));
+         adw_action_row_set_subtitle (row, description);
+-        adw_action_row_set_title_lines (row, 2);
+         gtk_list_box_row_set_activatable (GTK_LIST_BOX_ROW (row), TRUE);
+         adw_action_row_add_suffix (row, gtk_image_new_from_icon_name ("go-next-symbolic"));
+         g_object_set_data_full (G_OBJECT (row), "entry", entry, (GDestroyNotify) g_variant_unref);
+@@ -521,6 +722,24 @@ rules_ready (CcWwanRulesDialog *self, RuleRequest *request)
+     rules_show_page (self);
+ }
+ 
++/* The text was already checked here, so an owner that calls a pattern an
++ * invalid argument does not know this kind. Remember it for this owner. */
++static gboolean
++rule_refused (CcWwanRulesDialog *self, RuleRequest *request, GDBusMessage *message)
++{
++    const char *kind, *error;
++
++    if (!message || g_dbus_message_get_message_type (message) != G_DBUS_MESSAGE_TYPE_ERROR
++        || g_strcmp0 (g_dbus_message_get_sender (message), request->owner))
++        return FALSE;
++    error = g_dbus_message_get_error_name (message);
++    g_variant_get_child (request->change, 0, "&s", &kind);
++    if (!error || !g_str_has_suffix (error, ".InvalidArgs") || !rule_kind_is_pattern (kind))
++        return FALSE;
++    self->refused |= 1u << action_index (new_kinds, kind);
++    return TRUE;
++}
++
+ static void
+ rule_reply (GObject *object, GAsyncResult *result, gpointer data)
+ {
+@@ -595,7 +814,10 @@ rule_reply (GObject *object, GAsyncResult *result, gpointer data)
+     }
+ 
+ failed:
+-    if (request->change) {
++    if (request->step == WRITE_RULE && rule_refused (self, request, message)) {
++        self->notice = _("The mobile service does not support this kind of rule. Nothing was changed.");
++        rules_start (self, NULL);
++    } else if (request->change) {
+         /* A timeout may mean that the first write succeeded. Only read back. */
+         self->notice = _("The change could not be confirmed. Review the current list.");
+         rules_start (self, NULL);
+@@ -658,6 +880,7 @@ rules_start (CcWwanRulesDialog *self, GVariant *change)
+             self->notice = _("The mobile service changed. Review the shared list.");
+         g_clear_pointer (&edit, g_variant_unref);
+         g_clear_pointer (&self->scope, g_variant_unref);
++        self->refused = 0;
+         g_free (self->owner);
+         self->owner = g_strdup (owner);
+         self->changing = TRUE;
+diff --git a/po/de.po b/po/de.po
+index c03b629373fb84cbe738e475de640e36960f391e..4c7a5dc0881758cfdde4a6355fb85c86d26b9b00 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -9572,6 +9572,83 @@ msgstr "Regeln für Anrufe und SMS"
+ msgid "Manage the shared block list and SIM exceptions"
+ msgstr "Gemeinsame Sperrliste und SIM-Ausnahmen verwalten"
+ 
++#: panels/wwan/cc-wwan-incoming-rules.c:131
++#: panels/wwan/cc-wwan-incoming-rules.c:454
++msgid "Starts with"
++msgstr "Beginnt mit"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:133
++#: panels/wwan/cc-wwan-incoming-rules.c:455
++msgid "Ends with"
++msgstr "Endet mit"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:135
++#: panels/wwan/cc-wwan-incoming-rules.c:456
++msgid "Contains"
++msgstr "Enthält"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:137
++#: panels/wwan/cc-wwan-incoming-rules.c:457
++msgid "Phrase in SMS"
++msgstr "Wortfolge in SMS"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:338
++msgid "Words"
++msgstr "Wörter"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:338
++msgid "Number or Name"
++msgstr "Nummer oder Name"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:340
++msgid "The mobile service does not support this kind of rule."
++msgstr "Der Mobilfunkdienst unterstützt diese Art von Regel nicht."
++
++#: panels/wwan/cc-wwan-incoming-rules.c:344
++msgid ""
++"Enter whole words. Upper and lower case do not matter. Filtered SMS stay in "
++"the conversation."
++msgstr "Geben Sie ganze Wörter ein. Groß- und Kleinschreibung spielt keine Rolle. Gefilterte SMS bleiben in der Unterhaltung."
++
++#: panels/wwan/cc-wwan-incoming-rules.c:346
++msgid "For calls whose caller hides the number."
++msgstr "Für Anrufe mit unterdrückter Nummer."
++
++#: panels/wwan/cc-wwan-incoming-rules.c:348
++msgid ""
++"Enter part of the number or name as shown, including any +. Short text matches "
++"many senders."
++msgstr "Teil der Nummer oder des Namens wie angezeigt eingeben, mit +. Kurzer Text passt auf viele Absender."
++
++#. Translators: a kind of rule, then the text it looks for, such as "Starts with: +49".
++#: panels/wwan/cc-wwan-incoming-rules.c:446
++#, c-format
++msgid "%s: %s"
++msgstr "%s: %s"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:453
++msgid "Exact number"
++msgstr "Genaue Nummer"
++
++#. Translators: a kind of rule which the mobile service does not support.
++#: panels/wwan/cc-wwan-incoming-rules.c:465
++#, c-format
++msgid "%s (unavailable)"
++msgstr "%s (nicht verfügbar)"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:467
++msgid "Applies to"
++msgstr "Gilt für"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:523
++msgid "This kind of rule is not supported here."
++msgstr "Diese Art von Regel wird hier nicht unterstützt."
++
++#: panels/wwan/cc-wwan-incoming-rules.c:819
++msgid ""
++"The mobile service does not support this kind of rule. Nothing was changed."
++msgstr "Der Mobilfunkdienst unterstützt diese Art von Regel nicht. Es wurde nichts geändert."
++
+ #: panels/wwan/cc-wwan-panel.c:340 panels/wwan/cc-wwan-panel.c:371
+ #, c-format
+ msgid "SIM %d"
+diff --git a/po/uk.po b/po/uk.po
+index d6290f8de5d49a24b0d949dbb4e87572daa88e3a..54d614093529125289ebd84a1f2e238257413a7f 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -10658,6 +10658,83 @@ msgstr "Правила викликів і SMS"
+ msgid "Manage the shared block list and SIM exceptions"
+ msgstr "Спільний список блокування та винятки для SIM-карток"
+ 
++#: panels/wwan/cc-wwan-incoming-rules.c:131
++#: panels/wwan/cc-wwan-incoming-rules.c:454
++msgid "Starts with"
++msgstr "Початок"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:133
++#: panels/wwan/cc-wwan-incoming-rules.c:455
++msgid "Ends with"
++msgstr "Кінець"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:135
++#: panels/wwan/cc-wwan-incoming-rules.c:456
++msgid "Contains"
++msgstr "Містить"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:137
++#: panels/wwan/cc-wwan-incoming-rules.c:457
++msgid "Phrase in SMS"
++msgstr "Фраза в SMS"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:338
++msgid "Words"
++msgstr "Слова"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:338
++msgid "Number or Name"
++msgstr "Номер або назва"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:340
++msgid "The mobile service does not support this kind of rule."
++msgstr "Служба мобільного зв’язку не підтримує правил цього виду."
++
++#: panels/wwan/cc-wwan-incoming-rules.c:344
++msgid ""
++"Enter whole words. Upper and lower case do not matter. Filtered SMS stay in "
++"the conversation."
++msgstr "Введіть цілі слова. Регістр літер не має значення. Відфільтровані SMS лишаються в розмові."
++
++#: panels/wwan/cc-wwan-incoming-rules.c:346
++msgid "For calls whose caller hides the number."
++msgstr "Для викликів, у яких номер приховано."
++
++#: panels/wwan/cc-wwan-incoming-rules.c:348
++msgid ""
++"Enter part of the number or name as shown, including any +. Short text matches "
++"many senders."
++msgstr "Введіть частину номера чи назви, як її показано, разом із +. Короткий текст збігається з багатьма."
++
++#. Translators: a kind of rule, then the text it looks for, such as "Starts with: +49".
++#: panels/wwan/cc-wwan-incoming-rules.c:446
++#, c-format
++msgid "%s: %s"
++msgstr "%s: %s"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:453
++msgid "Exact number"
++msgstr "Точний номер"
++
++#. Translators: a kind of rule which the mobile service does not support.
++#: panels/wwan/cc-wwan-incoming-rules.c:465
++#, c-format
++msgid "%s (unavailable)"
++msgstr "%s (недоступно)"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:467
++msgid "Applies to"
++msgstr "Умова"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:523
++msgid "This kind of rule is not supported here."
++msgstr "Правила цього виду тут не підтримуються."
++
++#: panels/wwan/cc-wwan-incoming-rules.c:819
++msgid ""
++"The mobile service does not support this kind of rule. Nothing was changed."
++msgstr "Служба мобільного зв’язку не підтримує правил цього виду. Нічого не змінено."
++
+ #: panels/wwan/cc-wwan-panel.c:340 panels/wwan/cc-wwan-panel.c:371
+ #, c-format
+ msgid "SIM %d"

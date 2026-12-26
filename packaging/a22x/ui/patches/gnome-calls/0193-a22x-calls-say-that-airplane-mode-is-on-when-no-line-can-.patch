@@ -1,0 +1,260 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Thu, 24 Dec 2026 17:15:03 +0100
+Subject: [PATCH 193/195] calls: say that airplane mode is on when no line can
+ call
+
+"No line is available to call." did not tell the user what to do. The A22x
+service is asked first: with Wi-Fi turned on again in flight mode the switch
+of the desktop is off, although the mobile radio is, too. Without that
+service the switch is read. German gets the old sentence as well.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ po/de.po                 |   8 +++
+ po/uk.po                 |   4 ++
+ src/calls-flight-mode.c  | 122 +++++++++++++++++++++++++++++++++++++++
+ src/calls-flight-mode.h  |  12 ++++
+ src/calls-new-call-box.c |  19 +++++-
+ src/meson.build          |   1 +
+ 6 files changed, 163 insertions(+), 3 deletions(-)
+ create mode 100644 src/calls-flight-mode.c
+ create mode 100644 src/calls-flight-mode.h
+
+diff --git a/po/de.po b/po/de.po
+index 1aebaf2..8bdb9ad 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -1377,3 +1377,11 @@ msgstr "Die Anrufe konnten nicht verbunden werden"
+ #: src/ui/call-window.ui
+ msgid "Joining the calls…"
+ msgstr "Anrufe werden verbunden…"
++
++#: src/calls-new-call-box.c
++msgid "Airplane mode is on. Turn it off to make a call."
++msgstr "Der Flugmodus ist eingeschaltet. Schalten Sie ihn aus, um anzurufen."
++
++#: src/calls-new-call-box.c
++msgid "No line is available to call."
++msgstr "Keine Leitung ist zum Anrufen verfügbar."
+diff --git a/po/uk.po b/po/uk.po
+index 64a3ebc..f92ba2d 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -1446,3 +1446,7 @@ msgstr "Не вдалося об’єднати дзвінки"
+ #: src/ui/call-window.ui
+ msgid "Joining the calls…"
+ msgstr "Об’єднання дзвінків…"
++
++#: src/calls-new-call-box.c
++msgid "Airplane mode is on. Turn it off to make a call."
++msgstr "Увімкнено режим польоту. Вимкніть його, щоб зателефонувати."
+diff --git a/src/calls-flight-mode.c b/src/calls-flight-mode.c
+new file mode 100644
+index 0000000..31ee9a6
+--- /dev/null
++++ b/src/calls-flight-mode.c
+@@ -0,0 +1,122 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++
++#define G_LOG_DOMAIN "CallsFlightMode"
++
++#include "calls-config.h"
++
++#include "calls-flight-mode.h"
++#include "mobile-line-authority.h"
++
++/* The desktop owns the switch, the A22x service knows about the radio. With
++ * Wi-Fi turned on again in flight mode the desktop shows it as off, although
++ * the mobile radio stays off. So the service is asked first. */
++#define RFKILL_NAME  "org.gnome.SettingsDaemon.Rfkill"
++#define RFKILL_PATH  "/org/gnome/SettingsDaemon/Rfkill"
++#define ANSWER_MS    2000
++
++typedef struct {
++  CallsFlightModeFunc func;
++  gpointer            user_data;
++} Reader;
++
++
++static void
++rfkill_call (const char          *method,
++             GVariant            *parameters,
++             const GVariantType  *type,
++             GAsyncReadyCallback  callback,
++             gpointer             user_data)
++{
++  g_autoptr (GDBusConnection) bus = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
++
++  if (!bus) {
++    g_variant_unref (g_variant_ref_sink (parameters));
++    callback (NULL, NULL, user_data);
++    return;
++  }
++  g_dbus_connection_call (bus, RFKILL_NAME, RFKILL_PATH, "org.freedesktop.DBus.Properties",
++                          method, parameters, type, G_DBUS_CALL_FLAGS_NO_AUTO_START,
++                          ANSWER_MS, NULL, callback, user_data);
++}
++
++
++static GVariant *
++rfkill_finish (GObject      *source,
++               GAsyncResult *result)
++{
++  g_autoptr (GError) error = NULL;
++  GVariant *reply = result ? g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result,
++                                                            &error) : NULL;
++
++  if (error)
++    g_debug ("No answer about the flight mode switch: %s", error->message);
++  return reply;
++}
++
++
++static void
++answer (Reader   *reader,
++        gboolean  on)
++{
++  reader->func (on, reader->user_data);
++  g_free (reader);
++}
++
++
++static void
++on_switch_read (GObject      *source,
++                GAsyncResult *result,
++                gpointer      user_data)
++{
++  g_autoptr (GVariant) reply = rfkill_finish (source, result);
++  g_autoptr (GVariant) value = NULL;
++
++  if (reply)
++    g_variant_get (reply, "(v)", &value);
++  answer (user_data, value && g_variant_is_of_type (value, G_VARIANT_TYPE_BOOLEAN) &&
++          g_variant_get_boolean (value));
++}
++
++
++static void
++on_service_read (GObject      *source,
++                 GAsyncResult *result,
++                 gpointer      user_data)
++{
++  g_autoptr (GVariant) reply =
++    g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, NULL);
++  gboolean on;
++
++  if (reply) {
++    g_variant_get (reply, "(b)", &on);
++    answer (user_data, on);
++    return;
++  }
++  rfkill_call ("Get", g_variant_new ("(ss)", RFKILL_NAME, "AirplaneMode"),
++               G_VARIANT_TYPE ("(v)"), on_switch_read, user_data);
++}
++
++
++/**
++ * calls_flight_mode_read:
++ * @func: called once with the answer, FALSE when nobody knows
++ * @user_data: data for @func
++ */
++void
++calls_flight_mode_read (CallsFlightModeFunc func,
++                        gpointer            user_data)
++{
++  g_autoptr (GDBusConnection) bus = g_bus_get_sync (G_BUS_TYPE_SYSTEM, NULL, NULL);
++  Reader *reader = g_new0 (Reader, 1);
++
++  reader->func = func;
++  reader->user_data = user_data;
++  if (!bus) {
++    rfkill_call ("Get", g_variant_new ("(ss)", RFKILL_NAME, "AirplaneMode"),
++                 G_VARIANT_TYPE ("(v)"), on_switch_read, reader);
++    return;
++  }
++  g_dbus_connection_call (bus, LINE_MM_NAME, LINE_MM_ROOT, LINE_AUTH_IFACE, "GetFlightMode",
++                          NULL, G_VARIANT_TYPE ("(b)"), G_DBUS_CALL_FLAGS_NO_AUTO_START,
++                          ANSWER_MS, NULL, on_service_read, reader);
++}
+diff --git a/src/calls-flight-mode.h b/src/calls-flight-mode.h
+new file mode 100644
+index 0000000..50a6878
+--- /dev/null
++++ b/src/calls-flight-mode.h
+@@ -0,0 +1,12 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#pragma once
++
++#include <gio/gio.h>
++
++G_BEGIN_DECLS
++
++typedef void (*CallsFlightModeFunc) (gboolean on, gpointer user_data);
++
++void calls_flight_mode_read (CallsFlightModeFunc func, gpointer user_data);
++
++G_END_DECLS
+diff --git a/src/calls-new-call-box.c b/src/calls-new-call-box.c
+index 5c2370e..242681c 100644
+--- a/src/calls-new-call-box.c
++++ b/src/calls-new-call-box.c
+@@ -28,6 +28,7 @@
+ #include "calls-call-cues.h"
+ #include "calls-emergency-call-types.h"
+ #include "calls-emergency-dial.h"
++#include "calls-flight-mode.h"
+ #include "calls-key-feedback.h"
+ #include "calls-main-window.h"
+ #include "calls-manager.h"
+@@ -988,7 +989,6 @@ chooser_response_cb (CallsNewCallBox *self,
+ }
+ 
+ 
+-/* Ask which line to use, like the SIM chooser of a dual-SIM phone. */
+ /* A line reports its own refusal. Without any line nobody else would. */
+ static void
+ on_emergency_dialed (GObject      *source,
+@@ -1004,6 +1004,20 @@ on_emergency_dialed (GObject      *source,
+ }
+ 
+ 
++/* In flight mode the user can do something about it. */
++static void
++tell_no_line (gboolean flight,
++              gpointer unused)
++{
++  calls_message_source_emit_message (CALLS_MESSAGE_SOURCE (calls_manager_get_default ()),
++                                     flight ?
++                                     _("Airplane mode is on. Turn it off to make a call.") :
++                                     _("No line is available to call."),
++                                     GTK_MESSAGE_WARNING);
++}
++
++
++/* Ask which line to use, like the SIM chooser of a dual-SIM phone. */
+ static void
+ choose_line (CallsNewCallBox *self,
+              const char      *target,
+@@ -1040,8 +1054,7 @@ choose_line (CallsNewCallBox *self,
+       return;
+     }
+     /* Never retain a dial request across discovery, PIN, or service loss. */
+-    calls_message_source_emit_message (CALLS_MESSAGE_SOURCE (calls_manager_get_default ()),
+-                                       _("No line is available to call."), GTK_MESSAGE_WARNING);
++    calls_flight_mode_read (tell_no_line, NULL);
+     return;
+   }
+ 
+diff --git a/src/meson.build b/src/meson.build
+index 551b972..dca7f29 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -110,6 +110,7 @@ calls_sources = files(
+   'calls-emergency-call-types.c',
+   'calls-emergency-calls-manager.c',
+   'calls-emergency-dial.c',
++  'calls-flight-mode.c',
+   'calls-frequent.c',
+   'calls-history-box.c',
+   'calls-in-app-notification.c',

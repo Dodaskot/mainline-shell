@@ -1,0 +1,254 @@
+From 36f4a5c562dc3b89e713fa4a999ebdec1862e583 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 05:53:34 +0100
+Subject: [PATCH 51/51] history: Do not wait for a database that was closed
+
+The worker thread ends with the database. A request that came later was queued for nobody, and the callers that wait for the result never returned: Chatty hung on exit if the answer to an SMS arrived at that moment.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/chatty-history.c | 51 ++++++++++++++++++++++++++++++++------------
+ tests/history.c      | 32 +++++++++++++++++++++++++++
+ 2 files changed, 69 insertions(+), 14 deletions(-)
+
+diff --git a/src/chatty-history.c b/src/chatty-history.c
+index 883e35b..e890baf 100644
+--- a/src/chatty-history.c
++++ b/src/chatty-history.c
+@@ -120,6 +120,7 @@ struct _ChattyHistory
+   char        *db_path;
+   GMutex       sms_line_lock;
+   GBytes      *sms_line_key;
++  gboolean     closing;
+ };
+ 
+ /*
+@@ -3288,6 +3289,21 @@ history_exists (ChattyHistory *self,
+   g_task_return_boolean (task, found);
+ }
+ 
++/* The worker ends when it closes the database. A late request, such as the
++ * result of an SMS that was on its way, would wait for it forever. */
++static void
++history_push (ChattyHistory *self,
++              GTask         *task)
++{
++  if (self->closing) {
++    g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_CLOSED, "Database is closed");
++    g_object_unref (task);
++    return;
++  }
++
++  g_async_queue_push (self->queue, task);
++}
++
+ static gpointer
+ chatty_history_worker (gpointer user_data)
+ {
+@@ -3401,6 +3417,7 @@ chatty_history_open_async (ChattyHistory       *self,
+     return;
+   }
+ 
++  self->closing = FALSE;
+   if (!self->worker_thread)
+     self->worker_thread = g_thread_new ("chatty-history-worker",
+                                         chatty_history_worker,
+@@ -3486,6 +3503,7 @@ chatty_history_close_async (ChattyHistory       *self,
+   g_task_set_source_tag (task, chatty_history_close_async);
+   g_task_set_task_data (task, history_close_db, NULL);
+ 
++  self->closing = TRUE;
+   g_async_queue_push (self->queue, g_steal_pointer (&task));
+ }
+ 
+@@ -3554,7 +3572,7 @@ chatty_history_get_messages_async  (ChattyHistory       *self,
+   g_object_set_data_full (G_OBJECT (task), "message", start, g_object_unref);
+   g_object_set_data (G_OBJECT (task), "limit", GINT_TO_POINTER (limit));
+ 
+-  g_async_queue_push (self->queue, g_steal_pointer (&task));
++  history_push (self, g_steal_pointer (&task));
+ }
+ 
+ /**
+@@ -3598,7 +3616,10 @@ chatty_history_get_draft_async (ChattyHistory       *self,
+   g_task_set_task_data (task, history_get_chat_draft_message, NULL);
+   g_object_set_data_full (G_OBJECT (task), "chat", g_object_ref (chat), g_object_unref);
+ 
+-  g_async_queue_push_front (self->queue, g_steal_pointer (&task));
++  if (self->closing)
++    history_push (self, g_steal_pointer (&task));
++  else
++    g_async_queue_push_front (self->queue, g_steal_pointer (&task));
+ }
+ 
+ char *
+@@ -3642,7 +3663,7 @@ chatty_history_add_message_async (ChattyHistory       *self,
+   g_object_set_data_full (G_OBJECT (task), "chat", g_object_ref (chat), g_object_unref);
+   g_object_set_data_full (G_OBJECT (task), "message", g_object_ref (message), g_object_unref);
+ 
+-  g_async_queue_push (self->queue, g_steal_pointer (&task));
++  history_push (self, g_steal_pointer (&task));
+ }
+ 
+ /**
+@@ -3690,7 +3711,7 @@ chatty_history_get_chats_async (ChattyHistory       *self,
+   g_task_set_task_data (task, history_get_chats, NULL);
+   g_object_set_data_full (G_OBJECT (task), "account", g_object_ref (account), g_object_unref);
+ 
+-  g_async_queue_push (self->queue, g_steal_pointer (&task));
++  history_push (self, g_steal_pointer (&task));
+ }
+ 
+ GPtrArray *
+@@ -3721,7 +3742,7 @@ chatty_history_update_chat (ChattyHistory *self,
+   g_task_set_task_data (task, history_update_chat, NULL);
+   g_object_set_data_full (G_OBJECT (task), "chat", g_object_ref (chat), g_object_unref);
+ 
+-  g_async_queue_push (self->queue, g_object_ref (task));
++  history_push (self, g_object_ref (task));
+ 
+   history_db_wait_for_completion (task);
+ 
+@@ -3749,7 +3770,7 @@ chatty_history_update_user (ChattyHistory *self,
+   g_task_set_task_data (task, history_update_user, NULL);
+   g_object_set_data_full (G_OBJECT (task), "account", g_object_ref (account), g_object_unref);
+ 
+-  g_async_queue_push (self->queue, g_object_ref (task));
++  history_push (self, g_object_ref (task));
+ 
+   history_db_wait_for_completion (task);
+ 
+@@ -3788,7 +3809,7 @@ chatty_history_delete_chat_async (ChattyHistory       *self,
+   g_task_set_task_data (task, history_delete_chat, NULL);
+   g_object_set_data_full (G_OBJECT (task), "chat", g_object_ref (chat), g_object_unref);
+ 
+-  g_async_queue_push (self->queue, g_steal_pointer (&task));
++  history_push (self, g_steal_pointer (&task));
+ }
+ 
+ /**
+@@ -3831,7 +3852,7 @@ chatty_history_load_account_async (ChattyHistory       *self,
+   g_task_set_task_data (task, history_load_account, NULL);
+   g_object_set_data_full (G_OBJECT (task), "account", g_object_ref (account), g_object_unref);
+ 
+-  g_async_queue_push (self->queue, g_steal_pointer (&task));
++  history_push (self, g_steal_pointer (&task));
+ }
+ 
+ gboolean
+@@ -3866,7 +3887,7 @@ chatty_history_set_last_read_msg (ChattyHistory *self,
+   g_object_set_data_full (G_OBJECT (task), "chat", g_object_ref (chat), g_object_unref);
+   g_object_set_data_full (G_OBJECT (task), "message", message, g_object_unref);
+ 
+-  g_async_queue_push (self->queue, g_object_ref (task));
++  history_push (self, g_object_ref (task));
+ 
+   history_db_wait_for_completion (task);
+ }
+@@ -3880,7 +3901,9 @@ finish_cb (GObject      *object,
+ 
+   g_task_propagate_boolean (G_TASK (result), &error);
+ 
+-  if (error)
++  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CLOSED))
++    g_debug ("%s", error->message);
++  else if (error)
+     g_warning ("Error: %s", error->message);
+ 
+   g_task_return_boolean (G_TASK (user_data), !error);
+@@ -3969,7 +3992,7 @@ chatty_history_get_chat_timestamp (ChattyHistory *self,
+   g_object_set_data_full (G_OBJECT (task), "uuid", g_strdup (uuid), g_free);
+   g_object_set_data_full (G_OBJECT (task), "room", g_strdup (room), g_free);
+ 
+-  g_async_queue_push (self->queue, g_object_ref (task));
++  history_push (self, g_object_ref (task));
+ 
+   history_db_wait_for_completion (task);
+ 
+@@ -4017,7 +4040,7 @@ chatty_history_get_im_timestamp (ChattyHistory *self,
+   g_object_set_data_full (G_OBJECT (task), "uuid", g_strdup (uuid), g_free);
+   g_object_set_data_full (G_OBJECT (task), "account", g_strdup (account), g_free);
+ 
+-  g_async_queue_push (self->queue, g_object_ref (task));
++  history_push (self, g_object_ref (task));
+ 
+   history_db_wait_for_completion (task);
+ 
+@@ -4065,7 +4088,7 @@ chatty_history_get_last_message_time (ChattyHistory *self,
+   g_object_set_data_full (G_OBJECT (task), "account", g_strdup (account), g_free);
+   g_object_set_data_full (G_OBJECT (task), "room", g_strdup (room), g_free);
+ 
+-  g_async_queue_push (self->queue, g_object_ref (task));
++  history_push (self, g_object_ref (task));
+ 
+   history_db_wait_for_completion (task);
+ 
+@@ -4119,7 +4142,7 @@ chatty_history_exists (ChattyHistory *self,
+   g_object_set_data_full (G_OBJECT (task), "room", g_strdup (room), g_free);
+   g_object_set_data_full (G_OBJECT (task), "who", g_strdup (who), g_free);
+ 
+-  g_async_queue_push (self->queue, g_object_ref (task));
++  history_push (self, g_object_ref (task));
+ 
+   history_db_wait_for_completion (task);
+ 
+diff --git a/tests/history.c b/tests/history.c
+index 0500e69..b1d2457 100644
+--- a/tests/history.c
++++ b/tests/history.c
+@@ -19,6 +19,7 @@
+ 
+ #include <glib/gstdio.h>
+ #include <sqlite3.h>
++#include <unistd.h>
+ 
+ #include "chatty-history.c"
+ 
+@@ -1263,6 +1264,36 @@ test_sms_lines (void)
+   g_remove (path);
+ }
+ 
++/* The result of an SMS can arrive while Chatty quits. Saving it must fail, not
++ * wait for a thread that has ended. */
++static void
++test_history_closed (void)
++{
++  g_autofree char *dir = g_dir_make_tmp ("chatty-closed-XXXXXX", NULL);
++  g_autofree char *file = g_build_filename (dir, "history", NULL);
++  g_autoptr(ChattyHistory) history = chatty_history_new ();
++  g_autoptr(ChattyMmChat) chat = chatty_mm_chat_new ("Orchid", NULL, CHATTY_PROTOCOL_MMS_SMS,
++                                                     TRUE, CHATTY_ITEM_VISIBLE);
++  g_autoptr(ChattyMessage) message = chatty_message_new (NULL, "leaf", "leaf", 1000,
++                                                         CHATTY_MESSAGE_TEXT,
++                                                         CHATTY_DIRECTION_OUT, CHATTY_STATUS_SENT);
++
++  chatty_history_open (history, dir, "history");
++  g_assert_true (chatty_history_add_message (history, CHATTY_CHAT (chat), message));
++  chatty_history_close (history);
++  /* Ends the test if the call below never returns. */
++  alarm (60);
++  g_assert_false (chatty_history_add_message (history, CHATTY_CHAT (chat), message));
++  alarm (0);
++
++  /* A database that is opened again is used again. */
++  chatty_history_open (history, dir, "history");
++  g_assert_true (chatty_history_add_message (history, CHATTY_CHAT (chat), message));
++  chatty_history_close (history);
++  g_remove (file);
++  g_rmdir (dir);
++}
++
+ int
+ main (int   argc,
+       char *argv[])
+@@ -1271,6 +1302,7 @@ main (int   argc,
+ 
+   g_test_add_func ("/history/new", test_history_new);
+   g_test_add_func ("/history/sms-lines", test_sms_lines);
++  g_test_add_func ("/history/closed", test_history_closed);
+   g_test_add_func ("/history/message", test_history_message);
+   g_test_add_func ("/history/raw_message", test_history_raw_message);
+   g_test_add_func ("/history/db", test_history_db);
+-- 
+2.56.1
+

@@ -1,0 +1,146 @@
+From: a22x <a22x@localhost>
+Subject: [PATCH] wwan: turn on the data of a card that is present
+
+The tile picks the connection which the settings mark for mobile data. With
+that SIM out of the phone it asked for a connection without a modem, and the
+data of the remaining card could not be turned on. Leave out connections
+which are bound to a modem that is not there.
+---
+diff -U3 -rN a/src/wwan/wwan-data-profile.h b/src/wwan/wwan-data-profile.h
+--- a/src/wwan/wwan-data-profile.h
++++ b/src/wwan/wwan-data-profile.h
+@@ -53,6 +53,26 @@
+ }
+ 
+ /**
++ * phosh_wwan_data_profile_fits:
++ * @conn: A connection
++ * @iface:(nullable): The interface of a modem that is present
++ * @device_id:(nullable): The id of that modem
++ *
++ * Whether the connection can be used with this modem. A connection that is
++ * not bound to any modem fits every one.
++ */
++static inline gboolean
++phosh_wwan_data_profile_fits (NMConnection *conn, const char *iface, const char *device_id)
++{
++  NMSettingGsm *s_gsm = nm_connection_get_setting_gsm (conn);
++  const char *port = nm_connection_get_interface_name (conn);
++  const char *id = s_gsm ? nm_setting_gsm_get_device_id (s_gsm) : NULL;
++
++  return (!port || !*port || g_strcmp0 (port, iface) == 0) &&
++         (!id || !*id || g_strcmp0 (id, device_id) == 0);
++}
++
++/**
+  * phosh_wwan_data_profile_pick:
+  * @connections:(element-type NMConnection): The known connections
+  *
+diff -U3 -rN a/src/wwan/wwan-manager.c b/src/wwan/wwan-manager.c
+--- a/src/wwan/wwan-manager.c
++++ b/src/wwan/wwan-manager.c
+@@ -308,9 +308,41 @@
+ }
+ 
+ 
++/* The connections for the modems that are present. The SIM chosen for data
++ * may be out of the phone, the other one then has the data for that time.
++ * Without any modem nothing is left out. */
++static GPtrArray *
++get_present_connections (NMClient *client)
++{
++  const GPtrArray *connections = nm_client_get_connections (client);
++  const GPtrArray *devices = nm_client_get_devices (client);
++  GPtrArray *present = g_ptr_array_new_with_free_func (g_object_unref);
++
++  for (guint i = 0; i < connections->len; i++) {
++    NMConnection *conn = g_ptr_array_index (connections, i);
++    gboolean modem = FALSE, fits = FALSE;
++
++    for (guint j = 0; j < devices->len && !fits; j++) {
++      NMDevice *device = g_ptr_array_index (devices, j);
++
++      if (!NM_IS_DEVICE_MODEM (device))
++        continue;
++      modem = TRUE;
++      fits = phosh_wwan_data_profile_fits (conn, nm_device_get_iface (device),
++                                           nm_device_modem_get_device_id (NM_DEVICE_MODEM (device)));
++    }
++    if (fits || !modem)
++      g_ptr_array_add (present, g_object_ref (conn));
++  }
++
++  return present;
++}
++
++
+ static void
+ update_connections (PhoshWWanManager *self)
+ {
++  g_autoptr (GPtrArray) present = NULL;
+   NMConnection *conn;
+   g_autofree char *old_uuid = NULL;
+   gboolean old_has_data;
+@@ -327,7 +359,8 @@
+     goto out;
+   }
+ 
+-  conn = phosh_wwan_data_profile_pick (nm_client_get_connections (priv->nmclient));
++  present = get_present_connections (priv->nmclient);
++  conn = phosh_wwan_data_profile_pick (present);
+   g_free (priv->last_uuid);
+   priv->last_uuid = conn ? g_strdup (nm_connection_get_uuid (conn)) : NULL;
+ 
+@@ -663,6 +696,8 @@
+   if (!priv->nm_ready)
+     g_object_set_data (G_OBJECT (client), WITHDRAWN_DATA_FIELDS, NULL);
+   update_active_device (self);
++  /* Another card may be the only one now */
++  update_connections (self);
+   if (was_ready != priv->nm_ready)
+     g_object_notify_by_pspec (G_OBJECT (self), props[PROP_NM_READY]);
+ }
+diff -U3 -rN a/tests/test-wwan-data-profile.c b/tests/test-wwan-data-profile.c
+--- a/tests/test-wwan-data-profile.c
++++ b/tests/test-wwan-data-profile.c
+@@ -116,6 +116,32 @@
+ }
+ 
+ 
++/* The chosen SIM is out of the phone: its profile keeps the mark, but the
++ * switch has to turn on the data of the card that is there */
++static void
++test_only_present (void)
++{
++  g_autoptr (GPtrArray) conns = g_ptr_array_new_with_free_func (g_object_unref);
++  NMConnection *one = add_connection (conns, "gsm", "SIM1", HIGH, 900);
++  NMConnection *two = add_connection (conns, "gsm", "SIM2", LOW, 100);
++  NMConnection *any = add_connection (conns, "gsm", "free", -1, 1);
++  NMSetting *s_gsm = nm_setting_gsm_new ();
++
++  g_object_set (nm_connection_get_setting_connection (one),
++                NM_SETTING_CONNECTION_INTERFACE_NAME, "wwan-one", NULL);
++  g_object_set (s_gsm, NM_SETTING_GSM_DEVICE_ID, "modem-two", NULL);
++  nm_connection_add_setting (two, s_gsm);
++
++  g_assert_true (phosh_wwan_data_profile_fits (one, "wwan-one", "modem-one"));
++  g_assert_false (phosh_wwan_data_profile_fits (one, "wwan-two", "modem-two"));
++  g_assert_true (phosh_wwan_data_profile_fits (two, "wwan-two", "modem-two"));
++  g_assert_false (phosh_wwan_data_profile_fits (two, "wwan-one", "modem-one"));
++  g_assert_false (phosh_wwan_data_profile_fits (one, NULL, NULL));
++  g_assert_true (phosh_wwan_data_profile_fits (any, "wwan-one", "modem-one"));
++  g_assert_true (phosh_wwan_data_profile_fits (any, NULL, NULL));
++}
++
++
+ static void
+ test_step (void)
+ {
+@@ -143,6 +169,7 @@
+   g_test_add_func ("/phosh/wwan-data-profile/chosen-not-last", test_chosen_not_last);
+   g_test_add_func ("/phosh/wwan-data-profile/one-family", test_one_family);
+   g_test_add_func ("/phosh/wwan-data-profile/without-choice", test_without_choice);
++  g_test_add_func ("/phosh/wwan-data-profile/only-present", test_only_present);
+   g_test_add_func ("/phosh/wwan-data-profile/step", test_step);
+ 
+   return g_test_run ();

@@ -1,0 +1,184 @@
+From f0d117194039ada258ca2f827321b2091019091e Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Tue, 22 Dec 2026 11:48:20 +0100
+Subject: [PATCH] tests: a tap on a call button must not leave it focused
+
+Press and release, a press that slides off and a quick series of taps on
+every button of the call screen (incoming and active) and of the dial pad.
+With a theme that draws the focus ring, such a button keeps a dark outline.
+---
+ subprojects/libcall-ui/tests/meson.build      |  10 ++
+ .../libcall-ui/tests/test-touch-focus.c       | 145 ++++++++++++++++++
+ 2 files changed, 155 insertions(+)
+ create mode 100644 subprojects/libcall-ui/tests/test-touch-focus.c
+
+diff --git a/subprojects/libcall-ui/tests/meson.build b/subprojects/libcall-ui/tests/meson.build
+index 18252fa..264fbb8 100644
+--- a/subprojects/libcall-ui/tests/meson.build
++++ b/subprojects/libcall-ui/tests/meson.build
+@@ -68,4 +68,14 @@ snapshot_test = executable('snapshots', ['test-snapshots.c', 'dummy-call.c', 'du
+ 
+ test ('snapshots', snapshot_test, env: test_env)
+ 
++touch_focus_test = executable('touch-focus', ['test-touch-focus.c', 'dummy-call.c', 'dummy-call.h'],
++               call_ui_resources,
++               pie: true,
++               link_with : call_ui_lib,
++               dependencies : libcall_ui_dep,
++               include_directories : [src_inc, tests_inc]
++)
++
++test ('touch-focus', touch_focus_test, env: test_env)
++
+ endif
+diff --git a/subprojects/libcall-ui/tests/test-touch-focus.c b/subprojects/libcall-ui/tests/test-touch-focus.c
+new file mode 100644
+index 0000000..7f23c2a
+--- /dev/null
++++ b/subprojects/libcall-ui/tests/test-touch-focus.c
+@@ -0,0 +1,145 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * A tap on a call button must not leave the button focused: with a theme
++ * that draws a focus ring (HighContrast) a dark outline would stay on it
++ * after the touch. Keyboard focus by Tab is not affected. */
++
++#include "dummy-call.h"
++
++#include <call-ui.h>
++#include <gtk/gtk.h>
++
++static void
++pump (guint ms)
++{
++  gint64 end = g_get_monotonic_time () + (gint64) ms * 1000;
++
++  while (g_get_monotonic_time () < end)
++    g_main_context_iteration (NULL, FALSE);
++}
++
++
++static void
++collect_buttons (GtkWidget *widget, GPtrArray *out)
++{
++  if (GTK_IS_BUTTON (widget))
++    g_ptr_array_add (out, widget);
++  for (GtkWidget *c = gtk_widget_get_first_child (widget); c; c = gtk_widget_get_next_sibling (c))
++    collect_buttons (c, out);
++}
++
++
++/* What a finger does: press and release inside the button, then a press that
++ * slides off and is cancelled. The click gesture of GtkButton takes the focus
++ * on press if the button asks for it. */
++static void
++touch (GtkWidget *button, gboolean slide_off)
++{
++  GListModel *controllers = gtk_widget_observe_controllers (button);
++
++  for (guint i = 0; i < g_list_model_get_n_items (controllers); i++) {
++    g_autoptr (GObject) c = g_list_model_get_item (controllers, i);
++
++    if (!GTK_IS_GESTURE_CLICK (c))
++      continue;
++    g_signal_emit_by_name (c, "pressed", 1, 5.0, 5.0);
++    if (slide_off)
++      g_signal_emit_by_name (c, "cancel", NULL);
++    else
++      g_signal_emit_by_name (c, "released", 1, 5.0, 5.0);
++    break;
++  }
++  g_object_unref (controllers);
++}
++
++
++static void
++check_buttons (GtkWidget *root, GtkWidget *window, const char *what)
++{
++  g_autoptr (GPtrArray) buttons = g_ptr_array_new ();
++
++  collect_buttons (root, buttons);
++  g_assert_cmpuint (buttons->len, >, 0);
++  for (guint i = 0; i < buttons->len; i++) {
++    GtkWidget *b = g_ptr_array_index (buttons, i);
++
++    if (!gtk_widget_get_mapped (b) || !gtk_widget_get_sensitive (b))
++      continue;
++    /* the window may focus its first button by itself; only a tap counts */
++    gtk_window_set_focus (GTK_WINDOW (window), NULL);
++    /* tap, slide off, and a quick series of taps */
++    touch (b, FALSE);
++    g_assert_false (gtk_widget_has_focus (b));
++    gtk_window_set_focus (GTK_WINDOW (window), NULL);
++    touch (b, TRUE);
++    g_assert_false (gtk_widget_has_focus (b));
++    for (guint n = 0; n < 5; n++) {
++      gtk_window_set_focus (GTK_WINDOW (window), NULL);
++      touch (b, FALSE);
++      g_assert_false (gtk_widget_has_focus (b));
++    }
++    if (gtk_widget_has_focus (b))
++      g_error ("%s: a tap left the focus on %s", what, G_OBJECT_TYPE_NAME (b));
++    g_assert_false (gtk_widget_get_focus_on_click (b));
++  }
++}
++
++
++static GtkWidget *
++show (GtkWidget *child)
++{
++  GtkWidget *window = gtk_window_new ();
++
++  gtk_window_set_default_size (GTK_WINDOW (window), 360, 640);
++  gtk_window_set_child (GTK_WINDOW (window), child);
++  gtk_window_present (GTK_WINDOW (window));
++  pump (400);
++  return window;
++}
++
++
++static void
++test_call_screen (void)
++{
++  CuiCallState states[] = { CUI_CALL_STATE_INCOMING, CUI_CALL_STATE_ACTIVE };
++
++  for (guint i = 0; i < G_N_ELEMENTS (states); i++) {
++    CuiDummyCall *call = cui_dummy_call_new ();
++    CuiCallDisplay *display;
++    GtkWidget *window;
++
++    g_test_expect_message ("Cui", G_LOG_LEVEL_WARNING, "libcallaudio not initialized");
++    display = cui_call_display_new (CUI_CALL (call));
++    cui_dummy_call_set_state (call, states[i]);
++    window = show (GTK_WIDGET (display));
++    check_buttons (GTK_WIDGET (display), window, "call screen");
++    gtk_window_destroy (GTK_WINDOW (window));
++    g_object_unref (call);
++  }
++}
++
++
++static void
++test_dialpad (void)
++{
++  CuiDialpad *dialpad = cui_dialpad_new ();
++  GtkWidget *window = show (GTK_WIDGET (dialpad));
++
++  check_buttons (GTK_WIDGET (dialpad), window, "dial pad");
++  gtk_window_destroy (GTK_WINDOW (window));
++}
++
++
++int
++main (int argc, char **argv)
++{
++  int status;
++
++  gtk_test_init (&argc, &argv, NULL);
++  cui_init (FALSE);
++  g_test_add_func ("/CallUI/touch-focus/call-screen", test_call_screen);
++  g_test_add_func ("/CallUI/touch-focus/dialpad", test_dialpad);
++  status = g_test_run ();
++  cui_uninit ();
++  return status;
++}

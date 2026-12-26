@@ -1,0 +1,2063 @@
+diff --git a/doc/calls-docs.xml b/doc/calls-docs.xml
+index 2acf91a78766f0dfb8be32ee43eff756519e3856..ecb0d0b105610f7878a4f8ea5f3ccf8aa47bf554 100644
+--- a/doc/calls-docs.xml
++++ b/doc/calls-docs.xml
+@@ -53,6 +53,7 @@
+       <xi:include href="xml/calls-new-call-box.xml"/>
+       <xi:include href="xml/calls-notifier.xml"/>
+       <xi:include href="xml/calls-record-store.xml"/>
++      <xi:include href="xml/calls-ring-rule.xml"/>
+       <xi:include href="xml/calls-ringer.xml"/>
+       <xi:include href="xml/calls-secret-store.xml"/>
+       <xi:include href="xml/calls-settings.xml"/>
+@@ -110,6 +111,14 @@
+               See <link linkend="LineAuthority.target">LineAuthority.target</link>.
+             </para>
+           </refsect2>
++          <refsect2 id="GListModel" role="typedef">
++            <title>GListModel</title>
++            <para>
++              The GIO list of current origins observed by the incoming sound
++              editor. A change to this list invalidates the pending edit.
++              See <link linkend="calls-ring-rule-new">calls_ring_rule_new()</link>.
++            </para>
++          </refsect2>
+           <refsect2 id="GList" role="typedef">
+             <title>GList</title>
+             <para>
+diff --git a/po/uk.po b/po/uk.po
+index d8baeeb5b86ab414b2f607b361be5560a6620c75..5f49d2fbd301de58598b499f14835b1d6cb532c9 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -856,3 +856,64 @@ msgid "Ask for an SMS SIM or use a verified line in the current modem session"
+ msgstr ""
+ "Запитувати, з якої SIM-картки надсилати SMS, "
+ "або використовувати перевірену лінію в поточному сеансі модема"
++
++#: src/ui/call-record-row.ui
++msgid "_Sound for All SIMs…"
++msgstr "_Звук для всіх SIM…"
++
++#: src/ui/call-record-row.ui
++msgid "Sound for This S_IM…"
++msgstr "Звук для _цієї SIM…"
++
++#: src/calls-call-record-row.c
++msgid "Call Sound"
++msgstr "Звук виклику"
++
++#: src/calls-call-record-row.c
++msgid "Reading the sound setting…"
++msgstr "Читання налаштування звуку…"
++
++#: src/calls-call-record-row.c
++msgid "Saving…"
++msgstr "Збереження…"
++
++#: src/calls-call-record-row.c
++msgid "Could not confirm the change. Reopen to check before trying again."
++msgstr "Не вдалося підтвердити зміну. Відкрийте налаштування ще раз і перевірте їх перед повторною спробою."
++
++#: src/calls-call-record-row.c
++msgid "Rejection is unavailable. This rule does not silence calls and cannot be edited here."
++msgstr "Відхилення недоступне. Це правило не вимикає звук викликів. Тут його змінити не можна."
++
++#: src/calls-call-record-row.c
++msgid "Call sound settings are unavailable. Close and reopen to try again."
++msgstr "Налаштування звуку викликів недоступні. Закрийте й відкрийте їх ще раз."
++
++#: src/calls-call-record-row.c
++msgid "Use the general setting"
++msgstr "Загальне правило"
++
++#: src/calls-call-record-row.c
++msgid "Ring"
++msgstr "Зі звуком"
++
++#: src/calls-call-record-row.c
++msgid "Silence"
++msgstr "Без звуку"
++
++#: src/calls-call-record-row.c
++#, c-format
++msgid "Only on SIM %u until the line changes or the service restarts."
++msgstr "Лише на SIM %u до зміни лінії або перезапуску служби."
++
++#: src/calls-call-record-row.c
++msgid "Saved for all SIMs until changed. SIM exceptions take priority."
++msgstr "Для всіх SIM до зміни правила. Винятки для окремих SIM мають пріоритет."
++
++#: src/calls-call-record-row.c
++msgid "Future calls still appear. Silence does not reject calls or change SMS alerts. If the rule arrives late, calls may ring."
++msgstr "Наступні виклики й далі відображатимуться. Вимкнення звуку не відхиляє викликів і не змінює сповіщень про SMS. Якщо правило надійде запізно, ви можете почути дзвінок."
++
++#: src/calls-call-record-row.c
++msgid "Save"
++msgstr "Зберегти"
+diff --git a/src/calls-call-record-row.c b/src/calls-call-record-row.c
+index 2344e943e26ccd252642b2a4e6ffb74e9363e07c..18acb3a295d72be16d2247a7f5d8abd7bf2a518d 100644
+--- a/src/calls-call-record-row.c
++++ b/src/calls-call-record-row.c
+@@ -28,6 +28,8 @@
+ #include "calls-best-match.h"
+ #include "calls-contacts-provider.h"
+ #include "calls-manager.h"
++#include "calls-message-source.h"
++#include "calls-ring-rule.h"
+ #include "calls-sms-reply.h"
+ #include "calls-util.h"
+
+@@ -51,6 +53,7 @@ struct _CallsCallRecordRow {
+   GtkLabel        *time;
+   GtkButton       *button;
+   GtkPopover      *popover;
++  AdwDialog       *ring_dialog;
+
+   GMenu           *context_menu;
+
+@@ -59,7 +62,7 @@ struct _CallsCallRecordRow {
+   CallsCallRecord *record;
+   gulong           answered_notify_handler_id;
+   gulong           end_notify_handler_id;
+-  guint            date_change_timeout;
++  guint date_change_timeout;
+
+   CallsBestMatch  *contact;
+ };
+@@ -283,6 +286,11 @@ setup_time (CallsCallRecordRow *self,
+ static void
+ setup_popover_actions (CallsCallRecordRow *self)
+ {
++  GListModel *origins = calls_manager_get_origins (calls_manager_get_default ());
++  g_autoptr (CallsRingRule) general = calls_ring_rule_new (self->record, origins, FALSE);
++  g_autoptr (CallsRingRule) exception = calls_ring_rule_new (self->record, origins, TRUE);
++  GAction *ring_all = g_action_map_lookup_action (self->action_map, "ring-all");
++  GAction *ring_sim = g_action_map_lookup_action (self->action_map, "ring-sim");
+   GAction *action_copy = g_action_map_lookup_action (self->action_map, "copy-number");
+   GAction *action_sms = g_action_map_lookup_action (self->action_map, "new-sms");
+   g_autofree gchar *target = NULL;
+@@ -312,6 +320,8 @@ setup_popover_actions (CallsCallRecordRow *self)
+     }
+   }
+
++  g_simple_action_set_enabled (G_SIMPLE_ACTION (ring_all), general != NULL);
++  g_simple_action_set_enabled (G_SIMPLE_ACTION (ring_sim), exception != NULL);
+   g_simple_action_set_enabled (G_SIMPLE_ACTION (action_sms), enable_sms);
+   g_simple_action_set_enabled (G_SIMPLE_ACTION (action_copy), enable_copy);
+ }
+@@ -528,11 +538,257 @@ get_property (GObject    *object,
+ }
+
+
++/* A fresh editor owns exactly one read and at most one explicit save. */
++typedef struct {
++  CallsRingRule  *rule;
++  GtkWidget      *options;
++  GtkCheckButton *choices[3];
++  GtkWidget      *save;
++  GtkLabel       *status;
++} RingEditor;
++
++
++static void
++editor_free (gpointer data)
++{
++  RingEditor *editor = data;
++
++  calls_ring_rule_close (editor->rule);
++  g_object_unref (editor->rule);
++  g_free (editor);
++}
++
++
++static CallsRingRuleChoice
++selected_choice (RingEditor *editor)
++{
++  for (guint i = 0; i < G_N_ELEMENTS (editor->choices); i++)
++    if (editor->choices[i] && gtk_check_button_get_active (editor->choices[i]))
++      return i;
++  return calls_ring_rule_get_choice (editor->rule);
++}
++
++
++static void
++selection_changed (AdwDialog *dialog)
++{
++  RingEditor *editor = g_object_get_data (G_OBJECT (dialog), "ring-editor");
++
++  gtk_widget_set_sensitive (editor->save,
++                            calls_ring_rule_get_state (editor->rule) == CALLS_RING_RULE_READY &&
++                            selected_choice (editor) != calls_ring_rule_get_choice (editor->rule));
++}
++
++
++static void
++save_clicked (AdwDialog *dialog)
++{
++  RingEditor *editor = g_object_get_data (G_OBJECT (dialog), "ring-editor");
++
++  if (gtk_widget_get_sensitive (editor->save))
++    calls_ring_rule_save (editor->rule, selected_choice (editor));
++}
++
++
++static void
++editor_closed (AdwDialog *dialog)
++{
++  RingEditor *editor = g_object_get_data (G_OBJECT (dialog), "ring-editor");
++
++  calls_ring_rule_close (editor->rule);
++}
++
++
++static gboolean
++close_after_unmap (gpointer data)
++{
++  AdwDialog *dialog = data;
++
++  if (gtk_widget_get_root (GTK_WIDGET (dialog)))
++    adw_dialog_force_close (dialog);
++  return G_SOURCE_REMOVE;
++}
++
++
++static void
++row_removed (AdwDialog *dialog)
++{
++  RingEditor *editor = g_object_get_data (G_OBJECT (dialog), "ring-editor");
++
++  if (calls_ring_rule_get_state (editor->rule) == CALLS_RING_RULE_CLOSED)
++    return;
++
++  /* Invalidate immediately. Restore focus only after GTK has finished
++  * detaching this row, otherwise the closing dialog can retain it. */
++  editor_closed (dialog);
++  g_idle_add_full (G_PRIORITY_DEFAULT, close_after_unmap, g_object_ref (dialog), g_object_unref);
++}
++
++
++static void
++rule_changed (AdwDialog *dialog, CallsRingRule *rule)
++{
++  RingEditor *editor = g_object_get_data (G_OBJECT (dialog), "ring-editor");
++  CallsRingRuleState state = calls_ring_rule_get_state (rule);
++  const char *status = NULL;
++
++  switch (state) {
++  case CALLS_RING_RULE_READING:
++    status = _("Reading the sound setting…");
++    break;
++  case CALLS_RING_RULE_READY:
++    gtk_check_button_set_active (editor->choices[calls_ring_rule_get_choice (rule)], TRUE);
++    break;
++  case CALLS_RING_RULE_SAVING:
++    status = _("Saving…");
++    break;
++  case CALLS_RING_RULE_SAVED:
++    adw_dialog_set_can_close (dialog, TRUE);
++    adw_dialog_close (dialog);
++    return;
++  case CALLS_RING_RULE_UNCONFIRMED:
++    status = _("Could not confirm the change. Reopen to check before trying again.");
++    break;
++  case CALLS_RING_RULE_UNSUPPORTED:
++    status =
++      _("Rejection is unavailable. This rule does not silence calls and cannot be edited here.");
++    break;
++  case CALLS_RING_RULE_UNAVAILABLE:
++    status = _("Call sound settings are unavailable. Close and reopen to try again.");
++    break;
++  default:
++    return;
++  }
++
++  adw_dialog_set_can_close (dialog, state != CALLS_RING_RULE_SAVING);
++  gtk_label_set_text (editor->status, status ?: "");
++  gtk_widget_set_visible (GTK_WIDGET (editor->status), status != NULL);
++  gtk_widget_set_visible (editor->options, state == CALLS_RING_RULE_READY);
++  gtk_widget_set_visible (editor->save, state == CALLS_RING_RULE_READY);
++  selection_changed (dialog);
++}
++
++
++static GtkLabel *
++ring_label (GtkWidget *box, const char *text)
++{
++  GtkWidget *label = gtk_label_new (text);
++
++  gtk_label_set_wrap (GTK_LABEL (label), TRUE);
++  gtk_label_set_wrap_mode (GTK_LABEL (label), PANGO_WRAP_WORD_CHAR);
++  gtk_label_set_xalign (GTK_LABEL (label), 0);
++  gtk_box_append (GTK_BOX (box), label);
++  return GTK_LABEL (label);
++}
++
++
++static void
++ring_activated (GSimpleAction *action, GVariant *parameter, gpointer data)
++{
++  CallsCallRecordRow *self = CALLS_CALL_RECORD_ROW (data);
++  GListModel *origins = calls_manager_get_origins (calls_manager_get_default ());
++  gboolean per_sim = g_str_equal (g_action_get_name (G_ACTION (action)), "ring-sim");
++  g_autoptr (CallsRingRule) rule = calls_ring_rule_new (self->record, origins, per_sim);
++  const char *labels[] = { _("Use the general setting"), _("Ring"), _("Silence") };
++  AdwDialog *dialog;
++  RingEditor *editor;
++  GtkWidget *view, *scrolled, *box;
++  GtkLabel *address;
++
++  if (self->ring_dialog || !gtk_widget_get_mapped (GTK_WIDGET (self)))
++    return;
++  if (!rule) {
++    calls_message_source_emit_message (CALLS_MESSAGE_SOURCE (calls_manager_get_default ()),
++                                       _(
++                                         "Call sound settings are unavailable. Close and reopen to try again."),
++                                       GTK_MESSAGE_WARNING);
++    return;
++  }
++
++  dialog = adw_dialog_new ();
++  g_set_weak_pointer (&self->ring_dialog, dialog);
++  editor = g_new0 (RingEditor, 1);
++  editor->rule = g_steal_pointer (&rule);
++  g_object_set_data_full (G_OBJECT (dialog), "ring-editor", editor, editor_free);
++  adw_dialog_set_title (dialog, _("Call Sound"));
++  adw_dialog_set_content_width (dialog, 360);
++  adw_dialog_set_content_height (dialog, 460);
++
++  view = adw_toolbar_view_new ();
++  adw_toolbar_view_add_top_bar (ADW_TOOLBAR_VIEW (view), adw_header_bar_new ());
++  scrolled = gtk_scrolled_window_new ();
++  gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (scrolled), GTK_POLICY_NEVER,
++                                  GTK_POLICY_AUTOMATIC);
++  box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 12);
++  gtk_widget_set_margin_top (box, 12);
++  gtk_widget_set_margin_bottom (box, 18);
++  gtk_widget_set_margin_start (box, 18);
++  gtk_widget_set_margin_end (box, 18);
++  gtk_scrolled_window_set_child (GTK_SCROLLED_WINDOW (scrolled), box);
++  adw_toolbar_view_set_content (ADW_TOOLBAR_VIEW (view), scrolled);
++  adw_dialog_set_child (dialog, view);
++
++  address = ring_label (box, calls_ring_rule_get_address (editor->rule));
++  gtk_widget_set_direction (GTK_WIDGET (address), GTK_TEXT_DIR_LTR);
++  gtk_widget_add_css_class (GTK_WIDGET (address), "title-3");
++  if (per_sim) {
++    /* Translators: %u is the current SIM slot, verified by the service. */
++    g_autofree char *scope =
++      g_strdup_printf (_("Only on SIM %u until the line changes or the service restarts."),
++                       calls_ring_rule_get_slot (editor->rule));
++
++    ring_label (box, scope);
++  } else {
++    ring_label (box, _("Saved for all SIMs until changed. SIM exceptions take priority."));
++  }
++  editor->status = ring_label (box, NULL);
++  editor->options = gtk_box_new (GTK_ORIENTATION_VERTICAL, 8);
++  gtk_box_append (GTK_BOX (box), editor->options);
++  for (guint i = per_sim ? 0 : 1; i < G_N_ELEMENTS (labels); i++) {
++    GtkWidget *choice = gtk_check_button_new_with_label (labels[i]);
++
++    editor->choices[i] = GTK_CHECK_BUTTON (choice);
++    if (i > (per_sim ? 0 : 1))
++      gtk_check_button_set_group (editor->choices[i], editor->choices[i - 1]);
++    gtk_widget_set_size_request (choice, -1, 44);
++    gtk_box_append (GTK_BOX (editor->options), choice);
++    g_signal_connect_object (choice, "toggled", G_CALLBACK (selection_changed),
++                             dialog, G_CONNECT_SWAPPED);
++  }
++  ring_label (box,
++              _(
++                "Future calls still appear. Silence does not reject calls or change SMS alerts. If the rule arrives late, calls may ring."));
++  editor->save = gtk_button_new_with_label (_("Save"));
++  gtk_widget_add_css_class (editor->save, "suggested-action");
++  gtk_widget_set_size_request (editor->save, -1, 44);
++  gtk_widget_set_margin_start (editor->save, 18);
++  gtk_widget_set_margin_end (editor->save, 18);
++  gtk_widget_set_margin_top (editor->save, 8);
++  gtk_widget_set_margin_bottom (editor->save, 12);
++  adw_toolbar_view_add_bottom_bar (ADW_TOOLBAR_VIEW (view), editor->save);
++
++  g_signal_connect_object (editor->save, "clicked", G_CALLBACK (save_clicked),
++                           dialog, G_CONNECT_SWAPPED);
++  g_signal_connect_object (self, "unmap", G_CALLBACK (row_removed), dialog, G_CONNECT_SWAPPED);
++  g_signal_connect_object (editor->rule, "changed", G_CALLBACK (rule_changed),
++                           dialog, G_CONNECT_SWAPPED);
++  g_signal_connect (dialog, "closed", G_CALLBACK (editor_closed), NULL);
++  calls_ring_rule_read (editor->rule);
++  adw_dialog_present (dialog, GTK_WIDGET (self));
++}
++
++
+ static void
+ dispose (GObject *object)
+ {
+   CallsCallRecordRow *self = CALLS_CALL_RECORD_ROW (object);
+
++  if (self->ring_dialog) {
++    AdwDialog *dialog = self->ring_dialog;
++
++    g_clear_weak_pointer (&self->ring_dialog);
++    row_removed (dialog);
++  }
+   if (self->popover)
+     gtk_widget_unparent (GTK_WIDGET (g_steal_pointer (&self->popover)));
+
+@@ -669,6 +925,8 @@ static GActionEntry entries[] =
+   { "copy-number", copy_number_activated },
+   { "new-contact", new_contact_activated },
+   { "new-sms", new_sms_activated },
++  { "ring-all", ring_activated },
++  { "ring-sim", ring_activated },
+ };
+
+
+@@ -692,6 +950,11 @@ calls_call_record_row_init (CallsCallRecordRow *self)
+   act = g_action_map_lookup_action (self->action_map, "new-contact");
+   g_simple_action_set_enabled (G_SIMPLE_ACTION (act), FALSE);
+
++  act = g_action_map_lookup_action (self->action_map, "ring-all");
++  g_simple_action_set_enabled (G_SIMPLE_ACTION (act), FALSE);
++  act = g_action_map_lookup_action (self->action_map, "ring-sim");
++  g_simple_action_set_enabled (G_SIMPLE_ACTION (act), FALSE);
++
+   act = g_action_map_lookup_action (self->action_map, "delete-call");
+   g_simple_action_set_enabled (G_SIMPLE_ACTION (act), TRUE);
+
+diff --git a/src/calls-ring-rule.c b/src/calls-ring-rule.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..d45d6c49acdbf9d44cf76f94626f201d7f4fa61d
+--- /dev/null
++++ b/src/calls-ring-rule.c
+@@ -0,0 +1,564 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * A history record has no live MM child path. Prepare an explicit manual
++ * edit of the displayed address. Never guess a live item by its number.
++ */
++#include "calls-ring-rule.h"
++#include "calls-emergency-call-types.h"
++#include "calls-origin.h"
++#include "mobile-line-authority.h"
++
++/**
++ * SECTION:calls-ring-rule
++ * @short_description: Edit the sound for future incoming calls
++ *
++ * Each editor reads one list and can save one confirmed change. The
++ * archived address is shown for manual confirmation. A SIM exception
++ * also requires the original live line. A new editor must read again.
++ */
++
++/**
++ * CallsRingRule:
++ *
++ * A single edit bound to the current service, line and history record.
++ */
++struct _CallsRingRule {
++  GObject             parent_instance;
++  CallsOrigin        *origin;
++  LineAuthority      *auth;
++  GCancellable       *cancel;
++  char               *address;
++  char               *binding;
++  char               *sms;
++  guint64             epoch, revision, version;
++  guint               slot;
++  CallsRingRuleState  state;
++  CallsRingRuleChoice choice;
++  gboolean            submitted;
++  gboolean            awaiting_version;
++  gboolean            unsupported;
++};
++
++G_DEFINE_TYPE (CallsRingRule, calls_ring_rule, G_TYPE_OBJECT)
++
++enum {
++  CHANGED,
++  N_SIGNALS
++};
++static guint signals[N_SIGNALS];
++
++static const char *const voice[] = {
++  [CALLS_RING_RULE_INHERIT] = "",
++  [CALLS_RING_RULE_ALLOW] = "ring",
++  [CALLS_RING_RULE_SILENCE] = "silence"
++};
++
++
++static void
++set_state (CallsRingRule *self, CallsRingRuleState state)
++{
++  if (self->state == state)
++    return;
++  self->state = state;
++  g_signal_emit (self, signals[CHANGED], 0);
++}
++
++
++static void
++invalidate (CallsRingRule *self)
++{
++  if (!self->cancel || g_cancellable_is_cancelled (self->cancel))
++    return;
++  g_cancellable_cancel (self->cancel);
++  set_state (self, self->submitted ? CALLS_RING_RULE_UNCONFIRMED : CALLS_RING_RULE_UNAVAILABLE);
++}
++
++
++static gboolean
++current (CallsRingRule *self)
++{
++  LineAuthority *auth = self->auth;
++  g_autofree char *key = NULL;
++
++  if (!self->cancel || g_cancellable_is_cancelled (self->cancel))
++    return FALSE;
++  if (auth == g_object_get_data (G_OBJECT (self->origin), "mobile-line-authority") &&
++      !auth->pending && self->revision == auth->revision)
++    key = line_authority_key (auth, auth->modem, LINE_EPOCH);
++  if (!key || g_strcmp0 (self->binding, key)) {
++    invalidate (self);
++    return FALSE;
++  }
++  return TRUE;
++}
++
++
++static void
++origin_changed (CallsRingRule *self)
++{
++  current (self);
++}
++
++
++/* The service indexes ordinary telephone numbers by their leading plus and
++ * every digit. Use exactly those keys for the read/modify/write, including
++ * SMS-only rules. Opaque senders, post-dial instructions and service strings
++ * do not belong in this telephone editor. */
++static char *
++address_key (const char *target, GListModel *origins)
++{
++  g_autoptr (GString) key = g_string_new (NULL);
++  const char *digits;
++
++  if (!target || strlen (target) > 256)
++    return NULL;
++  while (*target == ' ')
++    target++;
++  if (*target == '+') {
++    g_string_append_c (key, '+');
++    target++;
++  }
++  for (; *target; target++) {
++    if (g_ascii_isdigit (*target))
++      g_string_append_c (key, *target);
++    else if (!strchr (" -()", *target))
++      return NULL;
++  }
++  digits = key->str + (*key->str == '+');
++  if (!*digits || (origins && calls_emergency_call_types_is_builtin (digits)))
++    return NULL;
++  for (guint i = 0; origins && i < g_list_model_get_n_items (origins); i++) {
++    g_autoptr (CallsOrigin) origin = g_list_model_get_item (origins, i);
++    g_auto (GStrv) emergency = calls_origin_get_emergency_numbers (origin);
++
++    for (guint j = 0; emergency && emergency[j]; j++) {
++      const char *entry = emergency[j];
++
++      if (g_str_equal (digits, *entry == '+' ? entry + 1 : entry))
++        return NULL;
++    }
++  }
++  return g_string_free (g_steal_pointer (&key), FALSE);
++}
++
++
++/* For the global list a current authority supplies the bus and owner only.
++* A SIM exception additionally requires the very same origin as the row. */
++static gboolean
++bind_origin (CallsRingRule *self, GListModel *origins, const char *id, gboolean per_sim)
++{
++  if (per_sim && (!id || !g_uuid_string_is_valid (id)))
++    return FALSE;
++  for (guint i = 0; i < g_list_model_get_n_items (origins); i++) {
++    g_autoptr (CallsOrigin) origin = g_list_model_get_item (origins, i);
++    LineAuthority *auth = g_object_get_data (G_OBJECT (origin), "mobile-line-authority");
++    g_autofree char *key = NULL;
++
++    if (per_sim) {
++      g_autofree char *origin_id = calls_origin_get_id (origin);
++
++      if (g_strcmp0 (id, origin_id))
++        continue;
++      if (self->origin)
++        return FALSE;
++    }
++    if (auth && !auth->pending)
++      key = line_authority_key (auth, auth->modem, LINE_EPOCH);
++    if (!key) {
++      if (per_sim)
++        return FALSE;
++      continue;
++    }
++    if (self->origin) {
++      if (self->auth->bus != auth->bus || g_strcmp0 (self->auth->owner, auth->owner))
++        return FALSE;
++      continue;
++    }
++
++    self->origin = g_steal_pointer (&origin);
++    self->auth = g_rc_box_acquire (auth);
++    self->revision = auth->revision;
++    self->binding = g_steal_pointer (&key);
++    if (per_sim &&
++        !g_variant_lookup (auth->lines, g_dbus_proxy_get_object_path (auth->modem),
++                           "(&outu)", NULL, &self->slot, &self->epoch, NULL))
++      return FALSE;
++  }
++  return self->origin != NULL;
++}
++
++
++/**
++ * calls_ring_rule_new:
++ * @record: the completed incoming history entry
++ * @origins: current Calls origins
++ * @per_sim: edit only the original SIM session
++ *
++ * Capture the completed entry and its current line binding.
++ *
++ * Returns: (transfer full) (nullable): an unused, single-edit snapshot
++ */
++CallsRingRule *
++calls_ring_rule_new (CallsCallRecord *record, GListModel *origins, gboolean per_sim)
++{
++  g_autoptr (CallsRingRule) self = NULL;
++  g_autofree char *protocol = NULL;
++  g_autofree char *id = NULL;
++  g_autofree char *target = NULL;
++  g_autoptr (GDateTime) end = NULL;
++  gboolean inbound = FALSE;
++
++  if (!record || !origins)
++    return NULL;
++  g_object_get (record, "inbound", &inbound, "target", &target, "protocol", &protocol,
++                "line-id", &id, "end", &end, NULL);
++  if (!inbound || !end || g_strcmp0 (protocol, "tel"))
++    return NULL;
++  self = g_object_new (CALLS_TYPE_RING_RULE, NULL);
++  self->address = address_key (target, origins);
++  if (!self->address || !bind_origin (self, origins, id, per_sim))
++    return NULL;
++
++  /* A row, owner or roster that disappears and returns must be selected
++   * again. The session token is never reconstructed from a label or slot. */
++  g_signal_connect_object (record, "notify", G_CALLBACK (invalidate), self, G_CONNECT_SWAPPED);
++  g_signal_connect_object (record, "call-delete", G_CALLBACK (invalidate), self, G_CONNECT_SWAPPED);
++  g_signal_connect_object (origins, "items-changed", G_CALLBACK (invalidate), self,
++                           G_CONNECT_SWAPPED);
++  g_signal_connect_object (self->origin, "notify::name", G_CALLBACK (origin_changed),
++                           self, G_CONNECT_SWAPPED);
++  g_signal_connect_object (self->auth->modem, "notify::g-name-owner", G_CALLBACK (invalidate),
++                           self, G_CONNECT_SWAPPED);
++  g_signal_connect_object (self->auth->bus, "closed", G_CALLBACK (invalidate), self,
++                           G_CONNECT_SWAPPED);
++  return g_steal_pointer (&self);
++}
++
++
++/* A malformed list cannot establish that the address has no SMS override.
++ * Read only this scope and retain exactly the matching SMS field. */
++static gboolean
++read_rows (CallsRingRule *self, GVariant *body)
++{
++  g_autoptr (GVariant) rows = NULL;
++  const char *kind, *address, *call, *sms;
++  const char *matched = "";
++  const char *messages = "";
++  gboolean found = FALSE;
++  GVariantIter iter;
++  guint64 version;
++
++  if (!body || !g_variant_is_of_type (body, G_VARIANT_TYPE ("(ta(ssss))")))
++    return FALSE;
++  g_variant_get (body, "(t@a(ssss))", &version, &rows);
++  if (!version || (!self->submitted && version == G_MAXUINT64) ||
++      g_variant_n_children (rows) > 1024)
++    return FALSE;
++  g_variant_iter_init (&iter, rows);
++  while (g_variant_iter_next (&iter, "(&s&s&s&s)", &kind, &address, &call, &sms)) {
++    if ((!*call && !*sms) ||
++        (*call && !g_str_equal (call, "ring") && !g_str_equal (call, "silence") &&
++         !g_str_equal (call, "reject")) ||
++        (*sms && !g_str_equal (sms, "notify") && !g_str_equal (sms, "filter")))
++      return FALSE;
++    if (!g_str_equal (kind, "address")) {
++      if (*address || *sms || (!g_str_equal (kind, "withheld") &&
++                               !g_str_equal (kind, "unknown") &&
++                               !g_str_equal (kind, "unavailable")))
++        return FALSE;
++      continue;
++    }
++    if (!*address || strlen (address) > 256)
++      return FALSE;
++    if (!g_str_equal (address, self->address)) {
++      g_autofree char *key = address_key (address, NULL);
++
++      if (key && !g_str_equal (key, address))
++        return FALSE;
++      continue;
++    }
++    if (found)
++      return FALSE;
++    found = TRUE;
++    matched = call;
++    messages = sms;
++  }
++  if (self->submitted)
++    return version == self->version && g_str_equal (messages, self->sms) &&
++           g_str_equal (matched, voice[self->choice]);
++
++  self->version = version;
++  self->sms = g_strdup (messages);
++  self->unsupported = g_str_equal (matched, "reject");
++  self->choice = g_str_equal (matched, "silence") ? CALLS_RING_RULE_SILENCE :
++                 g_str_equal (matched, "ring") ? CALLS_RING_RULE_ALLOW : CALLS_RING_RULE_INHERIT;
++  return TRUE;
++}
++
++
++static void
++verified (gboolean valid, gpointer data)
++{
++  g_autoptr (CallsRingRule) self = data;
++
++  if (!valid || !current (self)) {
++    invalidate (self);
++    return;
++  }
++  if (self->submitted)
++    set_state (self, CALLS_RING_RULE_SAVED);
++  else
++    set_state (self, self->unsupported ? CALLS_RING_RULE_UNSUPPORTED : CALLS_RING_RULE_READY);
++}
++
++
++static void send_request (CallsRingRule *self, gboolean write);
++
++
++static void
++reply_ready (GObject *object, GAsyncResult *result, gpointer data)
++{
++  g_autoptr (CallsRingRule) self = data;
++  g_autoptr (GDBusMessage) reply =
++    g_dbus_connection_send_message_with_reply_finish (G_DBUS_CONNECTION (object), result, NULL);
++  GVariant *body = reply ? g_dbus_message_get_body (reply) : NULL;
++
++  if (!current (self))
++    return;
++  if (!body || g_dbus_message_get_message_type (reply) != G_DBUS_MESSAGE_TYPE_METHOD_RETURN ||
++      g_strcmp0 (g_dbus_message_get_sender (reply), self->auth->owner)) {
++    invalidate (self);
++    return;
++  }
++  if (self->awaiting_version) {
++    guint64 next;
++
++    self->awaiting_version = FALSE;
++    if (!g_variant_is_of_type (body, G_VARIANT_TYPE ("(t)"))) {
++      invalidate (self);
++      return;
++    }
++    g_variant_get (body, "(t)", &next);
++    if (next != self->version + 1) {
++      invalidate (self);
++      return;
++    }
++    self->version = next;
++    send_request (self, FALSE);
++    return;
++  }
++  if (!read_rows (self, body)) {
++    invalidate (self);
++    return;
++  }
++  line_authority_read (self->auth, verified, g_object_ref (self));
++}
++
++
++static void
++send_request (CallsRingRule *self, gboolean write)
++{
++  LineAuthority *auth = self->auth;
++  const char *scope = self->slot ? g_dbus_proxy_get_object_path (auth->modem) : LINE_MM_ROOT;
++  g_autoptr (GDBusMessage) message =
++    g_dbus_message_new_method_call (auth->owner, LINE_MM_ROOT, LINE_AUTH_IFACE,
++                                    write ? "SetIncomingRule" : "GetIncomingRules");
++
++  if (write) {
++    self->submitted = TRUE;
++    self->awaiting_version = TRUE;
++    g_dbus_message_set_body (message, g_variant_new ("(ott(ssss))", scope, self->epoch,
++                                                     self->version, "address", self->address,
++                                                     voice[self->choice], self->sms));
++  } else {
++    g_dbus_message_set_body (message, g_variant_new ("(ot)", scope, self->epoch));
++  }
++  g_dbus_message_set_flags (message, G_DBUS_MESSAGE_FLAGS_NO_AUTO_START);
++  g_dbus_connection_send_message_with_reply (auth->bus, message, G_DBUS_SEND_MESSAGE_FLAGS_NONE,
++                                             3000, NULL, self->cancel, reply_ready,
++                                             g_object_ref (self));
++}
++
++
++static void
++checked (gboolean valid, gpointer data)
++{
++  g_autoptr (CallsRingRule) self = data;
++
++  if (!valid || !current (self)) {
++    invalidate (self);
++    return;
++  }
++  send_request (self, self->state == CALLS_RING_RULE_SAVING);
++}
++
++
++/**
++ * calls_ring_rule_read:
++ * @self: a single edit
++ *
++ * Start the asynchronous versioned read. Observe #CallsRingRule::changed.
++ */
++void
++calls_ring_rule_read (CallsRingRule *self)
++{
++  if (self->state != CALLS_RING_RULE_NEW || !current (self))
++    return;
++  set_state (self, CALLS_RING_RULE_READING);
++  if (self->state != CALLS_RING_RULE_READING)
++    return;
++  line_authority_read (self->auth, checked, g_object_ref (self));
++}
++
++
++/**
++ * calls_ring_rule_save:
++ * @self: a single edit
++ * @choice: the sound setting explicitly selected by the user
++ *
++ * Check the original binding, preserve the message setting, submit once
++ * and confirm the new version and both fields by reading them back.
++ */
++void
++calls_ring_rule_save (CallsRingRule *self, CallsRingRuleChoice choice)
++{
++  if (self->state != CALLS_RING_RULE_READY || !current (self) ||
++      (!self->slot && choice == CALLS_RING_RULE_INHERIT) ||
++      (guint) choice > CALLS_RING_RULE_SILENCE || choice == calls_ring_rule_get_choice (self))
++    return;
++  /* The global default is ring. Clearing that field also removes an
++   * otherwise empty global entry. SIM exceptions must preserve explicit ring. */
++  if (!self->slot && choice == CALLS_RING_RULE_ALLOW)
++    choice = CALLS_RING_RULE_INHERIT;
++
++  self->choice = choice;
++  set_state (self, CALLS_RING_RULE_SAVING);
++  if (self->state != CALLS_RING_RULE_SAVING)
++    return;
++  line_authority_read (self->auth, checked, g_object_ref (self));
++}
++
++
++/**
++ * calls_ring_rule_close:
++ * @self: a single edit
++ *
++ * Cancel outstanding requests. A previously submitted write may still apply.
++ */
++void
++calls_ring_rule_close (CallsRingRule *self)
++{
++  if (self->cancel)
++    g_cancellable_cancel (self->cancel);
++  self->state = CALLS_RING_RULE_CLOSED;
++}
++
++
++/**
++ * calls_ring_rule_get_address:
++ * @self: a single edit
++ *
++ * Get the canonical telephone key shown for manual confirmation.
++ *
++ * Returns: (transfer none): the exact address key that will be written
++ */
++const char *
++calls_ring_rule_get_address (CallsRingRule *self)
++{
++  return self->address;
++}
++
++
++/**
++ * calls_ring_rule_get_slot:
++ * @self: a single edit
++ *
++ * Get the scope selected when this edit was created.
++ *
++ * Returns: the verified SIM slot or zero for the general list
++ */
++guint
++calls_ring_rule_get_slot (CallsRingRule *self)
++{
++  return self->slot;
++}
++
++
++/**
++ * calls_ring_rule_get_state:
++ * @self: a single edit
++ *
++ * Check whether this edit is still available or already confirmed.
++ *
++ * Returns: the current stage of this edit
++ */
++CallsRingRuleState
++calls_ring_rule_get_state (CallsRingRule *self)
++{
++  return self->state;
++}
++
++
++/**
++ * calls_ring_rule_get_choice:
++ * @self: a single edit
++ *
++ * Get the saved choice for the selected scope.
++ *
++ * Returns: the sound setting when the editor is ready
++ */
++CallsRingRuleChoice
++calls_ring_rule_get_choice (CallsRingRule *self)
++{
++  if (!self->slot && self->choice == CALLS_RING_RULE_INHERIT)
++    return CALLS_RING_RULE_ALLOW;
++  return self->choice;
++}
++
++
++static void
++dispose (GObject *object)
++{
++  CallsRingRule *self = CALLS_RING_RULE (object);
++
++  g_clear_pointer (&self->auth, line_authority_release);
++  g_clear_object (&self->origin);
++  g_clear_object (&self->cancel);
++  G_OBJECT_CLASS (calls_ring_rule_parent_class)->dispose (object);
++}
++
++
++static void
++finalize (GObject *object)
++{
++  CallsRingRule *self = CALLS_RING_RULE (object);
++
++  g_free (self->address);
++  g_free (self->binding);
++  g_free (self->sms);
++  G_OBJECT_CLASS (calls_ring_rule_parent_class)->finalize (object);
++}
++
++
++static void
++calls_ring_rule_class_init (CallsRingRuleClass *klass)
++{
++  GObjectClass *object_class = G_OBJECT_CLASS (klass);
++
++  object_class->dispose = dispose;
++  object_class->finalize = finalize;
++  /**
++   * CallsRingRule::changed:
++   * @self: a single edit
++   *
++   * The editor must update the visible status and the enabled controls.
++   */
++  signals[CHANGED] = g_signal_new ("changed", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST,
++                                   0, NULL, NULL, NULL, G_TYPE_NONE, 0);
++}
++
++
++static void
++calls_ring_rule_init (CallsRingRule *self)
++{
++  self->cancel = g_cancellable_new ();
++}
+diff --git a/src/calls-ring-rule.h b/src/calls-ring-rule.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..28f1db454280b4d7356b5c5a8de11e9bb9458889
+--- /dev/null
++++ b/src/calls-ring-rule.h
+@@ -0,0 +1,68 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#pragma once
++
++#include "calls-call-record.h"
++
++G_BEGIN_DECLS
++
++/**
++ * CALLS_TYPE_RING_RULE:
++ *
++ * The type of a single incoming call sound edit.
++ */
++#define CALLS_TYPE_RING_RULE (calls_ring_rule_get_type ())
++G_DECLARE_FINAL_TYPE (CallsRingRule, calls_ring_rule, CALLS, RING_RULE, GObject);
++
++/**
++ * CallsRingRuleState:
++ * @CALLS_RING_RULE_NEW: No request has been sent.
++ * @CALLS_RING_RULE_READING: Reading the selected list and its version.
++ * @CALLS_RING_RULE_READY: The user can choose a different sound setting.
++ * @CALLS_RING_RULE_SAVING: Checking the binding, writing or verifying the result.
++ * @CALLS_RING_RULE_SAVED: The new version and both fields were read back.
++ * @CALLS_RING_RULE_UNAVAILABLE: No write was submitted.
++ * @CALLS_RING_RULE_UNCONFIRMED: A write was submitted without confirmation.
++ * @CALLS_RING_RULE_UNSUPPORTED: This rule requires a different editor.
++ * @CALLS_RING_RULE_CLOSED: The view has been dismissed.
++ *
++ * The lifecycle of a single history edit.
++ */
++typedef enum {
++  CALLS_RING_RULE_NEW,
++  CALLS_RING_RULE_READING,
++  CALLS_RING_RULE_READY,
++  CALLS_RING_RULE_SAVING,
++  CALLS_RING_RULE_SAVED,
++  CALLS_RING_RULE_UNAVAILABLE,
++  CALLS_RING_RULE_UNCONFIRMED,
++  CALLS_RING_RULE_UNSUPPORTED,
++  CALLS_RING_RULE_CLOSED
++} CallsRingRuleState;
++
++/**
++ * CallsRingRuleChoice:
++ * @CALLS_RING_RULE_INHERIT: Use the general setting on this SIM.
++ * @CALLS_RING_RULE_ALLOW: Allow the incoming ringtone.
++ * @CALLS_RING_RULE_SILENCE: Keep the visual alert without the ringtone.
++ *
++ * Local sound preferences for future calls from one address.
++ */
++typedef enum {
++  CALLS_RING_RULE_INHERIT,
++  CALLS_RING_RULE_ALLOW,
++  CALLS_RING_RULE_SILENCE
++} CallsRingRuleChoice;
++
++CallsRingRule *     calls_ring_rule_new         (CallsCallRecord *record,
++                                                 GListModel      *origins,
++                                                 gboolean         per_sim);
++const char *        calls_ring_rule_get_address (CallsRingRule *self);
++guint               calls_ring_rule_get_slot    (CallsRingRule *self);
++CallsRingRuleState  calls_ring_rule_get_state   (CallsRingRule *self);
++CallsRingRuleChoice calls_ring_rule_get_choice (CallsRingRule *self);
++void                calls_ring_rule_read        (CallsRingRule *self);
++void                calls_ring_rule_save        (CallsRingRule      *self,
++                                                 CallsRingRuleChoice choice);
++void                calls_ring_rule_close       (CallsRingRule *self);
++
++G_END_DECLS
+diff --git a/src/meson.build b/src/meson.build
+index 040227e7196377c35bc173644df238009786933f..a51a70a6fedc558a7da3192cfc24b910b90fba95 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -117,6 +117,7 @@ calls_sources = files(
+   'calls-plugin.c',
+   'calls-provider.c',
+   'calls-record-store.c',
++  'calls-ring-rule.c',
+   'calls-ringer.c',
+   'calls-secret-store.c',
+   'calls-service-providers.c',
+diff --git a/src/ui/call-record-row.ui b/src/ui/call-record-row.ui
+index afd2d8091adbfbe3e65eefca75d0b89a6a18ea95..63d9334ab85f16156634d57af759ee41519d8710 100644
+--- a/src/ui/call-record-row.ui
++++ b/src/ui/call-record-row.ui
+@@ -100,5 +100,17 @@
+         <attribute name="hidden-when">action-disabled</attribute>
+       </item>
+     </section>
++    <section>
++      <item>
++        <attribute name="label" translatable="yes" comments="Edit the general ringtone rule for this caller.">_Sound for All SIMs…</attribute>
++        <attribute name="action">row-history.ring-all</attribute>
++        <attribute name="hidden-when">action-disabled</attribute>
++      </item>
++      <item>
++        <attribute name="label" translatable="yes" comments="Edit the temporary ringtone exception for the original SIM.">Sound for This S_IM…</attribute>
++        <attribute name="action">row-history.ring-sim</attribute>
++        <attribute name="hidden-when">action-disabled</attribute>
++      </item>
++    </section>
+   </menu>
+ </interface>
+diff --git a/tests/meson.build b/tests/meson.build
+index 93ec876355f94d543b1070fd5f6028a124717ec7..5abadbcf4d5f10300ac41be2ac9339476ce150c8 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -60,6 +60,41 @@ mm_quiet_test = executable(
+ )
+ test('mm-quiet', mm_quiet_test, env: test_env, depends: compiled)
+
++ring_fixture = [
++  '../plugins/provider/dummy/calls-dummy-call.c',
++  '../plugins/provider/dummy/calls-dummy-origin.c',
++]
++ring_includes = [
++  calls_includes,
++  include_directories('../plugins/provider/dummy'),
++]
++ring_rule = executable(
++  'ring-rule',
++  'test-ring-rule.c',
++  ring_fixture,
++  include_directories: ring_includes,
++  dependencies: calls_deps,
++  link_with: [calls_vala, libcalls],
++)
++test('ring-rule', ring_rule, env: test_env, depends: compiled)
++
++history_ring = executable(
++  'history-ring',
++  'test-history-ring.c',
++  ring_fixture,
++  calls_resources,
++  include_directories: ring_includes,
++  dependencies: calls_deps + [dependency('fontconfig'), dependency('pangoft2')],
++  link_with: [calls_vala, libcalls],
++)
++test(
++  'history-ring',
++  find_program('dbus-run-session'),
++  args: [history_ring.full_path(), '--private-test-bus'],
++  env: test_env,
++  depends: [history_ring, compiled],
++)
++
+ tests = [
+   ['contacts', ['test-contacts.c']],
+   ['contact-action', ['test-contact-action.c']],
+diff --git a/tests/ring-fixture.h b/tests/ring-fixture.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..136ace6dcc5b3fd410055e6f3ca2e6d17b55c4e8
+--- /dev/null
++++ b/tests/ring-fixture.h
+@@ -0,0 +1,312 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * Private, in-memory service. No transport, dial or message interface.
++ */
++#pragma once
++
++#include "calls-dummy-origin.h"
++#include "calls-ring-rule.h"
++#include "mobile-line-authority.h"
++
++#define WAIT_UNTIL(condition) \
++        G_STMT_START { \
++          gint64 deadline = g_get_monotonic_time () + 5 * G_TIME_SPAN_SECOND; \
++          while (!(condition) && g_get_monotonic_time () < deadline) { \
++            if (!g_main_context_iteration (NULL, FALSE)) \
++            g_usleep (1000); \
++          } \
++          g_assert_true (condition); \
++        } G_STMT_END
++
++typedef enum {
++  OK,
++  DENIED,
++  DUPLICATE,
++  BAD_SMS,
++  BAD_VOICE,
++  OTHER_KIND,
++  FORMATTED,
++  NO_VERSION,
++  CONFLICT,
++  BAD_ACK,
++  LOST_WRITE,
++  LOST_SMS,
++  STALE_READ,
++  DELAY_READ,
++  DELAY_WRITE,
++  DELAY_LINE,
++  BAD_BODY,
++  BAD_CONFIRMATION
++} Fault;
++
++typedef struct {
++  GDBusConnection       *owner, *client;
++  GDBusMethodInvocation *held;
++  GListStore *origins;
++  CallsCallRecord       *record;
++  char *ids[2];
++  LineAuthority         *authority[2];
++  guint64 epochs[2];
++  guint   registration;
++  guint   count;
++  char   *number;
++  guint64 version;
++  char   *sms, *call;
++  guint   scope, reads, writes, lines;
++  Fault   fault;
++} Fixture;
++
++static const char xml[] =
++  "<node><interface name='" LINE_AUTH_IFACE "'>"
++  "<method name='GetMobileLines'>"
++  "<arg type='u' direction='out'/><arg type='a{o(outu)}' direction='out'/>"
++  "</method><method name='GetIncomingRules'>"
++  "<arg type='o' direction='in'/><arg type='t' direction='in'/>"
++  "<arg type='t' direction='out'/><arg type='a(ssss)' direction='out'/>"
++  "</method><method name='SetIncomingRule'>"
++  "<arg type='o' direction='in'/><arg type='t' direction='in'/>"
++  "<arg type='t' direction='in'/><arg type='(ssss)' direction='in'/>"
++  "<arg type='t' direction='out'/></method></interface></node>";
++
++static const char *modems[] = { LINE_MM_ROOT "/Modem/second", LINE_MM_ROOT "/Modem/first" };
++static const char *cards[] = { LINE_MM_ROOT "/SIM/blue", LINE_MM_ROOT "/SIM/green" };
++static const char *sandbox_address;
++
++
++static void
++own_name (GDBusConnection *bus, gboolean acquire)
++{
++  g_autoptr (GVariant) reply = NULL;
++  g_autoptr (GError) error = NULL;
++  guint result;
++
++  reply = g_dbus_connection_call_sync (bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
++                                       "org.freedesktop.DBus",
++                                       acquire ? "RequestName" : "ReleaseName",
++                                       acquire ? g_variant_new ("(su)", LINE_MM_NAME, 4u) :
++                                       g_variant_new ("(s)", LINE_MM_NAME),
++                                       G_VARIANT_TYPE ("(u)"), G_DBUS_CALL_FLAGS_NONE,
++                                       3000, NULL, &error);
++  g_assert_no_error (error);
++  g_variant_get (reply, "(u)", &result);
++  g_assert_cmpuint (result, ==, 1);
++}
++
++
++static void
++send_lines (Fixture *f, GDBusMethodInvocation *invocation)
++{
++  GVariantBuilder lines;
++
++  g_variant_builder_init (&lines, G_VARIANT_TYPE ("a{o(outu)}"));
++  for (guint i = 0; i < f->count; i++)
++    g_variant_builder_add (&lines, "{o(outu)}", modems[i], cards[i], i + 1,
++                           f->epochs[i], (guint) LINE_VOICE);
++  g_dbus_method_invocation_return_value (invocation,
++                                         g_variant_new ("(ua{o(outu)})", 1u, &lines));
++}
++
++
++static void
++send_rows (Fixture *f, GDBusMethodInvocation *invocation)
++{
++  GVariantBuilder rows;
++  const char *call = f->fault == BAD_VOICE ? "other" : f->call;
++  const char *sms = f->fault == BAD_SMS ? "other" : f->sms;
++  guint64 version = f->fault == NO_VERSION ? 0 : f->version;
++  g_autofree char *prefix = g_strconcat (" ", f->number, NULL);
++
++  g_variant_builder_init (&rows, G_VARIANT_TYPE ("a(ssss)"));
++  g_variant_builder_add (&rows, "(ssss)", "unknown", "", "silence", "");
++  g_variant_builder_add (&rows, "(ssss)", "address", "Alpha", "silence", "filter");
++  g_variant_builder_add (&rows, "(ssss)", "address", f->number + 1, "ring", "filter");
++  if (f->fault == OTHER_KIND)
++    g_variant_builder_add (&rows, "(ssss)", "withheld", "", "ring", "filter");
++  if (f->writes) {
++    if (f->fault == LOST_SMS)
++      sms = "notify";
++    if (f->fault == LOST_WRITE)
++      call = "ring";
++    if (f->fault == STALE_READ)
++      version++;
++  }
++  if (*call || *sms)
++    g_variant_builder_add (&rows, "(ssss)", "address", f->number, call, sms);
++  if (f->fault == DUPLICATE || f->fault == FORMATTED)
++    g_variant_builder_add (&rows, "(ssss)", "address", f->fault == DUPLICATE ?
++                           f->number : prefix, "ring", "filter");
++  g_dbus_method_invocation_return_value (invocation,
++                                         g_variant_new ("(ta(ssss))", version, &rows));
++}
++
++
++static void
++on_method (GDBusConnection *bus, const char *sender, const char *path, const char *interface,
++           const char *method, GVariant *parameters, GDBusMethodInvocation *invocation,
++           gpointer data)
++{
++  Fixture *f = data;
++  GDBusMessage *msg = g_dbus_method_invocation_get_message (invocation);
++  const char *scope, *kind, *address, *voice, *sms;
++  guint64 epoch, version;
++  gboolean read = g_str_equal (method, "GetIncomingRules");
++
++  g_assert_true (g_str_equal (path, LINE_MM_ROOT));
++  g_assert_true (g_str_equal (interface, LINE_AUTH_IFACE));
++  g_assert_true (g_str_equal (g_dbus_message_get_destination (msg),
++                              g_dbus_connection_get_unique_name (bus)));
++  g_assert_true (g_dbus_message_get_flags (msg) & G_DBUS_MESSAGE_FLAGS_NO_AUTO_START);
++  g_assert_false (g_dbus_message_get_flags (msg) & G_DBUS_MESSAGE_FLAGS_NO_REPLY_EXPECTED);
++
++  if (g_str_equal (method, "GetMobileLines")) {
++    f->lines++;
++    if (f->fault == DELAY_LINE)
++      f->held = invocation;
++    else
++      send_lines (f, invocation);
++    return;
++  }
++  g_variant_get_child (parameters, 0, "&o", &scope);
++  g_variant_get_child (parameters, 1, "t", &epoch);
++  g_assert_true (g_str_equal (scope, f->scope ? modems[f->scope - 1] : LINE_MM_ROOT));
++  g_assert_true (epoch == (f->scope ? f->epochs[f->scope - 1] : 0));
++  if (read) {
++    f->reads++;
++    if (f->fault == DELAY_READ) {
++      f->held = invocation;
++      return;
++    }
++    if (f->fault == DENIED) {
++      g_dbus_method_invocation_return_error_literal (invocation, G_DBUS_ERROR,
++                                                     G_DBUS_ERROR_UNKNOWN_METHOD, "Unavailable");
++      return;
++    }
++    if (f->fault == BAD_BODY || (f->writes && f->fault == BAD_CONFIRMATION)) {
++      g_autoptr (GDBusMessage) malformed = g_dbus_message_new_method_reply (msg);
++
++      g_dbus_message_set_body (malformed, g_variant_new ("(t)", f->version + 1));
++      g_assert_true (g_dbus_connection_send_message (bus, malformed, 0, NULL, NULL));
++      g_object_unref (invocation);
++      return;
++    }
++    send_rows (f, invocation);
++    return;
++  }
++  g_assert_true (g_str_equal (method, "SetIncomingRule"));
++  g_assert_cmpuint (++f->writes, ==, 1);
++  g_assert_cmpuint (f->reads, ==, 1);
++  g_variant_get (parameters, "(&ott(&s&s&s&s))", &scope, &epoch, &version, &kind,
++                 &address, &voice, &sms);
++  g_assert_true (g_str_equal (kind, "address"));
++  g_assert_true (g_str_equal (f->number, address));
++  g_assert_true (g_str_equal (f->sms, sms));
++  g_assert_true (version == f->version);
++  g_assert_true (!*voice || g_str_equal (voice, "ring") || g_str_equal (voice, "silence"));
++  if (f->fault == CONFLICT) {
++    f->version++;
++    g_dbus_method_invocation_return_error_literal (invocation, G_DBUS_ERROR,
++                                                   G_DBUS_ERROR_FAILED, "Changed");
++    return;
++  }
++  g_set_str (&f->call, voice);
++  f->version++;
++  if (f->fault == DELAY_WRITE) {
++    f->held = invocation;
++    return;
++  }
++  g_dbus_method_invocation_return_value (invocation, g_variant_new ("(t)", f->version +
++                                                                    (f->fault == BAD_ACK)));
++}
++
++
++static GDBusConnection *
++connection (void)
++{
++  GDBusConnectionFlags flags = G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT |
++                               G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION;
++  g_autoptr (GError) error = NULL;
++  GDBusConnection *bus = g_dbus_connection_new_for_address_sync (sandbox_address,
++                                                                 flags, NULL, NULL, &error);
++
++  g_assert_no_error (error);
++  return bus;
++}
++
++
++static void
++refresh (GObject *object)
++{
++  g_object_notify (object, "name");
++}
++
++
++static void
++start_fixture (Fixture *f, guint count, guint scope, const char *voice, const char *sms)
++{
++  static const GDBusInterfaceVTable vtable = { .method_call = on_method };
++  g_autoptr (GDBusNodeInfo) node = g_dbus_node_info_new_for_xml (xml, NULL);
++  g_autoptr (GDateTime) now = g_date_time_new_now_utc ();
++  g_autofree char *digits = g_strnfill (10, '7');
++
++  f->count = count;
++  f->scope = scope;
++  f->version = 1;
++  f->sms = g_strdup (sms);
++  f->call = g_strdup (voice);
++  f->number = g_strconcat ("+", digits, NULL);
++  f->origins = g_list_store_new (CALLS_TYPE_DUMMY_ORIGIN);
++  f->owner = connection ();
++  f->client = connection ();
++  own_name (f->owner, TRUE);
++  f->registration = g_dbus_connection_register_object (f->owner, LINE_MM_ROOT, node->interfaces[0],
++                                                       &vtable, f, NULL, NULL);
++  g_assert_true (f->registration > 0);
++  for (guint i = 0; i < count; i++) {
++    g_autoptr (CallsDummyOrigin) origin = NULL;
++    g_autoptr (GDBusProxy) proxy = NULL;
++    const char *paths[] = { cards[0], cards[1], NULL };
++
++    f->epochs[i] = i + 1;
++    f->ids[i] = g_uuid_string_random ();
++    origin = calls_dummy_origin_new (f->ids[i]);
++    proxy = g_dbus_proxy_new_sync (f->client, G_DBUS_PROXY_FLAGS_DO_NOT_LOAD_PROPERTIES |
++                                   G_DBUS_PROXY_FLAGS_DO_NOT_AUTO_START,
++                                   NULL, LINE_MM_NAME, modems[i], LINE_MM_NAME ".Modem", NULL,
++                                   NULL);
++    g_assert_nonnull (proxy);
++    g_dbus_proxy_set_cached_property (proxy, "Sim", g_variant_new_object_path (cards[i]));
++    g_dbus_proxy_set_cached_property (proxy, "PrimarySimSlot", g_variant_new_uint32 (i + 1));
++    g_dbus_proxy_set_cached_property (proxy, "SimSlots", g_variant_new_objv (paths, -1));
++    f->authority[i] = line_authority_new (G_OBJECT (origin), proxy, refresh);
++    g_assert_nonnull (f->authority[i]);
++    g_object_set_data_full (G_OBJECT (origin), "mobile-line-authority", f->authority[i],
++                            line_authority_free);
++    g_list_store_append (f->origins, origin);
++  }
++  for (guint i = 0; i < count; i++) {
++    WAIT_UNTIL (!f->authority[i]->pending);
++    g_assert_nonnull (f->authority[i]->lines);
++  }
++  f->record = g_object_new (CALLS_TYPE_CALL_RECORD, "inbound", TRUE, "target", f->number,
++                            "protocol", "tel", "end", now, "start", now,
++                            "line-id", f->ids[scope ? scope - 1 : 0], NULL);
++}
++
++
++static void
++finish_fixture (Fixture *f)
++{
++  g_assert_null (f->held);
++  g_clear_object (&f->record);
++  g_clear_object (&f->origins);
++  g_assert_true (g_dbus_connection_unregister_object (f->owner, f->registration));
++  g_assert_true (g_dbus_connection_close_sync (f->owner, NULL, NULL));
++  if (!g_dbus_connection_is_closed (f->client))
++    g_assert_true (g_dbus_connection_close_sync (f->client, NULL, NULL));
++  g_clear_object (&f->client);
++  g_clear_object (&f->owner);
++  for (guint i = 0; i < G_N_ELEMENTS (f->ids); i++)
++    g_free (f->ids[i]);
++  g_free (f->number);
++  g_free (f->sms);
++  g_free (f->call);
++}
+diff --git a/tests/test-history-ring.c b/tests/test-history-ring.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..2b9cd3d77c240c1d6d5a44704a9400cecd28c4d4
+--- /dev/null
++++ b/tests/test-history-ring.c
+@@ -0,0 +1,305 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#include "ring-fixture.h"
++#include "calls-call-record-row.h"
++#include "calls-manager.h"
++#include "calls-plugin-manager.h"
++#include "calls-settings.h"
++
++#include <adwaita.h>
++#include <fontconfig/fontconfig.h>
++#include <pango/pangofc-fontmap.h>
++
++typedef enum {
++  ALL_SIMS,
++  FIRST_SIM,
++  SECOND_SIM,
++  CANCEL,
++  STALE,
++  ARCHIVE,
++  OUTBOUND,
++  GENERIC,
++  ONGOING,
++  UNSUPPORTED,
++  UNAVAILABLE,
++  CONFLICTING,
++  DESTROYED
++} Scenario;
++
++
++static GtkWidget *
++find_widget (GtkWidget *root, GType type, const char *label)
++{
++  if (g_type_is_a (G_OBJECT_TYPE (root), type) &&
++      (!label ||
++       (GTK_IS_LABEL (root) && !g_strcmp0 (gtk_label_get_text (GTK_LABEL (root)), label)) ||
++       (GTK_IS_CHECK_BUTTON (root) &&
++        !g_strcmp0 (gtk_check_button_get_label (GTK_CHECK_BUTTON (root)), label)) ||
++       (GTK_IS_BUTTON (root) && !g_strcmp0 (gtk_button_get_label (GTK_BUTTON (root)), label))))
++    return root;
++
++  for (GtkWidget *child = gtk_widget_get_first_child (root); child;
++       child = gtk_widget_get_next_sibling (child)) {
++    GtkWidget *found = find_widget (child, type, label);
++
++    if (found)
++      return found;
++  }
++  return NULL;
++}
++
++
++static GtkPopover *
++open_menu (GtkWidget *row)
++{
++  g_autoptr (GListModel) controllers = gtk_widget_observe_controllers (row);
++  GtkWidget *menu;
++
++  for (guint i = 0; i < g_list_model_get_n_items (controllers); i++) {
++    g_autoptr (GtkEventController) c = g_list_model_get_item (controllers, i);
++
++    if (GTK_IS_GESTURE_LONG_PRESS (c)) {
++      g_signal_emit_by_name (c, "pressed", 1.0, 1.0);
++      break;
++    }
++  }
++  menu = find_widget (row, GTK_TYPE_POPOVER, NULL);
++  g_assert_nonnull (menu);
++  WAIT_UNTIL (gtk_widget_get_mapped (menu));
++  return GTK_POPOVER (menu);
++}
++
++
++static void
++test_row (gconstpointer data)
++{
++  Scenario mode = GPOINTER_TO_UINT (data);
++  GtkFlattenListModel *origins =
++    GTK_FLATTEN_LIST_MODEL (calls_manager_get_origins (calls_manager_get_default ()));
++  GListStore *models = G_LIST_STORE (gtk_flatten_list_model_get_model (origins));
++  Fixture f = { 0 };
++  guint slot = mode == SECOND_SIM ? 2 : mode == FIRST_SIM ? 1 : 0;
++  gboolean hidden = mode == GENERIC || mode == OUTBOUND || mode == ONGOING;
++  GtkWidget *window, *row, *list, *body, *save, *quiet, *allow, *inherit;
++  GtkPopover *menu;
++  AdwDialog *dialog = NULL;
++  g_autofree char *old = g_uuid_string_random ();
++
++  start_fixture (&f, mode == GENERIC ? 0 : mode == FIRST_SIM ? 1 : 2, slot,
++                 mode == UNSUPPORTED ? "reject" : mode == SECOND_SIM ? "silence" : "", "filter");
++  if (mode == STALE || mode == ARCHIVE)
++    g_object_set (f.record, "line-id", old, NULL);
++  if (mode == OUTBOUND)
++    g_object_set (f.record, "inbound", FALSE, NULL);
++  if (mode == ONGOING)
++    g_object_set (f.record, "end", NULL, NULL);
++  if (mode == UNAVAILABLE)
++    f.fault = DENIED;
++  if (mode == CONFLICTING)
++    f.fault = CONFLICT;
++  if (mode == DESTROYED)
++    f.fault = DELAY_READ;
++
++  g_assert_cmpuint (g_list_model_get_n_items (G_LIST_MODEL (models)), ==, 0);
++  for (guint i = 0; i < f.count; i++)
++    g_test_expect_message ("CallsManager", G_LOG_LEVEL_DEBUG, "Adding origin *");
++  g_list_store_append (models, f.origins);
++  g_test_assert_expected_messages ();
++  window = adw_window_new ();
++  gtk_window_set_default_size (GTK_WINDOW (window), 360, 640);
++  row = GTK_WIDGET (calls_call_record_row_new (f.record));
++  g_object_add_weak_pointer (G_OBJECT (window), (gpointer *) &window);
++  g_object_add_weak_pointer (G_OBJECT (row), (gpointer *) &row);
++  list = gtk_list_box_new ();
++  gtk_list_box_append (GTK_LIST_BOX (list), row);
++  adw_window_set_content (ADW_WINDOW (window), list);
++  gtk_window_present (GTK_WINDOW (window));
++  WAIT_UNTIL (gtk_widget_get_mapped (row) && gtk_widget_get_width (row) > 0);
++  /* AdwWindow may reserve part of the allocation for its decoration. */
++  if (gtk_widget_get_width (window) < 360)
++    gtk_window_set_default_size (GTK_WINDOW (window), 720 - gtk_widget_get_width (window), 640);
++  WAIT_UNTIL (gtk_widget_get_width (window) == 360);
++  menu = open_menu (row);
++  g_assert_cmpuint (f.reads + f.writes, ==, 0);
++  if (hidden) {
++    gtk_popover_popdown (menu);
++    gtk_widget_activate_action (row, "row-history.ring-all", NULL);
++    gtk_widget_activate_action (row, "row-history.ring-sim", NULL);
++    g_assert_null (adw_window_get_visible_dialog (ADW_WINDOW (window)));
++    g_assert_cmpuint (f.reads + f.writes, ==, 0);
++    goto done;
++  }
++
++  /* This action is missing on the previous tree. */
++  g_assert_true (find_widget (GTK_WIDGET (menu), GTK_TYPE_LABEL, "Sound for All SIMs…") != NULL);
++  if (mode == STALE || mode == ARCHIVE)
++    g_assert_null (find_widget (GTK_WIDGET (menu), GTK_TYPE_LABEL, "Sound for This SIM…"));
++  else
++    g_assert_nonnull (find_widget (GTK_WIDGET (menu), GTK_TYPE_LABEL, "Sound for This SIM…"));
++  gtk_popover_popdown (menu);
++  if (mode == STALE) {
++    gtk_widget_activate_action (row, "row-history.ring-sim", NULL);
++    g_assert_null (adw_window_get_visible_dialog (ADW_WINDOW (window)));
++    g_assert_cmpuint (f.reads + f.writes, ==, 0);
++    goto done;
++  }
++  g_assert_true (gtk_widget_activate_action (row,
++                                             slot ? "row-history.ring-sim" : "row-history.ring-all",
++                                             NULL));
++  dialog = adw_window_get_visible_dialog (ADW_WINDOW (window));
++  g_assert_nonnull (dialog);
++  g_object_add_weak_pointer (G_OBJECT (dialog), (gpointer *) &dialog);
++  body = adw_dialog_get_child (dialog);
++  g_assert_nonnull (find_widget (body, GTK_TYPE_LABEL, f.number));
++  if (mode == DESTROYED) {
++    WAIT_UNTIL (f.held != NULL);
++    gtk_list_box_remove (GTK_LIST_BOX (list), row);
++    send_rows (&f, g_steal_pointer (&f.held));
++    WAIT_UNTIL (adw_window_get_visible_dialog (ADW_WINDOW (window)) == NULL);
++    g_assert_cmpuint (f.writes, ==, 0);
++    goto done;
++  }
++
++  save = find_widget (body, GTK_TYPE_BUTTON, "Save");
++  g_assert_nonnull (save);
++  g_assert_false (gtk_widget_is_sensitive (save));
++  if (mode == UNSUPPORTED || mode == UNAVAILABLE) {
++    const char *status = "Call sound settings are unavailable. Close and reopen to try again.";
++
++    if (mode == UNSUPPORTED)
++      status =
++        "Rejection is unavailable. This rule does not silence calls and cannot be edited here.";
++    WAIT_UNTIL (find_widget (body, GTK_TYPE_LABEL, status) != NULL);
++    g_assert_false (gtk_widget_is_sensitive (save));
++    g_signal_emit_by_name (save, "clicked");
++    g_assert_cmpuint (f.writes, ==, 0);
++    adw_dialog_close (dialog);
++    goto done;
++  }
++
++  quiet = find_widget (body, GTK_TYPE_CHECK_BUTTON, "Silence");
++  allow = find_widget (body, GTK_TYPE_CHECK_BUTTON, "Ring");
++  inherit = find_widget (body, GTK_TYPE_CHECK_BUTTON, "Use the general setting");
++  g_assert_nonnull (quiet);
++  g_assert_nonnull (allow);
++  g_assert_true (!!inherit == !!slot);
++  WAIT_UNTIL (gtk_widget_get_mapped (quiet) && gtk_widget_get_width (quiet) > 0);
++  g_assert_cmpint (gtk_widget_get_width (body), <=, 360);
++  {
++    GtkWidget *scroller = find_widget (body, GTK_TYPE_SCROLLED_WINDOW, NULL);
++    GtkAdjustment *horizontal;
++    GtkAdjustment *vertical;
++    graphene_rect_t before, after;
++
++    g_assert_nonnull (scroller);
++    horizontal = gtk_scrolled_window_get_hadjustment (GTK_SCROLLED_WINDOW (scroller));
++    vertical = gtk_scrolled_window_get_vadjustment (GTK_SCROLLED_WINDOW (scroller));
++    g_assert_cmpfloat (gtk_adjustment_get_upper (horizontal), <=,
++                       gtk_adjustment_get_page_size (horizontal));
++    g_assert_false (gtk_widget_is_ancestor (save, scroller));
++    g_assert_true (gtk_widget_compute_bounds (save, body, &before));
++    g_assert_cmpfloat (before.size.height, >=, 44);
++    g_assert_cmpfloat (before.origin.y, >=, 0);
++    g_assert_cmpfloat (before.origin.y + before.size.height, <=, gtk_widget_get_height (body));
++    gtk_adjustment_set_value (vertical, gtk_adjustment_get_upper (vertical));
++    g_assert_true (gtk_widget_compute_bounds (save, body, &after));
++    g_assert_true (graphene_rect_equal (&before, &after));
++    g_assert_true (gtk_widget_get_mapped (save));
++    g_assert_true (gtk_widget_grab_focus (quiet));
++  }
++  g_assert_false (gtk_widget_is_sensitive (save));
++  g_assert_cmpuint (f.writes, ==, 0);
++  if (slot) {
++    g_autofree char *scope =
++      g_strdup_printf ("Only on SIM %u until the line changes or the service restarts.", slot);
++
++    g_assert_nonnull (find_widget (body, GTK_TYPE_LABEL, scope));
++    g_assert_true (gtk_check_button_get_active (GTK_CHECK_BUTTON (slot == 2 ? quiet : inherit)));
++  } else {
++    g_assert_nonnull (find_widget (body, GTK_TYPE_LABEL,
++                                   "Saved for all SIMs until changed. SIM exceptions take priority."));
++    g_assert_true (gtk_check_button_get_active (GTK_CHECK_BUTTON (allow)));
++  }
++  gtk_check_button_set_active (GTK_CHECK_BUTTON (mode == SECOND_SIM ? allow : quiet), TRUE);
++  g_assert_true (gtk_widget_is_sensitive (save));
++  g_assert_cmpuint (f.writes, ==, 0);
++  if (mode == CANCEL) {
++    adw_dialog_close (dialog);
++    WAIT_UNTIL (adw_window_get_visible_dialog (ADW_WINDOW (window)) == NULL);
++    g_assert_cmpuint (f.writes, ==, 0);
++    goto done;
++  }
++
++  g_signal_emit_by_name (save, "clicked");
++  g_assert_false (gtk_widget_is_sensitive (save));
++  g_signal_emit_by_name (save, "clicked");
++  if (mode == CONFLICTING) {
++    WAIT_UNTIL (find_widget (body, GTK_TYPE_LABEL,
++                             "Could not confirm the change. Reopen to check before trying again.")
++                != NULL);
++    g_assert_cmpuint (f.writes, ==, 1);
++    adw_dialog_close (dialog);
++  } else {
++    WAIT_UNTIL (adw_window_get_visible_dialog (ADW_WINDOW (window)) == NULL);
++    g_assert_cmpuint (f.writes, ==, 1);
++    g_assert_cmpuint (f.reads, ==, 2);
++    g_assert_true (g_str_equal (f.call, mode == SECOND_SIM ? "ring" : "silence"));
++    g_assert_true (g_str_equal (f.sms, "filter"));
++  }
++ done:
++  gtk_window_destroy (GTK_WINDOW (window));
++  WAIT_UNTIL (!dialog);
++  WAIT_UNTIL (!row);
++  WAIT_UNTIL (!window);
++  g_list_store_remove_all (models);
++  finish_fixture (&f);
++}
++
++
++int
++main (int argc, char **argv)
++{
++  const char *scenarios[] = {
++    "global", "first", "second", "cancel", "stale", "archive", "outbound", "generic",
++    "ongoing", "reject", "no-extension", "conflict", "destroyed"
++  };
++  CallsManager *manager;
++  CallsPluginManager *plugins;
++  int status;
++
++  /* As in mobile-navigation, Meson launches a dedicated session daemon.
++   * Keep the fixture off a user's buses even if run without the wrapper. */
++  if (argc < 2 || !g_str_equal (argv[1], "--private-test-bus"))
++    return 2;
++  argv[1] = argv[0];
++  argv++;
++  argc--;
++  g_test_init (&argc, &argv, NULL);
++  sandbox_address = g_getenv ("DBUS_SESSION_BUS_ADDRESS");
++  g_assert_nonnull (sandbox_address);
++  g_assert_true (g_setenv ("DBUS_SYSTEM_BUS_ADDRESS", sandbox_address, TRUE));
++  g_assert_true (g_setenv ("GDK_DISABLE", "gl,vulkan", TRUE));
++  adw_init ();
++  manager = calls_manager_get_default ();
++  plugins = calls_plugin_manager_get_default ();
++  calls_settings_set_country_code (calls_settings_get_default (), "GB");
++  g_object_set (gtk_settings_get_default (), "gtk-font-name", "Sans 16",
++                "gtk-enable-animations", FALSE, NULL);
++  for (guint i = 0; i < G_N_ELEMENTS (scenarios); i++) {
++    g_autofree char *path = g_strconcat ("/history/ringtone/", scenarios[i], NULL);
++
++    g_test_add_data_func (path, GUINT_TO_POINTER (i), test_row);
++  }
++  status = g_test_run ();
++  g_assert_finalize_object (manager);
++  g_assert_finalize_object (plugins);
++  while (g_main_context_pending (NULL))
++    g_main_context_iteration (NULL, FALSE);
++  /* The test used a real display, text layout and menu. Release the
++   * shared font caches only after all widget weak references are gone. */
++  gdk_display_close (gdk_display_get_default ());
++  pango_fc_font_map_cache_clear (PANGO_FC_FONT_MAP (pango_cairo_font_map_get_default ()));
++  pango_fc_font_map_shutdown (PANGO_FC_FONT_MAP (pango_cairo_font_map_get_default ()));
++  pango_cairo_font_map_set_default (NULL);
++  FcFini ();
++  return status;
++}
+diff --git a/tests/test-ring-rule.c b/tests/test-ring-rule.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..fec9e267fbfd02933336e266df1019596398f948
+--- /dev/null
++++ b/tests/test-ring-rule.c
+@@ -0,0 +1,278 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#include "ring-fixture.h"
++
++typedef struct {
++  const char *name;
++  guint       scope;
++  const char *voice;
++  const char *sms;
++  CallsRingRuleChoice choice;
++  const char *expected;
++} Change;
++
++static const Change edits[] = {
++  { "global-new", 0, "", "", CALLS_RING_RULE_SILENCE, "silence" },
++  { "global-preserve-filter", 0, "", "filter", CALLS_RING_RULE_SILENCE, "silence" },
++  { "global-clear-voice-only", 0, "silence", "notify", CALLS_RING_RULE_ALLOW, "" },
++  { "global-clear-last-field", 0, "silence", "", CALLS_RING_RULE_ALLOW, "" },
++  { "first-allow", 1, "silence", "filter", CALLS_RING_RULE_ALLOW, "ring" },
++  { "first-inherit", 1, "ring", "notify", CALLS_RING_RULE_INHERIT, "" },
++  { "second-silence", 2, "ring", "notify", CALLS_RING_RULE_SILENCE, "silence" },
++  { "second-preserve-filter", 2, "", "filter", CALLS_RING_RULE_ALLOW, "ring" },
++  { "second-clear", 2, "silence", "", CALLS_RING_RULE_INHERIT, "" },
++};
++
++static CallsRingRule *
++open_rule (Fixture *f)
++{
++  CallsRingRule *rule = calls_ring_rule_new (f->record, G_LIST_MODEL (f->origins), !!f->scope);
++
++  g_assert_nonnull (rule);
++  g_assert_true (g_str_equal (f->number, calls_ring_rule_get_address (rule)));
++  g_assert_cmpuint (calls_ring_rule_get_slot (rule), ==, f->scope);
++  g_assert_cmpint (calls_ring_rule_get_state (rule), ==, CALLS_RING_RULE_NEW);
++  calls_ring_rule_save (rule, CALLS_RING_RULE_SILENCE);
++  calls_ring_rule_read (rule);
++  calls_ring_rule_read (rule);
++  return rule;
++}
++
++
++static void
++change_rule (gconstpointer data)
++{
++  const Change *change = data;
++  Fixture f = { 0 };
++  g_autoptr (CallsRingRule) rule = NULL;
++  g_autofree char *formatted = NULL;
++
++  start_fixture (&f, 2, change->scope, change->voice, change->sms);
++  formatted = g_strconcat (" +(", f.number + 1, ")- ", NULL);
++  g_object_set (f.record, "target", formatted, NULL);
++  if (!change->scope)
++    g_object_set (f.record, "line-id", NULL, NULL);
++  rule = open_rule (&f);
++  WAIT_UNTIL (calls_ring_rule_get_state (rule) == CALLS_RING_RULE_READY);
++  calls_ring_rule_save (rule, calls_ring_rule_get_choice (rule));
++  g_assert_cmpint (calls_ring_rule_get_state (rule), ==, CALLS_RING_RULE_READY);
++  calls_ring_rule_save (rule, change->choice);
++  calls_ring_rule_save (rule, change->choice);
++  WAIT_UNTIL (calls_ring_rule_get_state (rule) == CALLS_RING_RULE_SAVED);
++  calls_ring_rule_save (rule, CALLS_RING_RULE_SILENCE);
++  g_assert_true (g_str_equal (f.call, change->expected));
++  g_assert_cmpuint (f.reads, ==, 2);
++  g_assert_cmpuint (f.writes, ==, 1);
++  g_assert_cmpuint (f.lines, ==, f.count + 4);
++  calls_ring_rule_close (rule);
++  g_clear_object (&rule);
++  finish_fixture (&f);
++}
++
++
++static void
++bad_request (gconstpointer data)
++{
++  Fixture f = { 0 };
++  g_autoptr (CallsRingRule) rule = NULL;
++  Fault fault = GPOINTER_TO_UINT (data);
++  gboolean save = fault == CONFLICT || fault == BAD_ACK || fault == LOST_WRITE ||
++                  fault == LOST_SMS || fault == STALE_READ || fault == BAD_CONFIRMATION;
++
++  start_fixture (&f, 1, 1, fault == OK ? "reject" : "ring", "filter");
++  f.fault = fault;
++  rule = open_rule (&f);
++  WAIT_UNTIL (calls_ring_rule_get_state (rule) != CALLS_RING_RULE_READING);
++  if (save)
++    g_assert_cmpint (calls_ring_rule_get_state (rule), ==, CALLS_RING_RULE_READY);
++  calls_ring_rule_save (rule, CALLS_RING_RULE_SILENCE);
++  WAIT_UNTIL (calls_ring_rule_get_state (rule) != CALLS_RING_RULE_SAVING);
++  g_assert_cmpint (calls_ring_rule_get_state (rule), ==,
++                   save ? CALLS_RING_RULE_UNCONFIRMED : fault == OK ?
++                   CALLS_RING_RULE_UNSUPPORTED : CALLS_RING_RULE_UNAVAILABLE);
++  calls_ring_rule_save (rule, CALLS_RING_RULE_SILENCE);
++  calls_ring_rule_read (rule);
++  g_assert_cmpuint (f.writes, ==, save);
++  g_assert_cmpuint (f.reads, <=, 2);
++  g_clear_object (&rule);
++  finish_fixture (&f);
++}
++
++
++typedef enum {
++  CLOSE,
++  REPLACE,
++  CHANGE,
++  REMOVED,
++  REUSE,
++  DISCONNECT,
++  RELEASE,
++  EDITED,
++  DELETED,
++  NO_REPLY,
++  LATE_WRITE
++} Race;
++
++
++static void
++race (gconstpointer data)
++{
++  Fixture f = { 0 };
++  Race mode = GPOINTER_TO_UINT (data);
++  g_autoptr (CallsRingRule) rule = NULL;
++  g_autoptr (GDBusConnection) replacement = NULL;
++  g_autoptr (CallsDummyOrigin) first = NULL;
++  gpointer weak;
++
++  start_fixture (&f, 2, 1, "ring", "filter");
++  first = g_list_model_get_item (G_LIST_MODEL (f.origins), 0);
++  if (mode == CLOSE || mode == NO_REPLY)
++    f.fault = DELAY_READ;
++  rule = open_rule (&f);
++  weak = rule;
++  g_object_add_weak_pointer (G_OBJECT (rule), &weak);
++
++  if (f.fault == DELAY_READ) {
++    WAIT_UNTIL (f.held != NULL);
++    if (mode == CLOSE)
++      calls_ring_rule_close (rule);
++    else
++      WAIT_UNTIL (calls_ring_rule_get_state (rule) == CALLS_RING_RULE_UNAVAILABLE);
++    send_rows (&f, g_steal_pointer (&f.held));
++  } else {
++    WAIT_UNTIL (calls_ring_rule_get_state (rule) == CALLS_RING_RULE_READY);
++    switch (mode) {
++    case CHANGE:
++      f.epochs[0]++;
++      break;
++    case REMOVED:
++      f.count = 0;
++      break;
++    case REUSE:
++      g_list_store_remove (f.origins, 0);
++      g_list_store_insert (f.origins, 0, first);
++      break;
++    case RELEASE:
++      own_name (f.owner, FALSE);
++      own_name (f.owner, TRUE);
++      break;
++    case DISCONNECT:
++      g_assert_true (g_dbus_connection_close_sync (f.client, NULL, NULL));
++      break;
++    case EDITED:
++      g_object_set (f.record, "target", f.number + 1, NULL);
++      g_object_set (f.record, "target", f.number, NULL);
++      break;
++    case DELETED:
++      g_signal_emit_by_name (f.record, "call-delete");
++      break;
++    case REPLACE:
++      f.fault = DELAY_LINE;
++      calls_ring_rule_save (rule, CALLS_RING_RULE_SILENCE);
++      WAIT_UNTIL (f.held != NULL);
++      own_name (f.owner, FALSE);
++      replacement = connection ();
++      own_name (replacement, TRUE);
++      send_lines (&f, g_steal_pointer (&f.held));
++      break;
++    case LATE_WRITE:
++      f.fault = DELAY_WRITE;
++      calls_ring_rule_save (rule, CALLS_RING_RULE_SILENCE);
++      WAIT_UNTIL (f.held != NULL);
++      own_name (f.owner, FALSE);
++      g_dbus_method_invocation_return_value (g_steal_pointer (&f.held),
++                                             g_variant_new ("(t)", f.version));
++      break;
++    default:
++      g_assert_not_reached ();
++    }
++    calls_ring_rule_save (rule, CALLS_RING_RULE_SILENCE);
++    WAIT_UNTIL (calls_ring_rule_get_state (rule) ==
++                (mode == LATE_WRITE ? CALLS_RING_RULE_UNCONFIRMED : CALLS_RING_RULE_UNAVAILABLE));
++  }
++  calls_ring_rule_save (rule, CALLS_RING_RULE_SILENCE);
++  g_assert_cmpuint (f.writes, ==, mode == LATE_WRITE);
++  g_clear_object (&rule);
++  WAIT_UNTIL (weak == NULL);
++  g_clear_object (&first);
++  if (replacement)
++    g_assert_true (g_dbus_connection_close_sync (replacement, NULL, NULL));
++  finish_fixture (&f);
++}
++
++
++static void
++ineligible (void)
++{
++  Fixture f = { 0 };
++  GListModel *origins;
++  g_autoptr (CallsRingRule) general = NULL;
++  g_autoptr (CallsDummyOrigin) first = NULL;
++  g_autofree char *other = g_uuid_string_random ();
++
++  start_fixture (&f, 2, 1, "", "");
++  origins = G_LIST_MODEL (f.origins);
++  g_object_set (f.record, "line-id", other, NULL);
++  g_assert_null (calls_ring_rule_new (f.record, origins, TRUE));
++  general = calls_ring_rule_new (f.record, origins, FALSE);
++  g_assert_nonnull (general);
++  g_object_set (f.record, "line-id", f.ids[0], "inbound", FALSE, NULL);
++  g_assert_null (calls_ring_rule_new (f.record, origins, FALSE));
++  g_object_set (f.record, "inbound", TRUE, "protocol", "sip", NULL);
++  g_assert_null (calls_ring_rule_new (f.record, origins, TRUE));
++  g_object_set (f.record, "protocol", "tel", "target", NULL, NULL);
++  g_assert_null (calls_ring_rule_new (f.record, origins, FALSE));
++  g_object_set (f.record, "target", "unavailable", NULL);
++  g_assert_null (calls_ring_rule_new (f.record, origins, FALSE));
++  g_object_set (f.record, "target", f.number, NULL);
++  first = g_list_model_get_item (origins, 0);
++  g_list_store_append (f.origins, first);
++  g_assert_null (calls_ring_rule_new (f.record, origins, TRUE));
++  g_list_store_remove_all (f.origins);
++  g_assert_null (calls_ring_rule_new (f.record, origins, FALSE));
++  g_assert_cmpuint (f.reads + f.writes, ==, 0);
++  g_clear_object (&first);
++  g_clear_object (&general);
++  finish_fixture (&f);
++}
++
++
++int
++main (int argc, char **argv)
++{
++  g_autoptr (GTestDBus) bus = g_test_dbus_new (G_TEST_DBUS_NONE);
++  const char *invalid[] = {
++    "reject-read-only", "missing-extension", "duplicate", "bad-sms", "bad-voice", "bad-kind",
++    "alias", "zero-version", "conflict", "wrong-version", "voice-mismatch", "sms-mismatch",
++    "changed-version", NULL, NULL, NULL, "wrong-body", "wrong-confirmation"
++  };
++  const char *races[] = {
++    "closed", "owner-replaced", "new-epoch", "removed", "reused-origin", "bus-closed",
++    "lease-replaced", "edited", "deleted", "timeout", "late-write"
++  };
++  int status;
++
++  g_test_init (&argc, &argv, NULL);
++  g_test_dbus_up (bus);
++  sandbox_address = g_test_dbus_get_bus_address (bus);
++  for (guint i = 0; i < G_N_ELEMENTS (edits); i++) {
++    g_autofree char *path = g_strconcat ("/ring/edit/", edits[i].name, NULL);
++
++    g_test_add_data_func (path, &edits[i], change_rule);
++  }
++  for (guint i = 0; i < G_N_ELEMENTS (invalid); i++) {
++    if (invalid[i]) {
++      g_autofree char *path = g_strconcat ("/ring/check/", invalid[i], NULL);
++
++      g_test_add_data_func (path, GUINT_TO_POINTER (i), bad_request);
++    }
++  }
++  for (guint i = 0; i < G_N_ELEMENTS (races); i++) {
++    g_autofree char *path = g_strconcat ("/ring/race/", races[i], NULL);
++
++    g_test_add_data_func (path, GUINT_TO_POINTER (i), race);
++  }
++  g_test_add_func ("/ring/ineligible", ineligible);
++  status = g_test_run ();
++  g_test_dbus_down (bus);
++  return status;
++}

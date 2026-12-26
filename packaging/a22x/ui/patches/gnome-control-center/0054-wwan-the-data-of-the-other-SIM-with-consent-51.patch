@@ -1,0 +1,865 @@
+From: a22x <a22x@localhost>
+Subject: [PATCH] wwan: The data of the other SIM, only with consent
+
+A row on the page of the SIM with the internet opens the rules for the time when
+it has no network or the other SIM is in a call. All are off until the user turns
+one on and confirms it. The page says when the internet goes over the other SIM
+for a while. The way to another SIM is a button row of its own now: next to the
+sentence it was too narrow.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+diff --git a/panels/wwan/cc-wwan-data-share.c b/panels/wwan/cc-wwan-data-share.c
+new file mode 100644
+index 0000000..a028649
+--- /dev/null
++++ b/panels/wwan/cc-wwan-data-share.c
+@@ -0,0 +1,261 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++
++#include <config.h>
++
++#include <glib/gi18n.h>
++
++#include "cc-wwan-data-share.h"
++#include "cc-wwan-toast.h"
++
++/**
++ * CcWwanDataShare:
++ *
++ * When mobile data may use the other SIM for a while. Every rule is off
++ * until it is turned on here, and the first one asks, because the data plan
++ * of another SIM card can cost money. The switches show what the service
++ * has saved, never what was only pressed.
++ */
++
++typedef struct {
++    const char *key;
++    AdwSwitchRow *row;
++    gboolean saved; /* what the row shows by itself */
++} Rule;
++
++enum { RULE_AUTOMATIC, RULE_CALL, RULE_OFFER, RULE_ROAMING, N_RULES };
++
++struct _CcWwanDataShare {
++    AdwDialog parent_instance;
++
++    CcWwanShareWatch *watch;
++    AdwToastOverlay *toasts;
++    AdwBanner *banner;
++    GtkStack *stack;
++    AdwPreferencesGroup *group;
++    Rule rules[N_RULES];
++    AdwAlertDialog *question;
++    guint asked; /* the rule in the question */
++    gboolean busy;
++    guint restore_id; /* put the rows back to what is saved */
++};
++
++G_DEFINE_FINAL_TYPE (CcWwanDataShare, cc_wwan_data_share, ADW_TYPE_DIALOG)
++
++/* What is allowed, for the row which opens it. */
++const char *
++cc_wwan_data_share_summary (const CcWwanShare *share)
++{
++    if (share->automatic && share->during_call)
++        return _("Without a network and during calls");
++    if (share->automatic)
++        return _("Without a network");
++    if (share->during_call)
++        return _("During calls");
++    return share->offer ? _("Asks during calls") : _("Off");
++}
++
++static void
++share_show_page (gpointer data)
++{
++    CcWwanDataShare *self = data;
++    const CcWwanShare *share = cc_wwan_share_watch_get (self->watch);
++    gboolean saved[N_RULES] = { 0 };
++
++    gtk_stack_set_visible_child_name (self->stack, share ? "rules" : "empty");
++    if (!share) {
++        self->busy = FALSE;
++        adw_banner_set_revealed (self->banner, FALSE);
++        return;
++    }
++    saved[RULE_AUTOMATIC] = share->automatic;
++    saved[RULE_CALL] = share->during_call;
++    saved[RULE_OFFER] = share->offer;
++    saved[RULE_ROAMING] = share->roaming;
++    for (guint i = 0; i < N_RULES; i++) {
++        self->rules[i].saved = saved[i];
++        adw_switch_row_set_active (self->rules[i].row, saved[i]);
++        gtk_widget_set_sensitive (GTK_WIDGET (self->rules[i].row), !self->busy);
++    }
++    /* The question is pointless when the answer is already given. */
++    gtk_widget_set_visible (GTK_WIDGET (self->rules[RULE_OFFER].row), !share->during_call);
++    gtk_widget_set_visible (GTK_WIDGET (self->rules[RULE_ROAMING].row),
++                            share->automatic || share->during_call || share->offer);
++    if (share->home) {
++        /* Translators: %u is the number of the slot of a SIM */
++        g_autofree char *now = g_strdup_printf (_("Temporarily over SIM %u"), 3 - share->home);
++
++        adw_banner_set_title (self->banner, now);
++    }
++    adw_banner_set_revealed (self->banner, share->home > 0);
++}
++
++static void
++rule_saved (gboolean saved, gpointer data)
++{
++    CcWwanDataShare *self = data;
++
++    self->busy = FALSE;
++    if (!saved)
++        adw_toast_overlay_add_toast (self->toasts, cc_wwan_toast_new (_("The change was not saved. Try again.")));
++    share_show_page (self);
++}
++
++static void
++rule_set (CcWwanDataShare *self, guint rule, gboolean value)
++{
++    self->busy = TRUE;
++    share_show_page (self);
++    cc_wwan_share_watch_set (self->watch, self->rules[rule].key, value, rule_saved, self);
++}
++
++static void
++question_response (AdwAlertDialog *question, const char *response, CcWwanDataShare *self)
++{
++    if (self->question != question)
++        return;
++    g_clear_weak_pointer (&self->question);
++    if (g_str_equal (response, "yes") && cc_wwan_share_watch_get (self->watch) && !self->busy)
++        rule_set (self, self->asked, TRUE);
++}
++
++static void
++question_open (CcWwanDataShare *self, guint rule)
++{
++    const char *heading = rule == RULE_ROAMING ? _("Use the Other SIM Abroad?") : _("Use the Data of the Other SIM?");
++    const char *body = rule == RULE_ROAMING ? _("Mobile data abroad can be very expensive.")
++                                            : _("Its operator charges this data under your contract there.");
++
++    self->asked = rule;
++    g_set_weak_pointer (&self->question, ADW_ALERT_DIALOG (adw_alert_dialog_new (heading, body)));
++    adw_alert_dialog_add_responses (self->question, "no", _("_Cancel"), "yes", _("_Turn On"), NULL);
++    adw_alert_dialog_set_response_appearance (self->question, "yes",
++                                              rule == RULE_ROAMING ? ADW_RESPONSE_DESTRUCTIVE : ADW_RESPONSE_SUGGESTED);
++    adw_alert_dialog_set_default_response (self->question, "no");
++    adw_alert_dialog_set_close_response (self->question, "no");
++    g_signal_connect_object (self->question, "response", G_CALLBACK (question_response), self, 0);
++    adw_dialog_present (ADW_DIALOG (self->question), GTK_WIDGET (self));
++}
++
++static gboolean
++restore_now (gpointer data)
++{
++    CcWwanDataShare *self = data;
++
++    self->restore_id = 0;
++    share_show_page (self);
++    return G_SOURCE_REMOVE;
++}
++
++static void
++rules_restore (CcWwanDataShare *self)
++{
++    if (!self->restore_id)
++        self->restore_id = g_idle_add_full (G_PRIORITY_HIGH, restore_now, self, NULL);
++}
++
++static void
++rule_changed (AdwSwitchRow *row, GParamSpec *pspec, CcWwanDataShare *self)
++{
++    gboolean on = adw_switch_row_get_active (row);
++    guint rule = 0;
++
++    while (self->rules[rule].row != row)
++        rule++;
++    /* The word of a row which was set here can come after the setting: only
++     * its position tells a tap from it. */
++    if (on == self->rules[rule].saved)
++        return;
++    /* Never show what the service has not been told. A switch which is put
++     * back inside its own signal turns on again: GtkSwitch ends the first
++     * change after it. */
++    if (self->busy) {
++        rules_restore (self);
++        return;
++    }
++    if (!on) {
++        rule_set (self, rule, FALSE);
++        return;
++    }
++    /* Only the answer turns it on. */
++    rules_restore (self);
++    if (!self->question)
++        question_open (self, rule);
++}
++
++static void
++rule_add (CcWwanDataShare *self, guint rule, const char *key, const char *title, const char *subtitle)
++{
++    GtkWidget *row = adw_switch_row_new ();
++
++    adw_preferences_row_set_title (ADW_PREFERENCES_ROW (row), title);
++    adw_action_row_set_subtitle (ADW_ACTION_ROW (row), subtitle);
++    adw_action_row_set_subtitle_lines (ADW_ACTION_ROW (row), 0);
++    adw_action_row_set_title_lines (ADW_ACTION_ROW (row), 0);
++    g_signal_connect (row, "notify::active", G_CALLBACK (rule_changed), self);
++    adw_preferences_group_add (self->group, row);
++    self->rules[rule] = (Rule){ .key = key, .row = ADW_SWITCH_ROW (row) };
++}
++
++static void
++cc_wwan_data_share_dispose (GObject *object)
++{
++    CcWwanDataShare *self = CC_WWAN_DATA_SHARE (object);
++    AdwAlertDialog *question = self->question;
++
++    g_clear_handle_id (&self->restore_id, g_source_remove);
++    g_clear_pointer (&self->watch, cc_wwan_share_watch_free);
++    g_clear_weak_pointer (&self->question);
++    if (question)
++        adw_dialog_force_close (ADW_DIALOG (question));
++    G_OBJECT_CLASS (cc_wwan_data_share_parent_class)->dispose (object);
++}
++
++static void
++cc_wwan_data_share_class_init (CcWwanDataShareClass *klass)
++{
++    G_OBJECT_CLASS (klass)->dispose = cc_wwan_data_share_dispose;
++}
++
++static void
++cc_wwan_data_share_init (CcWwanDataShare *self)
++{
++    GtkWidget *toolbar = adw_toolbar_view_new ();
++    GtkWidget *page = adw_preferences_page_new (), *empty = adw_status_page_new ();
++
++    adw_dialog_set_title (ADW_DIALOG (self), _("Data of the Other SIM"));
++    adw_dialog_set_content_width (ADW_DIALOG (self), 440);
++    adw_dialog_set_content_height (ADW_DIALOG (self), 560);
++    self->toasts = ADW_TOAST_OVERLAY (adw_toast_overlay_new ());
++    adw_dialog_set_child (ADW_DIALOG (self), GTK_WIDGET (self->toasts));
++    adw_toast_overlay_set_child (self->toasts, toolbar);
++    adw_toolbar_view_add_top_bar (ADW_TOOLBAR_VIEW (toolbar), adw_header_bar_new ());
++    self->banner = ADW_BANNER (adw_banner_new (""));
++    adw_toolbar_view_add_top_bar (ADW_TOOLBAR_VIEW (toolbar), GTK_WIDGET (self->banner));
++    self->stack = GTK_STACK (gtk_stack_new ());
++    adw_toolbar_view_set_content (ADW_TOOLBAR_VIEW (toolbar), GTK_WIDGET (self->stack));
++
++    adw_status_page_set_icon_name (ADW_STATUS_PAGE (empty), "network-cellular-offline-symbolic");
++    adw_status_page_set_title (ADW_STATUS_PAGE (empty), _("Not Available Now"));
++    adw_status_page_set_description (ADW_STATUS_PAGE (empty),
++                                     _("The mobile service does not answer. Your choice is kept."));
++    gtk_stack_add_named (self->stack, empty, "empty");
++    gtk_stack_add_named (self->stack, page, "rules");
++
++    self->group = ADW_PREFERENCES_GROUP (adw_preferences_group_new ());
++    adw_preferences_group_set_description (self->group,
++                                           _("Only for a while. The SIM you chose for the internet stays the same."));
++    rule_add (self, RULE_AUTOMATIC, "Automatic", _("Without a Network"), _("While the chosen SIM has no network"));
++    rule_add (self, RULE_CALL, "DuringCall", _("During Calls"), _("While you talk on the other SIM"));
++    rule_add (self, RULE_OFFER, "Offer", _("Ask During Calls"), _("Offer it instead of doing it"));
++    rule_add (self, RULE_ROAMING, "Roaming", _("Also Abroad"), _("While the other SIM is roaming"));
++    adw_preferences_page_add (ADW_PREFERENCES_PAGE (page), self->group);
++}
++
++AdwDialog *
++cc_wwan_data_share_new (GDBusConnection *bus)
++{
++    CcWwanDataShare *self = g_object_new (CC_TYPE_WWAN_DATA_SHARE, NULL);
++
++    self->watch = cc_wwan_share_watch_new (bus, share_show_page, self);
++    return ADW_DIALOG (self);
++}
+diff --git a/panels/wwan/cc-wwan-data-share.h b/panels/wwan/cc-wwan-data-share.h
+new file mode 100644
+index 0000000..405750c
+--- /dev/null
++++ b/panels/wwan/cc-wwan-data-share.h
+@@ -0,0 +1,13 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#pragma once
++
++#include <adwaita.h>
++
++#include "cc-wwan-share-watch.h"
++
++#define CC_TYPE_WWAN_DATA_SHARE (cc_wwan_data_share_get_type ())
++G_DECLARE_FINAL_TYPE (CcWwanDataShare, cc_wwan_data_share, CC, WWAN_DATA_SHARE, AdwDialog)
++
++AdwDialog *cc_wwan_data_share_new (GDBusConnection *bus);
++/* One line for the row which opens it. */
++const char *cc_wwan_data_share_summary (const CcWwanShare *share);
+diff --git a/panels/wwan/cc-wwan-device-page.blp b/panels/wwan/cc-wwan-device-page.blp
+index 903d9b2..1a2969e 100644
+--- a/panels/wwan/cc-wwan-device-page.blp
++++ b/panels/wwan/cc-wwan-device-page.blp
+@@ -85,13 +85,13 @@ template $CcWwanDevicePage: Box {
+             title-lines: 0;
+             subtitle-lines: 0;
+             use-markup: false;
++          }
+ 
+-            Button data_move_button {
+-              valign: center;
+-              use-underline: true;
+-              label: _("_Use This SIM");
+-              clicked => $wwan_data_move_clicked_cb(template);
+-            }
++          Adw.ButtonRow data_move_button {
++            visible: bind data_move_row.visible;
++            use-underline: true;
++            title: _("_Use This SIM");
++            activated => $wwan_data_move_clicked_cb(template);
+           }
+ 
+           Adw.SwitchRow data_enable_row {
+@@ -108,6 +108,20 @@ template $CcWwanDevicePage: Box {
+             subtitle-lines: 0;
+             notify::active => $wwan_data_settings_changed_cb(template);
+           }
++
++          Adw.ActionRow data_share_row {
++            visible: false;
++            use-underline: true;
++            title: _("Data of the Other _SIM");
++            subtitle-lines: 0;
++            activatable: true;
++            activated => $wwan_row_activated_cb(template);
++
++            Image {
++              icon-name: "go-next-symbolic";
++              accessible-role: presentation;
++            }
++          }
+         }
+ 
+         Adw.PreferencesGroup calls_group {
+diff --git a/panels/wwan/cc-wwan-device-page.c b/panels/wwan/cc-wwan-device-page.c
+index 0d9560f..35cf2e3 100644
+--- a/panels/wwan/cc-wwan-device-page.c
++++ b/panels/wwan/cc-wwan-device-page.c
+@@ -36,6 +36,7 @@
+ #include "cc-wwan-data.h"
+ #include "cc-wwan-details-dialog.h"
+ #include "cc-wwan-device-page.h"
++#include "cc-wwan-data-share.h"
+ #include "cc-wwan-incoming-rules.h"
+ #include "cc-wwan-line-services.h"
+ #include "cc-wwan-line-state-text.h"
+@@ -72,7 +73,8 @@ struct _CcWwanDevicePage {
+     AdwPreferencesGroup *data_group;
+     AdwSwitchRow *data_enable_row;
+     AdwActionRow *data_move_row;
+-    GtkButton *data_move_button;
++    AdwButtonRow *data_move_button;
++    AdwActionRow *data_share_row;
+     AdwSwitchRow *data_roaming_row;
+     AdwActionRow *defaults_row;
+     AdwActionRow *details_row;
+@@ -423,38 +425,45 @@ wwan_data_settings_apply (CcWwanDevicePage *self, AdwSwitchRow *data_row)
+ }
+ 
+ /* One sentence under the switch: where the internet goes, or why not. */
+-static const char *
++static char *
+ data_view_text (CcWwanDevicePage *self)
+ {
+     const CcWwanLineState *state = self->state_watch ? cc_wwan_state_watch_get (self->state_watch) : NULL;
+ 
++    if (self->view.lender)
++        /* Translators: %s is a SIM, such as "Work" or "SIM 2" */
++        return g_strdup_printf (_("Temporarily over “%s”"), self->view.lender);
+     if (self->view.trouble != CC_WWAN_DATA_FINE)
+-        return cc_wwan_data_trouble_text (self->view.trouble);
++        return g_strdup (cc_wwan_data_trouble_text (self->view.trouble));
+     if (self->view.moving)
+-        return _("Switching…");
++        return g_strdup (_("Switching…"));
+     if (!self->wwan_data || !cc_wwan_data_get_enabled (self->wwan_data))
+-        return _("Off");
++        return g_strdup (_("Off"));
+     if (state && state->stand_in)
+-        return _("For now over this SIM, the chosen one is not available");
++        return g_strdup (_("For now over this SIM, the chosen one is not available"));
+     if (self->view.over_wifi)
+-        return _("The internet uses Wi-Fi now");
+-    return self->view.connected ? _("The internet uses this SIM") : _("Not connected");
++        return g_strdup (_("The internet uses Wi-Fi now"));
++    return g_strdup (self->view.connected ? _("The internet uses this SIM") : _("Not connected"));
+ }
+ 
+ static void
+ data_view_show (CcWwanDevicePage *self)
+ {
+     const CcWwanPageData *view = &self->view;
+-    g_autofree char *title = NULL;
++    g_autofree char *title = NULL, *text = data_view_text (self);
+ 
++    gtk_widget_set_visible (GTK_WIDGET (self->data_share_row), view->here && view->share);
++    adw_action_row_set_subtitle (self->data_share_row, view->share ? view->share : "");
+     gtk_widget_set_visible (GTK_WIDGET (self->data_enable_row), view->here);
+     gtk_widget_set_visible (GTK_WIDGET (self->data_roaming_row), view->here);
+     gtk_widget_set_visible (GTK_WIDGET (self->data_move_row), !view->here);
+-    adw_action_row_set_subtitle (ADW_ACTION_ROW (self->data_enable_row), data_view_text (self));
++    adw_action_row_set_subtitle (ADW_ACTION_ROW (self->data_enable_row), text);
+     if (view->here)
+         return;
+     if (view->other_off)
+         title = g_strdup (_("Mobile data is off"));
++    else if (view->stands_in)
++        title = g_strdup (_("The internet uses this SIM temporarily"));
+     else if (view->other)
+         /* Translators: %s is a SIM, such as "Work" or "SIM 2" */
+         title = g_strdup_printf (_("The internet uses “%s”"), view->other);
+@@ -476,8 +485,10 @@ cc_wwan_device_page_set_data (CcWwanDevicePage *self, const CcWwanPageData *view
+ {
+     g_return_if_fail (CC_IS_WWAN_DEVICE_PAGE (self));
+     g_free ((char *) self->view.other);
++    g_free ((char *) self->view.lender);
+     self->view = *view;
+     self->view.other = g_strdup (view->other);
++    self->view.lender = g_strdup (view->lender);
+     data_view_show (self);
+ }
+ 
+@@ -582,6 +593,8 @@ wwan_row_activated_cb (CcWwanDevicePage *self, AdwActionRow *row)
+         g_signal_connect_object (dialog, "closed", G_CALLBACK (call_services_update), self, G_CONNECT_SWAPPED);
+     } else if (row == self->wifi_calling_row)
+         wifi_calling_open (self);
++    else if (row == self->data_share_row)
++        dialog = cc_wwan_data_share_new (g_dbus_proxy_get_connection (cc_wwan_device_get_modem_proxy (self->device)));
+     else if (row == self->sim_lock_row)
+         dialog = cc_wwan_sim_lock_dialog_new (self->device);
+     else if (row == self->details_row)
+@@ -804,6 +817,8 @@ cc_wwan_device_page_dispose (GObject *object)
+     g_clear_pointer (&self->volte_entry, cc_wwan_volte_entry_free);
+     g_free ((char *) self->view.other);
+     self->view.other = NULL;
++    g_free ((char *) self->view.lender);
++    self->view.lender = NULL;
+     g_clear_pointer (&self->sim_slot_dialog, gtk_window_destroy);
+ 
+     if (self->cancellable)
+@@ -861,6 +876,7 @@ cc_wwan_device_page_class_init (CcWwanDevicePageClass *klass)
+     gtk_widget_class_bind_template_child (widget_class, CcWwanDevicePage, data_group);
+     gtk_widget_class_bind_template_child (widget_class, CcWwanDevicePage, data_move_button);
+     gtk_widget_class_bind_template_child (widget_class, CcWwanDevicePage, data_move_row);
++    gtk_widget_class_bind_template_child (widget_class, CcWwanDevicePage, data_share_row);
+     gtk_widget_class_bind_template_child (widget_class, CcWwanDevicePage, data_roaming_row);
+     gtk_widget_class_bind_template_child (widget_class, CcWwanDevicePage, defaults_row);
+     gtk_widget_class_bind_template_child (widget_class, CcWwanDevicePage, details_row);
+diff --git a/panels/wwan/cc-wwan-device-page.h b/panels/wwan/cc-wwan-device-page.h
+index 12c871e..8de3072 100644
+--- a/panels/wwan/cc-wwan-device-page.h
++++ b/panels/wwan/cc-wwan-device-page.h
+@@ -34,13 +34,16 @@ G_BEGIN_DECLS
+ /* Mobile data as one page shows it. */
+ typedef struct {
+     gboolean here;      /* this SIM is the one for mobile data */
+-    gboolean blocked; /* another profile has to be settled first */
++    gboolean blocked;   /* another profile has to be settled first */
+     gboolean busy;      /* a choice is being saved, of whichever SIM */
+     gboolean moving;    /* mobile data is on the way to this SIM */
+     gboolean connected;
+     gboolean over_wifi; /* Wi-Fi goes before mobile data */
+     gboolean other_off; /* mobile data is off, the other SIM is chosen */
++    gboolean stands_in; /* for a while this SIM has the internet of the other one */
+     const char *other;  /* the name of the chosen SIM */
++    const char *lender; /* here, but for a while over the SIM of this name */
++    const char *share;  /* when the other SIM may stand in, NULL without such a choice */
+     CcWwanDataTrouble trouble;
+ } CcWwanPageData;
+ 
+diff --git a/panels/wwan/cc-wwan-panel.c b/panels/wwan/cc-wwan-panel.c
+index 5dd9ff4..8baad73 100644
+--- a/panels/wwan/cc-wwan-panel.c
++++ b/panels/wwan/cc-wwan-panel.c
+@@ -38,6 +38,7 @@
+ #include "cc-wwan-flight-watch.h"
+ #include "cc-wwan-incoming-rules.h"
+ #include "cc-wwan-panel.h"
++#include "cc-wwan-data-share.h"
+ #include "cc-wwan-voicemail.h"
+ #include "cc-wwan-wifi-calling.h"
+ #include "cc-wwan-wifi-watch.h"
+@@ -60,6 +61,7 @@ struct _CcWwanPanel {
+ 
+     AdwToastOverlay *toast_overlay;
+     GSettings *line_styles;
++    CcWwanShareWatch *share_watch;
+     gpointer defaults_auth; /* LineAuthority */
+     gboolean switching;
+     CcWwanDataPolicy *data_policy;
+@@ -680,11 +682,35 @@ cc_wwan_panel_update_view (CcWwanPanel *self)
+ }
+ 
+ /* What each page says about mobile data, and whether it offers to take it. */
++/* The SIM in this slot by the name which the user knows. */
++static char *
++data_lender_name (CcWwanPanel *self, guint slot)
++{
++    for (guint i = 0; i < g_list_model_get_n_items (G_LIST_MODEL (self->devices)); i++) {
++        g_autoptr(CcWwanDevice) device = g_list_model_get_item (G_LIST_MODEL (self->devices), i);
++        GSettings *styles = NULL;
++
++        if (line_display_slot (self, device, &styles) == slot)
++            return line_name (self, device);
++    }
++    return g_strdup_printf (_("SIM %u"), slot);
++}
++
++static void
++data_share_changed (gpointer data)
++{
++    CcWwanPanel *self = data;
++
++    if (self->devices)
++        data_pages_update (self);
++}
++
+ static void
+ data_pages_update (CcWwanPanel *self)
+ {
+     NMActiveConnection *primary = self->nm_client ? nm_client_get_primary_connection (self->nm_client) : NULL;
+     CcWwanDevice *target = self->changing_device ? self->changing_device : self->switch_watch_device;
++    const CcWwanShare *share = cc_wwan_share_watch_get (self->share_watch);
+     guint n_items;
+ 
+     if (!self->devices)
+@@ -697,7 +723,7 @@ data_pages_update (CcWwanPanel *self)
+         CcWwanDevicePage *page = CC_WWAN_DEVICE_PAGE (child);
+         CcWwanDevice *device = cc_wwan_device_page_get_device (page);
+         CcWwanData *data = cc_wwan_device_get_data (device);
+-        g_autofree char *other = NULL;
++        g_autofree char *other = NULL, *lender = NULL;
+         CcWwanPageData view = { 0 };
+ 
+         /* A SIM alone, or beside one which cannot have data now, has no one
+@@ -716,6 +742,15 @@ data_pages_update (CcWwanPanel *self)
+             view.other = other;
+             view.other_off = !cc_wwan_data_get_enabled (cc_wwan_device_get_data (self->data_device));
+         }
++        if (share && share->pair && n_items > 1) {
++            GSettings *styles = NULL;
++            guint slot = line_display_slot (self, device, &styles);
++
++            view.stands_in = share->home && slot && slot != share->home;
++            view.share = cc_wwan_data_share_summary (share);
++            if (share->home && slot == share->home)
++                view.lender = lender = data_lender_name (self, 3 - share->home);
++        }
+         cc_wwan_device_page_set_data (page, &view);
+     }
+ }
+@@ -1052,6 +1087,7 @@ cc_wwan_panel_dispose (GObject *object)
+     g_clear_object (&self->data_trouble_device);
+     g_clear_pointer (&self->flight_watch, cc_wwan_flight_watch_free);
+     g_clear_pointer (&self->defaults_auth, line_authority_free);
++    g_clear_pointer (&self->share_watch, cc_wwan_share_watch_free);
+     g_clear_object (&self->line_styles);
+     g_clear_handle_id (&self->data_policy_id, g_source_remove);
+     cc_wwan_policy_close (self->data_policy);
+@@ -1162,6 +1198,7 @@ cc_wwan_panel_init (CcWwanPanel *self)
+             G_DBUS_OBJECT_MANAGER_CLIENT (self->mm_manager));
+ 
+         self->wifi_watch = cc_wwan_wifi_watch_new (bus, offline_update, self);
++        self->share_watch = cc_wwan_share_watch_new (bus, data_share_changed, self);
+         self->flight_watch = cc_wwan_flight_watch_new (bus, (CcWwanFlightFunc) cc_wwan_panel_update_view, self);
+     }
+     self->rfkill_proxy = cc_object_storage_create_dbus_proxy_sync (
+diff --git a/panels/wwan/cc-wwan-share-watch.c b/panels/wwan/cc-wwan-share-watch.c
+new file mode 100644
+index 0000000..b788d15
+--- /dev/null
++++ b/panels/wwan/cc-wwan-share-watch.c
+@@ -0,0 +1,211 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * Follow the rules for mobile data at the current owner of ModemManager's
++ * name. A signal only asks for a new read. Replies of a former owner are
++ * dropped, and nothing here starts a service. */
++
++#include <config.h>
++
++#include "cc-wwan-share-watch.h"
++
++#define SHARE_NAME "org.freedesktop.ModemManager1"
++#define SHARE_PATH "/org/a22x/MobileData"
++#define SHARE_IFACE "org.a22x.MobileData1"
++#define SHARE_TIMEOUT_MS 5000
++
++struct _CcWwanShareWatch {
++    GDBusConnection *bus;
++    char *owner;
++    CcWwanShareFunc changed;
++    gpointer data;
++    CcWwanShare *share;
++    GCancellable *cancel;
++    guint name_id, signal_id;
++    gboolean reading, again;
++};
++
++typedef struct {
++    CcWwanShareDone done;
++    gpointer data;
++} ShareSet;
++
++static void share_read (CcWwanShareWatch *self);
++
++static void
++share_free (CcWwanShare *share)
++{
++    if (share)
++        g_free (share->why);
++    g_free (share);
++}
++
++static void
++share_show (CcWwanShareWatch *self, CcWwanShare *share)
++{
++    g_clear_pointer (&self->share, share_free);
++    self->share = share;
++    self->changed (self->data);
++}
++
++/* Every key or nothing: a missing one is never shown as "off". */
++static CcWwanShare *
++share_parse (GVariant *reply)
++{
++    g_autoptr(GVariant) all = NULL;
++    CcWwanShare *share;
++
++    if (!reply)
++        return NULL;
++    all = g_variant_get_child_value (reply, 0);
++    share = g_new0 (CcWwanShare, 1);
++    if (g_variant_lookup (all, "DuringCall", "b", &share->during_call) &&
++        g_variant_lookup (all, "Automatic", "b", &share->automatic) &&
++        g_variant_lookup (all, "Offer", "b", &share->offer) &&
++        g_variant_lookup (all, "Roaming", "b", &share->roaming) &&
++        g_variant_lookup (all, "Pair", "b", &share->pair) &&
++        g_variant_lookup (all, "Chosen", "u", &share->chosen) &&
++        g_variant_lookup (all, "Home", "u", &share->home) && g_variant_lookup (all, "Why", "s", &share->why))
++        return share;
++    share_free (share);
++    return NULL;
++}
++
++static void
++share_reply (GObject *object, GAsyncResult *result, gpointer data)
++{
++    g_autoptr(GError) error = NULL;
++    g_autoptr(GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (object), result, &error);
++    CcWwanShareWatch *self = data;
++
++    /* A freed watch or a replaced owner has cancelled the call. */
++    if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
++        return;
++    self->reading = FALSE;
++    if (self->again) {
++        self->again = FALSE;
++        share_read (self);
++        return;
++    }
++    share_show (self, share_parse (reply));
++}
++
++static void
++share_read (CcWwanShareWatch *self)
++{
++    if (!self->owner)
++        return;
++    if (self->reading) {
++        self->again = TRUE;
++        return;
++    }
++    self->reading = TRUE;
++    g_dbus_connection_call (self->bus, self->owner, SHARE_PATH, "org.freedesktop.DBus.Properties", "GetAll",
++                            g_variant_new ("(s)", SHARE_IFACE), G_VARIANT_TYPE ("(a{sv})"),
++                            G_DBUS_CALL_FLAGS_NO_AUTO_START, SHARE_TIMEOUT_MS, self->cancel, share_reply, self);
++}
++
++static void
++share_signal (GDBusConnection *bus, const char *sender, const char *path, const char *iface, const char *name,
++              GVariant *args, gpointer data)
++{
++    share_read (data);
++}
++
++static void
++share_stop (CcWwanShareWatch *self)
++{
++    g_cancellable_cancel (self->cancel);
++    g_clear_object (&self->cancel);
++    if (self->signal_id)
++        g_dbus_connection_signal_unsubscribe (self->bus, self->signal_id);
++    self->signal_id = 0;
++    self->reading = self->again = FALSE;
++    g_clear_pointer (&self->owner, g_free);
++}
++
++static void
++share_appeared (GDBusConnection *bus, const char *name, const char *owner, gpointer data)
++{
++    CcWwanShareWatch *self = data;
++
++    share_stop (self);
++    self->cancel = g_cancellable_new ();
++    self->owner = g_strdup (owner);
++    self->signal_id = g_dbus_connection_signal_subscribe (bus, owner, SHARE_IFACE, "Changed", SHARE_PATH, NULL,
++                                                          G_DBUS_SIGNAL_FLAGS_NONE, share_signal, self, NULL);
++    share_read (self);
++}
++
++static void
++share_vanished (GDBusConnection *bus, const char *name, gpointer data)
++{
++    CcWwanShareWatch *self = data;
++
++    share_stop (self);
++    share_show (self, NULL);
++}
++
++CcWwanShareWatch *
++cc_wwan_share_watch_new (GDBusConnection *bus, CcWwanShareFunc changed, gpointer data)
++{
++    CcWwanShareWatch *self;
++
++    if (!bus)
++        return NULL;
++    self = g_new0 (CcWwanShareWatch, 1);
++    self->bus = g_object_ref (bus);
++    self->changed = changed;
++    self->data = data;
++    self->name_id = g_bus_watch_name_on_connection (bus, SHARE_NAME, G_BUS_NAME_WATCHER_FLAGS_NONE, share_appeared,
++                                                    share_vanished, self, NULL);
++    return self;
++}
++
++void
++cc_wwan_share_watch_free (CcWwanShareWatch *self)
++{
++    if (!self)
++        return;
++    g_bus_unwatch_name (self->name_id);
++    share_stop (self);
++    share_free (self->share);
++    g_object_unref (self->bus);
++    g_free (self);
++}
++
++const CcWwanShare *
++cc_wwan_share_watch_get (CcWwanShareWatch *self)
++{
++    return self ? self->share : NULL;
++}
++
++static void
++share_set_reply (GObject *object, GAsyncResult *result, gpointer data)
++{
++    g_autofree ShareSet *set = data;
++    g_autoptr(GError) error = NULL;
++    g_autoptr(GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (object), result, &error);
++
++    if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
++        set->done (!!reply, set->data);
++}
++
++/* @done is not called after the watch is freed or its service has gone. */
++void
++cc_wwan_share_watch_set (CcWwanShareWatch *self, const char *key, gboolean value, CcWwanShareDone done, gpointer data)
++{
++    ShareSet *set;
++    GVariantBuilder rules;
++
++    if (!self->owner) {
++        done (FALSE, data);
++        return;
++    }
++    set = g_new0 (ShareSet, 1);
++    set->done = done;
++    set->data = data;
++    g_variant_builder_init (&rules, G_VARIANT_TYPE_VARDICT);
++    g_variant_builder_add (&rules, "{sv}", key, g_variant_new_boolean (value));
++    g_dbus_connection_call (self->bus, self->owner, SHARE_PATH, SHARE_IFACE, "SetSharing",
++                            g_variant_new ("(a{sv})", &rules), NULL, G_DBUS_CALL_FLAGS_NO_AUTO_START, SHARE_TIMEOUT_MS,
++                            self->cancel, share_set_reply, set);
++}
+diff --git a/panels/wwan/cc-wwan-share-watch.h b/panels/wwan/cc-wwan-share-watch.h
+new file mode 100644
+index 0000000..45afc39
+--- /dev/null
++++ b/panels/wwan/cc-wwan-share-watch.h
+@@ -0,0 +1,25 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#pragma once
++
++#include <gio/gio.h>
++
++/* org.a22x.MobileData1: what mobile data may do beyond the chosen SIM. */
++typedef struct {
++    gboolean during_call, automatic, offer, roaming;
++    gboolean pair; /* two SIM cards are ready */
++    guint chosen; /* the SIM which the user chose; 0: not clear */
++    guint home;   /* the same while the other SIM stands in for it, else 0 */
++    char *why;    /* call, no-network */
++} CcWwanShare;
++
++typedef struct _CcWwanShareWatch CcWwanShareWatch;
++
++typedef void (*CcWwanShareFunc) (gpointer data);
++typedef void (*CcWwanShareDone) (gboolean saved, gpointer data);
++
++CcWwanShareWatch *cc_wwan_share_watch_new (GDBusConnection *bus, CcWwanShareFunc changed, gpointer data);
++void cc_wwan_share_watch_free (CcWwanShareWatch *watch);
++/* NULL while the service does not offer it. */
++const CcWwanShare *cc_wwan_share_watch_get (CcWwanShareWatch *watch);
++void cc_wwan_share_watch_set (CcWwanShareWatch *watch, const char *key, gboolean value, CcWwanShareDone done,
++                              gpointer data);
+diff --git a/panels/wwan/cc-wwan-toast.h b/panels/wwan/cc-wwan-toast.h
+new file mode 100644
+index 0000000..66a5d9b
+--- /dev/null
++++ b/panels/wwan/cc-wwan-toast.h
+@@ -0,0 +1,21 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * A toast whose whole sentence can be read on a phone. The title of an
++ * ordinary one is a single line, cut at 360 pixels. */
++#pragma once
++
++#include <adwaita.h>
++
++static inline AdwToast *
++cc_wwan_toast_new (const char *text)
++{
++    AdwToast *toast = adw_toast_new (text);
++    GtkWidget *label = gtk_label_new (text);
++
++    gtk_label_set_wrap (GTK_LABEL (label), TRUE);
++    gtk_label_set_wrap_mode (GTK_LABEL (label), PANGO_WRAP_WORD_CHAR);
++    gtk_label_set_natural_wrap_mode (GTK_LABEL (label), GTK_NATURAL_WRAP_WORD);
++    gtk_label_set_xalign (GTK_LABEL (label), 0);
++    gtk_widget_add_css_class (label, "heading");
++    adw_toast_set_custom_title (toast, label);
++    return toast;
++}
+diff --git a/panels/wwan/meson.build b/panels/wwan/meson.build
+index a58cb17..4a20b4b 100644
+--- a/panels/wwan/meson.build
++++ b/panels/wwan/meson.build
+@@ -35,8 +35,10 @@ blueprints = custom_target(
+ 
+ sources = files(
+   'cc-wwan-panel.c',
++  'cc-wwan-share-watch.c',
+   'cc-wwan-device.c',
+   'cc-wwan-data.c',
++  'cc-wwan-data-share.c',
+   'cc-wwan-flight-watch.c',
+   'cc-wwan-incoming-rules.c',
+   'cc-wwan-voicemail.c',

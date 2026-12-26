@@ -1,0 +1,157 @@
+diff --git a/plugins/provider/mm/calls-mm-origin.c b/plugins/provider/mm/calls-mm-origin.c
+index b85f63c..0ec50a0 100644
+--- a/plugins/provider/mm/calls-mm-origin.c
++++ b/plugins/provider/mm/calls-mm-origin.c
+@@ -53,6 +53,7 @@ struct _CallsMMOrigin {
+   GCancellable    *cancel;
+   gboolean         retired;
+   gboolean         creating;
++  gboolean         can_claim_draft;
+   gboolean         registered;
+   char            *owner;
+   char            *sim_path;
+@@ -464,6 +465,9 @@ start_cb (MMCall        *call,
+ }
+
+
++static void claim_started_draft (CallsMMOrigin *self, const char *path);
++
++
+ static void
+ dial_cb (MMModemVoice  *voice,
+          GAsyncResult  *res,
+@@ -487,6 +491,9 @@ dial_cb (MMModemVoice  *voice,
+       mm_call_get_state (call) != MM_CALL_STATE_UNKNOWN)
+     return;
+
++  if (self->can_claim_draft)
++    claim_started_draft (self, mm_call_get_path (call));
++
+   self->creating = TRUE;
+   mm_call_start (call, self->cancel, (GAsyncReadyCallback) start_cb, g_object_ref (self));
+ }
+@@ -536,6 +543,9 @@ dial (CallsOrigin *origin,
+   call_props = mm_call_properties_new ();
+   mm_call_properties_set_number (call_props, number);
+
++  self->can_claim_draft = self->a22x_audio &&
++                          g_hash_table_size (self->drafts) == 0 &&
++                          g_hash_table_size (self->pending_calls) == 0;
+   self->creating = TRUE;
+   mm_modem_voice_create_call (self->voice,
+                               call_props,
+@@ -654,13 +664,10 @@ delete_call_cb (MMModemVoice                       *voice,
+
+ static void
+ delete_call (CallsMMOrigin *self,
+-             CallsMMCall   *call)
++             const char    *path)
+ {
+-  const char *path;
+   struct CallsMMOriginDeleteCallData *data;
+
+-  path = calls_mm_call_get_object_path (call);
+-
+   data = g_new0 (struct CallsMMOriginDeleteCallData, 1);
+   data->self = g_object_ref (self);
+   data->path = g_strdup (path);
+@@ -683,7 +690,7 @@ call_state_changed_cb (CallsCall     *call,
+   if (calls_call_get_state (call) != CALLS_CALL_STATE_DISCONNECTED)
+     return;
+
+-  delete_call (self, CALLS_MM_CALL (call));
++  delete_call (self, calls_mm_call_get_object_path (CALLS_MM_CALL (call)));
+ }
+
+
+@@ -864,7 +871,7 @@ add_call (CallsMMOrigin *self,
+
+   if (mm_call_get_state (mm_call) == MM_CALL_STATE_TERMINATED) {
+     /* Delete any remnant disconnected call. */
+-    delete_call (self, call);
++    delete_call (self, calls_mm_call_get_object_path (call));
+     return;
+   }
+
+@@ -876,9 +883,27 @@ struct CallsMMOriginCallAddedData {
+   CallsMMOrigin *self;
+   char          *path;
+   char          *owner;
++  gboolean       started_here;
+ };
+
+
++/* The CreateCall proxy can finish before the CallAdded proxy. Bind the
++ * marker to the latter object or its exact in-flight request, not the path. */
++static void
++claim_started_draft (CallsMMOrigin *self,
++                     const char    *path)
++{
++  MMCall *draft = g_hash_table_lookup (self->drafts, path);
++  struct CallsMMOriginCallAddedData *pending = g_hash_table_lookup (self->pending_calls, path);
++
++  if (draft && mm_call_get_direction (draft) == MM_CALL_DIRECTION_OUTGOING &&
++      mm_call_get_state (draft) == MM_CALL_STATE_UNKNOWN)
++    g_object_set_data (G_OBJECT (draft), "calls-started-here", GINT_TO_POINTER (TRUE));
++  else if (pending)
++    pending->started_here = TRUE;
++}
++
++
+ static void
+ draft_changed_cb (MMCall        *proxy,
+                   GParamSpec    *unused,
+@@ -894,8 +919,30 @@ draft_changed_cb (MMCall        *proxy,
+   call = g_object_ref (proxy);
+   g_signal_handlers_disconnect_by_func (proxy, draft_changed_cb, self);
+   g_hash_table_remove (self->drafts, path);
+-  if (same_subscription (self) && mm_call_get_state (call) != MM_CALL_STATE_TERMINATED)
++  if (!same_subscription (self))
++    return;
++  if (mm_call_get_state (call) != MM_CALL_STATE_TERMINATED) {
+     add_call (self, call);
++    return;
++  }
++
++  /* A failed Start can skip DIALING. Do not turn a draft into a UI call
++   * or a history row. Never clean up another client's unstarted draft. */
++  if (g_object_get_data (G_OBJECT (call), "calls-started-here") &&
++      mm_call_get_direction (call) == MM_CALL_DIRECTION_OUTGOING &&
++      mm_call_get_state_reason (call) == MM_CALL_STATE_REASON_ERROR &&
++      g_strcmp0 (self->owner, g_dbus_proxy_get_name (G_DBUS_PROXY (self->voice))) == 0 &&
++      g_strcmp0 (self->owner, g_dbus_proxy_get_name (G_DBUS_PROXY (call))) == 0 &&
++      is_available (CALLS_ORIGIN (self))) {
++    const char * const *paths = mm_gdbus_modem_voice_get_calls (MM_GDBUS_MODEM_VOICE (self->voice));
++    guint matches = 0;
++
++    for (guint i = 0; paths && paths[i]; i++)
++      if (g_str_equal (paths[i], path))
++        matches++;
++    if (matches == 1)
++      delete_call (self, path);
++  }
+ }
+
+
+@@ -939,8 +986,11 @@ call_proxy_ready_cb (GObject      *source,
+         g_autoptr (GVariant) state = g_dbus_proxy_get_cached_property (G_DBUS_PROXY (proxy), "State");
+         g_autoptr (GVariant) direction = g_dbus_proxy_get_cached_property (G_DBUS_PROXY (proxy), "Direction");
+
+-        if (state && direction && !g_hash_table_contains (self->calls, data->path))
++        if (state && direction && !g_hash_table_contains (self->calls, data->path)) {
++          if (data->started_here)
++            g_object_set_data (proxy, "calls-started-here", GINT_TO_POINTER (TRUE));
+           observe_call (self, MM_CALL (proxy));
++        }
+       } else if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
+         CALLS_ERROR (self, error);
+       }
+@@ -999,6 +1049,8 @@ call_deleted_cb (MMModemVoice *voice,
+
+   g_debug ("Removing call `%s'", path);
+
++  /* A reused path between CreateCall and its reply is ambiguous. */
++  self->can_claim_draft = FALSE;
+   g_hash_table_remove (self->pending_calls, path);
+   g_hash_table_remove (self->drafts, path);
+   if (!g_hash_table_steal_extended (self->calls, path, &key, &call))

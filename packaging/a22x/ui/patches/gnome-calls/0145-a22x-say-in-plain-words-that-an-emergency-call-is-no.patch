@@ -1,0 +1,959 @@
+From dfff3d09298f6febba791af20c8780e01d96dc25 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Tue, 22 Dec 2026 15:47:43 +0100
+Subject: [PATCH] a22x: say in plain words that an emergency call is not
+ possible
+
+Without a network, a card or the radio nothing happened at all: the line
+ignored the dial, the dial pad spoke of a missing line, and the lock
+screen was even told that the call had been placed. A refusal by the
+service read like that of any other call.
+
+Tell the user at once that this phone cannot call for help and that
+another one is needed. The lock screen gets the same text: its request is
+answered when the call exists or is refused, and it takes any line that
+can dial, not only the one that names the number.
+---
+ plugins/provider/mm/calls-mm-origin.c |  36 ++++-
+ po/POTFILES.in                        |   1 +
+ po/de.po                              |   4 +
+ po/uk.po                              |   4 +
+ src/calls-emergency-calls-manager.c   |  55 ++++---
+ src/calls-emergency-dial.c            | 219 ++++++++++++++++++++++++++
+ src/calls-emergency-dial.h            |  18 +++
+ src/calls-new-call-box.c              |  20 +++
+ src/meson.build                       |   1 +
+ tests/meson.build                     |   1 +
+ tests/test-emergency-dial.c           | 218 +++++++++++++++++++++++++
+ tests/test-mm-draft.c                 |  88 ++++++-----
+ 12 files changed, 598 insertions(+), 67 deletions(-)
+ create mode 100644 src/calls-emergency-dial.c
+ create mode 100644 src/calls-emergency-dial.h
+ create mode 100644 tests/test-emergency-dial.c
+
+diff --git a/plugins/provider/mm/calls-mm-origin.c b/plugins/provider/mm/calls-mm-origin.c
+index dbeb8fe..39e79b8 100644
+--- a/plugins/provider/mm/calls-mm-origin.c
++++ b/plugins/provider/mm/calls-mm-origin.c
+@@ -24,6 +24,7 @@
+ 
+ #define G_LOG_DOMAIN "CallsMMOrigin"
+ 
++#include "calls-emergency-dial.h"
+ #include "calls-mm-origin.h"
+ #include "a22x-line-style.h"
+ #include "mobile-line-authority.h"
+@@ -55,6 +56,7 @@ struct _CallsMMOrigin {
+   gboolean         retired;
+   gboolean         creating;
+   gboolean         can_claim_draft;
++  gboolean         emergency; /* the number dialed last */
+   gboolean         registered;
+   char *owner;
+   char *sim_path;
+@@ -462,6 +464,16 @@ dup_voice_key (CallsOrigin *origin,
+ }
+ 
+ 
++static void
++report_not_started (CallsMMOrigin *self)
++{
++  CALLS_EMIT_MESSAGE (self,
++                      self->emergency ? calls_emergency_get_refusal () :
++                      _("The call could not be started"),
++                      GTK_MESSAGE_ERROR);
++}
++
++
+ static void
+ start_cb (MMCall        *call,
+           GAsyncResult  *res,
+@@ -481,7 +493,7 @@ start_cb (MMCall        *call,
+     return;
+   if (self->a22x_audio) {
+     g_warning ("Error starting a call: %s", error->message);
+-    CALLS_EMIT_MESSAGE (self, _("The call could not be started"), GTK_MESSAGE_ERROR);
++    report_not_started (self);
+   } else {
+     CALLS_ERROR (self, error);
+   }
+@@ -506,7 +518,10 @@ dial_cb (MMModemVoice  *voice,
+   if (self->retired || voice != self->voice)
+     return;
+   if (!call) {
+-    CALLS_ERROR (self, error);
++    if (self->emergency)
++      report_not_started (self);
++    else
++      CALLS_ERROR (self, error);
+     return;
+   }
+   owner = g_dbus_proxy_get_name_owner (G_DBUS_PROXY (call));
+@@ -525,7 +540,7 @@ dial_cb (MMModemVoice  *voice,
+       g_hash_table_remove (self->drafts, path);
+       delete_call (self, path);
+     }
+-    CALLS_EMIT_MESSAGE (self, _("The call could not be started"), GTK_MESSAGE_ERROR);
++    report_not_started (self);
+     return;
+   }
+   if (mm_call_get_state (call) != MM_CALL_STATE_UNKNOWN)
+@@ -538,7 +553,7 @@ dial_cb (MMModemVoice  *voice,
+     g_warning ("A new call was not started, its line is not available any more");
+     if (same_subscription (self))
+       delete_call (self, mm_call_get_path (call));
+-    CALLS_EMIT_MESSAGE (self, _("The call could not be started"), GTK_MESSAGE_ERROR);
++    report_not_started (self);
+     return;
+   }
+ 
+@@ -579,8 +594,17 @@ dial (CallsOrigin *origin,
+ 
+   g_assert (self->voice != NULL);
+ 
+-  if (self->creating || !is_available (origin))
++  if (self->creating)
+     return;
++  self->emergency = calls_emergency_is_number (number, NULL) ||
++                    (self->emergency_numbers &&
++                     g_strv_contains ((const char * const *) self->emergency_numbers, number));
++  /* An emergency number does not wait for the line map to be read again. */
++  if (!line_usable (self, self->emergency)) {
++    if (self->emergency)
++      report_not_started (self);
++    return;
++  }
+ 
+   /* FIXME: remove once add_call doesn't hang up secondary calls.
+    * Disconnected calls waiting for CallDeleted do not count. The A22x
+@@ -588,6 +612,8 @@ dial (CallsOrigin *origin,
+    * reports a refusal as a CreateCall error (see dial_cb). */
+   if (!self->managed_waiting && calls_mm_origin_has_live_call (self, NULL)) {
+     g_debug ("Not dialing on `%s': another call is in progress", self->name);
++    if (self->emergency)
++      report_not_started (self);
+     return;
+   }
+ 
+diff --git a/po/POTFILES.in b/po/POTFILES.in
+index 2d33e5b..b9a1017 100644
+--- a/po/POTFILES.in
++++ b/po/POTFILES.in
+@@ -13,6 +13,7 @@ src/calls-call-window.c
+ src/calls-ui-call-data.c
+ src/calls-contacts-row.c
+ src/calls-emergency-call-types.c
++src/calls-emergency-dial.c
+ src/calls-main-window.c
+ src/calls-notifier.c
+ src/calls-speed-dial.c
+diff --git a/po/de.po b/po/de.po
+index eee73d0..b9dab38 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -273,6 +273,10 @@ msgstr ""
+ "%s\n"
+ "Gestern"
+ 
++#: src/calls-emergency-dial.c
++msgid "This phone cannot call the emergency number right now. Use another phone."
++msgstr "Dieses Telefon kann die Notrufnummer gerade nicht anrufen. Benutzen Sie ein anderes Telefon."
++
+ #: src/calls-emergency-call-types.c:337
+ msgid "Police"
+ msgstr "Polizei"
+diff --git a/po/uk.po b/po/uk.po
+index 7c39300..18f7306 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -271,6 +271,10 @@ msgstr ""
+ "%s\n"
+ "вчора"
+ 
++#: src/calls-emergency-dial.c
++msgid "This phone cannot call the emergency number right now. Use another phone."
++msgstr "Цей телефон зараз не може подзвонити на екстрений номер. Скористайтеся іншим телефоном."
++
+ #: src/calls-emergency-call-types.c:337
+ msgid "Police"
+ msgstr "Поліція"
+diff --git a/src/calls-emergency-calls-manager.c b/src/calls-emergency-calls-manager.c
+index d170431..3b0d2b4 100644
+--- a/src/calls-emergency-calls-manager.c
++++ b/src/calls-emergency-calls-manager.c
+@@ -12,6 +12,7 @@
+ 
+ #include "calls-emergency-calls-manager.h"
+ #include "calls-emergency-call-types.h"
++#include "calls-emergency-dial.h"
+ #include "calls-origin.h"
+ #include "calls-manager.h"
+ 
+@@ -66,39 +67,45 @@ on_origins_changed (CallsEmergencyCallsManager *self,
+ }
+ 
+ 
++typedef struct {
++  CallsDBusEmergencyCalls *object;
++  GDBusMethodInvocation   *invocation;
++} EmergencyRequest;
++
++
++static void
++on_emergency_dialed (GObject      *source,
++                     GAsyncResult *result,
++                     gpointer      data)
++{
++  EmergencyRequest *request = data;
++  g_autoptr (GError) error = NULL;
++
++  /* The lock screen shows the text of the error. */
++  if (calls_emergency_dial_finish (result, &error))
++    calls_dbus_emergency_calls_complete_call_emergency_contact (request->object,
++                                                                request->invocation);
++  else
++    g_dbus_method_invocation_return_gerror (request->invocation, error);
++  g_object_unref (request->object);
++  g_free (request);
++}
++
++
+ static gboolean
+ handle_call_emergency_contact (CallsDBusEmergencyCalls *object,
+                                GDBusMethodInvocation   *invocation,
+                                const gchar             *arg_id)
+ {
+   CallsEmergencyCallsManager *self = CALLS_EMERGENCY_CALLS_MANAGER (object);
+-  g_debug ("Looking for emergency number %s", arg_id);
++  EmergencyRequest *request;
+ 
+   g_return_val_if_fail (CALLS_IS_EMERGENCY_CALLS_MANAGER (self), FALSE);
+ 
+-  /* Pick the first origin that supports the given emergency number */
+-  for (int i = 0; i < g_list_model_get_n_items (self->origins); i++) {
+-    g_autoptr (CallsOrigin) origin = g_list_model_get_item (self->origins, i);
+-    g_auto (GStrv) emergency_numbers = NULL;
+-
+-    emergency_numbers = calls_origin_get_emergency_numbers (origin);
+-    if (!emergency_numbers)
+-      continue;
+-
+-    for (int j = 0; j < g_strv_length (emergency_numbers); j++) {
+-      if (g_strcmp0 (arg_id, emergency_numbers[j]) == 0) {
+-        g_debug ("Dialing %s via %s", arg_id, calls_origin_get_name (origin));
+-        calls_origin_dial (origin, arg_id);
+-        calls_dbus_emergency_calls_complete_call_emergency_contact (object, invocation);
+-        goto done;
+-      }
+-    }
+-  }
+-
+-  g_dbus_method_invocation_return_error (invocation, G_DBUS_ERROR,
+-                                         G_DBUS_ERROR_NOT_SUPPORTED,
+-                                         "%s not a known emergency number", arg_id);
+- done:
++  request = g_new0 (EmergencyRequest, 1);
++  request->object = g_object_ref (object);
++  request->invocation = invocation;
++  calls_emergency_dial_async (self->origins, arg_id, on_emergency_dialed, request);
+   return TRUE;
+ }
+ 
+diff --git a/src/calls-emergency-dial.c b/src/calls-emergency-dial.c
+new file mode 100644
+index 0000000..d2ff022
+--- /dev/null
++++ b/src/calls-emergency-dial.c
+@@ -0,0 +1,219 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++
++#define G_LOG_DOMAIN "CallsEmergencyDial"
++
++#include "calls-config.h"
++
++#include "calls-call.h"
++#include "calls-emergency-dial.h"
++#include "calls-message-source.h"
++#include "calls-origin.h"
++
++#include <glib/gi18n.h>
++
++/* A call that cannot be placed must say so at once and in plain words. The
++ * user may be in danger and has to look for another phone. */
++
++/* The service holds a Start for up to 15 s. */
++#define ANSWER_SECONDS 20
++
++typedef struct {
++  char        *number;
++  CallsOrigin *origin;
++  gulong       added, message;
++  guint        timeout;
++} Attempt;
++
++
++static gboolean
++has_number (CallsOrigin *origin,
++            const char  *number)
++{
++  g_auto (GStrv) numbers = calls_origin_get_emergency_numbers (origin);
++
++  return numbers && g_strv_contains ((const char * const *) numbers, number);
++}
++
++
++/**
++ * calls_emergency_is_number:
++ * @number: a dialed number
++ * @origins: (nullable): origins whose own lists count, too
++ *
++ * Returns: whether the user calls for help with @number
++ */
++gboolean
++calls_emergency_is_number (const char *number,
++                           GListModel *origins)
++{
++  /* The numbers which the A22x service treats so on every line. */
++  const char * const always[] = { "112", "911", "110", NULL };
++
++  if (!number)
++    return FALSE;
++  if (g_strv_contains (always, number))
++    return TRUE;
++  for (guint i = 0; origins && i < g_list_model_get_n_items (origins); i++) {
++    g_autoptr (CallsOrigin) origin = g_list_model_get_item (origins, i);
++
++    if (has_number (origin, number))
++      return TRUE;
++  }
++  return FALSE;
++}
++
++
++const char *
++calls_emergency_get_refusal (void)
++{
++  return _("This phone cannot call the emergency number right now. Use another phone.");
++}
++
++
++static void
++attempt_free (gpointer data)
++{
++  Attempt *attempt = data;
++
++  g_clear_signal_handler (&attempt->added, attempt->origin);
++  g_clear_signal_handler (&attempt->message, attempt->origin);
++  g_clear_handle_id (&attempt->timeout, g_source_remove);
++  g_clear_object (&attempt->origin);
++  g_free (attempt->number);
++  g_free (attempt);
++}
++
++
++static void
++finish (GTask    *task,
++        gboolean  placed)
++{
++  Attempt *attempt = g_task_get_task_data (task);
++
++  if (g_task_get_completed (task))
++    return;
++  /* No second answer, also if the first one comes from inside the dial. */
++  g_clear_signal_handler (&attempt->added, attempt->origin);
++  g_clear_signal_handler (&attempt->message, attempt->origin);
++  g_clear_handle_id (&attempt->timeout, g_source_remove);
++  if (placed)
++    g_task_return_boolean (task, TRUE);
++  else
++    g_task_return_new_error (task, G_DBUS_ERROR, G_DBUS_ERROR_FAILED, "%s",
++                             calls_emergency_get_refusal ());
++  g_object_unref (task);
++}
++
++
++static void
++on_call_added (CallsOrigin *origin,
++               CallsCall   *call,
++               GTask       *task)
++{
++  Attempt *attempt = g_task_get_task_data (task);
++
++  if (!calls_call_get_inbound (call) && !g_strcmp0 (calls_call_get_id (call), attempt->number))
++    finish (task, TRUE);
++}
++
++
++static void
++on_message (CallsMessageSource *source,
++            const char         *text,
++            GtkMessageType      type,
++            GTask              *task)
++{
++  if (type == GTK_MESSAGE_ERROR)
++    finish (task, FALSE);
++}
++
++
++static gboolean
++on_timeout (gpointer data)
++{
++  GTask *task = data;
++  Attempt *attempt = g_task_get_task_data (task);
++
++  attempt->timeout = 0;
++  finish (task, FALSE);
++  return G_SOURCE_REMOVE;
++}
++
++
++/* A line that can dial and names the number itself comes first, then any
++ * other that can dial. A line that is not available at this moment may just
++ * be read again. It is asked last, and answers for itself. */
++static CallsOrigin *
++find_origin (GListModel *origins,
++             const char *number)
++{
++  g_autoptr (CallsOrigin) best = NULL;
++  guint best_rank = 0;
++
++  for (guint i = 0; origins && i < g_list_model_get_n_items (origins); i++) {
++    g_autoptr (CallsOrigin) origin = g_list_model_get_item (origins, i);
++    guint rank;
++
++    if (!calls_origin_supports_protocol (origin, "tel"))
++      continue;
++    rank = 1 + 2 * calls_origin_is_available (origin) + has_number (origin, number);
++    if (rank > best_rank) {
++      best_rank = rank;
++      g_set_object (&best, origin);
++    }
++  }
++  return g_steal_pointer (&best);
++}
++
++
++/**
++ * calls_emergency_dial_async:
++ * @origins: the lines of the phone
++ * @number: an emergency number
++ * @callback: called once, when the call exists or cannot be placed
++ * @user_data: data for @callback
++ *
++ * Dials once. The error is meant for the user. %G_DBUS_ERROR_SERVICE_UNKNOWN
++ * means that no line was there to say so itself.
++ */
++void
++calls_emergency_dial_async (GListModel          *origins,
++                            const char          *number,
++                            GAsyncReadyCallback  callback,
++                            gpointer             user_data)
++{
++  GTask *task = g_task_new (NULL, NULL, callback, user_data);
++  g_autoptr (CallsOrigin) origin = NULL;
++  Attempt *attempt;
++
++  if (!calls_emergency_is_number (number, origins)) {
++    g_task_return_new_error (task, G_DBUS_ERROR, G_DBUS_ERROR_NOT_SUPPORTED,
++                             "%s not a known emergency number", number);
++    g_object_unref (task);
++    return;
++  }
++  origin = find_origin (origins, number);
++  if (!origin) {
++    g_task_return_new_error (task, G_DBUS_ERROR, G_DBUS_ERROR_SERVICE_UNKNOWN, "%s",
++                             calls_emergency_get_refusal ());
++    g_object_unref (task);
++    return;
++  }
++
++  attempt = g_new0 (Attempt, 1);
++  attempt->number = g_strdup (number);
++  attempt->origin = g_object_ref (origin);
++  g_task_set_task_data (task, attempt, attempt_free);
++  attempt->added = g_signal_connect (origin, "call-added", G_CALLBACK (on_call_added), task);
++  attempt->message = g_signal_connect (origin, "message", G_CALLBACK (on_message), task);
++  attempt->timeout = g_timeout_add_seconds (ANSWER_SECONDS, on_timeout, task);
++  calls_origin_dial (origin, number);
++}
++
++
++gboolean
++calls_emergency_dial_finish (GAsyncResult  *result,
++                             GError       **error)
++{
++  return g_task_propagate_boolean (G_TASK (result), error);
++}
+diff --git a/src/calls-emergency-dial.h b/src/calls-emergency-dial.h
+new file mode 100644
+index 0000000..f45dbaf
+--- /dev/null
++++ b/src/calls-emergency-dial.h
+@@ -0,0 +1,18 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#pragma once
++
++#include <gio/gio.h>
++
++G_BEGIN_DECLS
++
++gboolean    calls_emergency_is_number   (const char  *number,
++                                         GListModel  *origins);
++const char *calls_emergency_get_refusal (void);
++void        calls_emergency_dial_async  (GListModel          *origins,
++                                         const char          *number,
++                                         GAsyncReadyCallback  callback,
++                                         gpointer             user_data);
++gboolean    calls_emergency_dial_finish (GAsyncResult  *result,
++                                         GError       **error);
++
++G_END_DECLS
+diff --git a/src/calls-new-call-box.c b/src/calls-new-call-box.c
+index 784ffd9..867063d 100644
+--- a/src/calls-new-call-box.c
++++ b/src/calls-new-call-box.c
+@@ -26,6 +26,7 @@
+ 
+ #include "calls-account.h"
+ #include "calls-emergency-call-types.h"
++#include "calls-emergency-dial.h"
+ #include "calls-main-window.h"
+ #include "calls-manager.h"
+ #include "calls-message-source.h"
+@@ -936,6 +937,21 @@ chooser_response_cb (CallsNewCallBox *self,
+ 
+ 
+ /* Ask which line to use, like the SIM chooser of a dual-SIM phone. */
++/* A line reports its own refusal. Without any line nobody else would. */
++static void
++on_emergency_dialed (GObject      *source,
++                     GAsyncResult *result,
++                     gpointer      unused)
++{
++  g_autoptr (GError) error = NULL;
++
++  if (!calls_emergency_dial_finish (result, &error) &&
++      g_error_matches (error, G_DBUS_ERROR, G_DBUS_ERROR_SERVICE_UNKNOWN))
++    calls_message_source_emit_message (CALLS_MESSAGE_SOURCE (calls_manager_get_default ()),
++                                       error->message, GTK_MESSAGE_ERROR);
++}
++
++
+ static void
+ choose_line (CallsNewCallBox *self,
+              const char      *target,
+@@ -967,6 +983,10 @@ choose_line (CallsNewCallBox *self,
+ 
+   if (data->origins->len == 0) {
+     chooser_data_free (data);
++    if (calls_emergency_is_number (target, origins)) {
++      calls_emergency_dial_async (origins, target, on_emergency_dialed, NULL);
++      return;
++    }
+     /* Never retain a dial request across discovery, PIN, or service loss. */
+     calls_message_source_emit_message (CALLS_MESSAGE_SOURCE (calls_manager_get_default ()),
+                                        _("No line is available to call."), GTK_MESSAGE_WARNING);
+diff --git a/src/meson.build b/src/meson.build
+index 59d122e..c77951c 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -104,6 +104,7 @@ calls_sources = files(
+   'calls-dbus-manager.c',
+   'calls-emergency-call-types.c',
+   'calls-emergency-calls-manager.c',
++  'calls-emergency-dial.c',
+   'calls-history-box.c',
+   'calls-in-app-notification.c',
+   'calls-log.c',
+diff --git a/tests/meson.build b/tests/meson.build
+index 69bc5e8..029fa9a 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -104,6 +104,7 @@ tests = [
+     {'extra_test_deps': [dbus_server]},
+   ],
+   ['emergency-call-types', ['test-emergency-call-types.c']],
++  ['emergency-dial', ['test-emergency-dial.c']],
+   [
+     'manager',
+     ['test-manager.c'],
+diff --git a/tests/test-emergency-dial.c b/tests/test-emergency-dial.c
+new file mode 100644
+index 0000000..d0f7595
+--- /dev/null
++++ b/tests/test-emergency-dial.c
+@@ -0,0 +1,218 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++/* What the lock screen and the dial pad hear when somebody calls for help.
++ * Fake lines only. Nothing here knows a modem. */
++#include "calls-emergency-dial.h"
++#include "calls-message-source.h"
++#include "calls-origin.h"
++
++typedef enum { SILENT, PLACED, REFUSED, LATE } Answer;
++
++#define FAKE_TYPE_ORIGIN (fake_origin_get_type ())
++G_DECLARE_FINAL_TYPE (FakeOrigin, fake_origin, FAKE, ORIGIN, GObject)
++
++struct _FakeOrigin {
++  GObject     parent;
++  const char *numbers[2];
++  gboolean    available;
++  Answer      answer;
++  guint       dials;
++};
++
++enum { PROP_0, PROP_ID, PROP_NAME, PROP_CALLS, PROP_COUNTRY, PROP_NUMBERS };
++
++
++static void
++refuse (FakeOrigin *self)
++{
++  CALLS_EMIT_MESSAGE (self, "no", GTK_MESSAGE_ERROR);
++}
++
++
++static gboolean
++refuse_later (gpointer data)
++{
++  refuse (data);
++  return G_SOURCE_REMOVE;
++}
++
++
++static void
++fake_dial (CallsOrigin *origin, const char *number)
++{
++  FakeOrigin *self = FAKE_ORIGIN (origin);
++
++  self->dials++;
++  if (self->answer == REFUSED)
++    refuse (self);
++  if (self->answer == LATE) {
++    /* A hint is no refusal. */
++    CALLS_EMIT_MESSAGE (self, "please wait", GTK_MESSAGE_INFO);
++    g_idle_add (refuse_later, self);
++  }
++}
++
++
++static gboolean
++fake_available (CallsOrigin *origin)
++{
++  return FAKE_ORIGIN (origin)->available;
++}
++
++
++static gboolean
++fake_protocol (CallsOrigin *origin, const char *protocol)
++{
++  return g_str_equal (protocol, "tel");
++}
++
++
++static void
++fake_origin_iface (CallsOriginInterface *iface)
++{
++  iface->dial = fake_dial;
++  iface->is_available = fake_available;
++  iface->supports_protocol = fake_protocol;
++}
++
++
++G_DEFINE_TYPE_WITH_CODE (FakeOrigin, fake_origin, G_TYPE_OBJECT,
++                         G_IMPLEMENT_INTERFACE (CALLS_TYPE_MESSAGE_SOURCE, NULL)
++                         G_IMPLEMENT_INTERFACE (CALLS_TYPE_ORIGIN, fake_origin_iface))
++
++
++static void
++fake_get (GObject *object, guint id, GValue *value, GParamSpec *pspec)
++{
++  if (id == PROP_NUMBERS)
++    g_value_set_boxed (value, FAKE_ORIGIN (object)->numbers);
++}
++
++
++static void
++fake_set (GObject *object, guint id, const GValue *value, GParamSpec *pspec)
++{
++}
++
++
++static void
++fake_origin_class_init (FakeOriginClass *klass)
++{
++  GObjectClass *object_class = G_OBJECT_CLASS (klass);
++
++  object_class->get_property = fake_get;
++  object_class->set_property = fake_set;
++  g_object_class_override_property (object_class, PROP_ID, "id");
++  g_object_class_override_property (object_class, PROP_NAME, "name");
++  g_object_class_override_property (object_class, PROP_CALLS, "calls");
++  g_object_class_override_property (object_class, PROP_COUNTRY, "country-code");
++  g_object_class_override_property (object_class, PROP_NUMBERS, "emergency-numbers");
++}
++
++
++static void
++fake_origin_init (FakeOrigin *self)
++{
++  self->available = TRUE;
++}
++
++
++static FakeOrigin *
++add_line (GListStore *lines, const char *number, gboolean available, Answer answer)
++{
++  g_autoptr (FakeOrigin) line = g_object_new (FAKE_TYPE_ORIGIN, NULL);
++
++  line->numbers[0] = number;
++  line->available = available;
++  line->answer = answer;
++  g_list_store_append (lines, line);
++  return line;
++}
++
++
++static void
++on_done (GObject *source, GAsyncResult *result, gpointer data)
++{
++  GAsyncResult **out = data;
++
++  g_assert_null (*out);
++  *out = g_object_ref (result);
++}
++
++
++static void
++expect (GListStore *lines, const char *number, int code, gboolean plain)
++{
++  g_autoptr (GAsyncResult) result = NULL;
++  g_autoptr (GError) error = NULL;
++  gint64 begin = g_get_monotonic_time ();
++
++  calls_emergency_dial_async (G_LIST_MODEL (lines), number, on_done, &result);
++  while (!result)
++    g_main_context_iteration (NULL, TRUE);
++  g_assert_false (calls_emergency_dial_finish (result, &error));
++  g_assert_error (error, G_DBUS_ERROR, code);
++  if (plain)
++    g_assert_cmpstr (error->message, ==,
++                     "This phone cannot call the emergency number right now. Use another phone.");
++  /* Nobody waits for a text like this. */
++  g_assert_cmpint (g_get_monotonic_time () - begin, <, G_USEC_PER_SEC);
++}
++
++
++static void
++test_no_line (void)
++{
++  g_autoptr (GListStore) lines = g_list_store_new (CALLS_TYPE_ORIGIN);
++
++  expect (lines, "112", G_DBUS_ERROR_SERVICE_UNKNOWN, TRUE);
++}
++
++
++static void
++test_refused (gconstpointer data)
++{
++  guint sim = GPOINTER_TO_UINT (data);
++
++  for (guint available = 0; available <= 1; available++) {
++    for (Answer answer = REFUSED; answer <= LATE; answer++) {
++      g_autoptr (GListStore) lines = g_list_store_new (CALLS_TYPE_ORIGIN);
++      FakeOrigin *line[2];
++
++      /* Only SIM1 names a number, like the service. */
++      line[0] = add_line (lines, "112", available && sim == 1, answer);
++      line[1] = add_line (lines, NULL, available && sim == 2, answer);
++      expect (lines, "112", G_DBUS_ERROR_FAILED, TRUE);
++      g_assert_cmpuint (line[0]->dials + line[1]->dials, ==, 1);
++      if (available)
++        g_assert_cmpuint (line[sim - 1]->dials, ==, 1);
++    }
++  }
++}
++
++
++static void
++test_other_number (void)
++{
++  g_autoptr (GListStore) lines = g_list_store_new (CALLS_TYPE_ORIGIN);
++  FakeOrigin *line = add_line (lines, "112", TRUE, REFUSED);
++
++  expect (lines, "0000001", G_DBUS_ERROR_NOT_SUPPORTED, FALSE);
++  g_assert_cmpuint (line->dials, ==, 0);
++  g_assert_true (calls_emergency_is_number ("112", NULL));
++  g_assert_true (calls_emergency_is_number ("110", NULL));
++  g_assert_false (calls_emergency_is_number ("118", G_LIST_MODEL (lines)));
++  add_line (lines, "118", TRUE, REFUSED);
++  g_assert_true (calls_emergency_is_number ("118", G_LIST_MODEL (lines)));
++}
++
++
++int
++main (int argc, char **argv)
++{
++  g_test_init (&argc, &argv, NULL);
++  g_test_add_func ("/emergency/no-line-at-all", test_no_line);
++  g_test_add_data_func ("/emergency/refused-in-plain-words/sim1", GUINT_TO_POINTER (1), test_refused);
++  g_test_add_data_func ("/emergency/refused-in-plain-words/sim2", GUINT_TO_POINTER (2), test_refused);
++  g_test_add_func ("/emergency/other-number", test_other_number);
++  return g_test_run ();
++}
+diff --git a/tests/test-mm-draft.c b/tests/test-mm-draft.c
+index 42d03c6..71e043e 100644
+--- a/tests/test-mm-draft.c
++++ b/tests/test-mm-draft.c
+@@ -36,6 +36,7 @@ typedef struct {
+   guint      errors;
+   /* The service holds the Start until the time is over or the user hangs up. */
+   gboolean   held;
++  gboolean   emergency;
+   guint      hangups;
+   CallsCall *call;
+   GDBusMethodInvocation *start;
+@@ -178,8 +179,11 @@ static void
+ on_message (CallsMessageSource *source, const char *text, GtkMessageType type, Fixture *f)
+ {
+   g_assert_cmpint (type, ==, GTK_MESSAGE_ERROR);
+-  if (!f->errors++)
+-    g_assert_cmpstr (text, ==, "The call could not be started");
++  if (!f->errors++) {
++    g_assert_cmpstr (text, ==, f->emergency ?
++                     "This phone cannot call the emergency number right now. Use another phone." :
++                     "The call could not be started");
++  }
+ }
+ 
+ 
+@@ -326,15 +330,27 @@ expire (gpointer data)
+ }
+ 
+ 
++typedef struct {
++  const char      *path;
++  guint            slot;
++  gboolean         refreshing;
++  gboolean         refused;
++  gboolean         overtaken;
++  gboolean         held;
++  gboolean         hang_up;
++  gboolean         emergency;
++  gboolean         away; /* the line has lost its network */
++  GDBusConnection *bus;
++} Case;
++
++
+ static void
+-run_failed_draft (GDBusConnection *bus,
+-                  guint            slot,
+-                  gboolean         refreshing,
+-                  gboolean         refused,
+-                  gboolean         overtaken,
+-                  gboolean         held,
+-                  gboolean         hang_up)
++test_draft (gconstpointer data)
+ {
++  const Case *c = data;
++  GDBusConnection *bus = c->bus;
++  guint slot = c->slot;
++  gboolean refreshing = c->refreshing, refused = c->refused, overtaken = c->overtaken;
+   g_autoptr (GDBusObjectManagerServer) server = g_dbus_object_manager_server_new (MM_DBUS_PATH);
+   g_autoptr (MmGdbusObjectSkeleton) object = mm_gdbus_object_skeleton_new (MODEM_PATH);
+   g_autoptr (GDBusInterfaceSkeleton) sim = G_DBUS_INTERFACE_SKELETON (mm_gdbus_sim_skeleton_new ());
+@@ -349,7 +365,8 @@ run_failed_draft (GDBusConnection *bus,
+   const GDBusInterfaceVTable map = { .method_call = on_lines };
+   g_autoptr (GDBusNodeInfo) map_node = NULL;
+   Fixture f = { .refreshing = refreshing, .refused = refused,
+-                .overtaken = overtaken, .held = held };
++                .overtaken = overtaken, .held = c->held,
++                .emergency = c->emergency };
+   gpointer alive = NULL;
+   gboolean expired = FALSE;
+   guint deadline, own, other, lines;
+@@ -413,15 +430,28 @@ run_failed_draft (GDBusConnection *bus,
+   while (!expired && !calls_origin_is_available (CALLS_ORIGIN (origin)))
+     g_main_context_iteration (NULL, TRUE);
+   g_assert_false (expired);
++  if (c->away) {
++    mm_gdbus_modem_set_state (mm_gdbus_object_peek_modem (MM_GDBUS_OBJECT (object)),
++                              MM_MODEM_STATE_SEARCHING);
++    while (!expired && calls_origin_is_available (CALLS_ORIGIN (origin)))
++      g_main_context_iteration (NULL, TRUE);
++  }
+   if (refused)
+     g_test_expect_message ("CallsMMOrigin", G_LOG_LEVEL_WARNING, "*Error starting a call*");
+-  calls_origin_dial (CALLS_ORIGIN (origin), "fixture");
++  calls_origin_dial (CALLS_ORIGIN (origin), c->emergency ? "112" : "fixture");
++  if (c->away) {
++    /* The line has lost its network. The answer comes at once, and nothing
++     * reaches the service. */
++    g_assert_cmpuint (f.errors, ==, 1);
++    g_assert_cmpuint (f.created, ==, 0);
++    goto retire;
++  }
+   if (overtaken) {
+     expect_overtaken (&f, CALLS_ORIGIN (origin), &expired);
+     goto retire;
+   }
+-  if (held) {
+-    expect_waiting (&f, CALLS_ORIGIN (origin), bus, hang_up, &expired);
++  if (c->held) {
++    expect_waiting (&f, CALLS_ORIGIN (origin), bus, c->hang_up, &expired);
+     goto retire;
+   }
+   /* CreateCall and CallAdded resolve two proxies for the local path. */
+@@ -467,9 +497,9 @@ run_failed_draft (GDBusConnection *bus,
+   g_assert_null (alive);
+   g_assert_false (expired);
+   g_source_remove (deadline);
+-  g_assert_cmpuint (f.started, ==, !overtaken);
+-  g_assert_cmpuint (f.deleted, ==, 1);
+-  g_assert_cmpuint (f.visible, ==, !overtaken);
++  g_assert_cmpuint (f.started, ==, !overtaken && !c->away);
++  g_assert_cmpuint (f.deleted, ==, !c->away);
++  g_assert_cmpuint (f.visible, ==, !overtaken && !c->away);
+   g_dbus_connection_unregister_object (bus, lines);
+   g_dbus_connection_unregister_object (bus, other);
+   g_dbus_connection_unregister_object (bus, own);
+@@ -479,28 +509,6 @@ run_failed_draft (GDBusConnection *bus,
+ }
+ 
+ 
+-typedef struct {
+-  const char      *path;
+-  guint            slot;
+-  gboolean         refreshing;
+-  gboolean         refused;
+-  gboolean         overtaken;
+-  gboolean         held;
+-  gboolean         hang_up;
+-  GDBusConnection *bus;
+-} Case;
+-
+-
+-static void
+-test_draft (gconstpointer data)
+-{
+-  const Case *c = data;
+-
+-  run_failed_draft (c->bus, c->slot, c->refreshing, c->refused, c->overtaken, c->held,
+-                    c->hang_up);
+-}
+-
+-
+ int
+ main (int argc, char **argv)
+ {
+@@ -524,6 +532,10 @@ main (int argc, char **argv)
+     { "/mm/hang-up-while-the-start-waits/sim2", 2, .held = TRUE, .hang_up = TRUE },
+     { "/mm/start-waits-until-its-time-is-over/sim1", 1, .held = TRUE },
+     { "/mm/start-waits-until-its-time-is-over/sim2", 2, .held = TRUE },
++    { "/mm/emergency-without-a-network/sim1", 1, .emergency = TRUE, .away = TRUE },
++    { "/mm/emergency-without-a-network/sim2", 2, .emergency = TRUE, .away = TRUE },
++    { "/mm/emergency-refused/sim1", 1, .refused = TRUE, .emergency = TRUE },
++    { "/mm/emergency-refused/sim2", 2, .refused = TRUE, .emergency = TRUE },
+   };
+   int result;
+ 

@@ -1,0 +1,1350 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Thu, 24 Dec 2026 17:15:03 +0100
+Subject: [PATCH 195/195] calls: ask the next line when one cannot make an
+ emergency call
+
+Android asks the other SIM then. Every line is asked once, and only while it
+is certain that nothing was dialed: CreateCall or Start was refused, or the
+draft ended with an error because no network came after flight mode. After
+an answer that leaves it open, or when the user hangs up, nobody else dials.
+
+The test goes from the button of the dial pad, and from the method of the
+lock screen, to the requests of a stand-in service on a private bus.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ plugins/provider/mm/calls-mm-origin.c |  88 ++-
+ src/calls-emergency-calls-manager.c   |   1 +
+ src/calls-emergency-dial.c            | 118 +++-
+ src/calls-emergency-dial.h            |   6 +
+ tests/e2e-app.h                       |   5 +-
+ tests/meson.build                     |  20 +
+ tests/test-e2e-emergency.c            | 881 ++++++++++++++++++++++++++
+ 7 files changed, 1105 insertions(+), 14 deletions(-)
+ create mode 100644 tests/test-e2e-emergency.c
+
+diff --git a/plugins/provider/mm/calls-mm-origin.c b/plugins/provider/mm/calls-mm-origin.c
+index c1e46c0..886ce27 100644
+--- a/plugins/provider/mm/calls-mm-origin.c
++++ b/plugins/provider/mm/calls-mm-origin.c
+@@ -59,7 +59,10 @@ struct _CallsMMOrigin {
+   gboolean         creating;
+   gboolean         can_claim_draft;
+   gboolean         emergency; /* the number dialed last */
++  char            *help;      /* that number, if it is one */
+   gboolean         flight;    /* the service was in flight mode then */
++  MMCall          *help_call; /* it was not dialed yet */
++  gboolean         help_begun; /* its Start was accepted */
+   gboolean         registered;
+   char *owner;
+   char *sim_path;
+@@ -482,7 +485,7 @@ dup_voice_key (CallsOrigin *origin,
+ 
+ 
+ static void
+-report_not_started (CallsMMOrigin *self)
++tell_not_started (CallsMMOrigin *self)
+ {
+   CALLS_EMIT_MESSAGE (self,
+                       self->emergency ? calls_emergency_get_refusal () :
+@@ -491,6 +494,68 @@ report_not_started (CallsMMOrigin *self)
+ }
+ 
+ 
++/* Only where it is certain that nothing was dialed. */
++static void
++report_not_started (CallsMMOrigin *self)
++{
++  if (!self->emergency || !calls_emergency_ask_next (CALLS_ORIGIN (self), self->help))
++    tell_not_started (self);
++}
++
++
++/* What becomes of a call for help until it is dialed. The service answers the
++ * Start at once when it ends flight mode for it, and dials when the network is
++ * there. A draft which ends with an error before that was never dialed. */
++static void help_changed_cb (MMCall *call, GParamSpec *unused, CallsMMOrigin *self);
++
++static gboolean
++forget_help (CallsMMOrigin *self)
++{
++  if (!self->help_call)
++    return FALSE;
++  g_signal_handlers_disconnect_by_func (self->help_call, help_changed_cb, self);
++  g_clear_object (&self->help_call);
++  self->help_begun = FALSE;
++  return TRUE;
++}
++
++
++static void
++help_changed_cb (MMCall        *call,
++                 GParamSpec    *unused,
++                 CallsMMOrigin *self)
++{
++  MMCallState state = mm_call_get_state (call);
++
++  if (state == MM_CALL_STATE_UNKNOWN)
++    return;
++  if (state == MM_CALL_STATE_TERMINATED &&
++      mm_call_get_state_reason (call) == MM_CALL_STATE_REASON_ERROR) {
++    /* The Start that was refused has its own answer. */
++    if (!self->help_begun)
++      return;
++    forget_help (self);
++    if (!self->retired)
++      report_not_started (self);
++    return;
++  }
++  forget_help (self);
++  calls_emergency_settled ();
++}
++
++
++/* Whether it is certain that the refused Start has dialed nothing: the service
++ * itself has said no, and the call was a draft until then. */
++static gboolean
++help_undialed (CallsMMOrigin *self,
++               const GError  *error)
++{
++  return forget_help (self) && !g_error_matches (error, G_DBUS_ERROR, G_DBUS_ERROR_NO_REPLY) &&
++         !g_error_matches (error, G_DBUS_ERROR, G_DBUS_ERROR_DISCONNECTED) &&
++         (error->domain != G_IO_ERROR || error->code == G_IO_ERROR_DBUS_ERROR);
++}
++
++
+ static void
+ flight_read_cb (GObject       *source,
+                 GAsyncResult  *result,
+@@ -519,6 +584,9 @@ start_cb (MMCall        *call,
+       if (self->flight)
+         calls_flight_mode_end ();
+       self->flight = FALSE;
++      self->help_begun = self->help_call != NULL;
++      if (self->help_call)
++        help_changed_cb (call, NULL, self);
+     }
+     return;
+   }
+@@ -532,8 +600,14 @@ start_cb (MMCall        *call,
+     return;
+   if (self->a22x_audio) {
+     g_warning ("Error starting a call: %s", error->message);
+-    report_not_started (self);
++    if (self->emergency && !help_undialed (self, error)) {
++      calls_emergency_settled ();
++      tell_not_started (self);
++    } else {
++      report_not_started (self);
++    }
+   } else {
++    forget_help (self);
+     CALLS_ERROR (self, error);
+   }
+ }
+@@ -600,6 +674,11 @@ dial_cb (MMModemVoice  *voice,
+   if (self->can_claim_draft)
+     claim_started_draft (self, mm_call_get_path (call));
+ 
++  if (self->emergency) {
++    /* Kept, because the call of the screen has a proxy of its own. */
++    self->help_call = g_object_ref (call);
++    g_signal_connect_object (call, "notify::state", G_CALLBACK (help_changed_cb), self, 0);
++  }
+   mm_call_start (call, self->cancel, (GAsyncReadyCallback) start_cb, g_object_ref (self));
+ }
+ 
+@@ -638,7 +717,10 @@ dial (CallsOrigin *origin,
+   self->emergency = calls_emergency_is_number (number, NULL) ||
+                     (self->emergency_numbers &&
+                      g_strv_contains ((const char * const *) self->emergency_numbers, number));
++  g_free (self->help);
++  self->help = self->emergency ? g_strdup (number) : NULL;
+   self->flight = FALSE;
++  forget_help (self);
+   /* An emergency number does not wait for the line map to be read again. */
+   if (!line_usable (self, self->emergency, self->emergency)) {
+     if (self->emergency)
+@@ -2038,6 +2120,7 @@ dispose (GObject *object)
+ 
+   calls_mm_origin_retire (self);
+   g_clear_object (&self->cancel);
++  forget_help (self);
+ 
+   g_hash_table_remove_all (self->pending_calls);
+   remove_calls (self, NULL);
+@@ -2069,6 +2152,7 @@ finalize (GObject *object)
+   g_free (self->base_name);
+   g_free (self->owner);
+   g_free (self->sim_path);
++  g_free (self->help);
+   g_strfreev (self->emergency_numbers);
+ 
+   G_OBJECT_CLASS (calls_mm_origin_parent_class)->finalize (object);
+diff --git a/src/calls-emergency-calls-manager.c b/src/calls-emergency-calls-manager.c
+index 3b0d2b4..63cb2d6 100644
+--- a/src/calls-emergency-calls-manager.c
++++ b/src/calls-emergency-calls-manager.c
+@@ -243,6 +243,7 @@ calls_emergency_calls_manager_init (CallsEmergencyCallsManager *self)
+   calls_emergency_call_types_init (CALLS_EMERGENCY_INFO_DATABASE);
+ 
+   self->origins = g_object_ref (calls_manager_get_origins (manager));
++  calls_emergency_set_lines (self->origins);
+   g_signal_connect_object (self->origins,
+                            "items-changed",
+                            G_CALLBACK (on_origins_changed),
+diff --git a/src/calls-emergency-dial.c b/src/calls-emergency-dial.c
+index d2ff022..d19f558 100644
+--- a/src/calls-emergency-dial.c
++++ b/src/calls-emergency-dial.c
+@@ -24,6 +24,12 @@ typedef struct {
+   guint        timeout;
+ } Attempt;
+ 
++/* The call for help of this moment. Every line is asked for it once. */
++static GWeakRef known_lines;
++static char *wanted;
++static GPtrArray *asked;
++static GTask *waiting;
++
+ 
+ static gboolean
+ has_number (CallsOrigin *origin,
+@@ -75,8 +81,10 @@ attempt_free (gpointer data)
+ {
+   Attempt *attempt = data;
+ 
+-  g_clear_signal_handler (&attempt->added, attempt->origin);
+-  g_clear_signal_handler (&attempt->message, attempt->origin);
++  if (attempt->origin) {
++    g_clear_signal_handler (&attempt->added, attempt->origin);
++    g_clear_signal_handler (&attempt->message, attempt->origin);
++  }
+   g_clear_handle_id (&attempt->timeout, g_source_remove);
+   g_clear_object (&attempt->origin);
+   g_free (attempt->number);
+@@ -92,6 +100,8 @@ finish (GTask    *task,
+ 
+   if (g_task_get_completed (task))
+     return;
++  if (waiting == task)
++    waiting = NULL;
+   /* No second answer, also if the first one comes from inside the dial. */
+   g_clear_signal_handler (&attempt->added, attempt->origin);
+   g_clear_signal_handler (&attempt->message, attempt->origin);
+@@ -145,7 +155,8 @@ on_timeout (gpointer data)
+  * be read again. It is asked last, and answers for itself. */
+ static CallsOrigin *
+ find_origin (GListModel *origins,
+-             const char *number)
++             const char *number,
++             GPtrArray  *except)
+ {
+   g_autoptr (CallsOrigin) best = NULL;
+   guint best_rank = 0;
+@@ -154,7 +165,8 @@ find_origin (GListModel *origins,
+     g_autoptr (CallsOrigin) origin = g_list_model_get_item (origins, i);
+     guint rank;
+ 
+-    if (!calls_origin_supports_protocol (origin, "tel"))
++    if (!calls_origin_supports_protocol (origin, "tel") ||
++        (except && g_ptr_array_find (except, origin, NULL)))
+       continue;
+     rank = 1 + 2 * calls_origin_is_available (origin) + has_number (origin, number);
+     if (rank > best_rank) {
+@@ -166,6 +178,91 @@ find_origin (GListModel *origins,
+ }
+ 
+ 
++static void
++listen_to (GTask       *task,
++           CallsOrigin *origin)
++{
++  Attempt *attempt = g_task_get_task_data (task);
++
++  if (attempt->origin) {
++    g_clear_signal_handler (&attempt->added, attempt->origin);
++    g_clear_signal_handler (&attempt->message, attempt->origin);
++    g_clear_handle_id (&attempt->timeout, g_source_remove);
++  }
++  g_set_object (&attempt->origin, origin);
++  attempt->added = g_signal_connect (origin, "call-added", G_CALLBACK (on_call_added), task);
++  attempt->message = g_signal_connect (origin, "message", G_CALLBACK (on_message), task);
++  attempt->timeout = g_timeout_add_seconds (ANSWER_SECONDS, on_timeout, task);
++}
++
++
++/**
++ * calls_emergency_set_lines:
++ * @origins: the lines of the phone, not kept alive
++ */
++void
++calls_emergency_set_lines (GListModel *origins)
++{
++  g_weak_ref_set (&known_lines, origins);
++}
++
++
++/**
++ * calls_emergency_settled:
++ *
++ * The call for help was dialed, or the user has ended it. No other line is
++ * asked for it any more.
++ */
++void
++calls_emergency_settled (void)
++{
++  g_clear_pointer (&wanted, g_free);
++  g_clear_pointer (&asked, g_ptr_array_unref);
++}
++
++
++/**
++ * calls_emergency_ask_next:
++ * @refused: a line which has certainly not dialed @number
++ * @number: an emergency number
++ *
++ * As Android does it, the next line is asked then. Nobody who has perhaps
++ * dialed may call this: it would be a second call for help.
++ *
++ * Returns: whether another line was asked. Otherwise the user has to be told.
++ */
++gboolean
++calls_emergency_ask_next (CallsOrigin *refused,
++                          const char  *number)
++{
++  g_autoptr (GListModel) origins = g_weak_ref_get (&known_lines);
++  g_autoptr (CallsOrigin) next = NULL;
++
++  g_return_val_if_fail (CALLS_IS_ORIGIN (refused), FALSE);
++  g_return_val_if_fail (number, FALSE);
++
++  if (g_strcmp0 (wanted, number) != 0) {
++    calls_emergency_settled ();
++    wanted = g_strdup (number);
++  }
++  if (!asked)
++    asked = g_ptr_array_new_with_free_func (g_object_unref);
++  if (!g_ptr_array_find (asked, refused, NULL))
++    g_ptr_array_add (asked, g_object_ref (refused));
++  next = find_origin (origins, number, asked);
++  if (!next) {
++    calls_emergency_settled ();
++    return FALSE;
++  }
++
++  g_message ("A line could not make the emergency call, the next one is asked");
++  if (waiting && ((Attempt *) g_task_get_task_data (waiting))->origin == refused)
++    listen_to (waiting, next);
++  calls_origin_dial (next, number);
++  return TRUE;
++}
++
++
+ /**
+  * calls_emergency_dial_async:
+  * @origins: the lines of the phone
+@@ -173,7 +270,8 @@ find_origin (GListModel *origins,
+  * @callback: called once, when the call exists or cannot be placed
+  * @user_data: data for @callback
+  *
+- * Dials once. The error is meant for the user. %G_DBUS_ERROR_SERVICE_UNKNOWN
++ * Dials once. A line that refuses hands over to the next one, see
++ * calls_emergency_ask_next(). The error is meant for the user. %G_DBUS_ERROR_SERVICE_UNKNOWN
+  * means that no line was there to say so itself.
+  */
+ void
+@@ -192,7 +290,9 @@ calls_emergency_dial_async (GListModel          *origins,
+     g_object_unref (task);
+     return;
+   }
+-  origin = find_origin (origins, number);
++  calls_emergency_settled ();
++  calls_emergency_set_lines (origins);
++  origin = find_origin (origins, number, NULL);
+   if (!origin) {
+     g_task_return_new_error (task, G_DBUS_ERROR, G_DBUS_ERROR_SERVICE_UNKNOWN, "%s",
+                              calls_emergency_get_refusal ());
+@@ -202,11 +302,9 @@ calls_emergency_dial_async (GListModel          *origins,
+ 
+   attempt = g_new0 (Attempt, 1);
+   attempt->number = g_strdup (number);
+-  attempt->origin = g_object_ref (origin);
+   g_task_set_task_data (task, attempt, attempt_free);
+-  attempt->added = g_signal_connect (origin, "call-added", G_CALLBACK (on_call_added), task);
+-  attempt->message = g_signal_connect (origin, "message", G_CALLBACK (on_message), task);
+-  attempt->timeout = g_timeout_add_seconds (ANSWER_SECONDS, on_timeout, task);
++  listen_to (task, origin);
++  waiting = task;
+   calls_origin_dial (origin, number);
+ }
+ 
+diff --git a/src/calls-emergency-dial.h b/src/calls-emergency-dial.h
+index f45dbaf..174c325 100644
+--- a/src/calls-emergency-dial.h
++++ b/src/calls-emergency-dial.h
+@@ -1,6 +1,8 @@
+ /* SPDX-License-Identifier: GPL-3.0-or-later */
+ #pragma once
+ 
++#include "calls-origin.h"
++
+ #include <gio/gio.h>
+ 
+ G_BEGIN_DECLS
+@@ -14,5 +16,9 @@ void        calls_emergency_dial_async  (GListModel          *origins,
+                                          gpointer             user_data);
+ gboolean    calls_emergency_dial_finish (GAsyncResult  *result,
+                                          GError       **error);
++void        calls_emergency_set_lines   (GListModel  *origins);
++gboolean    calls_emergency_ask_next    (CallsOrigin *refused,
++                                         const char  *number);
++void        calls_emergency_settled     (void);
+ 
+ G_END_DECLS
+diff --git a/tests/e2e-app.h b/tests/e2e-app.h
+index 1b899c0..6f92dc9 100644
+--- a/tests/e2e-app.h
++++ b/tests/e2e-app.h
+@@ -216,6 +216,7 @@ e2e_hang_up_all (void)
+ 
+ static struct {
+   void (*scenario) (GApplication *app);
++  const char *plugin; /* "dummy" unless a test brings a service of its own */
+ } e2e;
+ 
+ 
+@@ -230,12 +231,12 @@ e2e_when_ready (gpointer app)
+ }
+ 
+ 
+-/* Runs the application with the dummy provider until @scenario returns. */
++/* Runs the application until @scenario returns. */
+ G_GNUC_UNUSED static void
+ e2e_run (void (*scenario) (GApplication *app))
+ {
+   g_autoptr (GSettings) settings = g_settings_new ("org.gnome.Calls");
+-  const char *plugins[] = { "dummy", NULL };
++  const char *plugins[] = { e2e.plugin ?: "dummy", NULL };
+   char *args[] = { "test", NULL };
+   g_autoptr (CallsApplication) app = NULL;
+ 
+diff --git a/tests/meson.build b/tests/meson.build
+index 2617dc6..2b48894 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -313,6 +313,26 @@ test(
+   timeout: 300,
+ )
+ 
++e2e_emergency = executable(
++  'e2e-emergency',
++  'test-e2e-emergency.c',
++  calls_resources,
++  c_args: ['-DFOR_TESTING'],
++  link_args: test_link_args,
++  pie: true,
++  link_with: [calls_vala, libcalls],
++  dependencies: calls_deps + mm_deps,
++  include_directories: [calls_includes],
++)
++test(
++  'e2e-emergency',
++  find_program('dbus-run-session'),
++  args: e2e_emergency.full_path(),
++  env: test_env,
++  depends: [e2e_emergency, compiled, calls_plugins],
++  timeout: 300,
++)
++
+ folks_stand_in = static_library(
+   'folks-stand-in',
+   'folks-stand-in.vala',
+diff --git a/tests/test-e2e-emergency.c b/tests/test-e2e-emergency.c
+new file mode 100644
+index 0000000..d1a0ceb
+--- /dev/null
++++ b/tests/test-e2e-emergency.c
+@@ -0,0 +1,881 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * A call for help from the button of the dial pad, and from the lock screen,
++ * to the request which the modem service gets. The real application and its
++ * real ModemManager plugin talk to a stand-in service and a stand-in switch
++ * for flight mode, on a private bus. There is no modem, and nothing is dialed.
++ */
++
++#include "e2e-app.h"
++#include "calls-message-source.h"
++#include "calls-new-call-box.h"
++#include "calls-origin.h"
++#include "mobile-line-authority.h"
++
++#include <adwaita.h>
++#include <cui-dialpad.h>
++#include <libmm-glib.h>
++#include <string.h>
++
++#define REFUSAL "This phone cannot call the emergency number right now. Use another phone."
++#define ORDINARY "+4930888888"
++
++/* How a line meets a call. */
++typedef enum {
++  WORKS,
++  NO_CREATE,   /* CreateCall is refused */
++  NO_START,    /* the Start is refused */
++  NO_NETWORK,  /* the Start is accepted, and then no network comes */
++  DIALS_FIRST, /* the call goes out, and the Start fails afterwards */
++} Manner;
++
++typedef struct {
++  gboolean present; /* there is a card */
++  gboolean wifi;    /* registered over Wi-Fi alone */
++  Manner   manner;
++} Line;
++
++typedef struct {
++  Line     lines[2];
++  gboolean flight;      /* the radio is off */
++  gboolean network;     /* the network is there without flight mode */
++  gboolean airplane;    /* the whole switch of the desktop */
++  gboolean mobile_part; /* its mobile part */
++} World;
++
++/* Only the thread of the service uses this, except for the log. */
++static struct {
++  GMainContext             *context;
++  GDBusConnection          *bus;
++  GDBusObjectManagerServer *manager;
++  MmGdbusObjectSkeleton    *objects[2];
++  World                     world;
++  guint                     calls;
++  guint                     call_object;
++  int                       call_state, call_reason;
++  char                     *call_number;
++  guint                     call_slot;
++} service;
++
++static GMutex log_lock;
++static GString *log_text;
++
++static char *message;
++
++
++G_GNUC_PRINTF (1, 2) static void
++note (const char *format, ...)
++{
++  g_autoptr (GMutexLocker) locker = g_mutex_locker_new (&log_lock);
++  va_list args;
++
++  if (log_text->len)
++    g_string_append (log_text, ", ");
++  va_start (args, format);
++  g_string_append_vprintf (log_text, format, args);
++  va_end (args);
++}
++
++
++static char *
++read_log (void)
++{
++  g_autoptr (GMutexLocker) locker = g_mutex_locker_new (&log_lock);
++
++  return g_strdup (log_text->str);
++}
++
++
++static void
++emit (const char *path, const char *interface, const char *name, GVariant *parameters)
++{
++  g_autoptr (GError) error = NULL;
++
++  g_dbus_connection_emit_signal (service.bus, NULL, path, interface, name, parameters, &error);
++  g_assert_no_error (error);
++}
++
++
++/* What the service tells about a line in this world. */
++static void
++refresh_lines (void)
++{
++  for (guint i = 0; i < 2; i++) {
++    const Line *line = &service.world.lines[i];
++    gboolean mobile = !service.world.flight && service.world.network && line->manner != NO_NETWORK;
++
++    if (service.objects[i])
++      mm_gdbus_modem_set_state (mm_gdbus_object_peek_modem (MM_GDBUS_OBJECT (service.objects[i])),
++                                mobile || line->wifi ? MM_MODEM_STATE_REGISTERED :
++                                MM_MODEM_STATE_SEARCHING);
++  }
++  emit (LINE_MM_ROOT, LINE_AUTH_IFACE, "Changed", NULL);
++}
++
++
++static void
++set_call (int state, int reason)
++{
++  GVariantBuilder values = G_VARIANT_BUILDER_INIT (G_VARIANT_TYPE_VARDICT);
++  g_autofree char *path = g_strdup_printf (LINE_MM_ROOT "/Call/%u", service.calls);
++  int before = service.call_state;
++
++  service.call_state = state;
++  service.call_reason = reason;
++  g_variant_builder_add (&values, "{sv}", "State", g_variant_new_int32 (state));
++  g_variant_builder_add (&values, "{sv}", "StateReason", g_variant_new_int32 (reason));
++  emit (path, "org.freedesktop.DBus.Properties", "PropertiesChanged",
++        g_variant_new ("(sa{sv}as)", MM_DBUS_INTERFACE_CALL, &values, NULL));
++  emit (path, MM_DBUS_INTERFACE_CALL, "StateChanged", g_variant_new ("(iiu)", before, state, reason));
++}
++
++
++static gboolean
++is_help (const char *number)
++{
++  return g_str_equal (number, "112") || g_str_equal (number, "110");
++}
++
++
++static gboolean
++network_comes (gpointer number)
++{
++  if (GPOINTER_TO_UINT (number) != service.calls || service.call_state != MM_CALL_STATE_UNKNOWN)
++    return G_SOURCE_REMOVE;
++  service.world.network = TRUE;
++  refresh_lines ();
++  if (service.world.lines[service.call_slot].manner == NO_NETWORK) {
++    note ("sim%u has no network", service.call_slot + 1);
++    set_call (MM_CALL_STATE_TERMINATED, MM_CALL_STATE_REASON_ERROR);
++  } else {
++    note ("sim%u dials", service.call_slot + 1);
++    set_call (MM_CALL_STATE_DIALING, MM_CALL_STATE_REASON_OUTGOING_STARTED);
++  }
++  return G_SOURCE_REMOVE;
++}
++
++
++static void
++later (guint ms, GSourceFunc func, gpointer data)
++{
++  g_autoptr (GSource) source = g_timeout_source_new (ms);
++
++  g_source_set_callback (source, func, data, NULL);
++  g_source_attach (source, service.context);
++}
++
++
++static void
++refuse (GDBusMethodInvocation *invocation, const char *code)
++{
++  g_autofree char *name = g_strconcat ("org.freedesktop.ModemManager1.Error.Core.", code, NULL);
++
++  g_dbus_method_invocation_return_dbus_error (invocation, name, "stand-in");
++}
++
++
++static void
++on_call_method (GDBusConnection *bus, const char *sender, const char *path, const char *iface,
++                const char *method, GVariant *params, GDBusMethodInvocation *inv, gpointer data)
++{
++  guint sim = service.call_slot + 1;
++
++  if (g_str_equal (method, "Hangup")) {
++    note ("sim%u hangs up", sim);
++    set_call (MM_CALL_STATE_TERMINATED, MM_CALL_STATE_REASON_TERMINATED);
++    g_dbus_method_invocation_return_value (inv, NULL);
++    return;
++  }
++  note ("sim%u start", sim);
++  switch (service.world.lines[service.call_slot].manner) {
++  case NO_START:
++    set_call (MM_CALL_STATE_TERMINATED, MM_CALL_STATE_REASON_ERROR);
++    refuse (inv, "Failed");
++    return;
++  case DIALS_FIRST:
++    set_call (MM_CALL_STATE_DIALING, MM_CALL_STATE_REASON_OUTGOING_STARTED);
++    set_call (MM_CALL_STATE_TERMINATED, MM_CALL_STATE_REASON_ERROR);
++    refuse (inv, "Failed");
++    return;
++  default:
++    break;
++  }
++  /* The answer comes at once, the call when there is a network. */
++  g_dbus_method_invocation_return_value (inv, NULL);
++  if (service.world.flight && is_help (service.call_number)) {
++    note ("flight ends");
++    service.world.flight = FALSE;
++    refresh_lines ();
++    later (300, network_comes, GUINT_TO_POINTER (service.calls));
++  } else {
++    network_comes (GUINT_TO_POINTER (service.calls));
++  }
++}
++
++
++static GVariant *
++on_call_property (GDBusConnection *bus, const char *sender, const char *path, const char *iface,
++                  const char *key, GError **error, gpointer data)
++{
++  if (g_str_equal (key, "Number"))
++    return g_variant_new_string (service.call_number);
++  if (g_str_equal (key, "Direction"))
++    return g_variant_new_int32 (MM_CALL_DIRECTION_OUTGOING);
++  return g_variant_new_int32 (g_str_equal (key, "State") ? service.call_state : service.call_reason);
++}
++
++
++static gboolean
++on_create (MmGdbusModemVoice *voice, GDBusMethodInvocation *inv, GVariant *properties, gpointer data)
++{
++  static const char xml[] =
++    "<node><interface name='" MM_DBUS_INTERFACE_CALL "'>"
++    "<method name='Start'/><method name='Hangup'/>"
++    "<property name='State' type='i' access='read'/>"
++    "<property name='StateReason' type='i' access='read'/>"
++    "<property name='Direction' type='i' access='read'/>"
++    "<property name='Number' type='s' access='read'/>"
++    "</interface></node>";
++  static const GDBusInterfaceVTable table = { .method_call = on_call_method,
++                                              .get_property = on_call_property };
++  g_autoptr (GDBusNodeInfo) node = NULL;
++  g_autoptr (GError) error = NULL;
++  g_autofree char *path = NULL;
++  const char *paths[] = { NULL, NULL };
++  const char *number = NULL;
++  guint slot = GPOINTER_TO_UINT (data);
++  const Line *line = &service.world.lines[slot];
++
++  g_assert_true (g_variant_lookup (properties, "number", "&s", &number));
++  note ("sim%u create %s", slot + 1, number);
++  /* The service keeps one right in flight mode, and it has one radio. */
++  if (line->manner == NO_CREATE || (service.world.flight && !is_help (number) && !line->wifi) ||
++      (!service.world.flight && !service.world.network && !line->wifi)) {
++    refuse (inv, "WrongState");
++    return TRUE;
++  }
++  if (service.call_state != MM_CALL_STATE_TERMINATED) {
++    refuse (inv, "Unauthorized");
++    return TRUE;
++  }
++  if (service.call_object)
++    g_dbus_connection_unregister_object (service.bus, service.call_object);
++  service.calls++;
++  service.call_slot = slot;
++  service.call_state = MM_CALL_STATE_UNKNOWN;
++  service.call_reason = MM_CALL_STATE_REASON_UNKNOWN;
++  g_free (service.call_number);
++  service.call_number = g_strdup (number);
++  paths[0] = path = g_strdup_printf (LINE_MM_ROOT "/Call/%u", service.calls);
++  node = g_dbus_node_info_new_for_xml (xml, &error);
++  g_assert_no_error (error);
++  service.call_object = g_dbus_connection_register_object (service.bus, path, node->interfaces[0],
++                                                           &table, NULL, NULL, &error);
++  g_assert_no_error (error);
++  mm_gdbus_modem_voice_set_calls (voice, paths);
++  mm_gdbus_modem_voice_emit_call_added (voice, path);
++  mm_gdbus_modem_voice_complete_create_call (voice, inv, path);
++  return TRUE;
++}
++
++
++static gboolean
++on_delete (MmGdbusModemVoice *voice, GDBusMethodInvocation *inv, const char *path, gpointer data)
++{
++  mm_gdbus_modem_voice_complete_delete_call (voice, inv);
++  mm_gdbus_modem_voice_emit_call_deleted (voice, path);
++  return TRUE;
++}
++
++
++static void
++on_authority_method (GDBusConnection *bus, const char *sender, const char *path, const char *iface,
++                     const char *method, GVariant *params, GDBusMethodInvocation *inv, gpointer data)
++{
++  gboolean only = service.world.lines[0].present != service.world.lines[1].present;
++  gboolean status = g_str_equal (method, "GetLineStatus");
++  GVariantBuilder rows;
++
++  if (g_str_equal (method, "GetFlightMode")) {
++    g_dbus_method_invocation_return_value (inv, g_variant_new ("(b)", service.world.flight));
++    return;
++  }
++  g_variant_builder_init (&rows, G_VARIANT_TYPE (status ? "a{o(outa{sv})}" : "a{o(outu)}"));
++  for (guint i = 0; i < 2; i++) {
++    g_autofree char *modem = g_strdup_printf (LINE_MM_ROOT "/Modem/%u", i);
++    g_autofree char *card = g_strdup_printf (LINE_MM_ROOT "/SIM/%u", i);
++
++    /* In flight mode a line has rights only over Wi-Fi. */
++    if (!service.world.lines[i].present ||
++        (service.world.flight && !service.world.lines[i].wifi))
++      continue;
++    if (status) {
++      GVariantBuilder fields = G_VARIANT_BUILDER_INIT (G_VARIANT_TYPE_VARDICT);
++
++      g_variant_builder_add (&fields, "{sv}", "only_line", g_variant_new_boolean (only));
++      g_variant_builder_add (&rows, "{o(outa{sv})}", modem, card, i + 1, (guint64) (i + 5), &fields);
++    } else {
++      g_variant_builder_add (&rows, "{o(outu)}", modem, card, i + 1, (guint64) (i + 5), 3u);
++    }
++  }
++  g_dbus_method_invocation_return_value (inv, g_variant_new (status ? "(ua{o(outa{sv})})" :
++                                                             "(ua{o(outu)})", 1u, &rows));
++}
++
++
++static GVariant *
++on_switch_get (GDBusConnection *bus, const char *sender, const char *path, const char *iface,
++               const char *key, GError **error, gpointer data)
++{
++  return g_variant_new_boolean (g_str_equal (key, "AirplaneMode") ? service.world.airplane :
++                                service.world.mobile_part);
++}
++
++
++static gboolean
++on_switch_set (GDBusConnection *bus, const char *sender, const char *path, const char *iface,
++               const char *key, GVariant *value, GError **error, gpointer data)
++{
++  note ("%s %s", key, g_variant_get_boolean (value) ? "on" : "off");
++  service.world.mobile_part = g_variant_get_boolean (value);
++  service.world.airplane = FALSE;
++  return TRUE;
++}
++
++
++/* The voice interface with the word by which our lines are known. */
++typedef struct { MmGdbusModemVoiceSkeleton parent; } StandInVoice;
++typedef struct { MmGdbusModemVoiceSkeletonClass parent; } StandInVoiceClass;
++static GType stand_in_voice_get_type (void);
++G_DEFINE_TYPE (StandInVoice, stand_in_voice, MM_GDBUS_TYPE_MODEM_VOICE_SKELETON)
++
++static GVariant *
++stand_in_voice_properties (GDBusInterfaceSkeleton *voice)
++{
++  g_autoptr (GVariant) usual =
++    G_DBUS_INTERFACE_SKELETON_CLASS (stand_in_voice_parent_class)->get_properties (voice);
++  g_autoptr (GVariant) sunk = g_variant_ref_sink (g_variant_ref (usual));
++  GVariantDict all;
++
++  g_variant_dict_init (&all, sunk);
++  g_variant_dict_insert (&all, "A22xCallManagement", "b", TRUE);
++  return g_variant_ref_sink (g_variant_dict_end (&all));
++}
++
++
++static void
++stand_in_voice_class_init (StandInVoiceClass *klass)
++{
++  G_DBUS_INTERFACE_SKELETON_CLASS (klass)->get_properties = stand_in_voice_properties;
++}
++
++
++static void
++stand_in_voice_init (StandInVoice *self)
++{
++}
++
++
++static void
++add_line (guint slot)
++{
++  g_autofree char *modem_path = g_strdup_printf (LINE_MM_ROOT "/Modem/%u", slot);
++  g_autofree char *card = g_strdup_printf (LINE_MM_ROOT "/SIM/%u", slot);
++  const char *cards[] = { slot == 0 ? card : "/", slot == 1 ? card : "/", NULL };
++  const char *numbers[] = { "112", NULL };
++  MmGdbusModem *modem = mm_gdbus_modem_skeleton_new ();
++  MmGdbusModemVoice *voice = g_object_new (stand_in_voice_get_type (), NULL);
++  static MmGdbusSim *sims[2];
++  g_autoptr (GError) error = NULL;
++
++  /* the names that the service gives to the two lines */
++  mm_gdbus_modem_set_plugin (modem, slot == 0 ? "a22x" : "a22x-ipc1");
++  mm_gdbus_modem_set_model (modem, "Stand-in");
++  mm_gdbus_modem_set_state (modem, MM_MODEM_STATE_SEARCHING);
++  mm_gdbus_modem_set_unlock_required (modem, MM_MODEM_LOCK_NONE);
++  mm_gdbus_modem_set_sim (modem, card);
++  mm_gdbus_modem_set_sim_slots (modem, cards);
++  mm_gdbus_modem_set_primary_sim_slot (modem, slot + 1);
++  if (!sims[slot]) {
++    sims[slot] = mm_gdbus_sim_skeleton_new ();
++    mm_gdbus_sim_set_active (sims[slot], TRUE);
++    /* Only the first line names a number, like the service. */
++    if (slot == 0)
++      mm_gdbus_sim_set_emergency_numbers (sims[slot], numbers);
++    g_dbus_interface_skeleton_export (G_DBUS_INTERFACE_SKELETON (sims[slot]), service.bus, card,
++                                      &error);
++    g_assert_no_error (error);
++  }
++  g_signal_connect (voice, "handle-create-call", G_CALLBACK (on_create), GUINT_TO_POINTER (slot));
++  g_signal_connect (voice, "handle-delete-call", G_CALLBACK (on_delete), NULL);
++  service.objects[slot] = mm_gdbus_object_skeleton_new (modem_path);
++  mm_gdbus_object_skeleton_set_modem (service.objects[slot], modem);
++  mm_gdbus_object_skeleton_set_modem_voice (service.objects[slot], voice);
++  g_object_unref (modem);
++  g_object_unref (voice);
++  g_dbus_object_manager_server_export (service.manager,
++                                       G_DBUS_OBJECT_SKELETON (service.objects[slot]));
++}
++
++
++static gboolean
++apply_world (gpointer world)
++{
++  service.world = *(World *) world;
++  service.call_state = MM_CALL_STATE_TERMINATED;
++  for (guint i = 0; i < 2; i++) {
++    g_autofree char *path = g_strdup_printf (LINE_MM_ROOT "/Modem/%u", i);
++
++    if (service.world.lines[i].present && !service.objects[i])
++      add_line (i);
++    if (!service.world.lines[i].present && service.objects[i]) {
++      g_dbus_object_manager_server_unexport (service.manager, path);
++      g_clear_object (&service.objects[i]);
++    }
++  }
++  refresh_lines ();
++  return G_SOURCE_REMOVE;
++}
++
++
++static gpointer
++service_thread (gpointer ready)
++{
++  static const char authority_xml[] =
++    "<node><interface name='" LINE_AUTH_IFACE "'>"
++    "<method name='GetMobileLines'>"
++    "<arg type='u' direction='out'/><arg type='a{o(outu)}' direction='out'/></method>"
++    "<method name='GetLineStatus'>"
++    "<arg type='u' direction='out'/><arg type='a{o(outa{sv})}' direction='out'/></method>"
++    "<method name='GetFlightMode'><arg type='b' direction='out'/></method>"
++    "<signal name='Changed'/>"
++    "</interface></node>";
++  static const char switch_xml[] =
++    "<node><interface name='org.gnome.SettingsDaemon.Rfkill'>"
++    "<property name='AirplaneMode' type='b' access='readwrite'/>"
++    "<property name='WwanAirplaneMode' type='b' access='readwrite'/>"
++    "</interface></node>";
++  static const GDBusInterfaceVTable authority = { .method_call = on_authority_method };
++  static const GDBusInterfaceVTable rfkill = { .get_property = on_switch_get,
++                                               .set_property = on_switch_set };
++  g_autoptr (GMainLoop) loop = NULL;
++  g_autoptr (GError) error = NULL;
++
++  service.context = g_main_context_new ();
++  loop = g_main_loop_new (service.context, FALSE);
++  g_main_context_push_thread_default (service.context);
++  service.bus = g_dbus_connection_new_for_address_sync (g_getenv ("DBUS_SESSION_BUS_ADDRESS"),
++                                                        G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT |
++                                                        G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION,
++                                                        NULL, NULL, &error);
++  g_assert_no_error (error);
++  e2e_export (service.bus, "org.gnome.SettingsDaemon.Rfkill", "/org/gnome/SettingsDaemon/Rfkill",
++              switch_xml, &rfkill);
++  service.manager = g_dbus_object_manager_server_new (LINE_MM_ROOT);
++  g_dbus_object_manager_server_set_connection (service.manager, service.bus);
++  e2e_export (service.bus, LINE_MM_NAME, LINE_MM_ROOT, authority_xml, &authority);
++  g_async_queue_push (ready, GINT_TO_POINTER (TRUE));
++  g_async_queue_unref (ready);
++  g_main_loop_run (loop);
++  return NULL;
++}
++
++
++static void
++on_message (CallsMessageSource *source, const char *text, GtkMessageType type, gpointer data)
++{
++  g_free (message);
++  message = g_strdup (text);
++}
++
++
++/* Also after a number that nobody can dial: the application hears it at once. */
++static void
++set_world (World world)
++{
++  GListModel *origins = calls_manager_get_origins (calls_manager_get_default ());
++  g_autoptr (GSource) source = g_idle_source_new ();
++  guint lines = world.lines[0].present + world.lines[1].present;
++
++  world.airplane = world.flight && !world.lines[0].wifi && !world.lines[1].wifi;
++  world.mobile_part = world.flight;
++  g_source_set_callback (source, apply_world, &world, NULL);
++  g_source_attach (source, service.context);
++  while (!g_source_is_destroyed (source))
++    g_usleep (1000);
++  WAIT_UNTIL (g_list_model_get_n_items (origins) == lines, 10);
++  /* the cards and the rights of the lines are read */
++  e2e_pump (0.3);
++  for (guint i = 0; i < lines; i++) {
++    g_autoptr (CallsOrigin) origin = g_list_model_get_item (origins, i);
++    gboolean wifi = world.lines[0].present && i == 0 ? world.lines[0].wifi : world.lines[1].wifi;
++
++    WAIT_UNTIL (calls_origin_is_available (origin) == (wifi || (!world.flight && world.network)), 10);
++  }
++  g_mutex_lock (&log_lock);
++  g_string_truncate (log_text, 0);
++  g_mutex_unlock (&log_lock);
++  g_clear_pointer (&message, g_free);
++}
++
++
++static void
++expect_log (const char *text)
++{
++  gint64 end = g_get_monotonic_time () + 10 * G_TIME_SPAN_SECOND;
++  g_autofree char *last = NULL;
++
++  for (;;) {
++    g_free (last);
++    last = read_log ();
++    if (g_str_equal (last, text))
++      break;
++    if (g_get_monotonic_time () > end)
++      g_assert_cmpstr (last, ==, text);
++    e2e_pump (0.02);
++  }
++  /* and nothing more */
++  e2e_pump (0.6);
++  g_free (last);
++  last = read_log ();
++  g_assert_cmpstr (last, ==, text);
++}
++
++
++static gboolean
++is_dialpad (GtkWidget *w, gconstpointer unused)
++{
++  return CUI_IS_DIALPAD (w) && gtk_widget_get_ancestor (w, CALLS_TYPE_NEW_CALL_BOX);
++}
++
++
++static gboolean
++is_dial_button (GtkWidget *w, gconstpointer unused)
++{
++  GtkWidget *icon = GTK_IS_BUTTON (w) ? gtk_button_get_child (GTK_BUTTON (w)) : NULL;
++
++  return GTK_IS_IMAGE (icon) &&
++         !g_strcmp0 (gtk_image_get_icon_name (GTK_IMAGE (icon)), "call-start-symbolic");
++}
++
++
++static gboolean
++is_question (GtkWidget *w, gconstpointer unused)
++{
++  return ADW_IS_ALERT_DIALOG (w) && gtk_widget_get_mapped (w);
++}
++
++
++static void
++press_dial (const char *number)
++{
++  GtkWidget *pad = NULL, *button;
++
++  WAIT_UNTIL ((pad = e2e_find (is_dialpad, NULL)), 10);
++  cui_dialpad_set_number (CUI_DIALPAD (pad), number);
++  button = e2e_find_below (pad, is_dial_button, NULL);
++  g_assert_nonnull (button);
++  g_signal_emit_by_name (button, "clicked");
++}
++
++
++static void
++on_lock_screen_reply (GObject *bus, GAsyncResult *result, gpointer out)
++{
++  g_autoptr (GError) error = NULL;
++  g_autoptr (GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (bus), result, &error);
++
++  if (error)
++    g_dbus_error_strip_remote_error (error);
++  *(char **) out = g_strdup (reply ? "" : error->message);
++}
++
++
++/* What the lock screen does, and the text that it shows. */
++static char *
++press_lock_screen (GApplication *app, const char *number)
++{
++  char *answer = NULL;
++
++  g_dbus_connection_call (g_application_get_dbus_connection (app), "org.gnome.Calls",
++                          "/org/gnome/Calls", "org.gnome.Calls.EmergencyCalls",
++                          "CallEmergencyContact", g_variant_new ("(s)", number), NULL,
++                          0, -1, NULL, on_lock_screen_reply, &answer);
++  WAIT_UNTIL (answer, 25);
++  return answer;
++}
++
++
++static void
++hang_up (void)
++{
++  e2e_hang_up_all ();
++  e2e_pump (0.1);
++}
++
++
++/* One card in either slot, or two, with and without Wi-Fi that serves no line. */
++static void
++check_flight (GApplication *app)
++{
++  const struct {
++    gboolean    first, second;
++    const char *line;
++  } cards[] = { { TRUE, FALSE, "sim1" }, { FALSE, TRUE, "sim2" }, { TRUE, TRUE, "sim1" } };
++  const char *numbers[] = { "112", "110" };
++
++  for (guint i = 0; i < G_N_ELEMENTS (cards); i++) {
++    for (guint n = 0; n < G_N_ELEMENTS (numbers); n++) {
++      for (guint lock = 0; lock < 2; lock++) {
++        const char *line = cards[i].line;
++        /* As in Android the switch goes off and stays off. */
++        g_autofree char *log = g_strdup_printf ("%s create %s, %s start, flight ends, "
++                                                "AirplaneMode off, %s dials",
++                                                line, numbers[n], line, line);
++
++        set_world ((World) { { { cards[i].first }, { cards[i].second } }, .flight = TRUE });
++        if (lock) {
++          g_autofree char *answer = press_lock_screen (app, numbers[n]);
++
++          g_assert_cmpstr (answer, ==, "");
++        } else {
++          press_dial (numbers[n]);
++        }
++        expect_log (log);
++        g_assert_null (message);
++        g_assert_cmpuint (e2e_calls_to (numbers[n]), ==, 1);
++        hang_up ();
++      }
++    }
++  }
++}
++
++
++/* Wi-Fi was turned on again and serves a line. The mobile radio is still off. */
++static void
++check_flight_with_wifi (GApplication *app)
++{
++  for (guint slot = 0; slot < 2; slot++) {
++    World world = { .flight = TRUE };
++    g_autofree char *answer = NULL;
++    g_autofree char *log = NULL;
++
++    world.lines[slot] = (Line) { TRUE, TRUE };
++    set_world (world);
++    answer = press_lock_screen (app, "112");
++    g_assert_cmpstr (answer, ==, "");
++    log = g_strdup_printf ("sim%u create 112, sim%u start, flight ends, WwanAirplaneMode off, "
++                           "sim%u dials", slot + 1, slot + 1, slot + 1);
++    expect_log (log);
++    hang_up ();
++  }
++}
++
++
++/* The first line cannot. Android asks the other one then. */
++static void
++check_other_line (GApplication *app)
++{
++  const struct {
++    Manner      manner;
++    const char *log;
++  } cases[] = {
++    { NO_CREATE, "sim1 create 112, sim2 create 112, sim2 start, flight ends, AirplaneMode off, "
++                 "sim2 dials" },
++    { NO_START, "sim1 create 112, sim1 start, sim2 create 112, sim2 start, flight ends, "
++                "AirplaneMode off, sim2 dials" },
++    { NO_NETWORK, "sim1 create 112, sim1 start, flight ends, AirplaneMode off, "
++                  "sim1 has no network, sim2 create 112, sim2 start, sim2 dials" },
++  };
++
++  for (guint i = 0; i < G_N_ELEMENTS (cases); i++) {
++    for (guint lock = 0; lock < 2; lock++) {
++      set_world ((World) { { { TRUE, FALSE, cases[i].manner }, { TRUE } }, .flight = TRUE });
++      if (cases[i].manner == NO_START)
++        g_test_expect_message ("CallsMMOrigin", G_LOG_LEVEL_WARNING, "*Error starting a call*");
++      if (lock) {
++        g_autofree char *answer = press_lock_screen (app, "112");
++
++        g_assert_cmpstr (answer, ==, "");
++      } else {
++        press_dial ("112");
++      }
++      expect_log (cases[i].log);
++      if (cases[i].manner == NO_START)
++        g_test_assert_expected_messages ();
++      /* The other line does it, so there is nothing to tell. */
++      g_assert_null (message);
++      g_assert_cmpuint (e2e_calls_to ("112"), ==, 1);
++      hang_up ();
++    }
++  }
++}
++
++
++/* Every line is asked once, and then the user hears it in plain words. */
++static void
++check_nobody_can (GApplication *app)
++{
++  g_autofree char *answer = NULL;
++
++  set_world ((World) { { { TRUE, FALSE, NO_CREATE }, { TRUE, FALSE, NO_CREATE } }, .flight = TRUE });
++  press_dial ("110");
++  expect_log ("sim1 create 110, sim2 create 110");
++  g_assert_cmpstr (message, ==, REFUSAL);
++  answer = press_lock_screen (app, "110");
++  g_assert_cmpstr (answer, ==, REFUSAL);
++  expect_log ("sim1 create 110, sim2 create 110, sim1 create 110, sim2 create 110");
++}
++
++
++/* It may have gone out. A second one would be a second call for help. */
++static void
++check_perhaps_dialed (void)
++{
++  set_world ((World) { { { TRUE, FALSE, DIALS_FIRST }, { TRUE } }, .flight = TRUE });
++  g_test_expect_message ("CallsMMOrigin", G_LOG_LEVEL_WARNING, "*Error starting a call*");
++  press_dial ("112");
++  expect_log ("sim1 create 112, sim1 start");
++  g_test_assert_expected_messages ();
++  g_assert_cmpstr (message, ==, REFUSAL);
++}
++
++
++/* The user ends it while the service waits for the network. */
++static void
++check_hang_up (void)
++{
++  set_world ((World) { { { TRUE, FALSE, NO_NETWORK }, { TRUE } }, .flight = TRUE });
++  press_dial ("112");
++  WAIT_UNTIL (e2e_calls_to ("112") == 1, 10);
++  WAIT_UNTIL (({ g_autofree char *now = read_log (); strstr (now, "flight ends") != NULL; }), 10);
++  e2e_hang_up_all ();
++  e2e_pump (1);
++  {
++    g_autofree char *log = read_log ();
++
++    g_assert_nonnull (strstr (log, "sim1 hangs up"));
++    g_assert_null (strstr (log, "sim2"));
++    g_assert_null (strstr (log, "dials"));
++  }
++  g_assert_null (message);
++}
++
++
++static void
++check_no_card (GApplication *app)
++{
++  g_autofree char *answer = NULL;
++
++  set_world ((World) { .flight = TRUE });
++  press_dial ("112");
++  expect_log ("");
++  g_assert_cmpstr (message, ==, REFUSAL);
++  answer = press_lock_screen (app, "112");
++  g_assert_cmpstr (answer, ==, REFUSAL);
++}
++
++
++/* Any other number stays where it is, with the reason, unless Wi-Fi serves. */
++static void
++check_ordinary (GApplication *app)
++{
++  for (guint cards = 1; cards <= 3; cards++) {
++    set_world ((World) { { { cards & 1 }, { cards >> 1 } }, .flight = TRUE });
++    press_dial (ORDINARY);
++    WAIT_UNTIL (message, 10);
++    g_assert_cmpstr (message, ==, "Airplane mode is on. Turn it off to make a call.");
++    expect_log ("");
++  }
++  for (guint slot = 0; slot < 2; slot++) {
++    World world = { .flight = TRUE };
++    g_autofree char *log = g_strdup_printf ("sim%u create " ORDINARY ", sim%u start, sim%u dials",
++                                            slot + 1, slot + 1, slot + 1);
++    GtkWidget *question;
++
++    world.lines[slot] = (Line) { TRUE, TRUE };
++    set_world (world);
++    press_dial (ORDINARY);
++    /* After a change of cards the user may be asked for the line. */
++    e2e_pump (0.3);
++    if ((question = e2e_find (is_question, NULL))) {
++      g_signal_emit_by_name (question, "response::line-0", "line-0");
++      adw_dialog_force_close (ADW_DIALOG (question));
++    }
++    expect_log (log);
++    hang_up ();
++  }
++  /* without flight mode and without a network, as before */
++  set_world ((World) { { { TRUE }, { TRUE } } });
++  press_dial (ORDINARY);
++  WAIT_UNTIL (message, 10);
++  g_assert_cmpstr (message, ==, "No line is available to call.");
++  expect_log ("");
++}
++
++
++/* Without flight mode nobody touches the switch. */
++static void
++check_ground (GApplication *app)
++{
++  for (guint slot = 0; slot < 2; slot++) {
++    World world = { .network = TRUE };
++    g_autofree char *log = g_strdup_printf ("sim%u create 112, sim%u start, sim%u dials",
++                                            slot + 1, slot + 1, slot + 1);
++    g_autofree char *answer = NULL;
++
++    world.lines[slot] = (Line) { TRUE };
++    set_world (world);
++    answer = press_lock_screen (app, "112");
++    g_assert_cmpstr (answer, ==, "");
++    expect_log (log);
++    hang_up ();
++  }
++  /* no network at all: the service itself says no, for each line */
++  set_world ((World) { { { TRUE }, { TRUE } } });
++  press_dial ("112");
++  expect_log ("sim1 create 112, sim2 create 112");
++  g_assert_cmpstr (message, ==, REFUSAL);
++}
++
++
++static void
++scenario (GApplication *app)
++{
++  g_signal_connect (calls_manager_get_default (), "message", G_CALLBACK (on_message), NULL);
++  check_flight (app);
++  check_flight_with_wifi (app);
++  check_other_line (app);
++  check_nobody_can (app);
++  check_perhaps_dialed ();
++  check_hang_up ();
++  check_no_card (app);
++  check_ordinary (app);
++  check_ground (app);
++}
++
++
++static void
++test_emergency (void)
++{
++  g_autoptr (GAsyncQueue) ready = g_async_queue_new ();
++  g_autoptr (GThread) thread = NULL;
++  World world = { { { TRUE }, { TRUE } }, .flight = TRUE };
++
++  log_text = g_string_new (NULL);
++  e2e_start_daemons ();
++  thread = g_thread_new ("service", service_thread, g_async_queue_ref (ready));
++  g_async_queue_pop (ready);
++  g_main_context_invoke (service.context, apply_world, &world);
++  e2e.plugin = "mm";
++  e2e_run (scenario);
++}
++
++
++int
++main (int argc, char **argv)
++{
++  e2e_init (&argc, &argv);
++  g_test_add_func ("/Calls/e2e/emergency", test_emergency);
++  return g_test_run ();
++}

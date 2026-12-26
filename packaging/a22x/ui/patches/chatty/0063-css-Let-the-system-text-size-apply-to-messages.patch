@@ -1,0 +1,56 @@
+From b9f62752c85b07b337dc4cb7d4c3a2e92f10cba7 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 02:46:57 +0100
+Subject: [PATCH 63/64] css: Let the system text size apply to messages
+
+Sizes in px ignore the text scaling factor, so message bubbles stayed small with large text. The sizes in pt are the same at the default scale.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/css/style.css | 10 +++++-----
+ 1 file changed, 5 insertions(+), 5 deletions(-)
+
+diff --git a/src/css/style.css b/src/css/style.css
+index 4f6c142..f872e54 100644
+--- a/src/css/style.css
++++ b/src/css/style.css
+@@ -61,11 +61,11 @@ calendar.narrow > grid > label {
+ }
+ 
+ .message_author {
+-  font-size: 12px;
++  font-size: 9pt;
+ }
+ 
+ .message_bubble {
+-  font-size: 15px;
++  font-size: 11.25pt;
+   color: @theme_fg_color;
+   border-radius: 9px;
+   box-shadow: 0 1px 1px 0 rgba(0,0,0,.05),  0 1px 2px 2px rgba(0,0,0,.05);
+@@ -73,7 +73,7 @@ calendar.narrow > grid > label {
+ }
+ 
+ .message_footer {
+-  font-size: 12px;
++  font-size: 9pt;
+ }
+ 
+ .bubble_white {
+@@ -90,11 +90,11 @@ calendar.narrow > grid > label {
+ 
+ .bubble_purple {
+   background-color: alpha(#c061cb, .8);
+-  font-size: 14px;
++  font-size: 10.5pt;
+ }
+ 
+ .label_disclaim {
+-  font-size: 16px;
++  font-size: 12pt;
+   font-weight: bold;
+   padding-top: 120px;
+   padding-bottom: 20px;
+-- 
+2.56.1
+

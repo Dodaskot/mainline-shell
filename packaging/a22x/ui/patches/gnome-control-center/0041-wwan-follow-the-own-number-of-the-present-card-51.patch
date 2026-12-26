@@ -1,0 +1,47 @@
+The own number was read once when the dialog opened. Follow the property,
+so that another card never keeps the number of the last one.
+Group: 1.
+---
+--- a/panels/wwan/cc-wwan-details-dialog.c
++++ b/panels/wwan/cc-wwan-details-dialog.c
+@@ -288,6 +288,16 @@
+ }
+ 
+ static void
++cc_wwan_details_update_numbers (CcWwanDetailsDialog *self)
++{
++    g_autofree char *numbers = cc_wwan_device_dup_own_numbers (self->device);
++    gboolean known = numbers && *numbers;
++
++    gtk_widget_set_visible (GTK_WIDGET (self->own_numbers), known);
++    cc_list_row_set_secondary_label (self->own_numbers, known ? numbers : "");
++}
++
++static void
+ cc_wwan_details_dialog_set_property (GObject *object, guint prop_id, const GValue *value, GParamSpec *pspec)
+ {
+     CcWwanDetailsDialog *self = CC_WWAN_DETAILS_DIALOG (object);
+@@ -306,18 +316,17 @@
+ cc_wwan_details_dialog_constructed (GObject *object)
+ {
+     CcWwanDetailsDialog *self = CC_WWAN_DETAILS_DIALOG (object);
+-    g_autofree char *numbers = NULL;
+ 
+     G_OBJECT_CLASS (cc_wwan_details_dialog_parent_class)->constructed (object);
+ 
+     g_signal_connect_object (self->device, "notify::signal", G_CALLBACK (cc_wwan_details_signal_changed_cb), self,
+                              G_CONNECT_SWAPPED);
+ 
+-    numbers = cc_wwan_device_dup_own_numbers (self->device);
+-    gtk_widget_set_visible (GTK_WIDGET (self->own_numbers), !!numbers);
+-
+-    if (numbers)
+-        cc_list_row_set_secondary_label (self->own_numbers, numbers);
++    /* Another card has another number or none. */
++    if (cc_wwan_device_get_modem_proxy (self->device))
++        g_signal_connect_object (cc_wwan_device_get_modem_proxy (self->device), "notify::own-numbers",
++                                 G_CALLBACK (cc_wwan_details_update_numbers), self, G_CONNECT_SWAPPED);
++    cc_wwan_details_update_numbers (self);
+ 
+     cc_wwan_details_signal_changed_cb (self);
+     cc_wwan_details_update_hardware_details (self);

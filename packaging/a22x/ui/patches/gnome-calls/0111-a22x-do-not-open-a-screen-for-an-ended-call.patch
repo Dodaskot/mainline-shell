@@ -1,0 +1,80 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Tue, 22 Dec 2026 05:14:25 +0100
+Subject: [PATCH 111/112] ui-call-data: Do not open a screen for a call that
+ already ended
+
+An incoming call can end before its provider announces it. Such a call was
+treated like any other call that is not ringing. Its page opened at once and
+took the focus of the call window from a conversation in progress, until the
+provider deleted the call.
+
+Keep the call for the history and leave its user interface inactive. The
+result of an outgoing call is still shown.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ src/calls-ui-call-data.c |  5 +++++
+ tests/test-ui-call.c     | 26 ++++++++++++++++++++++++++
+ 2 files changed, 31 insertions(+)
+
+diff --git a/src/calls-ui-call-data.c b/src/calls-ui-call-data.c
+index c9a1662..13651f9 100644
+--- a/src/calls-ui-call-data.c
++++ b/src/calls-ui-call-data.c
+@@ -809,6 +809,11 @@ calls_ui_call_data_constructed (GObject *object)
+     g_object_set_data_full (object, "calls-a22x-context", context, g_object_unref);
+   }
+ 
++  /* An incoming call can end before its provider learns about it. It belongs
++   * in the history, but has no screen to show and must not cover another call. */
++  if (calls_call_get_inbound (self->call) && self->state == CUI_CALL_STATE_DISCONNECTED)
++    return;
++
+   if (!calls_call_get_inbound (self->call) || self->state != CUI_CALL_STATE_INCOMING) {
+     set_ui_active (self, TRUE);
+     return;
+diff --git a/tests/test-ui-call.c b/tests/test-ui-call.c
+index 4bffb9f..4737cb6 100644
+--- a/tests/test-ui-call.c
++++ b/tests/test-ui-call.c
+@@ -102,6 +102,31 @@ test_cui_call_properties (void)
+ }
+ 
+ 
++static void
++test_cui_call_already_ended (void)
++{
++  const CallsCallState states[] = {
++    CALLS_CALL_STATE_DISCONNECTED, CALLS_CALL_STATE_ACTIVE, CALLS_CALL_STATE_HELD
++  };
++
++  for (guint i = 0; i < 2 * G_N_ELEMENTS (states); i++) {
++    gboolean inbound = i % 2;
++    CallsCallState state = states[i / 2];
++    g_autoptr (CallsMockCall) mock_call = g_object_new (CALLS_TYPE_MOCK_CALL,
++                                                        "inbound", inbound,
++                                                        NULL);
++    g_autoptr (CallsUiCallData) ui_call = NULL;
++
++    calls_call_set_state (CALLS_CALL (mock_call), state);
++    ui_call = calls_ui_call_data_new (CALLS_CALL (mock_call), "test-id");
++    /* A page takes the focus of the window from a call in progress. Keep
++     * reporting how the user's own call ended. */
++    g_assert_cmpint (calls_ui_call_data_get_ui_active (ui_call), ==,
++                     !inbound || state != CALLS_CALL_STATE_DISCONNECTED);
++  }
++}
++
++
+ int
+ main (int   argc,
+       char *argv[])
+@@ -112,6 +137,7 @@ main (int   argc,
+   g_test_add_func ("/Calls/UI/type_mapping", (GTestFunc) test_cui_call_type_mapping);
+   g_test_add_func ("/Calls/UI/call_properties", (GTestFunc) test_cui_call_properties);
+   g_test_add_func ("/Calls/UI/active_time", (GTestFunc) test_cui_call_active_time);
++  g_test_add_func ("/Calls/UI/already_ended", (GTestFunc) test_cui_call_already_ended);
+ 
+   g_test_run ();
+ }

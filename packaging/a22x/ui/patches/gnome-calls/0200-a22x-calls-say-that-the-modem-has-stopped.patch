@@ -1,0 +1,613 @@
+From 782addba05dd15312828bae6850fea2e7d06443d Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Fri, 25 Dec 2026 02:06:20 +0100
+Subject: [PATCH] a22x: calls: say that the modem has stopped
+
+After the modem has failed there is no line any more, and the application
+told that no line is available, as in a cellar. Now a banner and the answer
+to a dialed number say that only a restart of the phone helps, and so does
+the refusal of an emergency call, from the lock screen as well. A missing
+card has a reason of its own, and a service which is still starting gets
+some seconds.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ plugins/provider/mm/calls-mm-provider.c | 38 +++++++++-
+ plugins/provider/mm/modem-stopped.h     | 78 ++++++++++++++++++++
+ po/POTFILES.in                          |  1 +
+ po/de.po                                |  8 ++
+ po/uk.po                                |  8 ++
+ src/calls-emergency-dial.c              |  5 +-
+ src/calls-main-window.c                 |  7 +-
+ src/calls-manager.c                     |  5 ++
+ src/calls-manager.h                     |  1 +
+ src/calls-modem-stopped.c               | 34 +++++++++
+ src/calls-modem-stopped.h               | 12 +++
+ src/calls-new-call-box.c                |  5 +-
+ src/meson.build                         |  1 +
+ tests/test-e2e-emergency.c              | 97 +++++++++++++++++++++++++
+ 14 files changed, 295 insertions(+), 5 deletions(-)
+ create mode 100644 plugins/provider/mm/modem-stopped.h
+ create mode 100644 src/calls-modem-stopped.c
+ create mode 100644 src/calls-modem-stopped.h
+
+diff --git a/plugins/provider/mm/calls-mm-provider.c b/plugins/provider/mm/calls-mm-provider.c
+index d71f2bc..c4f274c 100644
+--- a/plugins/provider/mm/calls-mm-provider.c
++++ b/plugins/provider/mm/calls-mm-provider.c
+@@ -28,9 +28,12 @@
+ #include "calls-provider.h"
+ #include "calls-mm-origin.h"
+ #include "calls-message-source.h"
++#include "calls-modem-stopped.h"
+ #include "calls-origin.h"
+ #include "calls-util.h"
+ 
++#include "modem-stopped.h"
++
+ #include <libmm-glib.h>
+ #include <libpeas.h>
+ #include <glib/gi18n.h>
+@@ -53,6 +56,7 @@ struct _CallsMMProvider {
+   GListStore   *origins;
+ 
+   GCancellable *cancellable;
++  ModemStopped  stopped;
+ };
+ 
+ static void calls_mm_provider_message_source_interface_init (CallsMessageSourceInterface *iface);
+@@ -81,7 +85,9 @@ update_status (CallsMMProvider *self)
+ {
+   const gchar *s;
+ 
+-  if (!self->mm) {
++  if (self->stopped.stopped) {
++    s = calls_modem_stopped_get_text ();
++  } else if (!self->mm) {
+     s = _("ModemManager unavailable");
+   } else if (g_list_model_get_n_items (G_LIST_MODEL (self->origins)) == 0) {
+     s = _("No voice-capable modem available");
+@@ -417,6 +423,23 @@ object_removed_cb (CallsMMProvider *self,
+ }
+ 
+ 
++static void
++modem_stopped_cb (gpointer data)
++{
++  CallsMMProvider *self = data;
++
++  calls_modem_stopped_set (self->stopped.stopped);
++  update_status (self);
++}
++
++
++static void
++modems_changed_cb (CallsMMProvider *self)
++{
++  modem_stopped_update (&self->stopped, (GDBusObjectManager *) self->mm);
++}
++
++
+ static void
+ mm_manager_new_cb (GDBusConnection *connection,
+                    GAsyncResult    *res,
+@@ -425,6 +448,8 @@ mm_manager_new_cb (GDBusConnection *connection,
+   g_autoptr (GTask) task = request;
+   g_autoptr (GError) error = NULL;
+   g_autoptr (MMManager) manager = mm_manager_new_finish (res, &error);
++  static const char *const changes[] = { "object-added", "object-removed", "interface-added",
++                                         "interface-removed", "interface-proxy-properties-changed" };
+   CallsMMProvider *self = g_task_get_source_object (task);
+ 
+   if (g_task_get_cancellable (task) != self->cancellable ||
+@@ -455,8 +480,12 @@ mm_manager_new_cb (GDBusConnection *connection,
+                             "object-removed",
+                             G_CALLBACK (object_removed_cb), self);
+ 
++  for (guint i = 0; i < G_N_ELEMENTS (changes); i++)
++    g_signal_connect_swapped (self->mm, changes[i], G_CALLBACK (modems_changed_cb), self);
++
+   update_status (self);
+   add_mm_objects (self);
++  modems_changed_cb (self);
+ }
+ 
+ 
+@@ -493,6 +522,7 @@ mm_vanished_cb (GDBusConnection *connection,
+   g_clear_object (&self->mm);
+ 
+   clear_origins (self);
++  modems_changed_cb (self);
+   update_status (self);
+ }
+ 
+@@ -558,6 +588,10 @@ dispose (GObject *object)
+   g_cancellable_cancel (self->cancellable);
+   g_clear_object (&self->cancellable);
+ 
++  modem_stopped_clear (&self->stopped);
++  calls_modem_stopped_set (FALSE);
++  if (self->mm)
++    g_signal_handlers_disconnect_by_data (self->mm, self);
+   g_clear_object (&self->mm);
+ 
+   g_clear_handle_id (&self->watch_id, g_bus_unwatch_name);
+@@ -613,6 +647,8 @@ static void
+ calls_mm_provider_init (CallsMMProvider *self)
+ {
+   self->status = g_strdup (_("Initialized"));
++  self->stopped.changed = modem_stopped_cb;
++  self->stopped.data = self;
+   self->origins = g_list_store_new (CALLS_TYPE_ORIGIN);
+ }
+ 
+diff --git a/plugins/provider/mm/modem-stopped.h b/plugins/provider/mm/modem-stopped.h
+new file mode 100644
+index 0000000..6995746
+--- /dev/null
++++ b/plugins/provider/mm/modem-stopped.h
+@@ -0,0 +1,78 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * The mobile modem has stopped and does not come back before the phone starts
++ * again. The same file is in Phosh, Calls and Settings.
++ */
++#pragma once
++
++#include <libmm-glib.h>
++
++/* A service which is still starting can say the same for a moment. */
++#define MODEM_STOPPED_SECONDS 5
++
++typedef struct {
++  gboolean   stopped;
++  guint      timer;
++  void     (*changed) (gpointer data);
++  gpointer   data;
++} ModemStopped;
++
++
++/* Every modem has failed, and not for want of a card, which has a reason of
++ * its own. One failed modem beside a working one is not this case. */
++static inline gboolean
++modem_stopped_look (GDBusObjectManager *manager)
++{
++  GList *objects = manager ? g_dbus_object_manager_get_objects (manager) : NULL;
++  gboolean working = FALSE, failed = FALSE;
++
++  for (GList *l = objects; l; l = l->next) {
++    MMModem *modem = MM_IS_OBJECT (l->data) ? mm_object_peek_modem (MM_OBJECT (l->data)) : NULL;
++
++    if (!modem)
++      continue;
++    if (mm_modem_get_state (modem) == MM_MODEM_STATE_FAILED &&
++        mm_modem_get_state_failed_reason (modem) == MM_MODEM_STATE_FAILED_REASON_UNKNOWN)
++      failed = TRUE;
++    else
++      working = TRUE;
++  }
++  g_list_free_full (objects, g_object_unref);
++  return failed && !working;
++}
++
++
++static inline gboolean
++modem_stopped_timeout (gpointer data)
++{
++  ModemStopped *self = data;
++
++  self->timer = 0;
++  self->stopped = TRUE;
++  self->changed (self->data);
++  return G_SOURCE_REMOVE;
++}
++
++
++/* After every change of the modems. */
++static inline void
++modem_stopped_update (ModemStopped *self, GDBusObjectManager *manager)
++{
++  if (modem_stopped_look (manager)) {
++    if (!self->stopped && !self->timer)
++      self->timer = g_timeout_add_seconds (MODEM_STOPPED_SECONDS, modem_stopped_timeout, self);
++    return;
++  }
++  g_clear_handle_id (&self->timer, g_source_remove);
++  if (self->stopped) {
++    self->stopped = FALSE;
++    self->changed (self->data);
++  }
++}
++
++
++static inline void
++modem_stopped_clear (ModemStopped *self)
++{
++  g_clear_handle_id (&self->timer, g_source_remove);
++  self->stopped = FALSE;
++}
+diff --git a/po/POTFILES.in b/po/POTFILES.in
+index 755ad65..7d9d619 100644
+--- a/po/POTFILES.in
++++ b/po/POTFILES.in
+@@ -18,6 +18,7 @@ src/calls-dial-shortcut.c
+ src/calls-emergency-call-types.c
+ src/calls-emergency-dial.c
+ src/calls-main-window.c
++src/calls-modem-stopped.c
+ src/calls-notifier.c
+ src/calls-speed-dial.c
+ src/calls-ring-extra.c
+diff --git a/po/de.po b/po/de.po
+index 8bdb9ad..6a526d8 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -1382,6 +1382,14 @@ msgstr "Anrufe werden verbunden…"
+ msgid "Airplane mode is on. Turn it off to make a call."
+ msgstr "Der Flugmodus ist eingeschaltet. Schalten Sie ihn aus, um anzurufen."
+ 
++#: src/calls-modem-stopped.c
++msgid "The mobile service has stopped. Restart the phone."
++msgstr "Mobilfunk ist ausgefallen. Starten Sie das Telefon neu."
++
++#: src/calls-emergency-dial.c
++msgid "This phone cannot call the emergency number right now. Use another phone, or restart this one."
++msgstr "Dieses Telefon kann die Notrufnummer gerade nicht anrufen. Benutzen Sie ein anderes Telefon oder starten Sie dieses neu."
++
+ #: src/calls-new-call-box.c
+ msgid "No line is available to call."
+ msgstr "Keine Leitung ist zum Anrufen verfügbar."
+diff --git a/po/uk.po b/po/uk.po
+index f92ba2d..3d62bf6 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -639,6 +639,14 @@ msgstr "Утримуваний виклик завершено"
+ msgid "The call is being transferred"
+ msgstr "Виклик переводиться"
+ 
++#: src/calls-modem-stopped.c
++msgid "The mobile service has stopped. Restart the phone."
++msgstr "Мобільний зв’язок зупинився. Перезапустіть телефон."
++
++#: src/calls-emergency-dial.c
++msgid "This phone cannot call the emergency number right now. Use another phone, or restart this one."
++msgstr "Цей телефон зараз не може подзвонити на екстрений номер. Скористайтеся іншим телефоном або перезапустіть цей."
++
+ #: plugins/provider/mm/calls-mm-call.c
+ msgid "The call was transferred"
+ msgstr "Виклик переведено"
+diff --git a/src/calls-emergency-dial.c b/src/calls-emergency-dial.c
+index d19f558..3e84281 100644
+--- a/src/calls-emergency-dial.c
++++ b/src/calls-emergency-dial.c
+@@ -6,6 +6,7 @@
+ 
+ #include "calls-call.h"
+ #include "calls-emergency-dial.h"
++#include "calls-modem-stopped.h"
+ #include "calls-message-source.h"
+ #include "calls-origin.h"
+ 
+@@ -72,7 +73,9 @@ calls_emergency_is_number (const char *number,
+ const char *
+ calls_emergency_get_refusal (void)
+ {
+-  return _("This phone cannot call the emergency number right now. Use another phone.");
++  return calls_modem_stopped_get () ?
++         _("This phone cannot call the emergency number right now. Use another phone, or restart this one.") :
++         _("This phone cannot call the emergency number right now. Use another phone.");
+ }
+ 
+ 
+diff --git a/src/calls-main-window.c b/src/calls-main-window.c
+index 3966ecb..dfe3b5a 100644
+--- a/src/calls-main-window.c
++++ b/src/calls-main-window.c
+@@ -32,6 +32,7 @@
+ #include "calls-history-box.h"
+ #include "calls-main-window.h"
+ #include "calls-manager.h"
++#include "calls-modem-stopped.h"
+ #include "calls-new-call-box-private.h"
+ #include "calls-origin.h"
+ #include "calls-ussd.h"
+@@ -375,8 +376,10 @@ state_changed_cb (CallsMainWindow *self,
+   const gchar *error = NULL;
+   CallsManagerFlags state_flags = calls_manager_get_state_flags (manager);
+ 
+-  if (!(state_flags & CALLS_MANAGER_FLAGS_HAS_CELLULAR_MODEM) &&
+-      !(state_flags & CALLS_MANAGER_FLAGS_HAS_VOIP_ACCOUNT))
++  if (state_flags & CALLS_MANAGER_FLAGS_MODEM_STOPPED)
++    error = calls_modem_stopped_get_text ();
++  else if (!(state_flags & CALLS_MANAGER_FLAGS_HAS_CELLULAR_MODEM) &&
++           !(state_flags & CALLS_MANAGER_FLAGS_HAS_VOIP_ACCOUNT))
+     error = _("Can't place calls: No modem or VoIP account available");
+   else if (state_flags & CALLS_MANAGER_FLAGS_UNKNOWN)
+     error = _("Can't place calls: No plugin loaded");
+diff --git a/src/calls-manager.c b/src/calls-manager.c
+index 2223cae..5e05a94 100644
+--- a/src/calls-manager.c
++++ b/src/calls-manager.c
+@@ -29,6 +29,7 @@
+ 
+ #include "calls-account.h"
+ #include "calls-manager.h"
++#include "calls-modem-stopped.h"
+ #include "calls-message-source.h"
+ #include "calls-plugin-manager.h"
+ #include "calls-provider.h"
+@@ -161,6 +162,8 @@ update_state_flags (CallsManager *self)
+         state_flags |= CALLS_MANAGER_FLAGS_HAS_VOIP_ACCOUNT;
+     }
+   }
++  if (calls_modem_stopped_get ())
++    state_flags |= CALLS_MANAGER_FLAGS_MODEM_STOPPED;
+   set_state_flags (self, state_flags);
+ }
+ 
+@@ -720,6 +723,8 @@ on_providers_changed (GListModel   *model,
+       g_list_model_get_item (model, position + i);
+ 
+     g_ptr_array_add (origins_add, calls_provider_get_origins (provider));
++    g_signal_connect_object (provider, "notify::status", G_CALLBACK (update_state_flags), self,
++                             G_CONNECT_SWAPPED);
+     g_debug ("Adding provider %s with %u items",
+              calls_provider_get_name (provider),
+              g_list_model_get_n_items (calls_provider_get_origins (provider)));
+diff --git a/src/calls-manager.h b/src/calls-manager.h
+index e85aef2..d9de0a2 100644
+--- a/src/calls-manager.h
++++ b/src/calls-manager.h
+@@ -45,6 +45,7 @@ typedef enum /*< flags >*/
+   CALLS_MANAGER_FLAGS_HAS_CELLULAR_MODEM    = (1<<1),
+   CALLS_MANAGER_FLAGS_HAS_VOIP_PROVIDER     = (1<<2),
+   CALLS_MANAGER_FLAGS_HAS_VOIP_ACCOUNT      = (1<<3),
++  CALLS_MANAGER_FLAGS_MODEM_STOPPED         = (1<<4),
+ } CallsManagerFlags;
+ 
+ 
+diff --git a/src/calls-modem-stopped.c b/src/calls-modem-stopped.c
+new file mode 100644
+index 0000000..69900d9
+--- /dev/null
++++ b/src/calls-modem-stopped.c
+@@ -0,0 +1,34 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++
++#define G_LOG_DOMAIN "CallsModemStopped"
++
++#include "calls-config.h"
++
++#include "calls-modem-stopped.h"
++
++#include <glib/gi18n.h>
++
++/* The modem has failed, and with it every line. The provider of the modem
++ * sees it, and everybody who has to tell why there is no line asks here. */
++static gboolean modem_stopped;
++
++
++void
++calls_modem_stopped_set (gboolean stopped)
++{
++  modem_stopped = stopped;
++}
++
++
++gboolean
++calls_modem_stopped_get (void)
++{
++  return modem_stopped;
++}
++
++
++const char *
++calls_modem_stopped_get_text (void)
++{
++  return _("The mobile service has stopped. Restart the phone.");
++}
+diff --git a/src/calls-modem-stopped.h b/src/calls-modem-stopped.h
+new file mode 100644
+index 0000000..c3f38c6
+--- /dev/null
++++ b/src/calls-modem-stopped.h
+@@ -0,0 +1,12 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#pragma once
++
++#include <glib.h>
++
++G_BEGIN_DECLS
++
++void        calls_modem_stopped_set      (gboolean stopped);
++gboolean    calls_modem_stopped_get      (void);
++const char *calls_modem_stopped_get_text (void);
++
++G_END_DECLS
+diff --git a/src/calls-new-call-box.c b/src/calls-new-call-box.c
+index 242681c..cea2481 100644
+--- a/src/calls-new-call-box.c
++++ b/src/calls-new-call-box.c
+@@ -32,6 +32,7 @@
+ #include "calls-key-feedback.h"
+ #include "calls-main-window.h"
+ #include "calls-manager.h"
++#include "calls-modem-stopped.h"
+ #include "calls-message-source.h"
+ #include "calls-new-call-box-private.h"
+ #include "calls-post-dial.h"
+@@ -1004,12 +1005,14 @@ on_emergency_dialed (GObject      *source,
+ }
+ 
+ 
+-/* In flight mode the user can do something about it. */
++/* In flight mode, or with a failed modem, the user can do something about it. */
+ static void
+ tell_no_line (gboolean flight,
+               gpointer unused)
+ {
+   calls_message_source_emit_message (CALLS_MESSAGE_SOURCE (calls_manager_get_default ()),
++                                     calls_modem_stopped_get () ?
++                                     calls_modem_stopped_get_text () :
+                                      flight ?
+                                      _("Airplane mode is on. Turn it off to make a call.") :
+                                      _("No line is available to call."),
+diff --git a/src/meson.build b/src/meson.build
+index 4fc61d8..ac0066b 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -121,6 +121,7 @@ calls_sources = files(
+   'calls-manager.c',
+   'calls-media-playback.c',
+   'calls-message-source.c',
++  'calls-modem-stopped.c',
+   'calls-network-watch.c',
+   'calls-new-call-box.c',
+   'calls-notifier.c',
+diff --git a/tests/test-e2e-emergency.c b/tests/test-e2e-emergency.c
+index 75ff7a7..473eceb 100644
+--- a/tests/test-e2e-emergency.c
++++ b/tests/test-e2e-emergency.c
+@@ -18,6 +18,9 @@
+ #include <string.h>
+ 
+ #define REFUSAL "This phone cannot call the emergency number right now. Use another phone."
++#define REFUSAL_RESTART "This phone cannot call the emergency number right now. " \
++                        "Use another phone, or restart this one."
++#define STOPPED "The mobile service has stopped. Restart the phone."
+ #define ORDINARY "+4930888888"
+ 
+ /* How a line meets a call. */
+@@ -42,6 +45,7 @@ typedef struct {
+   gboolean airplane;    /* the whole switch of the desktop */
+   gboolean mobile_part; /* its mobile part */
+   gboolean swapped;     /* the cards are in the other slots */
++  gboolean stopped;     /* the modem has failed, and no line is left */
+ } World;
+ 
+ /* Only the thread of the service uses this, except for the log. */
+@@ -435,11 +439,43 @@ add_line (guint slot)
+ }
+ 
+ 
++/* The service stays on the bus with two modems which only say that. */
++static void
++show_stopped (gboolean stopped)
++{
++  static gboolean shown;
++
++  if (shown == stopped)
++    return;
++  shown = stopped;
++  for (guint i = 0; i < 2; i++) {
++    g_autofree char *path = g_strdup_printf (LINE_MM_ROOT "/Modem/%u", i);
++    g_autoptr (MmGdbusObjectSkeleton) object = NULL;
++    MmGdbusModem *modem;
++
++    if (!stopped) {
++      g_dbus_object_manager_server_unexport (service.manager, path);
++      continue;
++    }
++    object = mm_gdbus_object_skeleton_new (path);
++    modem = mm_gdbus_modem_skeleton_new ();
++    mm_gdbus_modem_set_state (modem, MM_MODEM_STATE_FAILED);
++    mm_gdbus_modem_set_state_failed_reason (modem, MM_MODEM_STATE_FAILED_REASON_UNKNOWN);
++    mm_gdbus_modem_set_sim (modem, "/");
++    mm_gdbus_object_skeleton_set_modem (object, modem);
++    g_object_unref (modem);
++    g_dbus_object_manager_server_export (service.manager, G_DBUS_OBJECT_SKELETON (object));
++  }
++}
++
++
+ static gboolean
+ apply_world (gpointer world)
+ {
+   service.world = *(World *) world;
+   service.call_state = MM_CALL_STATE_TERMINATED;
++  if (!service.world.stopped)
++    show_stopped (FALSE);
+   for (guint i = 0; i < 2; i++) {
+     g_autofree char *path = g_strdup_printf (LINE_MM_ROOT "/Modem/%u", i);
+ 
+@@ -450,6 +486,8 @@ apply_world (gpointer world)
+       g_clear_object (&service.objects[i]);
+     }
+   }
++  if (service.world.stopped)
++    show_stopped (TRUE);
+   refresh_lines ();
+   return G_SOURCE_REMOVE;
+ }
+@@ -897,6 +935,64 @@ check_ring (void)
+ }
+ 
+ 
++static gboolean
++is_banner (GtkWidget *w, gconstpointer text)
++{
++  return ADW_IS_BANNER (w) && adw_banner_get_revealed (ADW_BANNER (w)) &&
++         !g_strcmp0 (adw_banner_get_title (ADW_BANNER (w)), text);
++}
++
++
++/* The modem fails in the middle of a call. */
++static void
++check_stopped (GApplication *app)
++{
++  for (guint round = 0; round < 2; round++) {
++    g_autofree char *answer = NULL;
++
++    set_world ((World) { { { TRUE }, { TRUE } }, .network = TRUE });
++    WAIT_UNTIL (!e2e_find (is_banner, STOPPED), 10);
++    {
++      g_autofree char *begun = press_lock_screen (app, "112");
++
++      g_assert_cmpstr (begun, ==, "");
++    }
++    WAIT_UNTIL (e2e_calls_to ("112") == 1, 10);
++    /* Once in the call, and once in the moment of dialing. */
++    if (round == 0)
++      expect_log ("sim1 create 112, sim1 start, sim1 dials");
++    set_world ((World) { .stopped = TRUE });
++    WAIT_UNTIL (e2e_calls_to ("112") == 0, 10);
++    /* A service which is still starting could say the same for a moment. */
++    press_dial (ORDINARY);
++    WAIT_UNTIL (message, 10);
++    g_assert_cmpstr (message, ==, "No line is available to call.");
++    WAIT_UNTIL (e2e_find (is_banner, STOPPED), 10);
++    g_clear_pointer (&message, g_free);
++    press_dial (ORDINARY);
++    WAIT_UNTIL (message, 10);
++    g_assert_cmpstr (message, ==, STOPPED);
++    press_dial ("112");
++    WAIT_UNTIL (!g_strcmp0 (message, REFUSAL_RESTART), 10);
++    answer = press_lock_screen (app, "112");
++    g_assert_cmpstr (answer, ==, REFUSAL_RESTART);
++    expect_log ("");
++  }
++  /* As after the phone has started again. */
++  set_world ((World) { { { TRUE }, { TRUE } }, .network = TRUE });
++  WAIT_UNTIL (!e2e_find (is_banner, STOPPED), 10);
++  g_free (press_lock_screen (app, "112"));
++  expect_log ("sim1 create 112, sim1 start, sim1 dials");
++  hang_up ();
++  /* An empty holder is something else. */
++  set_world ((World) { .network = TRUE });
++  e2e_pump (6);
++  press_dial ("112");
++  WAIT_UNTIL (message, 10);
++  g_assert_cmpstr (message, ==, REFUSAL);
++}
++
++
+ static void
+ scenario (GApplication *app)
+ {
+@@ -911,6 +1007,7 @@ scenario (GApplication *app)
+   check_ordinary (app);
+   check_ground (app);
+   check_ring ();
++  check_stopped (app);
+ }
+ 
+ 

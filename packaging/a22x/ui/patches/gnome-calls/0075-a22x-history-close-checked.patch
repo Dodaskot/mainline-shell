@@ -1,0 +1,75 @@
+--- a/src/calls-record-store.c
++++ b/src/calls-record-store.c
+@@ -331,6 +331,26 @@
+
+
+ static void
++opening_failed_cb (GObject      *object,
++                   GAsyncResult *res,
++                   gpointer      data)
++{
++  CallsRecordStore *self = data;
++  g_autoptr (GError) error = NULL;
++
++  if (!gom_adapter_close_finish (GOM_ADAPTER (object), res, &error))
++    g_warning ("Error closing call record database: %s",
++               error ? error->message : "unknown error");
++
++  g_clear_object (&self->adapter);
++  finish_opening (self, FALSE);
++  g_signal_emit (self, signals[SIGNAL_DB_DONE], 0, FALSE);
++  self->busy--;
++  g_object_unref (self);
++}
++
++
++static void
+ set_up_repo_migrate_cb (GomRepository    *repo,
+                         GAsyncResult     *res,
+                         CallsRecordStore *self)
+@@ -348,15 +368,14 @@
+                  self->filename);
+
+     g_clear_object (&self->repository);
+-    g_clear_object (&self->adapter);
+-    finish_opening (self, FALSE);
+-  } else {
+-    g_debug ("Successfully migrated call record database `%s'",
+-             self->filename);
+-    load_calls (self);
+-  }
+-
+-  g_signal_emit (self, signals[SIGNAL_DB_DONE], 0, ok);
++    /* Pass this operation's reference and busy count to the close callback. */
++    gom_adapter_close_async (self->adapter, opening_failed_cb, self);
++    return;
++  }
++
++  g_debug ("Successfully migrated call record database `%s'", self->filename);
++  load_calls (self);
++  g_signal_emit (self, signals[SIGNAL_DB_DONE], 0, TRUE);
+   self->busy--;
+   g_object_unref (self);
+ }
+@@ -430,15 +449,12 @@
+       g_warning ("Unknown error opening call record database `%s'",
+                  self->filename);
+
+-    close_adapter (self);
+-    finish_opening (self, FALSE);
+-    g_signal_emit (self, signals[SIGNAL_DB_DONE], 0, FALSE);
+-  } else {
+-    g_debug ("Successfully opened call record database `%s'",
+-             self->filename);
+-    set_up_repo (self);
+-  }
+-
++    gom_adapter_close_async (self->adapter, opening_failed_cb, self);
++    return;
++  }
++
++  g_debug ("Successfully opened call record database `%s'", self->filename);
++  set_up_repo (self);
+   self->busy--;
+   g_object_unref (self);
+ }

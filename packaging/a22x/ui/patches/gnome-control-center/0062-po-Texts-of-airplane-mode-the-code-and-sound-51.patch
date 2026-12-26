@@ -1,0 +1,89 @@
+From: a22x <a22x@localhost>
+Subject: [PATCH] po: Ukrainian and German for airplane mode, the code and sound
+
+New texts, two which nobody shows any more, and the right word for the page
+about the system.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+diff --git a/po/de.po b/po/de.po
+index 856fcf4..36f2045 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -1024,6 +1024,31 @@ msgstr "Bluetooth ist im Flugzeugmodus deaktiviert"
+ msgid "_Turn Off Airplane Mode"
+ msgstr "Flugzeugmodus _ausschalten"
+ 
++msgid "Show QR Code"
++msgstr "QR-Code anzeigen"
++
++msgid "Turn off airplane mode first"
++msgstr "Zuerst den Flugmodus ausschalten"
++
++msgid "Speaker"
++msgstr "Lautsprecher"
++
++msgid "Earpiece"
++msgstr "Hörmuschel"
++
++msgid "Headphones"
++msgstr "Kopfhörer"
++
++msgid "Headset"
++msgstr "Headset"
++
++msgid "Headset Microphone"
++msgstr "Headset-Mikrofon"
++
++msgctxt "alert sound"
++msgid "Default"
++msgstr "Standard"
++
+ msgid "_Favorite Contacts"
+ msgstr "_Favoriten"
+ 
+diff --git a/po/uk.po b/po/uk.po
+index 8f37d0c..849fdfe 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -1134,6 +1134,31 @@ msgstr "Bluetooth вимкнено, коли режим польоту ввім
+ msgid "_Turn Off Airplane Mode"
+ msgstr "Ви_мкнути режим польоту"
+ 
++msgid "Show QR Code"
++msgstr "Показати QR-код"
++
++msgid "Turn off airplane mode first"
++msgstr "Спершу вимкніть режим польоту"
++
++msgid "Speaker"
++msgstr "Динамік"
++
++msgid "Earpiece"
++msgstr "Слуховий динамік"
++
++msgid "Headphones"
++msgstr "Навушники"
++
++msgid "Headset"
++msgstr "Гарнітура"
++
++msgid "Headset Microphone"
++msgstr "Мікрофон гарнітури"
++
++msgctxt "alert sound"
++msgid "Default"
++msgstr "Типовий"
++
+ msgid "_Favorite Contacts"
+ msgstr "_Вибрані контакти"
+ 
+@@ -7763,7 +7788,7 @@ msgstr "Доступ до мережі з SSH"
+ 
+ #: panels/system/cc-system-panel.blp:59
+ msgid "_About"
+-msgstr "_Про програму"
++msgstr "_Про систему"
+ 
+ #: panels/system/cc-system-panel.blp:60
+ msgid "Hardware details and software versions"

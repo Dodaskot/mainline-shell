@@ -1,0 +1,92 @@
+From 313d3ceee27e8e9aeebdfab0b182f04a33bb6b51 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Tue, 22 Dec 2026 10:55:38 +0100
+Subject: [PATCH] mm-call: Tell the user when the other side holds a VoLTE call
+
+The network reports a hold of a circuit call as a CallNotice. A VoLTE call
+learns of it from SIP, and the service publishes it as A22xHeldByPeer. Show
+the same words for it, once per change and only while the call is active.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ plugins/provider/mm/calls-mm-call.c | 12 +++++++++++-
+ tests/test-mm-call.c                | 26 ++++++++++++++++++++++++++
+ 2 files changed, 37 insertions(+), 1 deletion(-)
+
+diff --git a/plugins/provider/mm/calls-mm-call.c b/plugins/provider/mm/calls-mm-call.c
+index 6347a8e..c143ee9 100644
+--- a/plugins/provider/mm/calls-mm-call.c
++++ b/plugins/provider/mm/calls-mm-call.c
+@@ -46,6 +46,7 @@ struct _CallsMMCall {
+   gboolean local_hangup;
+   GDBusConnection *bus;
+   guint    notice_id;
++  gboolean held_by_peer;
+ };
+ 
+ static void calls_mm_call_message_source_interface_init (CallsMessageSourceInterface *iface);
+@@ -230,10 +231,19 @@ on_call_properties (GDBusProxy         *proxy,
+   g_autoptr (GVariant) hint = g_variant_lookup_value (changed, "A22xLocalDecline", NULL);
+   g_autoptr (GVariant) forwarded = g_variant_lookup_value (changed, "A22xForwarded", NULL);
+   gint32 state, reason;
+-  gboolean local;
++  gboolean local, held;
+ 
+   apply_forwarded (self, forwarded);
+ 
++  /* A VoLTE call learns of the hold from SIP, not from a CallNotice. The
++   * end of the call takes the mark away without a word. */
++  if (g_variant_lookup (changed, "A22xHeldByPeer", "b", &held) && held != self->held_by_peer) {
++    self->held_by_peer = held;
++    if (mm_call_get_state (self->mm_call) == MM_CALL_STATE_ACTIVE)
++      CALLS_EMIT_MESSAGE (self, notice_text (held ? "held-by-peer" : "resumed-by-peer"),
++                          GTK_MESSAGE_INFO);
++  }
++
+   if (hint || (invalidated && g_strv_contains (invalidated, "A22xLocalDecline")))
+     self->has_decline_hint = TRUE;
+ 
+diff --git a/tests/test-mm-call.c b/tests/test-mm-call.c
+index 4809cff..8f3090f 100644
+--- a/tests/test-mm-call.c
++++ b/tests/test-mm-call.c
+@@ -228,6 +228,31 @@ test_notice (gconstpointer data)
+ }
+ 
+ 
++/* Each change is told once. The end of the call brings no "resumed". */
++static void
++test_held_by_peer (gconstpointer data)
++{
++  g_autoptr (MMCall) proxy = new_proxy (G_DBUS_CONNECTION (data));
++  g_autoptr (CallsMMCall) call = calls_mm_call_new (proxy);
++  guint count = 0;
++
++  g_signal_connect (call, "message", G_CALLBACK (count_message), &count);
++  report (proxy, "A22xHeldByPeer", FALSE);
++  g_assert_cmpuint (count, ==, 0);
++  report (proxy, "A22xHeldByPeer", TRUE);
++  report (proxy, "A22xHeldByPeer", TRUE);
++  g_assert_cmpuint (count, ==, 1);
++  report (proxy, "A22xHeldByPeer", FALSE);
++  g_assert_cmpuint (count, ==, 2);
++  report (proxy, "A22xHeldByPeer", TRUE);
++  g_assert_cmpuint (count, ==, 3);
++  g_assert_true (calls_call_get_state (CALLS_CALL (call)) == CALLS_CALL_STATE_ACTIVE);
++  g_dbus_proxy_set_cached_property (G_DBUS_PROXY (proxy), "State",
++                                    g_variant_new_int32 (MM_CALL_STATE_TERMINATED));
++  report (proxy, "A22xHeldByPeer", FALSE);
++  g_assert_cmpuint (count, ==, 3);
++}
++
+ int
+ main (int argc, char **argv)
+ {
+@@ -248,6 +273,7 @@ main (int argc, char **argv)
+   g_test_add_data_func ("/Calls/MM/number", bus, test_number);
+   g_test_add_data_func ("/Calls/MM/forwarded", bus, test_forwarded);
+   g_test_add_data_func ("/Calls/MM/notice", bus, test_notice);
++  g_test_add_data_func ("/Calls/MM/held-by-peer", bus, test_held_by_peer);
+   result = g_test_run ();
+   g_dbus_connection_close_sync (bus, NULL, &error);
+   g_assert_no_error (error);

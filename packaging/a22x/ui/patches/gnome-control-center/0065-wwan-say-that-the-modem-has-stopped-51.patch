@@ -1,0 +1,343 @@
+From: a22x <a22x@localhost>
+Subject: [PATCH] wwan: say that the modem has stopped
+
+After an exception of the modem both of its lines have failed until the phone
+starts again, and the page told that there is no SIM card. Now it says what has
+happened, whatever else is off, and restarts the phone after one more question.
+A missing card has a reason of its own, and a service which is still starting
+gets five seconds.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+diff --git a/panels/wwan/cc-wwan-panel.blp b/panels/wwan/cc-wwan-panel.blp
+index 9e9ef07..3dfea09 100644
+--- a/panels/wwan/cc-wwan-panel.blp
++++ b/panels/wwan/cc-wwan-panel.blp
+@@ -43,6 +43,32 @@ template $CcWwanPanel: $CcPanel {
+                 };
+               }
+ 
++              StackPage {
++                name: "stopped";
++
++                child: Adw.StatusPage {
++                  icon-name: "dialog-warning-symbolic";
++                  title: _("The Mobile Service Has Stopped");
++                  description: _("Calls, messages and mobile data do not work. Restart the phone to use them again.");
++
++                  styles [
++                    "compact",
++                  ]
++
++                  child: Button {
++                    halign: center;
++                    use-underline: true;
++                    label: _("_Restart…");
++                    clicked => $wwan_on_restart_clicked_cb(template);
++
++                    styles [
++                      "pill",
++                      "suggested-action",
++                    ]
++                  };
++                };
++              }
++
+               StackPage {
+                 name: "mobile-off";
+ 
+diff --git a/panels/wwan/cc-wwan-panel.c b/panels/wwan/cc-wwan-panel.c
+index 0aeddf2..3227795 100644
+--- a/panels/wwan/cc-wwan-panel.c
++++ b/panels/wwan/cc-wwan-panel.c
+@@ -39,9 +39,11 @@
+ #include "cc-wwan-incoming-rules.h"
+ #include "cc-wwan-panel.h"
+ #include "cc-wwan-data-share.h"
++#include "cc-wwan-toast.h"
+ #include "cc-wwan-voicemail.h"
+ #include "cc-wwan-wifi-calling.h"
+ #include "cc-wwan-wifi-watch.h"
++#include "modem-stopped.h"
+ #include "a22x-line-style.h"
+ #include "cc-wwan-resources.h"
+ 
+@@ -103,6 +105,7 @@ struct _CcWwanPanel {
+     char *arg_device;
+     char *arg_epoch;
+     CcFlightWatch *flight_watch;
++    ModemStopped stopped;
+ };
+ 
+ enum {
+@@ -595,6 +598,43 @@ wwan_on_airplane_off_clicked_cb (CcWwanPanel *self)
+                                      g_variant_new_boolean (TRUE), -1, self->cancellable, NULL, NULL);
+ }
+ 
++static void
++wwan_restarted_cb (GObject *object, GAsyncResult *result, gpointer data)
++{
++    g_autoptr(GError) error = NULL;
++    g_autoptr(GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (object), result, &error);
++
++    if (reply || g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
++        return;
++    g_warning ("Failed to restart: %s", error->message);
++    adw_toast_overlay_add_toast (CC_WWAN_PANEL (data)->toast_overlay,
++                                 cc_wwan_toast_new (_("The phone did not restart. Use the power button.")));
++}
++
++static void
++wwan_restart_response_cb (CcWwanPanel *self)
++{
++    GDBusConnection *bus = g_dbus_object_manager_client_get_connection (
++        G_DBUS_OBJECT_MANAGER_CLIENT (self->mm_manager));
++
++    /* It may ask for a password, or refuse while another program holds it. */
++    g_dbus_connection_call (bus, "org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager",
++                            "Reboot", g_variant_new ("(b)", TRUE), NULL, G_DBUS_CALL_FLAGS_ALLOW_INTERACTIVE_AUTHORIZATION,
++                            G_MAXINT, self->cancellable, wwan_restarted_cb, self);
++}
++
++static void
++wwan_on_restart_clicked_cb (CcWwanPanel *self)
++{
++    AdwDialog *dialog = adw_alert_dialog_new (_("Restart the Phone?"), _("Save open work in other applications first."));
++
++    adw_alert_dialog_add_responses (ADW_ALERT_DIALOG (dialog), "cancel", _("_Cancel"), "restart", _("_Restart"), NULL);
++    adw_alert_dialog_set_response_appearance (ADW_ALERT_DIALOG (dialog), "restart", ADW_RESPONSE_DESTRUCTIVE);
++    g_signal_connect_object (dialog, "response::restart", G_CALLBACK (wwan_restart_response_cb), self,
++                             G_CONNECT_SWAPPED);
++    adw_dialog_present (dialog, GTK_WIDGET (self));
++}
++
+ /* The service may keep the lines of a radio which is off, or not. */
+ static char *
+ offline_name (CcWwanPanel *self, const CcWwanWifiLine *line)
+@@ -668,7 +708,10 @@ cc_wwan_panel_update_view (CcWwanPanel *self)
+         g_object_set (self->empty_page, "icon-name", "network-cellular-offline-symbolic", "title", _("No Modem"),
+                       "description", _("This device cannot use a mobile network, or its modem does not answer."), NULL);
+ 
+-    if (is_airplane)
++    /* No switch and no card helps then. */
++    if (self->stopped.stopped)
++        gtk_stack_set_visible_child_name (self->main_stack, "stopped");
++    else if (is_airplane)
+         gtk_stack_set_visible_child_name (self->main_stack, "airplane-mode");
+     else if (enabled && n_items > 0)
+         gtk_stack_set_visible_child_name (self->main_stack, "device-settings");
+@@ -678,7 +721,7 @@ cc_wwan_panel_update_view (CcWwanPanel *self)
+     else
+         gtk_stack_set_visible_child_name (self->main_stack, "no-wwan-devices");
+ 
+-    gtk_widget_set_sensitive (GTK_WIDGET (self->enable_switch), !is_airplane);
++    gtk_widget_set_sensitive (GTK_WIDGET (self->enable_switch), !is_airplane && !self->stopped.stopped);
+     gtk_widget_set_visible (GTK_WIDGET (self->devices_switcher), n_items > 1);
+     offline_update (self);
+ }
+@@ -879,6 +922,18 @@ queue_relabel (CcWwanPanel *self)
+         self->relabel_id = g_idle_add_once (relabel_devices_idle, self);
+ }
+ 
++static void
++modem_stopped_cb (gpointer data)
++{
++    cc_wwan_panel_update_view (data);
++}
++
++static void
++modems_changed_cb (CcWwanPanel *self)
++{
++    modem_stopped_update (&self->stopped, G_DBUS_OBJECT_MANAGER (self->mm_manager));
++}
++
+ static void
+ wwan_panel_device_added_cb (CcWwanPanel *self, GDBusObject *object)
+ {
+@@ -1112,6 +1167,7 @@ cc_wwan_panel_dispose (GObject *object)
+     g_clear_object (&self->changing_device);
+     g_clear_object (&self->data_trouble_device);
+     g_clear_pointer (&self->flight_watch, cc_flight_watch_free);
++    modem_stopped_clear (&self->stopped);
+     g_clear_pointer (&self->defaults_auth, line_authority_free);
+     g_clear_pointer (&self->share_watch, cc_wwan_share_watch_free);
+     g_clear_object (&self->line_styles);
+@@ -1156,12 +1212,16 @@ cc_wwan_panel_class_init (CcWwanPanelClass *klass)
+ 
+     gtk_widget_class_bind_template_callback (widget_class, line_switch_changed_cb);
+     gtk_widget_class_bind_template_callback (widget_class, wwan_on_airplane_off_clicked_cb);
++    gtk_widget_class_bind_template_callback (widget_class, wwan_on_restart_clicked_cb);
+     gtk_widget_class_bind_template_callback (widget_class, wwan_wifi_calling_activated_cb);
+ }
+ 
+ static void
+ cc_wwan_panel_init (CcWwanPanel *self)
+ {
++    static const char *const stopped_signals[] = { "object-added", "object-removed", "interface-added",
++                                                   "interface-removed", "interface-proxy-properties-changed",
++                                                   "notify::name-owner" };
+     g_autoptr(GError) error = NULL;
+ 
+     g_resources_register (cc_wwan_get_resource ());
+@@ -1210,6 +1270,13 @@ cc_wwan_panel_init (CcWwanPanel *self)
+         g_signal_connect_object (self->mm_manager, "interface-proxy-properties-changed",
+                                  G_CALLBACK (wwan_panel_properties_changed_cb), self, G_CONNECT_SWAPPED);
+ 
++        self->stopped.changed = modem_stopped_cb;
++        self->stopped.data = self;
++        for (guint i = 0; i < G_N_ELEMENTS (stopped_signals); i++)
++            g_signal_connect_object (self->mm_manager, stopped_signals[i], G_CALLBACK (modems_changed_cb), self,
++                                     G_CONNECT_SWAPPED | G_CONNECT_AFTER);
++        modems_changed_cb (self);
++
+         cc_wwan_panel_update_devices (self);
+     } else {
+         g_warn_if_reached ();
+diff --git a/panels/wwan/modem-stopped.h b/panels/wwan/modem-stopped.h
+new file mode 100644
+index 0000000..6995746
+--- /dev/null
++++ b/panels/wwan/modem-stopped.h
+@@ -0,0 +1,78 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * The mobile modem has stopped and does not come back before the phone starts
++ * again. The same file is in Phosh, Calls and Settings.
++ */
++#pragma once
++
++#include <libmm-glib.h>
++
++/* A service which is still starting can say the same for a moment. */
++#define MODEM_STOPPED_SECONDS 5
++
++typedef struct {
++  gboolean   stopped;
++  guint      timer;
++  void     (*changed) (gpointer data);
++  gpointer   data;
++} ModemStopped;
++
++
++/* Every modem has failed, and not for want of a card, which has a reason of
++ * its own. One failed modem beside a working one is not this case. */
++static inline gboolean
++modem_stopped_look (GDBusObjectManager *manager)
++{
++  GList *objects = manager ? g_dbus_object_manager_get_objects (manager) : NULL;
++  gboolean working = FALSE, failed = FALSE;
++
++  for (GList *l = objects; l; l = l->next) {
++    MMModem *modem = MM_IS_OBJECT (l->data) ? mm_object_peek_modem (MM_OBJECT (l->data)) : NULL;
++
++    if (!modem)
++      continue;
++    if (mm_modem_get_state (modem) == MM_MODEM_STATE_FAILED &&
++        mm_modem_get_state_failed_reason (modem) == MM_MODEM_STATE_FAILED_REASON_UNKNOWN)
++      failed = TRUE;
++    else
++      working = TRUE;
++  }
++  g_list_free_full (objects, g_object_unref);
++  return failed && !working;
++}
++
++
++static inline gboolean
++modem_stopped_timeout (gpointer data)
++{
++  ModemStopped *self = data;
++
++  self->timer = 0;
++  self->stopped = TRUE;
++  self->changed (self->data);
++  return G_SOURCE_REMOVE;
++}
++
++
++/* After every change of the modems. */
++static inline void
++modem_stopped_update (ModemStopped *self, GDBusObjectManager *manager)
++{
++  if (modem_stopped_look (manager)) {
++    if (!self->stopped && !self->timer)
++      self->timer = g_timeout_add_seconds (MODEM_STOPPED_SECONDS, modem_stopped_timeout, self);
++    return;
++  }
++  g_clear_handle_id (&self->timer, g_source_remove);
++  if (self->stopped) {
++    self->stopped = FALSE;
++    self->changed (self->data);
++  }
++}
++
++
++static inline void
++modem_stopped_clear (ModemStopped *self)
++{
++  g_clear_handle_id (&self->timer, g_source_remove);
++  self->stopped = FALSE;
++}
+diff --git a/po/de.po b/po/de.po
+index 36f2045..05e428a 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -1024,6 +1024,27 @@ msgstr "Bluetooth ist im Flugzeugmodus deaktiviert"
+ msgid "_Turn Off Airplane Mode"
+ msgstr "Flugzeugmodus _ausschalten"
+ 
++msgid "The Mobile Service Has Stopped"
++msgstr "Mobilfunk ist ausgefallen"
++
++msgid "Calls, messages and mobile data do not work. Restart the phone to use them again."
++msgstr "Anrufe, Nachrichten und mobile Daten funktionieren nicht. Starten Sie das Telefon neu, um sie wieder zu nutzen."
++
++msgid "_Restart…"
++msgstr "_Neu starten …"
++
++msgid "The phone did not restart. Use the power button."
++msgstr "Das Telefon wurde nicht neu gestartet. Benutzen Sie die Ein-/Aus-Taste."
++
++msgid "Restart the Phone?"
++msgstr "Telefon neu starten?"
++
++msgid "Save open work in other applications first."
++msgstr "Speichern Sie zuerst offene Arbeiten in anderen Anwendungen."
++
++msgid "_Restart"
++msgstr "_Neu starten"
++
+ msgid "Show QR Code"
+ msgstr "QR-Code anzeigen"
+ 
+diff --git a/po/uk.po b/po/uk.po
+index 849fdfe..d45c9e9 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -1134,6 +1134,27 @@ msgstr "Bluetooth вимкнено, коли режим польоту ввім
+ msgid "_Turn Off Airplane Mode"
+ msgstr "Ви_мкнути режим польоту"
+ 
++msgid "The Mobile Service Has Stopped"
++msgstr "Мобільний зв’язок зупинився"
++
++msgid "Calls, messages and mobile data do not work. Restart the phone to use them again."
++msgstr "Дзвінки, SMS і мобільний інтернет не працюють. Перезапустіть телефон, щоб вони запрацювали."
++
++msgid "_Restart…"
++msgstr "_Перезапустити…"
++
++msgid "The phone did not restart. Use the power button."
++msgstr "Телефон не перезапустився. Скористайтеся кнопкою живлення."
++
++msgid "Restart the Phone?"
++msgstr "Перезапустити телефон?"
++
++msgid "Save open work in other applications first."
++msgstr "Спершу збережіть відкриту роботу в інших програмах."
++
++msgid "_Restart"
++msgstr "_Перезапустити"
++
+ msgid "Show QR Code"
+ msgstr "Показати QR-код"
+ 

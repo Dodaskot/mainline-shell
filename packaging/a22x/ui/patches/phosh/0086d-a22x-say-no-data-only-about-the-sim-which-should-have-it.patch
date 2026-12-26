@@ -1,0 +1,431 @@
+From 0197800b816b75f0ce792375ffa8466a62b0b84c Mon Sep 17 00:00:00 2001
+From: Dodaskot <86083703+Dodaskot@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 19:08:58 +0100
+Subject: [PATCH] a22x: say "no data" only about the SIM which should have it
+
+Without a mobile data connection each line with a network got the exclamation
+mark, also a healthy second SIM next to the one which is chosen for data and
+still waits for its PIN, and also when the user had turned the data off.
+
+Only the line whose connection is chosen for data has a problem then, and only
+if that connection comes up by itself, which the toggle takes away when it
+turns the data off. A locked SIM, or one without a network, has its own sign.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/wwan-info.c                |  9 ++--
+ src/wwan/phosh-wwan-lines.c    | 21 +++++++++
+ src/wwan/phosh-wwan-lines.h    |  5 ++
+ src/wwan/phosh-wwan-mm.c       | 15 ++++++
+ src/wwan/wwan-data-profile.h   | 20 ++++++++
+ src/wwan/wwan-manager.c        | 47 +++++++++++++++++++
+ src/wwan/wwan-manager.h        |  1 +
+ tests/test-wwan-data-profile.c | 26 +++++++++++
+ tests/test-wwan-lines.c        | 85 +++++++++++++++++++++++++++++++++-
+ 9 files changed, 225 insertions(+), 4 deletions(-)
+
+diff --git a/src/wwan-info.c b/src/wwan-info.c
+index 9a8d700..5dc0502 100644
+--- a/src/wwan-info.c
++++ b/src/wwan-info.c
+@@ -262,9 +262,10 @@ get_extra_modems (PhoshWWanInfo     *self,
+   for (guint i = 0; i < n; i++) {
+     PhoshWWanInfoExtra extra = { 0 };
+ 
+-    /* A line that is not carrying the data is not a failed line: only
+-     * show "no data" when no line has a data connection. */
+-    gboolean enabled = !self->show_detail || data != PHOSH_WWAN_DATA_IDLE;
++    /* A line that is not carrying the data is not a failed line: only show
++     * "no data" when no line has a data connection and this one should. */
++    gboolean enabled = !self->show_detail || data != PHOSH_WWAN_DATA_IDLE ||
++                       !phosh_wwan_lines_get_wants_data (lines, i + 1);
+ 
+     if (!line_status (lines, i + 1, enabled, &extra))
+       continue;
+@@ -588,6 +589,8 @@ update_icon_data (PhoshWWanInfo *self, GParamSpec *pspec, PhoshWWan *wwan)
+                      phosh_wwan_manager_get_data_enabled (PHOSH_WWAN_MANAGER (self->wwan));
+     else
+       data_enabled = data != PHOSH_WWAN_DATA_IDLE;
++    if (PHOSH_IS_WWAN_LINES (self->wwan))
++      data_enabled |= !phosh_wwan_lines_get_wants_data (PHOSH_WWAN_LINES (self->wwan), 0);
+     if (!self->show_detail)
+       data_enabled = TRUE; /* The tile has a separate data indicator. */
+     if (PHOSH_IS_WWAN_LINES (self->wwan) &&
+diff --git a/src/wwan/phosh-wwan-lines.c b/src/wwan/phosh-wwan-lines.c
+index 09d6eda..4ca3aa6 100644
+--- a/src/wwan/phosh-wwan-lines.c
++++ b/src/wwan/phosh-wwan-lines.c
+@@ -178,3 +178,24 @@ phosh_wwan_lines_get_stopped (PhoshWWanLines *self)
+   iface = PHOSH_WWAN_LINES_GET_IFACE (self);
+   return iface->get_stopped && iface->get_stopped (self);
+ }
++
++
++/**
++ * phosh_wwan_lines_get_wants_data:
++ * @self: A provider of line details
++ * @index: Zero for the primary entry, one or greater for additional entries
++ *
++ * Returns: %FALSE if this line needs no data connection: another one is chosen
++ *   for it, or the user has turned the data off. %TRUE if it does, or if the
++ *   provider does not know.
++ */
++gboolean
++phosh_wwan_lines_get_wants_data (PhoshWWanLines *self, guint index)
++{
++  PhoshWWanLinesInterface *iface;
++
++  g_return_val_if_fail (PHOSH_IS_WWAN_LINES (self), TRUE);
++
++  iface = PHOSH_WWAN_LINES_GET_IFACE (self);
++  return !iface->get_wants_data || iface->get_wants_data (self, index);
++}
+diff --git a/src/wwan/phosh-wwan-lines.h b/src/wwan/phosh-wwan-lines.h
+index f78e9f6..013edc3 100644
+--- a/src/wwan/phosh-wwan-lines.h
++++ b/src/wwan/phosh-wwan-lines.h
+@@ -81,6 +81,7 @@ typedef enum {
+  * @get_data_line: Optional current data association
+  * @get_wifi: Optional use of Wi-Fi for the calls of one entry
+  * @get_flight: Optional answer whether airplane mode keeps the radio off
++ * @get_wants_data: Optional answer whether one entry has to bring the mobile data
+  * @get_stopped: Optional answer whether the modem needs a restart of the phone
+  *
+  * Only the first two functions are required for providers implementing
+@@ -103,6 +104,8 @@ struct _PhoshWWanLinesInterface
+                                        guint            index);
+   gboolean             (*get_flight)  (PhoshWWanLines  *self);
+   gboolean             (*get_stopped) (PhoshWWanLines  *self);
++  gboolean             (*get_wants_data) (PhoshWWanLines *self,
++                                          guint           index);
+ };
+ 
+ guint               phosh_wwan_lines_get_n_extra (PhoshWWanLines  *self);
+@@ -119,5 +122,7 @@ PhoshWWanWifi       phosh_wwan_lines_get_wifi      (PhoshWWanLines *self,
+                                                      guint           index);
+ gboolean            phosh_wwan_lines_get_flight    (PhoshWWanLines *self);
+ gboolean            phosh_wwan_lines_get_stopped   (PhoshWWanLines *self);
++gboolean            phosh_wwan_lines_get_wants_data (PhoshWWanLines *self,
++                                                     guint           index);
+ 
+ G_END_DECLS
+diff --git a/src/wwan/phosh-wwan-mm.c b/src/wwan/phosh-wwan-mm.c
+index 0b408c2..ac12939 100644
+--- a/src/wwan/phosh-wwan-mm.c
++++ b/src/wwan/phosh-wwan-mm.c
+@@ -1138,6 +1138,20 @@ get_line (PhoshWWanLines *lines,
+ 
+ /* Require agreement between both services. Object paths are opaque,
+  * and reordering or moving the selected profile is not an activation. */
++static gboolean
++get_wants_data (PhoshWWanLines *lines, guint index)
++{
++  PhoshWWanMM *self = PHOSH_WWAN_MM (lines);
++  MMObject *obj;
++
++  if (index > get_n_extra (lines))
++    return FALSE;
++  obj = index ? g_ptr_array_index (self->extra_modems, index - 1) : self->object;
++  return obj && phosh_wwan_manager_wants_data (PHOSH_WWAN_MANAGER (self),
++                                               g_dbus_object_get_object_path (G_DBUS_OBJECT (obj)));
++}
++
++
+ static PhoshWWanDataState
+ get_data_line (PhoshWWanLines *lines, guint *index)
+ {
+@@ -1258,6 +1272,7 @@ phosh_wwan_mm_lines_init (PhoshWWanLinesInterface *iface)
+   iface->get_wifi = get_wifi;
+   iface->get_flight = get_flight;
+   iface->get_stopped = get_stopped;
++  iface->get_wants_data = get_wants_data;
+ }
+ 
+ 
+diff --git a/src/wwan/wwan-data-profile.h b/src/wwan/wwan-data-profile.h
+index e125527..5d32ae8 100644
+--- a/src/wwan/wwan-data-profile.h
++++ b/src/wwan/wwan-data-profile.h
+@@ -115,6 +115,26 @@ phosh_wwan_data_profile_pick (const GPtrArray *connections)
+   return best;
+ }
+ 
++/**
++ * phosh_wwan_data_profile_wanted:
++ * @connections:(element-type NMConnection): All known connections, also those
++ *   of a modem which is not there or whose SIM waits for its PIN
++ * @iface:(nullable): The interface of a modem that is present
++ * @device_id:(nullable): The id of that modem
++ *
++ * Whether this modem has to bring the mobile data. The toggle takes away the
++ * automatic connection when the user turns the data off. Without data another
++ * SIM than the chosen one does what it should.
++ */
++static inline gboolean
++phosh_wwan_data_profile_wanted (const GPtrArray *connections, const char *iface, const char *device_id)
++{
++  NMConnection *conn = phosh_wwan_data_profile_pick (connections);
++
++  return conn && phosh_wwan_data_profile_fits (conn, iface, device_id) &&
++         nm_setting_connection_get_autoconnect (nm_connection_get_setting_connection (conn));
++}
++
+ 
+ static inline PhoshWWanDataStep
+ phosh_wwan_data_step (guint seconds, gboolean activating, gboolean activated)
+diff --git a/src/wwan/wwan-manager.c b/src/wwan/wwan-manager.c
+index 949564d..968a120 100644
+--- a/src/wwan/wwan-manager.c
++++ b/src/wwan/wwan-manager.c
+@@ -376,6 +376,12 @@ update_connections (PhoshWWanManager *self)
+     g_object_notify_by_pspec (G_OBJECT (self), props[PROP_LAST_CONNECTION]);
+ }
+ 
++static void
++on_profile_changed (PhoshWWanManager *self)
++{
++  g_signal_emit (self, signals[ACTIVE_DEVICE_CHANGED], 0, FALSE);
++}
++
+ /*
+  * Connections changed
+  *
+@@ -384,6 +390,16 @@ update_connections (PhoshWWanManager *self)
+ static void
+ on_nmclient_connections_changed (PhoshWWanManager *self, GParamSpec *pspec, NMClient *nmclient)
+ {
++  const GPtrArray *connections = nm_client_get_connections (nmclient);
++
++  /* The choice of the data SIM is in them. */
++  for (guint i = 0; i < connections->len; i++) {
++    NMConnection *conn = g_ptr_array_index (connections, i);
++
++    g_signal_handlers_disconnect_by_func (conn, on_profile_changed, self);
++    g_signal_connect_object (conn, NM_CONNECTION_CHANGED, G_CALLBACK (on_profile_changed), self,
++                             G_CONNECT_SWAPPED);
++  }
+   update_connections (self);
+ }
+ 
+@@ -1053,3 +1069,34 @@ phosh_wwan_manager_has_data (PhoshWWanManager *self)
+ 
+   return priv->has_data;
+ }
++
++/**
++ * phosh_wwan_manager_wants_data:
++ * @self: The wwan manager
++ * @udi: The object path of a modem
++ *
++ * Returns: `TRUE` if the user has chosen this modem for mobile data and has
++ *   not turned the data off
++ */
++gboolean
++phosh_wwan_manager_wants_data (PhoshWWanManager *self, const char *udi)
++{
++  PhoshWWanManagerPrivate *priv;
++  const GPtrArray *devices;
++
++  g_return_val_if_fail (PHOSH_IS_WWAN_MANAGER (self), FALSE);
++  priv = phosh_wwan_manager_get_instance_private (self);
++  if (!priv->nmclient)
++    return FALSE;
++
++  devices = nm_client_get_devices (priv->nmclient);
++  for (guint i = 0; i < devices->len; i++) {
++    NMDevice *device = g_ptr_array_index (devices, i);
++
++    if (NM_IS_DEVICE_MODEM (device) && !g_strcmp0 (nm_device_get_udi (device), udi))
++      return phosh_wwan_data_profile_wanted (nm_client_get_connections (priv->nmclient),
++                                             nm_device_get_iface (device),
++                                             nm_device_modem_get_device_id (NM_DEVICE_MODEM (device)));
++  }
++  return FALSE;
++}
+diff --git a/src/wwan/wwan-manager.h b/src/wwan/wwan-manager.h
+index b37f55e..11a4c0f 100644
+--- a/src/wwan/wwan-manager.h
++++ b/src/wwan/wwan-manager.h
+@@ -23,6 +23,7 @@ void               phosh_wwan_manager_set_enabled (PhoshWWanManager *self, gbool
+ gboolean           phosh_wwan_manager_get_data_enabled (PhoshWWanManager *self);
+ void               phosh_wwan_manager_set_data_enabled (PhoshWWanManager *self, gboolean enabled);
+ gboolean           phosh_wwan_manager_has_data (PhoshWWanManager *self);
++gboolean           phosh_wwan_manager_wants_data (PhoshWWanManager *self, const char *udi);
+ gboolean           phosh_wwan_manager_get_active_device (PhoshWWanManager  *self,
+                                                          const char       **udi,
+                                                          const char       **port);
+diff --git a/tests/test-wwan-data-profile.c b/tests/test-wwan-data-profile.c
+index ab39f7b..2a85a78 100644
+--- a/tests/test-wwan-data-profile.c
++++ b/tests/test-wwan-data-profile.c
+@@ -71,6 +71,31 @@ test_chosen_not_last (void)
+ }
+ 
+ 
++/* Who has to bring the data: the chosen SIM, also if it is not there or waits
++ * for its PIN, and nobody if the user has turned the data off. */
++static void
++test_wanted (void)
++{
++  g_autoptr (GPtrArray) conns = g_ptr_array_new_with_free_func (g_object_unref);
++  NMConnection *one = add_connection (conns, "gsm", "SIM1", HIGH, 100);
++  NMConnection *two = add_connection (conns, "gsm", "SIM2", LOW, 900);
++  NMSettingConnection *s_one = nm_connection_get_setting_connection (one);
++
++  g_object_set (s_one, NM_SETTING_CONNECTION_INTERFACE_NAME, "radio0", NULL);
++  g_object_set (nm_connection_get_setting_connection (two),
++                NM_SETTING_CONNECTION_INTERFACE_NAME, "radio1", NULL);
++  g_assert_true (phosh_wwan_data_profile_wanted (conns, "radio0", NULL));
++  g_assert_false (phosh_wwan_data_profile_wanted (conns, "radio1", NULL));
++
++  g_object_set (s_one, NM_SETTING_CONNECTION_AUTOCONNECT, FALSE, NULL);
++  g_assert_false (phosh_wwan_data_profile_wanted (conns, "radio0", NULL));
++  g_assert_false (phosh_wwan_data_profile_wanted (conns, "radio1", NULL));
++
++  g_ptr_array_set_size (conns, 0);
++  g_assert_false (phosh_wwan_data_profile_wanted (conns, "radio0", NULL));
++}
++
++
+ static void
+ test_one_family (void)
+ {
+@@ -170,6 +195,7 @@ main (int argc, char *argv[])
+   g_test_add_func ("/phosh/wwan-data-profile/one-family", test_one_family);
+   g_test_add_func ("/phosh/wwan-data-profile/without-choice", test_without_choice);
+   g_test_add_func ("/phosh/wwan-data-profile/only-present", test_only_present);
++  g_test_add_func ("/phosh/wwan-data-profile/wanted", test_wanted);
+   g_test_add_func ("/phosh/wwan-data-profile/step", test_step);
+ 
+   return g_test_run ();
+diff --git a/tests/test-wwan-lines.c b/tests/test-wwan-lines.c
+index 487ccb7..e1a1cc7 100644
+--- a/tests/test-wwan-lines.c
++++ b/tests/test-wwan-lines.c
+@@ -360,6 +360,7 @@ typedef struct {
+   TestRich parent;
+   PhoshWWanDataState data;
+   guint    index;
++  int      chosen; /* the line which has to bring the data, or -1 */
+ } TestData;
+ 
+ typedef TestRichClass TestDataClass;
+@@ -395,10 +396,18 @@ get_data (PhoshWWanLines *lines, guint *index)
+ }
+ 
+ 
++static gboolean
++wants_data (PhoshWWanLines *lines, guint index)
++{
++  return ((TestData *) lines)->chosen == (int) index;
++}
++
++
+ static void
+ data_iface (PhoshWWanLinesInterface *iface)
+ {
+   iface->get_data_line = get_data;
++  iface->get_wants_data = wants_data;
+ }
+ 
+ 
+@@ -583,7 +592,8 @@ test_other_line_icon (void)
+   primary = phosh_status_icon_get_icon_name (PHOSH_STATUS_ICON (info));
+   g_assert_cmpstr (primary, ==, "network-cellular-signal-good-symbolic");
+ 
+-  /* no data connection anywhere: "no data" stays */
++  /* no data connection anywhere, but this line should have one */
++  provider->chosen = 0;
+   g_free (primary);
+   provider->data = PHOSH_WWAN_DATA_IDLE;
+   device_active = FALSE;
+@@ -596,6 +606,78 @@ test_other_line_icon (void)
+ }
+ 
+ 
++/* Without data only the line which is chosen for it has a problem, and only if
++ * it has a network. Any other says how it is itself, a locked SIM by its lock. */
++static void
++test_no_data_pairs (void)
++{
++  const struct {
++    PhoshWWanLineState state;
++    gboolean           roaming;
++    const char        *icon;
++  } lines[] = {
++    { PHOSH_WWAN_LINE_STATE_ABSENT, FALSE, NULL },
++    { PHOSH_WWAN_LINE_STATE_LOCKED, FALSE, "auth-sim-locked-symbolic" },
++    { PHOSH_WWAN_LINE_STATE_OFFLINE, FALSE, "network-cellular-offline-symbolic" },
++    { PHOSH_WWAN_LINE_STATE_UNKNOWN, FALSE, "network-cellular-acquiring-symbolic" },
++    { PHOSH_WWAN_LINE_STATE_DISABLED, FALSE, "network-cellular-disabled-symbolic" },
++    { PHOSH_WWAN_LINE_STATE_REGISTERED, FALSE, "network-cellular-symbolic" },
++    { PHOSH_WWAN_LINE_STATE_MEASURED, FALSE, NULL },
++    { PHOSH_WWAN_LINE_STATE_MEASURED, TRUE, NULL },
++  };
++  g_autoptr (PhoshWWan) radio = g_object_new (test_data_get_type (), NULL);
++  TestRadio *base = (TestRadio *) radio;
++  GtkWidget *info;
++
++  gtk_init (NULL, NULL);
++  provider = (TestData *) radio;
++  base->count = 2;
++  provider->data = PHOSH_WWAN_DATA_IDLE;
++  device_known = TRUE;
++  device_active = FALSE;
++  info = g_object_ref_sink (phosh_wwan_info_new ());
++  phosh_wwan_info_set_show_detail (PHOSH_WWAN_INFO (info), TRUE);
++
++  for (guint one = 0; one < G_N_ELEMENTS (lines); one++) {
++    for (guint two = 0; two < G_N_ELEMENTS (lines); two++) {
++      for (int chosen = -1; chosen < 2; chosen++) {
++        g_autofree char *first = NULL;
++        g_autoptr (GString) icons = g_string_new (NULL);
++        gboolean bad[2] = {
++          chosen == 0 && lines[one].state == PHOSH_WWAN_LINE_STATE_MEASURED,
++          chosen == 1 && lines[two].state == PHOSH_WWAN_LINE_STATE_MEASURED,
++        };
++
++        base->states[0] = lines[one].state;
++        base->states[1] = lines[two].state;
++        base->visiting = lines[one].roaming | lines[two].roaming << 1;
++        provider->chosen = chosen;
++        g_signal_emit_by_name (radio, "lines-changed");
++        first = phosh_status_icon_get_icon_name (PHOSH_STATUS_ICON (info));
++        collect_icons (phosh_status_icon_get_extra_widget (PHOSH_STATUS_ICON (info)), icons);
++        g_test_message ("%u %u chosen %d: %s, %s", one, two, chosen, first, icons->str);
++        if (lines[one].state != PHOSH_WWAN_LINE_STATE_ABSENT) {
++          g_assert_cmpint (!!strstr (first, "no-data"), ==, bad[0]);
++          if (lines[one].icon)
++            g_assert_cmpstr (first, ==, lines[one].icon);
++        }
++        /* Alone it has the place of the first one. */
++        if (lines[one].state == PHOSH_WWAN_LINE_STATE_ABSENT)
++          g_string_assign (icons, first);
++        if (lines[two].state != PHOSH_WWAN_LINE_STATE_ABSENT) {
++          g_assert_cmpint (!!strstr (icons->str, "no-data"), ==, bad[1]);
++          if (lines[two].icon)
++            g_assert_nonnull (strstr (icons->str, lines[two].icon));
++        }
++      }
++    }
++  }
++
++  gtk_widget_destroy (info);
++  provider = NULL;
++}
++
++
+ static void
+ on_launch_settings (GSimpleAction *action, GVariant *parameter, gpointer user_data)
+ {
+@@ -873,6 +955,7 @@ main (int argc, char **argv)
+ 
+   g_test_add_func ("/phosh/wwan-lines/tile/service", test_no_data_service);
+   g_test_add_func ("/phosh/wwan-lines/tile/other-line-icon", test_other_line_icon);
++  g_test_add_func ("/phosh/wwan-lines/tile/no-data-pairs", test_no_data_pairs);
+   g_test_add_func ("/phosh/wwan-lines/tile/status", test_data_tile);
+ 
+   return g_test_run ();
+-- 
+2.56.1
+

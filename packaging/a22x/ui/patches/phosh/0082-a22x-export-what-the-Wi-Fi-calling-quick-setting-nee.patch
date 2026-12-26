@@ -1,0 +1,143 @@
+From dbc57915412ef1a7a49e6519648171f3f560dacf Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Fri, 25 Dec 2026 00:13:07 +0100
+Subject: [PATCH] a22x: export what the Wi-Fi calling quick setting needs
+
+The shell did not export the functions of PhoshWifiCalling, so its loader
+refused the plugin and the tile never appeared. The unit test of the tile
+links the whole library and cannot see this.
+
+Add a test which opens every built plugin inside the real shell binary, and
+every preference plugin on its own, with all symbols resolved at once. The
+list of plugins is the one which is built, so a new plugin is covered too.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/phosh-exported-symbols.txt.in |  7 +++++
+ tests/meson.build                 | 48 +++++++++++++++++++++++++++++++
+ tests/plugins-resolve.c           | 42 +++++++++++++++++++++++++++
+ 3 files changed, 97 insertions(+)
+ create mode 100644 tests/plugins-resolve.c
+
+diff --git a/src/phosh-exported-symbols.txt.in b/src/phosh-exported-symbols.txt.in
+index d77dddb..f8e51f0 100644
+--- a/src/phosh-exported-symbols.txt.in
++++ b/src/phosh-exported-symbols.txt.in
+@@ -71,6 +71,13 @@
+    phosh_wwan_lines_get_type;
+    phosh_wwan_mm_dup_line_modems;
+ 
++   # Wi-Fi calling plugin wants the lines which can call over Wi-Fi
++   phosh_wifi_calling_find;
++   phosh_wifi_calling_get_lines;
++   phosh_wifi_calling_is_offered;
++   phosh_wifi_calling_set_allowed;
++   phosh_wwan_mm_get_wifi_calling;
++
+    # Mobile Data wants WWan Manager
+    phosh_shell_get_wwan;
+    phosh_wwan_has_data;
+diff --git a/tests/meson.build b/tests/meson.build
+index b384eda..ec83da0 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -728,3 +728,51 @@ if get_option('quick-setting-plugins')
+     suite: ['unit'],
+   )
+ endif
++
++# Every plugin has to find all it needs in the program that loads it
++plugins_resolve = shared_module(
++  'plugins-resolve',
++  'plugins-resolve.c',
++  dependencies: cc.find_library('dl', required: false),
++)
++
++built_plugins = []
++built_prefs = []
++foreach enabled, names : {
++  'lockscreen-plugins': lockscreen_plugins,
++  'quick-setting-plugins': quick_setting_plugins,
++  'status-icon-plugins': status_icon_plugins,
++}
++  if get_option(enabled)
++    foreach name : names
++      var = 'phosh_@0@_plugin'.format(name.underscorify())
++      built_plugins += get_variable(var)
++      if is_variable(var + '_prefs')
++        built_prefs += get_variable(var + '_prefs')
++      endif
++    endforeach
++  endif
++endforeach
++
++foreach name, how : {
++  'plugins-resolve': [phosh, built_plugins],
++  'plugin-prefs-resolve': [find_program('true'), built_prefs],
++}
++  paths = []
++  foreach plugin : how[1]
++    paths += plugin.full_path()
++  endforeach
++  if paths.length() > 0
++    test(
++      name,
++      how[0],
++      env: {
++        'LD_PRELOAD': plugins_resolve.full_path(),
++        'PHOSH_TEST_PLUGINS': ':'.join(paths),
++      },
++      depends: [plugins_resolve] + how[1],
++      protocol: 'tap',
++      suite: ['unit'],
++    )
++  endif
++endforeach
+diff --git a/tests/plugins-resolve.c b/tests/plugins-resolve.c
+new file mode 100644
+index 0000000..2e0f8f4
+--- /dev/null
++++ b/tests/plugins-resolve.c
+@@ -0,0 +1,42 @@
++/*
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++/*
++ * Preloaded into the program which loads the plugins on the phone. The unit
++ * tests link the whole library, so they do not notice a function which the
++ * program does not export. Such a plugin is built and installed, but the
++ * widget never appears.
++ */
++
++#include <dlfcn.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++static void __attribute__ ((constructor))
++load_all (void)
++{
++  char *plugins = getenv ("PHOSH_TEST_PLUGINS");
++  int n = 0, bad = 0;
++
++  if (!plugins)
++    return;
++
++  for (char *path = strtok (strdup (plugins), ":"); path; path = strtok (NULL, ":")) {
++    void *plugin = dlopen (path, RTLD_NOW | RTLD_LOCAL);
++
++    n++;
++    if (!plugin || !dlsym (plugin, "g_io_module_load")) {
++      printf ("not ok %d - %s\n", n, dlerror ());
++      bad++;
++    } else {
++      printf ("ok %d - %s\n", n, strrchr (path, '/') + 1);
++    }
++  }
++  printf ("1..%d\n", n);
++  fflush (stdout);
++  /* No destructors: the program has not started yet. */
++  _Exit (n == 0 || bad);
++}

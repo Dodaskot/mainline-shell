@@ -1,0 +1,871 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Thu, 24 Dec 2026 19:49:33 +0100
+Subject: [PATCH] calls: keep the name, colour and ring of a SIM with its card
+
+Name and colour were keys of a slot, so they went to whichever card was put
+there. Calls remembers them for the name which the A22x service gives to each
+card now, and keeps the keys of the slots as a view of the cards in them:
+Settings, Phosh and Chatty go on reading and writing these. The values of an
+older version go to the cards which are in the slots, once.
+
+A sound and a vibration of its own never worked with this service, because it
+reports no identifier of the card. They are looked up under the same name of
+the card when there is no identifier. Settings has to save them there too.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ data/org.gnome.Calls.gschema.xml |  11 +-
+ src/calls-line-keeper.c          | 247 ++++++++++++++++++++++++++++++-
+ src/calls-line-keeper.h          |   1 +
+ src/calls-line-ring.c            |   3 +-
+ src/calls-ringer.c               |   7 +-
+ tests/e2e-app.h                  |  32 ++++
+ tests/meson.build                |   2 +-
+ tests/test-e2e-emergency.c       |  99 ++++++++++---
+ tests/test-line-keeper.c         | 129 +++++++++++++++-
+ 9 files changed, 493 insertions(+), 38 deletions(-)
+
+diff --git a/data/org.gnome.Calls.gschema.xml b/data/org.gnome.Calls.gschema.xml
+index 5a5ee77..18086ed 100644
+--- a/data/org.gnome.Calls.gschema.xml
++++ b/data/org.gnome.Calls.gschema.xml
+@@ -165,7 +165,7 @@
+     <key name="line-rings" type="a{s(sb)}">
+       <default>{}</default>
+       <summary>Incoming call sound and vibration per SIM card</summary>
+-      <description>Maps the salted voice line key of a SIM card (the one used for the voice default) to a sound and a vibration flag. The sound is empty for the ordinary sound, "none" for no sound, or an absolute path to a sound file. The vibration flag applies when the sound is "none". A card without an entry, a missing file or an unusable key uses the ordinary sound.</description>
++      <description>Maps the salted voice line key of a SIM card, or the name which the modem service gives to the card when it reports no identifier, to a sound and a vibration flag. The sound is empty for the ordinary sound, "none" for no sound, or an absolute path to a sound file. The vibration flag applies when the sound is "none". A card without an entry, a missing file or an unusable key uses the ordinary sound.</description>
+     </key>
+ 
+     <key name="sim2-color" type="u">
+@@ -191,5 +191,14 @@
+       <summary>Card of the default line for messages</summary>
+       <description>As voice-card, for messages.</description>
+     </key>
++    <key name="card-styles" type="a{s(su)}">
++      <default>{}</default>
++      <summary>Name and colour of each SIM card</summary>
++      <description>Maps the name which the modem service gives to a card to the name and the colour chosen for it. Calls copies those of the card in a slot to the keys of the slot, such as sim1-name, and takes changes from there. Other programs read and write only the keys of the slots.</description>
++    </key>
++    <key name="slot-cards" type="(ss)">
++      <default>('', '')</default>
++      <summary>Cards whose names and colours the keys of the two slots show</summary>
++    </key>
+   </schema>
+ </schemalist>
+diff --git a/src/calls-line-keeper.c b/src/calls-line-keeper.c
+index 910b01a..344f072 100644
+--- a/src/calls-line-keeper.c
++++ b/src/calls-line-keeper.c
+@@ -20,8 +20,17 @@
+  *
+  * A card which is not in the phone keeps its choice. The key of a line which
+  * is there is a choice of the user, whichever program has written it.
++ *
++ * The name and the colour of a line belong to its card too. All programs read
++ * and write them in the keys of the slot, sim1-name and so on. These keys show
++ * the card in the slot, and slot-cards says which one that is. When another
++ * card is there, they are kept for the first one and filled for the second.
+  */
+ 
++/* Cards with a name or a colour which are remembered. */
++#define MAX_STYLES 16
++#define LINE_CARD "calls-line-card"
++
+ /* Several reports follow one another, and the line map is read again. */
+ #define SETTLE_MS 400
+ 
+@@ -33,17 +42,27 @@ static const struct {
+   { LINE_DEFAULT_SMS, "sms-card", LINE_SMS },
+ };
+ 
++static const char * const name_keys[] = { "sim1-name", "sim2-name" };
++static const char * const color_keys[] = { "sim1-color", "sim2-color" };
++
++/* The card of a line, as long as it is this line. */
++typedef struct {
++  char *line, *card;
++} LineCard;
++
+ struct _CallsLineKeeper {
+   GObject          parent;
+ 
+   GListModel      *origins;
+   GSettings       *defaults;
++  GSettings       *styles;      /* writes several keys at once */
+   GCancellable    *cancel;
+   GDBusConnection *bus;
+   guint            reports;
+   guint            timer;
+   gboolean         reading;
+   gboolean         again;
++  gboolean         edited;      /* somebody wrote a name or a colour */
+   /* The keys whose cards are remembered. */
+   char            *known[G_N_ELEMENTS (choices)];
+ };
+@@ -70,14 +89,17 @@ card_of (LineAuthority *auth,
+ {
+   g_autoptr (GVariant) rows = NULL;
+   g_autoptr (GVariant) fields = NULL;
++  const char *path = g_dbus_proxy_get_object_path (auth->modem);
+   const char *sim, *card = NULL;
+-  guint version, slot;
+-  guint64 epoch;
++  guint version, slot, flags;
++  guint64 epoch, known;
+ 
+   g_variant_get (status, "(u@a{o(outa{sv})})", &version, &rows);
+-  if (version != 1 ||
+-      !g_variant_lookup (rows, g_dbus_proxy_get_object_path (auth->modem), "(&out@a{sv})",
+-                         &sim, &slot, &epoch, &fields) ||
++  /* The answer may already be about the next card. */
++  if (version != 1 || !auth->lines ||
++      !g_variant_lookup (auth->lines, path, "(&outu)", &sim, &slot, &known, &flags) ||
++      !g_variant_lookup (rows, path, "(&out@a{sv})", &sim, &slot, &epoch, &fields) ||
++      epoch != known ||
+       !g_variant_lookup (fields, "card", "&s", &card) || !*card)
+     return NULL;
+   return g_strdup (card);
+@@ -125,6 +147,181 @@ keep (CallsLineKeeper *self,
+ }
+ 
+ 
++static void
++line_card_free (gpointer data)
++{
++  LineCard *known = data;
++
++  g_free (known->line);
++  g_free (known->card);
++  g_free (known);
++}
++
++
++/**
++ * calls_line_keeper_dup_card:
++ * @origin: a line of the phone
++ *
++ * Returns: (nullable) (transfer full): the name which the modem service gives
++ *   to the card of this line, or %NULL while it is not known
++ */
++char *
++calls_line_keeper_dup_card (GObject *origin)
++{
++  LineAuthority *auth = g_object_get_data (origin, "mobile-line-authority");
++  LineCard *known = g_object_get_data (origin, LINE_CARD);
++  g_autofree char *line = NULL;
++
++  if (!auth || auth->closed || !known)
++    return NULL;
++  line = line_authority_key (auth, auth->modem, LINE_EPOCH);
++  return g_strcmp0 (line, known->line) == 0 ? g_strdup (known->card) : NULL;
++}
++
++
++/* Add or replace the style of a card, or remove one that says nothing. The
++ * oldest one goes when there are too many. */
++static GVariant *
++with_style (GVariant           *all,
++            const char         *card,
++            const char         *name,
++            guint               color,
++            const char * const *held)
++{
++  GVariantBuilder next = G_VARIANT_BUILDER_INIT (G_VARIANT_TYPE ("a{s(su)}"));
++  g_autoptr (GVariant) own = g_variant_lookup_value (all, card, NULL);
++  gsize others = g_variant_n_children (all) - (own ? 1 : 0);
++  const char *other, *its_name;
++  guint its_color;
++  GVariantIter iter;
++
++  g_variant_iter_init (&iter, all);
++  while (g_variant_iter_next (&iter, "{&s(&su)}", &other, &its_name, &its_color)) {
++    if (g_str_equal (other, card))
++      continue;
++    if (others >= MAX_STYLES && !g_str_equal (other, held[0]) && !g_str_equal (other, held[1])) {
++      others--;
++      continue;
++    }
++    g_variant_builder_add (&next, "{s(su)}", other, its_name, its_color);
++  }
++  if (*name || color)
++    g_variant_builder_add (&next, "{s(su)}", card, name, color);
++  return g_variant_ref_sink (g_variant_builder_end (&next));
++}
++
++
++/* @there: the card in each slot, or NULL while nobody knows it. */
++static void
++keep_styles (CallsLineKeeper *self,
++             char           **there)
++{
++  g_autoptr (GVariant) before = g_settings_get_value (self->styles, "card-styles");
++  g_autoptr (GVariant) all = g_variant_ref (before);
++  g_autofree char *first = NULL;
++  g_autofree char *second = NULL;
++  const char *held[2], *was[2];
++
++  g_settings_get (self->styles, "slot-cards", "(ss)", &first, &second);
++  held[0] = was[0] = first;
++  held[1] = was[1] = second;
++  if (there[0] && g_strcmp0 (there[0], there[1]) == 0)
++    return;
++
++  /* What the keys of the slots say belongs to the cards which they show. */
++  for (guint i = 0; i < 2; i++) {
++    g_autofree char *name = g_settings_get_string (self->styles, name_keys[i]);
++    guint color = g_settings_get_uint (self->styles, color_keys[i]);
++    g_autoptr (GVariant) own = NULL;
++    const char *its_name = "";
++    guint its_color = 0;
++    GVariant *next;
++
++    if (!*held[i])
++      continue;
++    own = g_variant_lookup_value (all, held[i], NULL);
++    if (own)
++      g_variant_get (own, "(&su)", &its_name, &its_color);
++    if (g_str_equal (its_name, name) && its_color == color)
++      continue;
++    next = with_style (all, held[i], name, color, held);
++    g_variant_unref (all);
++    all = next;
++  }
++  for (guint i = 0; i < 2; i++) {
++    g_autofree char *name = NULL;
++    guint color = 0;
++
++    if (!there[i] || g_str_equal (there[i], was[i]))
++      continue;
++    if (!g_variant_lookup (all, there[i], "(su)", &name, &color) &&
++        !*was[i] && !g_str_equal (there[i], was[1 - i])) {
++      GVariant *next;
++
++      /* From an older version: the values of the slot go to its card, once. */
++      name = g_settings_get_string (self->styles, name_keys[i]);
++      color = g_settings_get_uint (self->styles, color_keys[i]);
++      next = with_style (all, there[i], name, color, held);
++      g_variant_unref (all);
++      all = next;
++    }
++    g_settings_set_string (self->styles, name_keys[i], name ? name : "");
++    g_settings_set_uint (self->styles, color_keys[i], color);
++    held[i] = there[i];
++    /* It has left the other slot, and the card there is not known yet. */
++    if (!there[1 - i] && g_str_equal (there[i], was[1 - i])) {
++      g_settings_set_string (self->styles, name_keys[1 - i], "");
++      g_settings_set_uint (self->styles, color_keys[1 - i], 0);
++      held[1 - i] = "";
++    }
++  }
++  if (!g_variant_equal (all, before))
++    g_settings_set_value (self->styles, "card-styles", all);
++  if (!g_str_equal (held[0], was[0]) || !g_str_equal (held[1], was[1]))
++    g_settings_set (self->styles, "slot-cards", "(ss)", held[0], held[1]);
++  /* One write for all keys: no other program sees a half of them. */
++  g_settings_apply (self->styles);
++}
++
++
++/* Remember the cards of the lines, and what belongs to them. */
++static void
++read_cards (CallsLineKeeper *self,
++            GVariant        *status)
++{
++  char *there[2] = { NULL, NULL };
++
++  for (guint i = 0; i < g_list_model_get_n_items (self->origins); i++) {
++    g_autoptr (GObject) origin = g_list_model_get_item (self->origins, i);
++    LineAuthority *auth = g_object_get_data (origin, "mobile-line-authority");
++    g_autofree char *line = NULL;
++    g_autofree char *card = NULL;
++    LineCard *known;
++    const char *sim;
++    guint slot, flags;
++    guint64 epoch;
++
++    if (!auth || auth->closed)
++      continue;
++    line = line_authority_key (auth, auth->modem, LINE_EPOCH);
++    card = card_of (auth, status);
++    if (!line || !card ||
++        !g_variant_lookup (auth->lines, g_dbus_proxy_get_object_path (auth->modem), "(&outu)",
++                           &sim, &slot, &epoch, &flags))
++      continue;
++    if (slot >= 1 && slot <= 2)
++      g_set_str (&there[slot - 1], card);
++    known = g_new0 (LineCard, 1);
++    known->line = g_steal_pointer (&line);
++    known->card = g_steal_pointer (&card);
++    g_object_set_data_full (origin, LINE_CARD, known, line_card_free);
++  }
++  keep_styles (self, there);
++  g_free (there[0]);
++  g_free (there[1]);
++}
++
++
+ static void
+ on_status (GObject      *source,
+            GAsyncResult *result,
+@@ -137,9 +334,13 @@ on_status (GObject      *source,
+   self->reading = FALSE;
+   if (g_cancellable_is_cancelled (self->cancel))
+     return;
+-  if (status)
++  if (status) {
++    read_cards (self, status);
+     for (guint c = 0; c < G_N_ELEMENTS (choices); c++)
+       keep (self, c, status);
++  } else {
++    self->edited = TRUE;
++  }
+   if (self->again)
+     schedule (self);
+ }
+@@ -173,6 +374,14 @@ is_open (CallsLineKeeper *self,
+ }
+ 
+ 
++static void
++on_edited (CallsLineKeeper *self)
++{
++  self->edited = TRUE;
++  schedule (self);
++}
++
++
+ static void
+ on_report (GDBusConnection *bus,
+            const char      *sender,
+@@ -191,7 +400,7 @@ look (gpointer user_data)
+ {
+   CallsLineKeeper *self = user_data;
+   LineAuthority *auth = NULL;
+-  gboolean open = FALSE, unread = FALSE;
++  gboolean open = self->edited, unread = FALSE;
+ 
+   self->timer = 0;
+   for (guint i = 0; i < g_list_model_get_n_items (self->origins) && !auth; i++) {
+@@ -213,6 +422,16 @@ look (gpointer user_data)
+   }
+   for (guint c = 0; c < G_N_ELEMENTS (choices); c++)
+     open |= is_open (self, c, &unread);
++  for (guint i = 0; i < g_list_model_get_n_items (self->origins); i++) {
++    g_autoptr (GObject) origin = g_list_model_get_item (self->origins, i);
++    LineAuthority *line = g_object_get_data (origin, "mobile-line-authority");
++    g_autofree char *card = calls_line_keeper_dup_card (origin);
++
++    if (line && !line->closed) {
++      unread |= line->pending;
++      open |= !card;
++    }
++  }
+   if (unread) {
+     schedule (self);
+     return G_SOURCE_REMOVE;
+@@ -225,6 +444,7 @@ look (gpointer user_data)
+   }
+   self->reading = TRUE;
+   self->again = FALSE;
++  self->edited = FALSE;
+   g_dbus_connection_call (auth->bus, auth->owner, LINE_MM_ROOT, LINE_AUTH_IFACE, "GetLineStatus",
+                           NULL, G_VARIANT_TYPE ("(ua{o(outa{sv})})"),
+                           G_DBUS_CALL_FLAGS_NO_AUTO_START, 2000, self->cancel, on_status,
+@@ -253,6 +473,7 @@ calls_line_keeper_dispose (GObject *object)
+   g_clear_object (&self->bus);
+   g_clear_object (&self->origins);
+   g_clear_object (&self->defaults);
++  g_clear_object (&self->styles);
+ 
+   G_OBJECT_CLASS (calls_line_keeper_parent_class)->dispose (object);
+ }
+@@ -307,10 +528,15 @@ calls_line_keeper_new (GListModel *origins,
+     if (!g_settings_schema_has_key (schema, choices[c].key) ||
+         !g_settings_schema_has_key (schema, choices[c].card))
+       return NULL;
++  if (!g_settings_schema_has_key (schema, "card-styles") ||
++      !g_settings_schema_has_key (schema, "slot-cards"))
++    return NULL;
+ 
+   self = g_object_new (CALLS_TYPE_LINE_KEEPER, NULL);
+   self->origins = g_object_ref (origins);
+   self->defaults = g_object_ref (defaults);
++  self->styles = g_settings_new_full (schema, NULL, NULL);
++  g_settings_delay (self->styles);
+   g_signal_connect_object (origins, "items-changed", G_CALLBACK (schedule), self,
+                            G_CONNECT_SWAPPED);
+   for (guint c = 0; c < G_N_ELEMENTS (choices); c++) {
+@@ -318,6 +544,13 @@ calls_line_keeper_new (GListModel *origins,
+ 
+     g_signal_connect_object (defaults, changed, G_CALLBACK (schedule), self, G_CONNECT_SWAPPED);
+   }
++  for (guint i = 0; i < 2; i++) {
++    g_autofree char *name = g_strconcat ("changed::", name_keys[i], NULL);
++    g_autofree char *color = g_strconcat ("changed::", color_keys[i], NULL);
++
++    g_signal_connect_object (defaults, name, G_CALLBACK (on_edited), self, G_CONNECT_SWAPPED);
++    g_signal_connect_object (defaults, color, G_CALLBACK (on_edited), self, G_CONNECT_SWAPPED);
++  }
+   schedule (self);
+   return self;
+ }
+diff --git a/src/calls-line-keeper.h b/src/calls-line-keeper.h
+index 89743b8..e5d100a 100644
+--- a/src/calls-line-keeper.h
++++ b/src/calls-line-keeper.h
+@@ -11,5 +11,6 @@ G_DECLARE_FINAL_TYPE (CallsLineKeeper, calls_line_keeper, CALLS, LINE_KEEPER, GO
+ 
+ CallsLineKeeper *calls_line_keeper_new (GListModel *origins,
+                                         GSettings  *defaults);
++char *           calls_line_keeper_dup_card (GObject *origin);
+ 
+ G_END_DECLS
+diff --git a/src/calls-line-ring.c b/src/calls-line-ring.c
+index 5dede6b..274540e 100644
+--- a/src/calls-line-ring.c
++++ b/src/calls-line-ring.c
+@@ -5,7 +5,8 @@
+ #include <string.h>
+ 
+ /* The sound is kept per SIM card, under the same salted line key that the
+- * voice default uses (calls_origin_dup_voice_key), in the shared
++ * voice default uses (calls_origin_dup_voice_key), or else under the name of
++ * the card from the modem service (calls_line_keeper_dup_card), in the shared
+  * org.gnome.Calls.MobileLines settings. A card without an entry, an unusable
+  * key, a missing file or a missing schema gives the ordinary incoming call
+  * sound, never silence by accident. */
+diff --git a/src/calls-ringer.c b/src/calls-ringer.c
+index 3584cc5..0343534 100644
+--- a/src/calls-ringer.c
++++ b/src/calls-ringer.c
+@@ -25,6 +25,7 @@
+ 
+ #include "calls-config.h"
+ 
++#include "calls-line-keeper.h"
+ #include "calls-line-ring.h"
+ #include "calls-manager.h"
+ #include "calls-ring-exception.h"
+@@ -271,6 +272,7 @@ default_line_key (CallsRinger *self, CallsUiCallData *call)
+   CallsOrigin *origin = NULL;
+   const char *origin_id = call ? calls_ui_call_data_get_origin_id (call) : NULL;
+   g_autofree char *salt = NULL;
++  char *key = NULL;
+ 
+   if (origin_id && g_uuid_string_is_valid (origin_id))
+     origin = calls_manager_get_origin_by_id (calls_manager_get_default (), origin_id);
+@@ -278,7 +280,10 @@ default_line_key (CallsRinger *self, CallsUiCallData *call)
+   if (!origin || !self->preferences || !calls_origin_is_available (origin))
+     return NULL;
+   salt = g_settings_get_string (self->preferences, "voice-line-salt");
+-  return *salt ? calls_origin_dup_voice_key (origin, salt) : NULL;
++  if (*salt)
++    key = calls_origin_dup_voice_key (origin, salt);
++  /* The A22x service gives no number of the card, but a name for it. */
++  return key ? key : calls_line_keeper_dup_card (G_OBJECT (origin));
+ }
+ 
+ 
+diff --git a/tests/e2e-app.h b/tests/e2e-app.h
+index 6f92dc9..6caaaf5 100644
+--- a/tests/e2e-app.h
++++ b/tests/e2e-app.h
+@@ -57,14 +57,46 @@ e2e_on_audio_call (GDBusConnection *c, const char *sender, const char *path, con
+ }
+ 
+ 
++/* What the feedback daemon was asked for last: the event and its sound. */
++static GMutex e2e_feedback_lock;
++static char *e2e_feedback;
++
++G_GNUC_UNUSED static char *
++e2e_take_feedback (void)
++{
++  g_autoptr (GMutexLocker) locker = g_mutex_locker_new (&e2e_feedback_lock);
++
++  return g_steal_pointer (&e2e_feedback);
++}
++
++
+ static void
+ e2e_on_feedback_call (GDBusConnection *c, const char *sender, const char *path, const char *iface,
+                       const char *method, GVariant *params, GDBusMethodInvocation *inv, gpointer data)
+ {
+   static guint32 id;
+ 
++  if (g_str_equal (method, "TriggerFeedback")) {
++    g_autoptr (GMutexLocker) locker = g_mutex_locker_new (&e2e_feedback_lock);
++    g_autoptr (GVariant) hints = NULL;
++    const char *event, *sound = "", *profile = "";
++
++    g_variant_get (params, "(&s&s@a{sv}i)", NULL, &event, &hints, NULL);
++    g_variant_lookup (hints, "sound-file", "&s", &sound);
++    g_variant_lookup (hints, "profile", "&s", &profile);
++    g_free (e2e_feedback);
++    e2e_feedback = g_strdup_printf ("%s %s %s", event, sound, profile);
++  }
+   g_dbus_method_invocation_return_value (inv, g_str_equal (method, "TriggerFeedback") ?
+                                          g_variant_new ("(u)", ++id) : NULL);
++  /* Like feedbackd: it was ended by the caller. The next ring waits for that. */
++  if (g_str_equal (method, "EndFeedback")) {
++    guint32 ended;
++
++    g_variant_get (params, "(u)", &ended);
++    g_dbus_connection_emit_signal (c, NULL, path, iface, "FeedbackEnded",
++                                   g_variant_new ("(uu)", ended, 2u), NULL);
++  }
+ }
+ 
+ 
+diff --git a/tests/meson.build b/tests/meson.build
+index e8abfa8..c0d0826 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -497,7 +497,7 @@ line_keeper_test = executable(
+   dependencies: calls_deps,
+   link_with: [calls_vala, libcalls],
+ )
+-test('line-keeper', line_keeper_test, env: test_env, depends: compiled)
++test('line-keeper', line_keeper_test, env: test_env, depends: compiled, timeout: 120)
+ 
+ mm_draft_test = executable(
+   'mm-draft',
+diff --git a/tests/test-e2e-emergency.c b/tests/test-e2e-emergency.c
+index d1a0ceb..75ff7a7 100644
+--- a/tests/test-e2e-emergency.c
++++ b/tests/test-e2e-emergency.c
+@@ -41,6 +41,7 @@ typedef struct {
+   gboolean network;     /* the network is there without flight mode */
+   gboolean airplane;    /* the whole switch of the desktop */
+   gboolean mobile_part; /* its mobile part */
++  gboolean swapped;     /* the cards are in the other slots */
+ } World;
+ 
+ /* Only the thread of the service uses this, except for the log. */
+@@ -55,6 +56,7 @@ static struct {
+   int                       call_state, call_reason;
+   char                     *call_number;
+   guint                     call_slot;
++  gboolean                  call_inbound;
+ } service;
+ 
+ static GMutex log_lock;
+@@ -220,13 +222,15 @@ on_call_property (GDBusConnection *bus, const char *sender, const char *path, co
+   if (g_str_equal (key, "Number"))
+     return g_variant_new_string (service.call_number);
+   if (g_str_equal (key, "Direction"))
+-    return g_variant_new_int32 (MM_CALL_DIRECTION_OUTGOING);
++    return g_variant_new_int32 (service.call_inbound ? MM_CALL_DIRECTION_INCOMING :
++                                MM_CALL_DIRECTION_OUTGOING);
+   return g_variant_new_int32 (g_str_equal (key, "State") ? service.call_state : service.call_reason);
+ }
+ 
+ 
+-static gboolean
+-on_create (MmGdbusModemVoice *voice, GDBusMethodInvocation *inv, GVariant *properties, gpointer data)
++/* A call of this line which the application can see. */
++static char *
++new_call (MmGdbusModemVoice *voice, guint slot, const char *number, gboolean inbound)
+ {
+   static const char xml[] =
+     "<node><interface name='" MM_DBUS_INTERFACE_CALL "'>"
+@@ -240,8 +244,34 @@ on_create (MmGdbusModemVoice *voice, GDBusMethodInvocation *inv, GVariant *prope
+                                               .get_property = on_call_property };
+   g_autoptr (GDBusNodeInfo) node = NULL;
+   g_autoptr (GError) error = NULL;
+-  g_autofree char *path = NULL;
+   const char *paths[] = { NULL, NULL };
++  char *path;
++
++  if (service.call_object)
++    g_dbus_connection_unregister_object (service.bus, service.call_object);
++  service.calls++;
++  service.call_slot = slot;
++  service.call_inbound = inbound;
++  service.call_state = inbound ? MM_CALL_STATE_RINGING_IN : MM_CALL_STATE_UNKNOWN;
++  service.call_reason = inbound ? MM_CALL_STATE_REASON_INCOMING_NEW : MM_CALL_STATE_REASON_UNKNOWN;
++  g_free (service.call_number);
++  service.call_number = g_strdup (number);
++  paths[0] = path = g_strdup_printf (LINE_MM_ROOT "/Call/%u", service.calls);
++  node = g_dbus_node_info_new_for_xml (xml, &error);
++  g_assert_no_error (error);
++  service.call_object = g_dbus_connection_register_object (service.bus, path, node->interfaces[0],
++                                                           &table, NULL, NULL, &error);
++  g_assert_no_error (error);
++  mm_gdbus_modem_voice_set_calls (voice, paths);
++  mm_gdbus_modem_voice_emit_call_added (voice, path);
++  return path;
++}
++
++
++static gboolean
++on_create (MmGdbusModemVoice *voice, GDBusMethodInvocation *inv, GVariant *properties, gpointer data)
++{
++  g_autofree char *path = NULL;
+   const char *number = NULL;
+   guint slot = GPOINTER_TO_UINT (data);
+   const Line *line = &service.world.lines[slot];
+@@ -258,22 +288,7 @@ on_create (MmGdbusModemVoice *voice, GDBusMethodInvocation *inv, GVariant *prope
+     refuse (inv, "Unauthorized");
+     return TRUE;
+   }
+-  if (service.call_object)
+-    g_dbus_connection_unregister_object (service.bus, service.call_object);
+-  service.calls++;
+-  service.call_slot = slot;
+-  service.call_state = MM_CALL_STATE_UNKNOWN;
+-  service.call_reason = MM_CALL_STATE_REASON_UNKNOWN;
+-  g_free (service.call_number);
+-  service.call_number = g_strdup (number);
+-  paths[0] = path = g_strdup_printf (LINE_MM_ROOT "/Call/%u", service.calls);
+-  node = g_dbus_node_info_new_for_xml (xml, &error);
+-  g_assert_no_error (error);
+-  service.call_object = g_dbus_connection_register_object (service.bus, path, node->interfaces[0],
+-                                                           &table, NULL, NULL, &error);
+-  g_assert_no_error (error);
+-  mm_gdbus_modem_voice_set_calls (voice, paths);
+-  mm_gdbus_modem_voice_emit_call_added (voice, path);
++  path = new_call (voice, slot, number, FALSE);
+   mm_gdbus_modem_voice_complete_create_call (voice, inv, path);
+   return TRUE;
+ }
+@@ -313,6 +328,8 @@ on_authority_method (GDBusConnection *bus, const char *sender, const char *path,
+       GVariantBuilder fields = G_VARIANT_BUILDER_INIT (G_VARIANT_TYPE_VARDICT);
+ 
+       g_variant_builder_add (&fields, "{sv}", "only_line", g_variant_new_boolean (only));
++      g_variant_builder_add (&fields, "{sv}", "card",
++                             g_variant_new_string (i == service.world.swapped ? "card-a" : "card-b"));
+       g_variant_builder_add (&rows, "{o(outa{sv})}", modem, card, i + 1, (guint64) (i + 5), &fields);
+     } else {
+       g_variant_builder_add (&rows, "{o(outu)}", modem, card, i + 1, (guint64) (i + 5), 3u);
+@@ -839,6 +856,47 @@ check_ground (GApplication *app)
+ }
+ 
+ 
++static gboolean
++somebody_calls (gpointer slot)
++{
++  MmGdbusObject *line = MM_GDBUS_OBJECT (service.objects[GPOINTER_TO_UINT (slot)]);
++
++  g_free (new_call (mm_gdbus_object_peek_modem_voice (line), GPOINTER_TO_UINT (slot), ORDINARY, TRUE));
++  return G_SOURCE_REMOVE;
++}
++
++
++/* The sound for a card rings when that card is called, in whichever slot. */
++static void
++check_ring (void)
++{
++  g_autoptr (GSettings) lines = g_settings_new ("org.gnome.Calls.MobileLines");
++  g_autofree char *file = g_build_filename (g_get_user_data_dir (), "ring.oga", NULL);
++  g_autofree char *own = g_strdup_printf ("phone-incoming-call %s ", file);
++  GVariantBuilder rings = G_VARIANT_BUILDER_INIT (G_VARIANT_TYPE ("a{s(sb)}"));
++
++  g_assert_true (g_file_set_contents (file, "sound", -1, NULL));
++  g_variant_builder_add (&rings, "{s(sb)}", "card-a", file, TRUE);
++  g_variant_builder_add (&rings, "{s(sb)}", "card-b", "none", FALSE);
++  g_settings_set_value (lines, "line-rings", g_variant_builder_end (&rings));
++
++  for (guint swapped = 0; swapped < 2; swapped++) {
++    set_world ((World) { { { FALSE }, { FALSE } } });
++    set_world ((World) { { { TRUE }, { TRUE } }, .network = TRUE, .swapped = swapped });
++    e2e_pump (1);
++    for (guint slot = 0; slot < 2; slot++) {
++      g_autofree char *rang = NULL;
++
++      g_free (e2e_take_feedback ());
++      g_main_context_invoke (service.context, somebody_calls, GUINT_TO_POINTER (slot));
++      WAIT_UNTIL ((rang = e2e_take_feedback ()) != NULL, 10);
++      g_assert_cmpstr (rang, ==, slot == swapped ? own : "phone-incoming-call  silent");
++      hang_up ();
++    }
++  }
++}
++
++
+ static void
+ scenario (GApplication *app)
+ {
+@@ -852,6 +910,7 @@ scenario (GApplication *app)
+   check_no_card (app);
+   check_ordinary (app);
+   check_ground (app);
++  check_ring ();
+ }
+ 
+ 
+diff --git a/tests/test-line-keeper.c b/tests/test-line-keeper.c
+index 0dbf422..020cbdc 100644
+--- a/tests/test-line-keeper.c
++++ b/tests/test-line-keeper.c
+@@ -189,18 +189,20 @@ choose (Phone *p, const char *name, const char *value)
+ 
+ 
+ static void
+-start (Phone *p)
++start (Phone *p, void (*before) (GSettings *settings))
+ {
++  const char *names[] = { "voice-default", "sms-default", "voice-card", "sms-card", "sim1-name",
++                          "sim2-name", "sim1-color", "sim2-color", "card-styles", "slot-cards" };
++
+   p->daemon = g_test_dbus_new (G_TEST_DBUS_NONE);
+   g_test_dbus_up (p->daemon);
+   p->client = join (p);
+   p->origins = g_list_store_new (G_TYPE_OBJECT);
+   p->settings = g_settings_new ("org.gnome.Calls.MobileLines");
+-  for (guint i = 0; i < 4; i++) {
+-    const char *names[] = { "voice-default", "sms-default", "voice-card", "sms-card" };
+-
++  for (guint i = 0; i < G_N_ELEMENTS (names); i++)
+     g_settings_reset (p->settings, names[i]);
+-  }
++  if (before)
++    before (p->settings);
+   p->keeper = calls_line_keeper_new (G_LIST_MODEL (p->origins), p->settings);
+   g_assert_nonnull (p->keeper);
+ }
+@@ -229,7 +231,7 @@ test_follow (void)
+   Phone p = { 0 };
+   g_autofree char *voice = NULL, *sms = NULL, *old = NULL;
+ 
+-  start (&p);
++  start (&p, NULL);
+   restart (&p, "card-a", "card-b");
+   /* Two new cards: the user is asked, and nothing is remembered. */
+   assert_saved (&p, "voice-default", LINE_ASK);
+@@ -278,7 +280,7 @@ test_choices (void)
+   Phone p = { 0 };
+   g_autofree char *one = NULL, *two = NULL, *next = NULL;
+ 
+-  start (&p);
++  start (&p, NULL);
+   /* The service reads the cards some time after its start. */
+   p.unread = TRUE;
+   restart (&p, "card-a", "card-b");
+@@ -312,11 +314,124 @@ test_choices (void)
+ }
+ 
+ 
++static void
++assert_style (Phone *p, guint slot, const char *name, guint color)
++{
++  assert_saved (p, slot == 1 ? "sim1-name" : "sim2-name", name);
++  g_assert_cmpuint (g_settings_get_uint (p->settings, slot == 1 ? "sim1-color" : "sim2-color"), ==,
++                    color);
++}
++
++
++static void
++assert_card (Phone *p, guint slot, const char *card)
++{
++  g_autoptr (GObject) origin = g_weak_ref_get (&line (p, slot)->target);
++  g_autofree char *now = calls_line_keeper_dup_card (origin);
++
++  g_assert_cmpstr (now, ==, card);
++}
++
++
++/* An older version kept them for the slots. */
++static void
++older_styles (GSettings *settings)
++{
++  g_settings_set_string (settings, "sim1-name", "Work");
++  g_settings_set_uint (settings, "sim1-color", 2);
++}
++
++
++static void
++test_styles (void)
++{
++  Phone p = { 0 };
++
++  start (&p, older_styles);
++  p.unread = TRUE;
++  restart (&p, "card-a", "card-b");
++  assert_style (&p, 1, "Work", 2);
++  assert_card (&p, 1, NULL);
++  p.unread = FALSE;
++  g_dbus_connection_emit_signal (p.service, NULL, LINE_MM_ROOT, LINE_AUTH_IFACE,
++                                 "LineStatusChanged", NULL, NULL);
++  pump (1000);
++  assert_style (&p, 1, "Work", 2);
++  assert_style (&p, 2, "", 0);
++  assert_card (&p, 1, "card-a");
++  assert_card (&p, 2, "card-b");
++
++  /* The other slots. Then the user gives the second card a name, in the key of
++   * the slot, as the other programs do. */
++  restart (&p, "card-b", "card-a");
++  assert_style (&p, 1, "", 0);
++  assert_style (&p, 2, "Work", 2);
++  assert_card (&p, 1, "card-b");
++  g_settings_set_uint (p.settings, "sim1-color", 5);
++  choose (&p, "sim1-name", "Home");
++  restart (&p, "card-a", "card-b");
++  assert_style (&p, 1, "Work", 2);
++  assert_style (&p, 2, "Home", 5);
++
++  /* One card alone, in the other slot, and a new card beside it. */
++  restart (&p, "card-b", NULL);
++  assert_style (&p, 1, "Home", 5);
++  assert_style (&p, 2, "", 0);
++  restart (&p, "card-b", "card-c");
++  assert_style (&p, 1, "Home", 5);
++  assert_style (&p, 2, "", 0);
++  /* The first one comes back. A name which was taken away stays away. */
++  choose (&p, "sim1-name", "");
++  restart (&p, "card-c", "card-a");
++  assert_style (&p, 1, "", 0);
++  assert_style (&p, 2, "Work", 2);
++  restart (&p, "card-b", "card-a");
++  assert_style (&p, 1, "", 5);
++  stop (&p);
++}
++
++
++static void
++many_styles (GSettings *settings)
++{
++  GVariantBuilder all = G_VARIANT_BUILDER_INIT (G_VARIANT_TYPE ("a{s(su)}"));
++
++  g_variant_builder_add (&all, "{s(su)}", "card-a", "Work", 2);
++  for (guint i = 1; i < 16; i++) {
++    g_autofree char *card = g_strdup_printf ("other-%u", i);
++
++    g_variant_builder_add (&all, "{s(su)}", card, "Other", i % 7);
++  }
++  g_settings_set_value (settings, "card-styles", g_variant_builder_end (&all));
++}
++
++
++static void
++test_many (void)
++{
++  g_autoptr (GVariant) all = NULL;
++  Phone p = { 0 };
++
++  start (&p, many_styles);
++  restart (&p, "card-a", "card-b");
++  assert_style (&p, 1, "Work", 2);
++  choose (&p, "sim2-name", "Home");
++  all = g_settings_get_value (p.settings, "card-styles");
++  g_assert_cmpuint (g_variant_n_children (all), ==, 16);
++  g_assert_true (g_variant_lookup (all, "card-a", "(su)", NULL, NULL));
++  g_assert_true (g_variant_lookup (all, "card-b", "(su)", NULL, NULL));
++  g_assert_false (g_variant_lookup (all, "other-1", "(su)", NULL, NULL));
++  stop (&p);
++}
++
++
+ int
+ main (int argc, char **argv)
+ {
+   g_test_init (&argc, &argv, NULL);
+   g_test_add_func ("/line-keeper/the-choice-follows-the-card", test_follow);
+   g_test_add_func ("/line-keeper/late-new-and-no-choice", test_choices);
++  g_test_add_func ("/line-keeper/name-and-colour-follow-the-card", test_styles);
++  g_test_add_func ("/line-keeper/the-oldest-of-many-cards-goes", test_many);
+   return g_test_run ();
+ }

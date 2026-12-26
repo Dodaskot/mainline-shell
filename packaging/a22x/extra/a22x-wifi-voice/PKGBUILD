@@ -1,0 +1,20 @@
+# The sound of calls over Wi-Fi for the a22x modem service. The programs are built by pkg.sh from the tree of the service.
+pkgname=a22x-wifi-voice
+pkgver=@VER@
+pkgrel=1
+pkgdesc="Sound of calls over Wi-Fi for the a22x modem service"
+arch=(aarch64)
+license=(GPL-2.0-or-later Apache-2.0)
+depends=("glibc>=2.39" gcc-libs libpulse opencore-amr)
+options=(!strip !debug !buildflags)
+source=(a22x-wifi-voice libvo-amrwbenc.so.0 a22x-wifi-voice.service COPYING NOTICE)
+sha256sums=(@SUMS@)
+package() {
+  local d=$pkgdir/usr/lib/a22x-wifi-voice
+  install -Dm755 a22x-wifi-voice -t "$d"
+  install -Dm644 libvo-amrwbenc.so.0 -t "$d"
+  install -Dm644 a22x-wifi-voice.service -t "$pkgdir/usr/lib/systemd/user"
+  install -d "$pkgdir/usr/lib/systemd/user/default.target.wants"
+  ln -s ../a22x-wifi-voice.service "$pkgdir/usr/lib/systemd/user/default.target.wants/"
+  install -Dm644 COPYING NOTICE -t "$pkgdir/usr/share/licenses/$pkgname"
+}

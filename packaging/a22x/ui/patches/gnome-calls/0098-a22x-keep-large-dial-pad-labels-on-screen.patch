@@ -1,0 +1,29 @@
+diff --git a/src/ui/new-call-box.ui b/src/ui/new-call-box.ui
+index 92d16b19d0c6420c58a0cb93a1f71f1823943e8f..0774fa9af879bd29cf9b1d72c75b17fc4ab37614 100644
+--- a/src/ui/new-call-box.ui
++++ b/src/ui/new-call-box.ui
+@@ -49,7 +49,7 @@
+                           <object class="AdwExpanderRow" id="mail_group">
+                             <property name="title" translatable="yes">Voicemail</property>
+                             <property name="use-markup">False</property>
+-                            <property name="subtitle-lines">2</property>
++                            <property name="subtitle-lines">3</property>
+                           </object>
+                         </child>
+                       </object>
+diff --git a/subprojects/libcall-ui/src/style.css b/subprojects/libcall-ui/src/style.css
+index b08e1a1cf72a7dba53bb799092929c465556bd2a..ba1fe10565d8fe95c5bdf99186397abc827f2e03 100644
+--- a/subprojects/libcall-ui/src/style.css
++++ b/subprojects/libcall-ui/src/style.css
+@@ -15,6 +15,11 @@ cui-keypad > grid > button {
+   padding: 6px 16px;
+ }
+
++/* Keep the usual insets until large labels need the horizontal space. */
++cui-dialpad cui-keypad > grid > button {
++  padding: 6px clamp(4px, calc(50px - 1.5em), 16px);
++}
++
+ cui-dialpad      .dial-button {
+   padding: 19px 42px;
+ }

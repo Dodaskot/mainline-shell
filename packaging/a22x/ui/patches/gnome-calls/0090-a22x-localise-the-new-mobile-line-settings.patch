@@ -1,0 +1,46 @@
+diff --git a/data/org.gnome.Calls.gschema.xml b/data/org.gnome.Calls.gschema.xml
+--- a/data/org.gnome.Calls.gschema.xml
++++ b/data/org.gnome.Calls.gschema.xml
+@@ -46,5 +46,6 @@
+
+   </schema>
+-  <schema id="org.gnome.Calls.MobileLines" path="/org/gnome/Calls/mobile-lines/">
++  <schema id="org.gnome.Calls.MobileLines" path="/org/gnome/Calls/mobile-lines/"
++          gettext-domain="calls">
+     <key name="sim1-name" type="s">
+       <default>''</default>
+diff --git a/po/uk.po b/po/uk.po
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -828,3 +828,31 @@
+
+ msgid "Could not open an SMS draft. Check the line and Chats."
+ msgstr "Не вдалося відкрити чернетку SMS. Перевірте лінію та застосунок «Спілкування»."
++
++#: data/org.gnome.Calls.gschema.xml:52
++msgid "Local name for the first SIM slot"
++msgstr "Власна назва першого слота для SIM-картки"
++
++#: data/org.gnome.Calls.gschema.xml:56
++msgid "Local name for the second SIM slot"
++msgstr "Власна назва другого слота для SIM-картки"
++
++#: data/org.gnome.Calls.gschema.xml:61
++msgid "Colour of the first SIM slot"
++msgstr "Колір першого слота для SIM-картки"
++
++#: data/org.gnome.Calls.gschema.xml:66
++msgid "Colour of the second SIM slot"
++msgstr "Колір другого слота для SIM-картки"
++
++#: data/org.gnome.Calls.gschema.xml:70
++msgid "Ask for a calling SIM or use a verified line in the current modem session"
++msgstr ""
++"Запитувати, з якої SIM-картки телефонувати, "
++"або використовувати перевірену лінію в поточному сеансі модема"
++
++#: data/org.gnome.Calls.gschema.xml:74
++msgid "Ask for an SMS SIM or use a verified line in the current modem session"
++msgstr ""
++"Запитувати, з якої SIM-картки надсилати SMS, "
++"або використовувати перевірену лінію в поточному сеансі модема"

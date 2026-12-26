@@ -1,0 +1,787 @@
+The mark of a line over Wi-Fi names its operator for a screen reader and has
+another picture during a call with a poor connection. The quick setting says
+why a line is not there, and is lit only while one is. It is on by default
+and hidden as long as nobody can carry a call over Wi-Fi. A service which
+hangs loses the mark after half a minute.
+Group: 3 (A22x). Needs 0063 and 0064.
+---
+diff --git a/data/00_mobi.Phosh.gschema.override b/data/00_mobi.Phosh.gschema.override
+index 8165b02..93bd736 100644
+--- a/data/00_mobi.Phosh.gschema.override
++++ b/data/00_mobi.Phosh.gschema.override
+@@ -33,4 +33,4 @@ unlock-sim=true
+ force-adaptive=['firefox-esr.desktop', 'org.gnome.Todo.desktop']
+ 
+ [mobi.phosh.shell.plugins:Phosh]
+-quick-settings=['wifi-hotspot-quick-setting', 'mobile-data-quick-setting', 'location-quick-setting']
++quick-settings=['wifi-calling-quick-setting', 'wifi-hotspot-quick-setting', 'mobile-data-quick-setting', 'location-quick-setting']
+diff --git a/data/icons/wifi-calling-weak-symbolic.svg b/data/icons/wifi-calling-weak-symbolic.svg
+new file mode 100644
+index 0000000..c46b145
+--- /dev/null
++++ b/data/icons/wifi-calling-weak-symbolic.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><g fill="#2e3436"><path d="M2.6 6.2C1.900 6.900 1.500 7.900 1.700 8.900 2.400 12.300 5 14.900 8.300 15.600c1 .2 2-.2 2.700-.9l.6-.6c.5-.5.5-1.300 0-1.800l-1.500-1.500c-.5-.5-1.300-.5-1.800 0l-.6.6C6.200 10.700 5.200 9.700 4.700 8.200l.6-.6c.5-.5.5-1.300 0-1.800L4 4.800Z"/><path d="M10.300 1h2.400l-.4 6h-1.600Z"/><circle cx="11.500" cy="9" r="1.200"/></g></svg>
+diff --git a/plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c b/plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
+index 2267f6b..2673bd2 100644
+--- a/plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
++++ b/plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
+@@ -67,11 +67,41 @@ open_settings (PhoshWifiCallingQuickSetting *self)
+ }
+ 
+ 
++/* Why an allowed line has no registration over Wi-Fi now. */
++static const char *
++waiting_text (const PhoshWifiCallingLine *line)
++{
++  static const struct {
++    const char *state;
++    const char *text;
++  } texts[] = {
++    { "cellular", N_("Uses the mobile network now") },
++    { "no-wifi", N_("Waiting for Wi-Fi") },
++    { "no-internet", N_("The Wi-Fi has no internet access") },
++    { "roaming", N_("Not used while roaming") },
++    /* The server of the operator does not prove who it is. */
++    { "certificate-missing", N_("Not available with this SIM card") },
++    { "looking", N_("Signing in at the operator…") },
++    { "connecting", N_("Signing in at the operator…") },
++    { "connected", N_("Signing in at the operator…") },
++  };
++
++  for (guint i = 0; i < G_N_ELEMENTS (texts); i++) {
++    if (g_str_equal (line->state, texts[i].state))
++      return _(texts[i].text);
++  }
++  /* Translators: The connection to the operator has ended or did not succeed. */
++  return line->again ? _("Not connected, tries again") : _("Not connected");
++}
++
++
+ static const char *
+ line_text (const PhoshWifiCallingLine *line)
+ {
+   if (!line->known)
+     return _("SIM not read yet");
++  if (line->weak)
++    return _("Call over Wi-Fi, poor connection");
+   if (line->call)
+     return _("Call over Wi-Fi");
+   if (!line->can_change)
+@@ -84,7 +114,7 @@ line_text (const PhoshWifiCallingLine *line)
+     return _("Refused by the operator");
+   if (!line->voice)
+     return _("Test only, calls use the mobile network");
+-  return line->registered ? _("Calls go over Wi-Fi") : _("Ready when needed");
++  return line->registered ? _("Calls go over Wi-Fi") : waiting_text (line);
+ }
+ 
+ 
+@@ -187,9 +217,13 @@ update (PhoshWifiCallingQuickSetting *self)
+   for (guint i = 0; lines && i < lines->len; i++) {
+     const PhoshWifiCallingLine *line = g_ptr_array_index (lines, i);
+ 
+-    active |= line->known && line->allowed && line->voice;
++    /* Not the wish of the user, but what works now. */
++    active |= line->registered && line->voice;
+   }
+   phosh_quick_setting_set_active (PHOSH_QUICK_SETTING (self), active);
++  /* It is on every phone by default, and shows up where there is a use for it. */
++  gtk_widget_set_visible (GTK_WIDGET (self),
++                          self->calling && phosh_wifi_calling_is_offered (self->calling));
+ 
+   /* The names of the cards are not for the lock screen. */
+   showing = can_show (self) && phosh_quick_setting_get_showing_status (PHOSH_QUICK_SETTING (self));
+diff --git a/po/de.po b/po/de.po
+index 104a291..36e3526 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -1671,10 +1671,6 @@ msgstr "Nur Test, Anrufe nutzen das Mobilfunknetz"
+ msgid "Calls go over Wi-Fi"
+ msgstr "Anrufe laufen über WLAN"
+ 
+-#: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
+-msgid "Ready when needed"
+-msgstr "Bereit, wenn nötig"
+-
+ #: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
+ msgid "Wi-Fi calling is not available now."
+ msgstr "WLAN-Anrufe sind gerade nicht verfügbar."
+@@ -1682,3 +1678,39 @@ msgstr "WLAN-Anrufe sind gerade nicht verfügbar."
+ #: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
+ msgid "The change was not accepted."
+ msgstr "Die Änderung wurde nicht angenommen."
++
++#: src/wwan-info.c
++msgid "Call over Wi-Fi, poor connection"
++msgstr "Anruf über WLAN, schlechte Verbindung"
++
++#: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
++msgid "Uses the mobile network now"
++msgstr "Nutzt gerade das Mobilfunknetz"
++
++#: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
++msgid "Waiting for Wi-Fi"
++msgstr "Wartet auf WLAN"
++
++#: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
++msgid "The Wi-Fi has no internet access"
++msgstr "WLAN ohne Internetzugang"
++
++#: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
++msgid "Not used while roaming"
++msgstr "Nicht im Roaming"
++
++#: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
++msgid "Signing in at the operator…"
++msgstr "Anmeldung beim Anbieter …"
++
++#: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
++msgid "Not connected, tries again"
++msgstr "Nicht verbunden, neuer Versuch folgt"
++
++#: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
++msgid "Not available with this SIM card"
++msgstr "Mit dieser SIM-Karte nicht verfügbar"
++
++#: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
++msgid "Not connected"
++msgstr "Nicht verbunden"
+diff --git a/po/uk.po b/po/uk.po
+index eb783c7..9627308 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -1872,10 +1872,6 @@ msgstr "Лише перевірка, дзвінки йдуть через моб
+ msgid "Calls go over Wi-Fi"
+ msgstr "Дзвінки йдуть через Wi-Fi"
+ 
+-#: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
+-msgid "Ready when needed"
+-msgstr "Готово, коли знадобиться"
+-
+ #: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
+ msgid "Wi-Fi calling is not available now."
+ msgstr "Дзвінки через Wi-Fi зараз недоступні."
+@@ -1883,3 +1879,39 @@ msgstr "Дзвінки через Wi-Fi зараз недоступні."
+ #: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
+ msgid "The change was not accepted."
+ msgstr "Зміну не прийнято."
++
++#: src/wwan-info.c
++msgid "Call over Wi-Fi, poor connection"
++msgstr "Дзвінок через Wi-Fi, поганий зв’язок"
++
++#: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
++msgid "Uses the mobile network now"
++msgstr "Зараз працює в мобільній мережі"
++
++#: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
++msgid "Waiting for Wi-Fi"
++msgstr "Очікування Wi-Fi"
++
++#: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
++msgid "The Wi-Fi has no internet access"
++msgstr "Wi-Fi без доступу до інтернету"
++
++#: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
++msgid "Not used while roaming"
++msgstr "Не використовується в роумінгу"
++
++#: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
++msgid "Signing in at the operator…"
++msgstr "Вхід до оператора…"
++
++#: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
++msgid "Not connected, tries again"
++msgstr "Немає з’єднання, буде нова спроба"
++
++#: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
++msgid "Not available with this SIM card"
++msgstr "Недоступно з цією SIM-карткою"
++
++#: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
++msgid "Not connected"
++msgstr "Немає з’єднання"
+diff --git a/src/phosh.gresources.xml b/src/phosh.gresources.xml
+index 32cddeb..17ba304 100644
+--- a/src/phosh.gresources.xml
++++ b/src/phosh.gresources.xml
+@@ -76,6 +76,7 @@
+     <file alias="microphone-hardware-disabled-symbolic.svg">../data/icons/microphone-hardware-disabled-symbolic.svg</file>
+     <file alias="mobile-data-symbolic.svg">../data/icons/mobile-data-symbolic.svg</file>
+     <file alias="wifi-calling-symbolic.svg">../data/icons/wifi-calling-symbolic.svg</file>
++    <file alias="wifi-calling-weak-symbolic.svg">../data/icons/wifi-calling-weak-symbolic.svg</file>
+     <file alias="mobile-data-disabled-symbolic.svg">../data/icons/mobile-data-disabled-symbolic.svg</file>
+     <file alias="moon-filled-symbolic.svg">../data/icons/moon-filled-symbolic.svg</file>
+     <file alias="network-cellular-disabled-symbolic.svg">../data/icons/network-cellular-disabled-symbolic.svg</file>
+diff --git a/src/wwan-info.c b/src/wwan-info.c
+index 2c92821..1a0b872 100644
+--- a/src/wwan-info.c
++++ b/src/wwan-info.c
+@@ -208,7 +208,7 @@ line_status (PhoshWWanLines     *lines,
+     line->roaming = roaming;
+     /* The call does not use this technology. The signal still tells that
+      * the line is registered in the mobile network. */
+-    if (line->wifi == PHOSH_WWAN_WIFI_CALL)
++    if (line->wifi >= PHOSH_WWAN_WIFI_CALL)
+       tech = NULL;
+     line->icon_name = state == PHOSH_WWAN_LINE_STATE_MEASURED
+                         ? signal_quality_icon_name (quality, data_enabled)
+@@ -297,6 +297,9 @@ set_technology (PhoshWWanInfo *self, GtkWidget *label, const char *text)
+ static const char *
+ wifi_text (PhoshWWanWifi wifi)
+ {
++  if (wifi == PHOSH_WWAN_WIFI_WEAK)
++    /* Translators: The call can break off or lose parts of the sound. */
++    return _("Call over Wi-Fi, poor connection");
+   if (wifi == PHOSH_WWAN_WIFI_CALL)
+     return _("Call over Wi-Fi");
+   /* Translators: The line is ready to make and take calls over Wi-Fi. */
+@@ -305,12 +308,20 @@ wifi_text (PhoshWWanWifi wifi)
+ 
+ 
+ static void
+-set_wifi (GtkWidget *icon, PhoshWWanWifi wifi)
++set_wifi (GtkWidget *icon, PhoshWWanWifi wifi, const char *operator_name)
+ {
+   const char *text = wifi_text (wifi);
+-
++  g_autofree char *name = NULL;
++
++  /* A screen reader has to tell the badges of two lines apart. */
++  name = text && operator_name && *operator_name ? g_strdup_printf ("%s, %s", operator_name, text)
++                                                 : g_strdup (text ?: "");
++  gtk_image_set_from_icon_name (GTK_IMAGE (icon),
++                                wifi == PHOSH_WWAN_WIFI_WEAK ? "wifi-calling-weak-symbolic"
++                                                             : "wifi-calling-symbolic",
++                                GTK_ICON_SIZE_MENU);
+   gtk_widget_set_tooltip_text (icon, text);
+-  atk_object_set_name (gtk_widget_get_accessible (icon), text ?: "");
++  atk_object_set_name (gtk_widget_get_accessible (icon), name);
+   gtk_widget_set_visible (icon, text != NULL);
+ }
+ 
+@@ -375,7 +386,7 @@ update_extra_widgets (PhoshWWanInfo *self, GArray *extras, guint first)
+     extra = &g_array_index (extras, PhoshWWanInfoExtra, first + i);
+     gtk_image_set_from_icon_name (GTK_IMAGE (children->data), extra->icon_name, GTK_ICON_SIZE_MENU);
+     set_technology (self, children->next->data, extra->label);
+-    set_wifi (children->next->next->data, extra->wifi);
++    set_wifi (children->next->next->data, extra->wifi, extra->operator_name);
+     gtk_widget_set_tooltip_text (box, self->compact ? NULL : extra->operator_name);
+     gtk_widget_set_visible (box, TRUE);
+   }
+@@ -615,11 +626,13 @@ update_icon_data (PhoshWWanInfo *self, GParamSpec *pspec, PhoshWWan *wwan)
+ 
+   set_technology (self, self->access_tec, access_tec);
+   gtk_widget_set_visible (self->access_tec, !!access_tec);
+-  if (promote_extra)
+-    set_wifi (self->wifi_icon,
+-              self->show_detail ? g_array_index (extras, PhoshWWanInfoExtra, 0).wifi : 0);
+-  else
+-    set_wifi (self->wifi_icon, self->show_detail ? primary.wifi : 0);
++  {
++    PhoshWWanInfoExtra *line = promote_extra ? &g_array_index (extras, PhoshWWanInfoExtra, 0)
++                                             : &primary;
++
++    set_wifi (self->wifi_icon, self->show_detail ? line->wifi : PHOSH_WWAN_WIFI_NONE,
++              line->operator_name);
++  }
+   update_extra_widgets (self, extras, promote_extra ? 1 : 0);
+   if (PHOSH_IS_WWAN_LINES (self->wwan)) {
+     g_autoptr (GString) text = g_string_new (NULL);
+diff --git a/src/wwan/phosh-wifi-calling.c b/src/wwan/phosh-wifi-calling.c
+index 5e639cf..688e71f 100644
+--- a/src/wwan/phosh-wifi-calling.c
++++ b/src/wwan/phosh-wifi-calling.c
+@@ -17,6 +17,9 @@
+ #define WIFI_TIMEOUT_MS 2500
+ /* No signal tells that a silent service can answer again. */
+ #define WIFI_RETRY_S 10
++/* A service which hangs sends no signal either. While a line is told to work
++ * over Wi-Fi, make sure that somebody still says so. */
++#define WIFI_CHECK_S 30
+ 
+ /**
+  * PhoshWifiCalling:
+@@ -44,6 +47,7 @@ struct _PhoshWifiCalling {
+   guint            name_id;
+   guint            signal_id;
+   guint            retry_id;
++  guint            check_id;
+   gboolean         reading;
+   gboolean         again;
+ };
+@@ -59,6 +63,7 @@ line_free (gpointer data)
+   PhoshWifiCallingLine *line = data;
+ 
+   g_free (line->modem);
++  g_free (line->state);
+   g_free (line);
+ }
+ 
+@@ -100,7 +105,8 @@ parse_lines (GVariant *body)
+ 
+   while (g_variant_iter_loop (rows, "{&o@a{sv}}", &modem, &fields)) {
+     PhoshWifiCallingLine *line = g_new0 (PhoshWifiCallingLine, 1);
+-    const char *state = NULL;
++    const char *state = NULL, *quality = NULL;
++    guint64 next;
+ 
+     line->modem = g_strdup (modem);
+     g_variant_lookup (fields, "Number", "u", &line->slot);
+@@ -119,6 +125,10 @@ parse_lines (GVariant *body)
+     line->refused = line->allowed && !line->registered && !line->asks && state &&
+                     (g_str_has_prefix (state, "epdg-refused-") ||
+                      g_str_has_prefix (state, "sip-refused-"));
++    line->state = g_strdup (state ?: "unknown");
++    g_variant_lookup (fields, "CallQuality", "&s", &quality);
++    line->weak = line->call && quality && !g_str_equal (quality, "good");
++    line->again = g_variant_lookup (fields, "NextTryMs", "t", &next);
+     g_ptr_array_add (lines, line);
+   }
+   g_ptr_array_sort (lines, line_compare);
+@@ -126,11 +136,31 @@ parse_lines (GVariant *body)
+ }
+ 
+ 
++static void
++on_check (gpointer data)
++{
++  PhoshWifiCalling *self = data;
++
++  self->check_id = 0;
++  read_lines (self);
++}
++
++
+ static void
+ take_lines (PhoshWifiCalling *self, GPtrArray *lines)
+ {
++  gboolean works = FALSE;
++
+   g_ptr_array_unref (self->lines);
+   self->lines = lines;
++  for (guint i = 0; i < lines->len; i++) {
++    const PhoshWifiCallingLine *line = g_ptr_array_index (lines, i);
++
++    works |= line->registered || line->call;
++  }
++  g_clear_handle_id (&self->check_id, g_source_remove);
++  if (works)
++    self->check_id = g_timeout_add_seconds_once (WIFI_CHECK_S, on_check, self);
+   g_signal_emit (self, signals[CHANGED], 0);
+ }
+ 
+@@ -210,6 +240,7 @@ stop (PhoshWifiCalling *self)
+     g_dbus_connection_signal_unsubscribe (self->bus, self->signal_id);
+   self->signal_id = 0;
+   g_clear_handle_id (&self->retry_id, g_source_remove);
++  g_clear_handle_id (&self->check_id, g_source_remove);
+   self->reading = self->again = FALSE;
+   g_clear_pointer (&self->owner, g_free);
+ }
+@@ -317,6 +348,29 @@ phosh_wifi_calling_get_lines (PhoshWifiCalling *self)
+ }
+ 
+ 
++/**
++ * phosh_wifi_calling_is_offered:
++ * @self: The state of Wi-Fi calling
++ *
++ * Returns: Whether the user can do something with it: the phone can carry
++ *   such a call and the operator of a SIM is not known to refuse it, or it is
++ *   on for a SIM and can be turned off.
++ */
++gboolean
++phosh_wifi_calling_is_offered (PhoshWifiCalling *self)
++{
++  g_return_val_if_fail (PHOSH_IS_WIFI_CALLING (self), FALSE);
++
++  for (guint i = 0; i < self->lines->len; i++) {
++    const PhoshWifiCallingLine *line = g_ptr_array_index (self->lines, i);
++
++    if (line->known && (line->allowed || line->voice))
++      return TRUE;
++  }
++  return FALSE;
++}
++
++
+ /**
+  * phosh_wifi_calling_find:
+  * @self: The state of Wi-Fi calling
+diff --git a/src/wwan/phosh-wifi-calling.h b/src/wwan/phosh-wifi-calling.h
+index c80a3a6..cccaebd 100644
+--- a/src/wwan/phosh-wifi-calling.h
++++ b/src/wwan/phosh-wifi-calling.h
+@@ -22,6 +22,9 @@ G_BEGIN_DECLS
+  * @can_change: Whether the service takes a new choice now
+  * @asks: Whether the operator waits for an answer of the user
+  * @refused: Whether the operator has refused the last attempt
++ * @weak: Whether the call over Wi-Fi has a poor connection
++ * @again: Whether the line tries again by itself
++ * @state: How far the line has come, a word of the service
+  *
+  * Wi-Fi calling of one line as the mobile service reports it. What the
+  * service does not say is %FALSE here.
+@@ -38,6 +41,9 @@ typedef struct {
+   gboolean can_change;
+   gboolean asks;
+   gboolean refused;
++  gboolean weak;
++  gboolean again;
++  char    *state;
+ } PhoshWifiCallingLine;
+ 
+ #define PHOSH_TYPE_WIFI_CALLING (phosh_wifi_calling_get_type ())
+@@ -46,6 +52,7 @@ G_DECLARE_FINAL_TYPE (PhoshWifiCalling, phosh_wifi_calling, PHOSH, WIFI_CALLING,
+ 
+ PhoshWifiCalling           *phosh_wifi_calling_new         (GDBusConnection  *bus);
+ GPtrArray                  *phosh_wifi_calling_get_lines   (PhoshWifiCalling *self);
++gboolean                    phosh_wifi_calling_is_offered  (PhoshWifiCalling *self);
+ const PhoshWifiCallingLine *phosh_wifi_calling_find        (PhoshWifiCalling *self,
+                                                             const char       *modem);
+ void                        phosh_wifi_calling_set_allowed (PhoshWifiCalling *self,
+diff --git a/src/wwan/phosh-wwan-lines.h b/src/wwan/phosh-wwan-lines.h
+index fabf2af..ce8c841 100644
+--- a/src/wwan/phosh-wwan-lines.h
++++ b/src/wwan/phosh-wwan-lines.h
+@@ -62,6 +62,7 @@ typedef enum {
+  * @PHOSH_WWAN_WIFI_NONE: Calls of the line do not go over Wi-Fi, or nobody knows
+  * @PHOSH_WWAN_WIFI_READY: The line is registered over Wi-Fi and can call there
+  * @PHOSH_WWAN_WIFI_CALL: A call of the line goes over Wi-Fi now
++ * @PHOSH_WWAN_WIFI_WEAK: The same, and its connection is poor
+  *
+  * Whether calls of a line go over Wi-Fi, independent of its mobile network.
+  */
+@@ -69,6 +70,7 @@ typedef enum {
+   PHOSH_WWAN_WIFI_NONE,
+   PHOSH_WWAN_WIFI_READY,
+   PHOSH_WWAN_WIFI_CALL,
++  PHOSH_WWAN_WIFI_WEAK,
+ } PhoshWWanWifi;
+ 
+ /**
+diff --git a/src/wwan/phosh-wwan-mm.c b/src/wwan/phosh-wwan-mm.c
+index 5b5c722..b74097b 100644
+--- a/src/wwan/phosh-wwan-mm.c
++++ b/src/wwan/phosh-wwan-mm.c
+@@ -1187,7 +1187,7 @@ get_wifi (PhoshWWanLines *lines, guint index)
+   if (!line)
+     return PHOSH_WWAN_WIFI_NONE;
+   if (line->call)
+-    return PHOSH_WWAN_WIFI_CALL;
++    return line->weak ? PHOSH_WWAN_WIFI_WEAK : PHOSH_WWAN_WIFI_CALL;
+   return line->registered && line->voice ? PHOSH_WWAN_WIFI_READY : PHOSH_WWAN_WIFI_NONE;
+ }
+ 
+diff --git a/tests/meson.build b/tests/meson.build
+index 1cfdb25..f99b766 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -676,6 +676,7 @@ if get_option('quick-setting-plugins')
+       line_choice_schemas,
+       phosh_wifi_calling_quick_setting_plugin,
+     ],
++    timeout: 180,
+     suite: ['unit'],
+   )
+ endif
+diff --git a/tests/test-wifi-calling.c b/tests/test-wifi-calling.c
+index 33abc26..f2d9571 100644
+--- a/tests/test-wifi-calling.c
++++ b/tests/test-wifi-calling.c
+@@ -61,6 +61,8 @@ typedef struct {
+   guint64     epoch;
+   const char *state;
+   gboolean    allowed, early, voice, registered, call, fixed;
++  const char *quality;
++  guint64     next;
+ } Line;
+ 
+ typedef struct {
+@@ -140,6 +142,10 @@ on_method (GDBusConnection *bus, const char *sender, const char *path, const cha
+     g_variant_builder_add (&row, "{sv}", "Registered", g_variant_new_boolean (line->registered));
+     g_variant_builder_add (&row, "{sv}", "CallOverWifi", g_variant_new_boolean (line->call));
+     g_variant_builder_add (&row, "{sv}", "CanChange", g_variant_new_boolean (!line->fixed));
++    if (line->quality)
++      g_variant_builder_add (&row, "{sv}", "CallQuality", g_variant_new_string (line->quality));
++    if (line->next)
++      g_variant_builder_add (&row, "{sv}", "NextTryMs", g_variant_new_uint64 (line->next));
+     g_variant_builder_add (&rows, "{oa{sv}}", paths[i], &row);
+   }
+   g_dbus_method_invocation_return_value (call, g_variant_new ("(ua{oa{sv}})", 1u, &rows));
+@@ -204,8 +210,8 @@ describe (GtkWidget *widget, gpointer data)
+     const char *name = NULL;
+ 
+     gtk_image_get_icon_name (GTK_IMAGE (widget), &name, NULL);
+-    if (!g_strcmp0 (name, "wifi-calling-symbolic"))
+-      g_string_append_printf (out, "[%s]|",
++    if (name && g_str_has_prefix (name, "wifi-calling-"))
++      g_string_append_printf (out, "[%s%s]|", strstr (name, "weak") ? "!" : "",
+                               atk_object_get_name (gtk_widget_get_accessible (widget)));
+   }
+   if (GTK_IS_CONTAINER (widget))
+@@ -342,7 +348,7 @@ in_child (void)
+   if (g_test_subprocess ())
+     return TRUE;
+ 
+-  g_test_trap_subprocess (NULL, 20 * G_TIME_SPAN_SECOND, G_TEST_SUBPROCESS_DEFAULT);
++  g_test_trap_subprocess (NULL, 90 * G_TIME_SPAN_SECOND, G_TEST_SUBPROCESS_DEFAULT);
+   g_test_trap_assert_passed ();
+   return FALSE;
+ }
+@@ -374,20 +380,30 @@ test_badge (void)
+ 
+   two->registered = two->allowed = TRUE;
+   tell (&f);
+-  expect (f.info, "4G|5G|[Wi-Fi calling]|");
++  expect (f.info, "4G|5G|[Green, Wi-Fi calling]|");
+   g_assert_cmpstr (gtk_widget_get_tooltip_text (f.info), ==, "Green · 5G · Wi-Fi calling");
+   one->registered = TRUE;
+   two->registered = FALSE;
+   tell (&f);
+-  expect (f.info, "4G|[Wi-Fi calling]|5G|");
++  expect (f.info, "4G|[Blue, Wi-Fi calling]|5G|");
+ 
+   /* Only the line in the call loses its technology, and gets it back. */
+   one->call = TRUE;
+   tell (&f);
+-  expect (f.info, "[Call over Wi-Fi]|5G|");
++  expect (f.info, "[Blue, Call over Wi-Fi]|5G|");
++  /* A poor connection looks different, and goes with the call. */
++  for (guint i = 0; i < 3; i++) {
++    one->quality = (const char *[]) { "weak-wifi", "losing", "silent" }[i];
++    tell (&f);
++    expect (f.info, "[!Blue, Call over Wi-Fi, poor connection]|5G|");
++  }
++  one->quality = "good";
++  tell (&f);
++  expect (f.info, "[Blue, Call over Wi-Fi]|5G|");
++  one->quality = NULL;
+   one->call = FALSE;
+   tell (&f);
+-  expect (f.info, "4G|[Wi-Fi calling]|5G|");
++  expect (f.info, "4G|[Blue, Wi-Fi calling]|5G|");
+ 
+   /* A change during a read is not lost behind an old answer. */
+   f.delay = TRUE;
+@@ -404,13 +420,13 @@ test_badge (void)
+   /* Nothing is left of a service which has gone, or has no such method. */
+   one->registered = TRUE;
+   tell (&f);
+-  expect (f.info, "4G|[Wi-Fi calling]|5G|");
++  expect (f.info, "4G|[Blue, Wi-Fi calling]|5G|");
+   f.unsupported = TRUE;
+   tell (&f);
+   expect (f.info, "4G|5G|");
+   f.unsupported = FALSE;
+   tell (&f);
+-  expect (f.info, "4G|[Wi-Fi calling]|5G|");
++  expect (f.info, "4G|[Blue, Wi-Fi calling]|5G|");
+   g_bus_unown_name (f.owner);
+   drain (50);
+   text = screen (f.info);
+@@ -440,6 +456,19 @@ tap (Fixture *f, guint i)
+ }
+ 
+ 
++/* The first drawing of an icon can take longer than an answer of the bus. */
++static void
++wait_sets (Fixture *f, guint wanted)
++{
++  gint64 deadline = g_get_monotonic_time () + 3 * G_TIME_SPAN_SECOND;
++
++  while (f->sets < wanted && g_get_monotonic_time () < deadline)
++    drain (5);
++  drain (30);
++  g_assert_cmpuint (f->sets, ==, wanted);
++}
++
++
+ static GtkWidget *
+ find_switch (GtkWidget *widget)
+ {
+@@ -473,16 +502,18 @@ test_tile (void)
+   drain (100);
+   /* No name of a card before the page is open. */
+   expect (content (&f), "");
++  /* There is no use for it yet: nobody can carry a call over Wi-Fi. */
++  g_assert_false (gtk_widget_get_visible (f.tile));
+   phosh_quick_setting_set_showing_status (tile, TRUE);
+   expect (content (&f), "SIM 1|Off|off|SIM 2|Off|off|");
+ 
+   /* Without voice the explanation comes first, in Settings. */
+   tap (&f, 1);
+-  g_assert_cmpuint (f.sets, ==, 0);
++  wait_sets (&f, 0);
+   g_assert_cmpuint (f.launched, ==, 1);
+   gtk_switch_set_active (GTK_SWITCH (find_switch (GTK_WIDGET (row (&f, 0)))), TRUE);
+   drain (30);
+-  g_assert_cmpuint (f.sets, ==, 0);
++  wait_sets (&f, 0);
+   g_assert_cmpuint (f.launched, ==, 2);
+   expect (content (&f), "SIM 1|Off|off|SIM 2|Off|off|");
+ 
+@@ -493,7 +524,7 @@ test_tile (void)
+   expect (content (&f), "SIM 1|Test only, calls use the mobile network|on|SIM 2|Off|off|");
+   g_assert_false (phosh_quick_setting_get_active (tile));
+   tap (&f, 0);
+-  g_assert_cmpuint (f.sets, ==, 1);
++  wait_sets (&f, 1);
+   g_assert_false (one->allowed);
+   expect (content (&f), "SIM 1|Off|off|SIM 2|Off|off|");
+ 
+@@ -509,17 +540,52 @@ test_tile (void)
+   one->voice = two->voice = TRUE;
+   tell (&f);
+   tap (&f, 1);
+-  g_assert_cmpuint (f.sets, ==, 2);
++  wait_sets (&f, 2);
+   g_assert_true (two->allowed && !one->allowed);
+-  expect (content (&f), "SIM 1|Off|off|SIM 2|Ready when needed|on|");
+-  g_assert_true (phosh_quick_setting_get_active (tile));
++  expect (content (&f), "SIM 1|Off|off|SIM 2|Uses the mobile network now|on|");
++  g_assert_true (gtk_widget_get_visible (f.tile));
++  /* A wish is not a working line. The tile is lit only for that. */
++  g_assert_false (phosh_quick_setting_get_active (tile));
++  for (guint i = 0; i < 9; i++) {
++    static const struct {
++      const char *state, *text;
++      guint64     next;
++    } words[] = {
++      { "no-wifi", "Waiting for Wi-Fi", 0 },
++      { "no-internet", "The Wi-Fi has no internet access", 0 },
++      { "connecting", "Signing in at the operator…", 0 },
++      { "connected", "Signing in at the operator…", 0 },
++      { "epdg-released", "Not connected, tries again", 99 },
++      { "epdg-silent", "Not connected", 0 },
++      { "certificate-missing", "Not available with this SIM card", 0 },
++      /* The word alone, without the registration, is an old one. */
++      { "registered", "Not connected", 0 },
++      { "roaming", "Not used while roaming", 0 },
++    };
++    g_autofree char *row_text = g_strdup_printf ("SIM 1|Off|off|SIM 2|%s|on|", words[i].text);
++
++    two->state = words[i].state;
++    two->next = words[i].next;
++    two->registered = FALSE;
++    tell (&f);
++    expect (content (&f), row_text);
++    g_assert_false (phosh_quick_setting_get_active (tile));
++    /* Every one of them can be followed by a line which works. */
++    two->state = "registered";
++    two->next = 0;
++    two->registered = TRUE;
++    tell (&f);
++    expect (content (&f), "SIM 1|Off|off|SIM 2|Calls go over Wi-Fi|on|");
++    g_assert_true (phosh_quick_setting_get_active (tile));
++  }
++  two->registered = FALSE;
+ 
+   /* A question of the operator is answered in Settings. */
+   two->state = "needs-early-identity";
+   tell (&f);
+   expect (content (&f), "SIM 1|Off|off|SIM 2|The operator needs your answer|on|");
+   tap (&f, 1);
+-  g_assert_cmpuint (f.sets, ==, 2);
++  wait_sets (&f, 2);
+   g_assert_cmpuint (f.launched, ==, 3);
+   two->state = "cellular";
+ 
+@@ -530,23 +596,23 @@ test_tile (void)
+   expect (content (&f), "SIM 1|Can be changed after the call|locked off|"
+           "SIM 2|Call over Wi-Fi|locked on|");
+   tap (&f, 1);
+-  g_assert_cmpuint (f.sets, ==, 2);
++  wait_sets (&f, 2);
+   one->fixed = two->fixed = two->call = FALSE;
+   one->state = "unknown";
+   tell (&f);
+-  expect (content (&f), "SIM 1|SIM not read yet|locked off|SIM 2|Ready when needed|on|");
++  expect (content (&f), "SIM 1|SIM not read yet|locked off|SIM 2|Uses the mobile network now|on|");
+   one->state = "off";
+   tell (&f);
+ 
+   /* Another card came, and the tap was for the old one. */
+   one->epoch = 8;
+   tap (&f, 0);
+-  g_assert_cmpuint (f.sets, ==, 3);
++  wait_sets (&f, 3);
+   g_assert_false (one->allowed);
+-  expect (content (&f), "The change was not accepted.|SIM 1|Off|off|SIM 2|Ready when needed|on|");
++  expect (content (&f), "The change was not accepted.|SIM 1|Off|off|SIM 2|Uses the mobile network now|on|");
+   tap (&f, 0);
+   g_assert_true (one->allowed);
+-  expect (content (&f), "SIM 1|Ready when needed|on|SIM 2|Ready when needed|on|");
++  expect (content (&f), "SIM 1|Uses the mobile network now|on|SIM 2|Uses the mobile network now|on|");
+ 
+   /* Locked: no names, no choice and no Settings. */
+   locked = TRUE;
+@@ -554,16 +620,17 @@ test_tile (void)
+   expect (content (&f), "");
+   locked = FALSE;
+   g_signal_emit_by_name (tile, "notify::can-show-status", NULL);
+-  expect (content (&f), "SIM 1|Ready when needed|on|SIM 2|Ready when needed|on|");
++  expect (content (&f), "SIM 1|Uses the mobile network now|on|SIM 2|Uses the mobile network now|on|");
+ 
+   f.unsupported = TRUE;
+   tell (&f);
+   expect (content (&f), "Wi-Fi calling is not available now.|");
++  g_assert_false (gtk_widget_get_visible (f.tile));
+   g_assert_false (phosh_quick_setting_get_active (tile));
+   /* The rows go with the service, before another owner of the name comes. */
+   f.unsupported = FALSE;
+   tell (&f);
+-  expect (content (&f), "SIM 1|Ready when needed|on|SIM 2|Ready when needed|on|");
++  expect (content (&f), "SIM 1|Uses the mobile network now|on|SIM 2|Uses the mobile network now|on|");
+   g_bus_unown_name (f.owner);
+   expect (content (&f), "Wi-Fi calling is not available now.|");
+   f.owner = g_bus_own_name_on_connection (f.bus, MM_DBUS_SERVICE, G_BUS_NAME_OWNER_FLAGS_NONE,
+@@ -573,6 +640,38 @@ test_tile (void)
+ }
+ 
+ 
++/* The service hangs with the line in use. It keeps its name and is silent. */
++static void
++test_hang (void)
++{
++  Fixture f = { .lines = { { 7, "registered", TRUE }, { 9, "off" } } };
++  Line *one = &f.lines[0];
++  gint64 end;
++
++  if (!in_child ())
++    return;
++
++  one->voice = one->registered = TRUE;
++  setup (&f);
++  expect (f.info, "4G|[Blue, Wi-Fi calling]|5G|");
++  f.delay = TRUE;
++  end = g_get_monotonic_time () + 45 * G_TIME_SPAN_SECOND;
++  while (!f.held && g_get_monotonic_time () < end)
++    drain (100);
++  g_assert_nonnull (f.held);
++  drain (3000);
++  expect (f.info, "4G|5G|");
++  /* It comes back by itself, without a signal. */
++  f.delay = FALSE;
++  while (!phosh_wifi_calling_get_lines (phosh_wwan_mm_get_wifi_calling (provider))->len &&
++         g_get_monotonic_time () < end + 15 * G_TIME_SPAN_SECOND)
++    drain (100);
++  expect (f.info, "4G|[Blue, Wi-Fi calling]|5G|");
++  g_dbus_method_invocation_return_value (f.held, g_variant_new_parsed ("(uint32 1, @a{oa{sv}} {})"));
++  teardown (&f);
++}
++
++
+ int
+ main (int argc, char *argv[])
+ {
+@@ -590,6 +689,7 @@ main (int argc, char *argv[])
+   }
+   g_test_add_func ("/phosh/wifi-calling/badge", test_badge);
+   g_test_add_func ("/phosh/wifi-calling/tile", test_tile);
++  g_test_add_func ("/phosh/wifi-calling/hang", test_hang);
+   ret = g_test_run ();
+   if (bus)
+     g_test_dbus_down (bus);

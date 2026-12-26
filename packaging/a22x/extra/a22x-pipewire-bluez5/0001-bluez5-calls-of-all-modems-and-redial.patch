@@ -1,0 +1,1261 @@
+Subject: [PATCH] bluez5: backend-native: calls of all modems, two calls and redial
+
+The ModemManager client follows one modem only. On a phone with two SIMs the
+second line is a second modem, so its calls never reach the headset. Follow
+all modems: the headset sees one phone with their calls, the service of any
+line and the signal of the best one.
+
+Offer call waiting and three-way calling. The headset hears about a second
+caller (+CCWA) and about a held call (callheld), and takes, refuses, holds,
+resumes, changes and ends calls with AT+CHLD=0, 1 and 2. Until now a held call
+looked like the end of all calls. Holding a lone call uses A22xSetHeld of the
+a22x service, which ModemManager does not have. AT+CHLD=? belongs to the setup
+of the connection, so the codec is negotiated after it.
+
+A second command while the first one waits for the network replaced its pending
+reply. Refuse it: one press of a button does one thing.
+
+A call that ends while the answer to AT+CHUP is on its way was freed together
+with that answer. Keep it until then. A headset that is gone gets no answer.
+
+ATD only created a call. ModemManager dials with Call.Start.
+
+AT+BLDN outside of the PTS mode was not supported. Ask the service for the
+last call: it knows the number and the line, and refuses if that SIM is gone.
+
+Base: PipeWire 1.6.12.
+---
+
+--- a/spa/plugins/bluez5/backend-native.c
++++ b/spa/plugins/bluez5/backend-native.c
+@@ -55,6 +55,7 @@
+ 
+ #define HFP_CODEC_SWITCH_INITIAL_TIMEOUT_MSEC 5000
+ #define HFP_CODEC_SWITCH_TIMEOUT_MSEC 20000
++#define HFP_CHLD_TIMEOUT_MSEC 1000
+ 
+ #define INTERNATIONAL_NUMBER 145
+ #define NATIONAL_NUMBER 129
+@@ -92,6 +93,7 @@
+ 	char *own_number;
+ 	bool active_call;
+ 	unsigned int call_setup;
++	unsigned int call_held;
+ };
+ 
+ struct impl {
+@@ -228,6 +230,9 @@
+ 	unsigned int cind_call_notify:1;
+ 	unsigned int extended_error_reporting:1;
+ 	unsigned int clip_notify:1;
++	unsigned int ccwa_notify:1;
++	unsigned int hfp_ag_3way:1;
++	unsigned int hfp_ag_wait_chld:1;
+ 	unsigned int hfp_hf_3way:1;
+ 	unsigned int hfp_hf_nrec:1;
+ 	unsigned int hfp_hf_clcc:1;
+@@ -1097,6 +1102,30 @@
+ 	rfcomm_send_reply(rfcomm, "+CIEV: 2,%d", rfcomm->cind_call_active);
+ }
+ 
++static void hfp_ag_start_audio(struct rfcomm *rfcomm)
++{
++	struct impl *backend = rfcomm->backend;
++	const struct media_codec *best_codec = codec_list_best(backend, &rfcomm->supported_codec_list);
++
++	rfcomm->hfp_ag_wait_chld = false;
++
++	/* switch to better codec by sending unsolicited +BCS message */
++	if (rfcomm->codec_negotiation_supported && best_codec &&
++			best_codec->id != SPA_BLUETOOTH_AUDIO_CODEC_CVSD) {
++		spa_log_debug(backend->log, "RFCOMM initial codec setup");
++		rfcomm->hfp_ag_initial_codec_setup = HFP_AG_INITIAL_CODEC_SETUP_SEND;
++		rfcomm_send_reply(rfcomm, "+BCS: %u", best_codec->codec_id);
++		codec_switch_start_timer(rfcomm, HFP_CODEC_SWITCH_INITIAL_TIMEOUT_MSEC);
++	} else {
++		if (rfcomm_new_transport(rfcomm, HFP_AUDIO_CODEC_CVSD) < 0) {
++			// TODO: We should manage the missing transport
++		} else {
++			spa_bt_device_connect_profile(rfcomm->device, rfcomm->profile);
++			rfcomm_emit_volume_changed(rfcomm, -1, SPA_BT_VOLUME_INVALID);
++		}
++	}
++}
++
+ static bool rfcomm_hfp_ag(struct rfcomm *rfcomm, char* buf)
+ {
+ 	struct impl *backend = rfcomm->backend;
+@@ -1122,6 +1151,8 @@
+ 		 * separately based on whether we also get AT+VGS/AT+VGM, and quirks.
+ 		 */
+ 		rfcomm->has_volume = (features & SPA_BT_HFP_HF_FEATURE_REMOTE_VOLUME_CONTROL);
++		rfcomm->hfp_ag_3way = (features & SPA_BT_HFP_HF_FEATURE_3WAY) &&
++			(mm_supported_features() & SPA_BT_HFP_AG_FEATURE_3WAY);
+ 
+ 		/* Decide if we want to signal that the computer supports codec negotiation
+ 		   This should be done when the computers bluetooth adapter supports the necessary transport mode */
+@@ -1186,12 +1217,11 @@
+ 		rfcomm_send_reply(rfcomm, "+CIND:%s", CIND_INDICATORS);
+ 		rfcomm_send_reply(rfcomm, "OK");
+ 	} else if (spa_strstartswith(buf, "AT+CIND?")) {
+-		rfcomm_send_reply(rfcomm, "+CIND: %d,%d,%d,0,%d,%d,%d", backend->modem.network_has_service,
+-		                  backend->modem.active_call, backend->modem.call_setup, backend->modem.signal_strength,
+-		                  backend->modem.network_is_roaming, backend->battery_level);
++		rfcomm_send_reply(rfcomm, "+CIND: %d,%d,%d,%d,%d,%d,%d", backend->modem.network_has_service,
++		                  backend->modem.active_call, backend->modem.call_setup, backend->modem.call_held,
++		                  backend->modem.signal_strength, backend->modem.network_is_roaming, backend->battery_level);
+ 		rfcomm_send_reply(rfcomm, "OK");
+ 	} else if (spa_strstartswith(buf, "AT+CMER")) {
+-		const struct media_codec *best_codec = codec_list_best(backend, &rfcomm->supported_codec_list);
+ 		int mode, keyp, disp, ind;
+ 
+ 		rfcomm->slc_configured = true;
+@@ -1203,20 +1233,13 @@
+ 		else
+ 			rfcomm->cind_call_notify = false;
+ 
+-		/* switch to better codec by sending unsolicited +BCS message */
+-		if (rfcomm->codec_negotiation_supported && best_codec &&
+-				best_codec->id != SPA_BLUETOOTH_AUDIO_CODEC_CVSD) {
+-			spa_log_debug(backend->log, "RFCOMM initial codec setup");
+-			rfcomm->hfp_ag_initial_codec_setup = HFP_AG_INITIAL_CODEC_SETUP_SEND;
+-			rfcomm_send_reply(rfcomm, "+BCS: %u", best_codec->codec_id);
+-			codec_switch_start_timer(rfcomm, HFP_CODEC_SWITCH_INITIAL_TIMEOUT_MSEC);
++		/* With call waiting on both sides AT+CHLD=? still belongs to the setup
++		 * of the connection. The audio starts after it. */
++		if (rfcomm->hfp_ag_3way) {
++			rfcomm->hfp_ag_wait_chld = true;
++			codec_switch_start_timer(rfcomm, HFP_CHLD_TIMEOUT_MSEC);
+ 		} else {
+-			if (rfcomm_new_transport(rfcomm, HFP_AUDIO_CODEC_CVSD) < 0) {
+-				// TODO: We should manage the missing transport
+-			} else {
+-				spa_bt_device_connect_profile(rfcomm->device, rfcomm->profile);
+-				rfcomm_emit_volume_changed(rfcomm, -1, SPA_BT_VOLUME_INVALID);
+-			}
++			hfp_ag_start_audio(rfcomm);
+ 		}
+ 	} else if (spa_streq(buf, "")) {
+ 		/* No commands, reply OK (ITU-T Rec. V.250 Sec. 5.2.1 & 5.6) */
+@@ -1308,11 +1331,23 @@
+ 		rfcomm_send_reply(rfcomm, "OK");
+ 	} else if (spa_strstartswith(buf, "AT+CCWA=")) {
+ 		/*
+-		 * Claim that call waiting notifications are supported.
+ 		 * Required for some devices (e.g. Soundcore Motion 300),
+ 		 * as they stop sending commands if the reply to CCWA is not OK.
+ 		 */
++		rfcomm->ccwa_notify = spa_strstartswith(buf, "AT+CCWA=1");
+ 		rfcomm_send_reply(rfcomm, "OK");
++	} else if (spa_streq(buf, "AT+CHLD=?")) {
++		/* Asked for while the connection is set up, also without a network. */
++		if (!(mm_supported_features() & SPA_BT_HFP_AG_FEATURE_3WAY)) {
++			rfcomm_send_error(rfcomm, CMEE_OPERATION_NOT_SUPPORTED);
++			return true;
++		}
++		rfcomm_send_reply(rfcomm, "+CHLD: (0,1,2)");
++		rfcomm_send_reply(rfcomm, "OK");
++		if (rfcomm->hfp_ag_wait_chld) {
++			codec_switch_stop_timer(rfcomm);
++			hfp_ag_start_audio(rfcomm);
++		}
+ 	} else if (spa_strstartswith(buf, "AT+CLCC")) {
+ 		struct spa_list *calls;
+ 		struct call *call;
+@@ -1321,6 +1356,8 @@
+ 		if (backend->modemmanager) {
+ 			calls = mm_get_calls(backend->modemmanager);
+ 			spa_list_for_each(call, calls, link) {
++				if (!mm_call_is_live(call))
++					continue;
+ 				if (!call->number) {
+ 					rfcomm_send_reply(rfcomm, "+CLCC: %u,%u,%u,0,%u", call->index, call->direction, call->state, call->multiparty);
+ 				} else {
+@@ -1496,6 +1533,13 @@
+ 			rfcomm_send_error(rfcomm, error);
+ 			return true;
+ 		}
++	} else if (spa_strstartswith(buf, "AT+BLDN")) {
++		enum cmee_error error;
++
++		if (!mm_redial(backend->modemmanager, rfcomm, &error)) {
++			rfcomm_send_error(rfcomm, error);
++			return true;
++		}
+ 	} else if (spa_strstartswith(buf, "AT+CHUP")) {
+ 		enum cmee_error error;
+ 
+@@ -1503,6 +1547,20 @@
+ 			rfcomm_send_error(rfcomm, error);
+ 			return true;
+ 		}
++	} else if (spa_strstartswith(buf, "AT+CHLD=")) {
++		unsigned int action;
++		int end = 0;
++		enum cmee_error error;
++
++		/* One call by its number (1x, 2x) and joining (3, 4) were not offered. */
++		if (sscanf(buf, "AT+CHLD=%1u%n", &action, &end) != 1 || buf[end] != '\0') {
++			rfcomm_send_error(rfcomm, CMEE_OPERATION_NOT_SUPPORTED);
++			return true;
++		}
++		if (!mm_call_hold(backend->modemmanager, action, rfcomm, &error)) {
++			rfcomm_send_error(rfcomm, error);
++			return true;
++		}
+ 	} else if (spa_strstartswith(buf, "AT+VTS=")) {
+ 		char dtmf[2];
+ 		enum cmee_error error;
+@@ -3305,6 +3363,12 @@
+ 
+ 	spa_log_debug(backend->log, "rfcomm %p: codec switch timeout", rfcomm);
+ 
++	if (rfcomm->hfp_ag_wait_chld) {
++		/* The headset did not ask. */
++		hfp_ag_start_audio(rfcomm);
++		return;
++	}
++
+ 	switch (rfcomm->hfp_ag_initial_codec_setup) {
+ 	case HFP_AG_INITIAL_CODEC_SETUP_SEND:
+ 		/* Retry codec selection */
+@@ -3806,6 +3870,8 @@
+ 			features |= SPA_BT_HFP_SDP_AG_FEATURE_WIDEBAND_SPEECH;
+ 		if (spa_bt_get_hfp_codec(backend->monitor, HFP_AUDIO_CODEC_LC3_SWB))
+ 			features |= SPA_BT_HFP_SDP_AG_FEATURE_SUPER_WIDEBAND_SPEECH;
++		if (mm_supported_features() & SPA_BT_HFP_AG_FEATURE_3WAY)
++			features |= SPA_BT_HFP_SDP_AG_FEATURE_3WAY;
+ 
+ 		dbus_message_iter_open_container(&it[1], DBUS_TYPE_DICT_ENTRY, NULL, &it[2]);
+ 		dbus_message_iter_append_basic(&it[2], DBUS_TYPE_STRING, &str);
+@@ -3977,6 +4043,10 @@
+ 	ts.tv_nsec = timeout % SPA_NSEC_PER_SEC;
+ 	spa_loop_utils_update_timer(backend->loop_utils, backend->ring_timer, &ts, NULL, false);
+ 
++	/* Next to another call the caller is announced once, by +CCWA. */
++	if (!mm_is_ringing(backend->modemmanager))
++		return;
++
+ 	spa_list_for_each(rfcomm, &backend->rfcomm_list, link) {
+ 		if (rfcomm->profile == SPA_BT_PROFILE_HFP_HF  && rfcomm->slc_configured) {
+ 			rfcomm_send_reply(rfcomm, "RING");
+@@ -4021,6 +4091,32 @@
+ 	}
+ }
+ 
++static void set_call_held(enum call_held value, void *user_data)
++{
++	struct impl *backend = user_data;
++
++	if (backend->modem.call_held != value) {
++		backend->modem.call_held = value;
++		send_ciev_for_each_rfcomm(backend, CIND_CALLHELD, value);
++	}
++}
++
++static void call_waiting(const char *number, void *user_data)
++{
++	struct impl *backend = user_data;
++	struct rfcomm *rfcomm;
++	unsigned int type;
++
++	if (!number)
++		number = "";
++	type = spa_strstartswith(number, "+") ? INTERNATIONAL_NUMBER : NATIONAL_NUMBER;
++
++	spa_list_for_each(rfcomm, &backend->rfcomm_list, link) {
++		if (rfcomm->profile == SPA_BT_PROFILE_HFP_HF && rfcomm->slc_configured && rfcomm->ccwa_notify)
++			rfcomm_send_reply(rfcomm, "+CCWA: \"%s\",%u", number, type);
++	}
++}
++
+ static void set_battery_level(unsigned int level, void *user_data)
+ {
+ 	struct impl *backend = user_data;
+@@ -4087,16 +4183,21 @@
+ 	}
+ }
+ 
+-static void send_cmd_result(bool success, enum cmee_error error, void *user_data)
++static void send_cmd_result(bool success, enum cmee_error error, void *data, void *user_data)
+ {
+-	struct rfcomm *rfcomm = user_data;
++	struct impl *backend = user_data;
++	struct rfcomm *rfcomm;
+ 
+-	if (success) {
+-		rfcomm_send_reply(rfcomm, "OK");
++	/* The headset can be gone while ModemManager waits for the network. */
++	spa_list_for_each(rfcomm, &backend->rfcomm_list, link) {
++		if (rfcomm != data)
++			continue;
++		if (success)
++			rfcomm_send_reply(rfcomm, "OK");
++		else
++			rfcomm_send_error(rfcomm, error);
+ 		return;
+ 	}
+-
+-	rfcomm_send_error(rfcomm, error);
+ }
+ 
+ static int backend_native_free(void *data)
+@@ -4236,6 +4337,8 @@
+ 	.set_modem_roaming = set_modem_roaming,
+ 	.set_call_active = set_call_active,
+ 	.set_call_setup = set_call_setup,
++	.set_call_held = set_call_held,
++	.call_waiting = call_waiting,
+ };
+ 
+ struct spa_bt_backend *backend_native_new(struct spa_bt_monitor *monitor,
+
+--- a/spa/plugins/bluez5/modemmanager.c
++++ b/spa/plugins/bluez5/modemmanager.c
+@@ -17,8 +17,9 @@
+ #define DBUS_INTERFACE_OBJECTMANAGER "org.freedesktop.DBus.ObjectManager"
+ 
+ struct modem {
++	struct spa_list link;
+ 	char *path;
+-	bool network_has_service;
++	bool has_service;
+ 	unsigned int signal_strength;
+ };
+ 
+@@ -34,7 +35,7 @@
+ 	const struct mm_ops *ops;
+ 	void *user_data;
+ 
+-	struct modem modem;
++	struct spa_list modem_list;
+ 	struct spa_list call_list;
+ 
+ 	bool pts;
+@@ -48,6 +49,61 @@
+ 
+ static void call_free(struct call *call);
+ 
++/* AT+CLCC numbers the calls from 1, and a call keeps its number. */
++static unsigned int free_index(struct impl *this)
++{
++	struct call *call;
++	unsigned int index = 1;
++
++again:
++	spa_list_for_each(call, &this->call_list, link) {
++		if (call->index == index) {
++			index++;
++			goto again;
++		}
++	}
++	return index;
++}
++
++static struct modem *find_modem(struct impl *this, const char *path)
++{
++	struct modem *modem;
++
++	spa_list_for_each(modem, &this->modem_list, link) {
++		if (spa_streq(modem->path, path))
++			return modem;
++	}
++	return NULL;
++}
++
++/* The headset shows one operator name and one roaming state. */
++static bool is_first_modem(struct impl *this, const char *path)
++{
++	return !spa_list_is_empty(&this->modem_list) &&
++		spa_streq(spa_list_first(&this->modem_list, struct modem, link)->path, path);
++}
++
++/* A phone can have one modem per SIM. The headset sees one phone: it has
++ * service while any line has it, and the signal of the best line. */
++static void mm_modems_changed(struct impl *this)
++{
++	struct modem *modem;
++	unsigned int strength = 0;
++	bool service = false;
++
++	spa_list_for_each(modem, &this->modem_list, link) {
++		if (!modem->has_service)
++			continue;
++		service = true;
++		strength = SPA_MAX(strength, modem->signal_strength);
++	}
++
++	if (this->ops->set_modem_signal_strength)
++		this->ops->set_modem_signal_strength(strength, this->user_data);
++	if (this->ops->set_modem_service)
++		this->ops->set_modem_service(service, this->user_data);
++}
++
+ static int mm_state_to_clcc(struct impl *this, MMCallState state)
+ {
+ 	switch (state) {
+@@ -70,16 +126,66 @@
+ 	}
+ }
+ 
++/* The first call in this state. A new call counts only once its state is known. */
++static struct call *find_call(struct impl *this, enum call_state state)
++{
++	struct call *call;
++
++	spa_list_for_each(call, &this->call_list, link) {
++		if (mm_call_is_live(call) && call->state == state)
++			return call;
++	}
++	return NULL;
++}
++
++/* A caller, alone or next to another call. */
++static struct call *find_caller(struct impl *this)
++{
++	struct call *call = find_call(this, CLCC_INCOMING);
++
++	return call ? call : find_call(this, CLCC_WAITING);
++}
++
++/* The headset gets one answer per command. A second key-up of the same press
++ * must neither replace the pending reply nor act on the calls after it. */
++static bool is_busy(struct impl *this)
++{
++	struct call *call;
++
++	if (this->voice_pending)
++		return true;
++	spa_list_for_each(call, &this->call_list, link) {
++		if (call->known && call->pending)
++			return true;
++	}
++	return false;
++}
++
+ static void mm_call_state_changed(struct impl *this)
+ {
+ 	struct call *call;
+ 	bool call_indicator = false;
++	enum call_held call_held_indicator = CIND_CALLHELD_NONE;
+ 	enum call_setup call_setup_indicator = CIND_CALLSETUP_NONE;
+ 
++	if (find_call(this, CLCC_HELD))
++		call_held_indicator = find_call(this, CLCC_ACTIVE) ?
++			CIND_CALLHELD_AND_ACTIVE : CIND_CALLHELD_ONLY;
++
+ 	spa_list_for_each(call, &this->call_list, link) {
+-		call_indicator |= (call->state == CLCC_ACTIVE);
++		if (!mm_call_is_live(call))
++			continue;
++		/* A held call still is a call. Without it the headset hangs up. */
++		call_indicator |= (call->state == CLCC_ACTIVE || call->state == CLCC_HELD);
++
++		if (call->state == CLCC_WAITING && !call->announced) {
++			call->announced = true;
++			if (this->ops->call_waiting)
++				this->ops->call_waiting(call->number, this->user_data);
++		}
+ 
+-		if (call->state == CLCC_INCOMING && call_setup_indicator < CIND_CALLSETUP_INCOMING)
++		if ((call->state == CLCC_INCOMING || call->state == CLCC_WAITING) &&
++				call_setup_indicator < CIND_CALLSETUP_INCOMING)
+ 			call_setup_indicator = CIND_CALLSETUP_INCOMING;
+ 		else if (call->state == CLCC_DIALING && call_setup_indicator < CIND_CALLSETUP_DIALING)
+ 			call_setup_indicator = CIND_CALLSETUP_DIALING;
+@@ -90,6 +196,9 @@
+ 	if (this->ops->set_call_active)
+ 		this->ops->set_call_active(call_indicator, this->user_data);
+ 
++	if (this->ops->set_call_held)
++		this->ops->set_call_held(call_held_indicator, this->user_data);
++
+ 	if (this->ops->set_call_setup)
+ 		this->ops->set_call_setup(call_setup_indicator, this->user_data);
+ }
+@@ -162,6 +271,7 @@
+ 					spa_log_debug(this->log, "Unsupported modem state: %s, state=%d", call->path, call->state);
+ 				} else {
+ 					call->state = clcc_state;
++					call->known = true;
+ 					state_changed = true;
+ 				}
+ 			}
+@@ -254,7 +364,7 @@
+ 	return DBUS_HANDLER_RESULT_HANDLED;
+ }
+ 
+-static DBusHandlerResult mm_parse_modem_properties(struct impl *this, DBusMessageIter *props_i)
++static DBusHandlerResult mm_parse_modem_properties(struct impl *this, struct modem *modem, DBusMessageIter *props_i)
+ {
+ 	while (dbus_message_iter_get_arg_type(props_i) != DBUS_TYPE_INVALID) {
+ 		DBusMessageIter i, value_i;
+@@ -298,27 +408,24 @@
+ 			dbus_message_iter_get_basic(&value_i, &revision);
+ 			spa_log_debug(this->log, "Modem revision: %s", revision);
+ 		} else if(spa_streq(key, MM_MODEM_PROPERTY_SIGNALQUALITY)) {
+-			unsigned int percentage, signal_strength;
++			unsigned int percentage;
+ 			DBusMessageIter struct_i;
+ 
+ 			dbus_message_iter_recurse(&value_i, &struct_i);
+ 			if (dbus_message_iter_get_arg_type(&struct_i) == DBUS_TYPE_UINT32) {
+ 				dbus_message_iter_get_basic(&struct_i, &percentage);
+-				signal_strength = (unsigned int) round(percentage / 20.0);
+-				spa_log_debug(this->log, "Network signal strength: %d (%d)", percentage, signal_strength);
+-				if(this->ops->set_modem_signal_strength)
+-					this->ops->set_modem_signal_strength(signal_strength, this->user_data);
++				modem->signal_strength = (unsigned int) round(percentage / 20.0);
++				spa_log_debug(this->log, "Network signal strength: %d (%d)", percentage, modem->signal_strength);
++				mm_modems_changed(this);
+ 			}
+ 		} else if(spa_streq(key, MM_MODEM_PROPERTY_STATE)) {
+ 			MMModemState state;
+-			bool has_service;
+ 
+ 			dbus_message_iter_get_basic(&value_i, &state);
+ 			spa_log_debug(this->log, "Network state: %d", state);
+ 
+-			has_service = (state >= MM_MODEM_STATE_REGISTERED);
+-			if (this->ops->set_modem_service)
+-				this->ops->set_modem_service(has_service, this->user_data);
++			modem->has_service = (state >= MM_MODEM_STATE_REGISTERED);
++			mm_modems_changed(this);
+ 		}
+ 
+ 		dbus_message_iter_next(props_i);
+@@ -351,8 +458,10 @@
+ 		dbus_message_iter_recurse(&iface_i, &props_i);
+ 
+ 		if (spa_streq(interface, MM_DBUS_INTERFACE_MODEM)) {
++			struct modem *modem = find_modem(this, path);
++
+ 			spa_log_debug(this->log, "Found Modem interface %s, path %s", interface, path);
+-			if (this->modem.path == NULL) {
++			if (modem == NULL) {
+ 				if (this->allowed_modem_device) {
+ 					DBusMessageIter i;
+ 
+@@ -379,21 +488,24 @@
+ 						dbus_message_iter_next(&i);
+ 					}
+ 				}
+-				this->modem.path = strdup(path);
+-				if (this->modem.path == NULL)
++				modem = calloc(1, sizeof(*modem));
++				if (modem == NULL)
++					goto next;
++				modem->path = strdup(path);
++				if (modem->path == NULL) {
++					free(modem);
+ 					goto next;
+-			} else if (!spa_streq(this->modem.path, path)) {
+-				spa_log_debug(this->log, "A modem is already registered");
+-				goto next;
++				}
++				spa_list_append(&this->modem_list, &modem->link);
+ 			}
+-			mm_parse_modem_properties(this, &props_i);
++			mm_parse_modem_properties(this, modem, &props_i);
+ 		} else if (spa_streq(interface, MM_DBUS_INTERFACE_MODEM_MODEM3GPP)) {
+-			if (spa_streq(this->modem.path, path)) {
++			if (is_first_modem(this, path)) {
+ 				spa_log_debug(this->log, "Found Modem3GPP interface %s, path %s", interface, path);
+ 				mm_parse_modem3gpp_properties(this, &props_i);
+ 			}
+ 		} else if (spa_streq(interface, MM_DBUS_INTERFACE_MODEM_VOICE)) {
+-			if (spa_streq(this->modem.path, path)) {
++			if (find_modem(this, path)) {
+ 				spa_log_debug(this->log, "Found Voice interface %s, path %s", interface, path);
+ 				mm_parse_voice_properties(this, &props_i);
+ 			}
+@@ -470,19 +582,19 @@
+ 	free(call);
+ }
+ 
+-static void mm_clean_voice(struct impl *this)
++/* The calls of one modem, or all calls if it is NULL. */
++static void mm_clean_voice(struct impl *this, struct modem *modem)
+ {
+-	struct call *call;
++	struct call *call, *tmp;
+ 
+-	spa_list_consume(call, &this->call_list, link)
+-		call_free(call);
+-
+-	cancel_and_unref(&this->voice_pending);
++	spa_list_for_each_safe(call, tmp, &this->call_list, link) {
++		if (modem == NULL || call->modem == modem)
++			call_free(call);
++	}
++	if (modem == NULL)
++		cancel_and_unref(&this->voice_pending);
+ 
+-	if (this->ops->set_call_setup)
+-		this->ops->set_call_setup(CIND_CALLSETUP_NONE, this->user_data);
+-	if (this->ops->set_call_active)
+-		this->ops->set_call_active(false, this->user_data);
++	mm_call_state_changed(this);
+ }
+ 
+ static void mm_clean_modem3gpp(struct impl *this)
+@@ -493,17 +605,24 @@
+ 		this->ops->set_modem_roaming(false, this->user_data);
+ }
+ 
+-static void mm_clean_modem(struct impl *this)
++static void mm_clean_modem(struct impl *this, struct modem *modem)
+ {
+-	if (this->modem.path) {
+-		free(this->modem.path);
+-		this->modem.path = NULL;
+-	}
+-	if(this->ops->set_modem_signal_strength)
+-		this->ops->set_modem_signal_strength(0, this->user_data);
+-	if (this->ops->set_modem_service)
+-		this->ops->set_modem_service(false, this->user_data);
+-	this->modem.network_has_service = false;
++	mm_clean_voice(this, modem);
++	spa_list_remove(&modem->link);
++	free(modem->path);
++	free(modem);
++	mm_modems_changed(this);
++}
++
++static void mm_clean_modems(struct impl *this)
++{
++	struct modem *modem;
++
++	mm_clean_voice(this, NULL);
++	mm_clean_modem3gpp(this);
++	spa_list_consume(modem, &this->modem_list, link)
++		mm_clean_modem(this, modem);
++	mm_modems_changed(this);
+ }
+ 
+ static DBusHandlerResult mm_filter_cb(DBusConnection *bus, DBusMessage *m, void *user_data)
+@@ -528,9 +647,7 @@
+ 		if (spa_streq(name, MM_DBUS_SERVICE)) {
+ 			if (old_owner && *old_owner) {
+ 				spa_log_debug(this->log, "ModemManager daemon disappeared (%s)", old_owner);
+-				mm_clean_voice(this);
+-				mm_clean_modem3gpp(this);
+-				mm_clean_modem(this);
++				mm_clean_modems(this);
+ 			}
+ 
+ 			if (new_owner && *new_owner) {
+@@ -552,6 +669,7 @@
+ 	} else if (dbus_message_is_signal(m, DBUS_INTERFACE_OBJECTMANAGER, DBUS_SIGNAL_INTERFACES_REMOVED)) {
+ 		const char *path;
+ 		DBusMessageIter arg_i, element_i;
++		struct modem *modem;
+ 
+ 		if (!dbus_message_iter_init(m, &arg_i) || !spa_streq(dbus_message_get_signature(m), "oas")) {
+ 				spa_log_error(this->log, "Invalid signature found in InterfacesRemoved");
+@@ -559,8 +677,6 @@
+ 		}
+ 
+ 		dbus_message_iter_get_basic(&arg_i, &path);
+-		if (!spa_streq(this->modem.path, path))
+-			goto finish;
+ 
+ 		dbus_message_iter_next(&arg_i);
+ 		dbus_message_iter_recurse(&arg_i, &element_i);
+@@ -570,16 +686,21 @@
+ 
+ 				dbus_message_iter_get_basic(&element_i, &iface);
+ 
++				/* The modem can be gone with an earlier interface. */
++				if ((modem = find_modem(this, path)) == NULL)
++					goto finish;
++
+ 				spa_log_debug(this->log, "Interface removed %s", path);
+ 				if (spa_streq(iface, MM_DBUS_INTERFACE_MODEM)) {
+ 					spa_log_debug(this->log, "Modem interface %s removed, path %s", iface, path);
+-					mm_clean_modem(this);
++					mm_clean_modem(this, modem);
+ 				} else if (spa_streq(iface, MM_DBUS_INTERFACE_MODEM_MODEM3GPP)) {
+ 					spa_log_debug(this->log, "Modem3GPP interface %s removed, path %s", iface, path);
+-					mm_clean_modem3gpp(this);
++					if (is_first_modem(this, path))
++						mm_clean_modem3gpp(this);
+ 				} else if (spa_streq(iface, MM_DBUS_INTERFACE_MODEM_VOICE)) {
+ 					spa_log_debug(this->log, "Voice interface %s removed, path %s", iface, path);
+-					mm_clean_voice(this);
++					mm_clean_voice(this, modem);
+ 				}
+ 
+ 				dbus_message_iter_next(&element_i);
+@@ -588,9 +709,10 @@
+ 		const char *path;
+ 		DBusMessageIter iface_i, props_i;
+ 		const char *interface;
++		struct modem *modem;
+ 
+ 		path = dbus_message_get_path(m);
+-		if (!spa_streq(this->modem.path, path))
++		if ((modem = find_modem(this, path)) == NULL)
+ 			goto finish;
+ 
+ 		if (!dbus_message_iter_init(m, &iface_i) || !spa_streq(dbus_message_get_signature(m), "sa{sv}as")) {
+@@ -606,10 +728,11 @@
+ 
+ 		if (spa_streq(interface, MM_DBUS_INTERFACE_MODEM)) {
+ 			spa_log_debug(this->log, "Properties changed on %s", path);
+-			mm_parse_modem_properties(this, &props_i);
++			mm_parse_modem_properties(this, modem, &props_i);
+ 		} else if (spa_streq(interface, MM_DBUS_INTERFACE_MODEM_MODEM3GPP)) {
+ 			spa_log_debug(this->log, "Properties changed on %s", path);
+-			mm_parse_modem3gpp_properties(this, &props_i);
++			if (is_first_modem(this, path))
++				mm_parse_modem3gpp_properties(this, &props_i);
+ 		} else if (spa_streq(interface, MM_DBUS_INTERFACE_MODEM_VOICE)) {
+ 			spa_log_debug(this->log, "Properties changed on %s", path);
+ 			mm_parse_voice_properties(this, &props_i);
+@@ -620,8 +743,9 @@
+ 		struct call *call_object;
+ 		const char *mm_call_interface = MM_DBUS_INTERFACE_CALL;
+ 		spa_autoptr(DBusMessage) m2 = NULL;
++		struct modem *modem;
+ 
+-		if (!spa_streq(this->modem.path, dbus_message_get_path(m)))
++		if ((modem = find_modem(this, dbus_message_get_path(m))) == NULL)
+ 			goto finish;
+ 
+ 		if (!dbus_message_iter_init(m, &iface_i) || !spa_streq(dbus_message_get_signature(m), "o")) {
+@@ -636,11 +760,13 @@
+ 		if (call_object == NULL)
+ 			return DBUS_HANDLER_RESULT_NEED_MEMORY;
+ 		call_object->this = this;
++		call_object->modem = modem;
+ 		call_object->path = strdup(path);
+ 		if (call_object->path == NULL) {
+ 			free(call_object);
+ 			return DBUS_HANDLER_RESULT_NEED_MEMORY;
+ 		}
++		call_object->index = free_index(this);
+ 		spa_list_append(&this->call_list, &call_object->link);
+ 
+ 		m2 = dbus_message_new_method_call(MM_DBUS_SERVICE, path, DBUS_INTERFACE_PROPERTIES, "GetAll");
+@@ -658,7 +784,7 @@
+ 		DBusMessageIter iface_i;
+ 		struct call *call, *call_tmp;
+ 
+-		if (!spa_streq(this->modem.path, dbus_message_get_path(m)))
++		if (find_modem(this, dbus_message_get_path(m)) == NULL)
+ 			goto finish;
+ 
+ 		if (!dbus_message_iter_init(m, &iface_i) || !spa_streq(dbus_message_get_signature(m), "o")) {
+@@ -711,7 +837,11 @@
+ 
+ 		if (new == MM_CALL_STATE_TERMINATED) {
+ 			spa_log_debug(this->log, "Call %s terminated, dropping it", call->path);
+-			call_free(call);
++			/* The headset still waits for the answer to its command. */
++			if (call->pending)
++				call->ended = true;
++			else
++				call_free(call);
+ 			mm_call_state_changed(this);
+ 			goto finish;
+ 		}
+@@ -721,6 +851,7 @@
+ 			spa_log_debug(this->log, "Unsupported modem state: %s, state=%d", call->path, call->state);
+ 		} else {
+ 			call->state = clcc_state;
++			call->known = true;
+ 			mm_call_state_changed(this);
+ 		}
+ 	}
+@@ -775,12 +906,13 @@
+ 	if (this == NULL)
+ 		return false;
+ 
+-	return this->modem.path != NULL;
++	return !spa_list_is_empty(&this->modem_list);
+ }
+ 
+ unsigned int mm_supported_features(void)
+ {
+-	return SPA_BT_HFP_AG_FEATURE_REJECT_CALL | SPA_BT_HFP_AG_FEATURE_ENHANCED_CALL_STATUS;
++	return SPA_BT_HFP_AG_FEATURE_3WAY | SPA_BT_HFP_AG_FEATURE_REJECT_CALL |
++		SPA_BT_HFP_AG_FEATURE_ENHANCED_CALL_STATUS;
+ }
+ 
+ static void mm_get_call_simple_reply(DBusPendingCall *pending, void *data)
+@@ -806,14 +938,14 @@
+ 		goto finish;
+ 	}
+ 
+-	this->ops->send_cmd_result(true, 0, user_data);
++	this->ops->send_cmd_result(true, 0, user_data, this->user_data);
+ 	return;
+ 
+ finish:
+-	this->ops->send_cmd_result(false, CMEE_AG_FAILURE, user_data);
++	this->ops->send_cmd_result(false, CMEE_AG_FAILURE, user_data, this->user_data);
+ }
+ 
+-static void mm_get_call_create_reply(DBusPendingCall *pending, void *data)
++static void mm_get_call_start_reply(DBusPendingCall *pending, void *data)
+ {
+ 	struct dbus_cmd_data *dbus_cmd_data = data;
+ 	struct impl *this = dbus_cmd_data->this;
+@@ -826,37 +958,61 @@
+ 	if (r == NULL)
+ 		return;
+ 
+-	if (dbus_message_is_error(r, DBUS_ERROR_UNKNOWN_METHOD)) {
+-		spa_log_warn(this->log, "ModemManager D-Bus method not available");
+-		goto finish;
++	if (dbus_message_get_type(r) == DBUS_MESSAGE_TYPE_ERROR) {
++		spa_log_error(this->log, "ModemManager call not started: %s", dbus_message_get_error_name(r));
++		this->ops->send_cmd_result(false, CMEE_AG_FAILURE, user_data, this->user_data);
++		return;
+ 	}
++	this->ops->send_cmd_result(true, 0, user_data, this->user_data);
++}
++
++/* CreateCall only prepares a call. ModemManager dials with Start. */
++static void mm_get_call_create_reply(DBusPendingCall *pending, void *data)
++{
++	struct dbus_cmd_data *dbus_cmd_data = data;
++	struct impl *this = dbus_cmd_data->this;
++	void *user_data = dbus_cmd_data->user_data;
++	spa_autoptr(DBusMessage) m = NULL;
++	const char *path;
++
++	spa_assert(this->voice_pending == pending);
++	spa_autoptr(DBusMessage) r = steal_reply_and_unref(&this->voice_pending);
++	if (r == NULL)
++		goto finish;
++
+ 	if (dbus_message_get_type(r) == DBUS_MESSAGE_TYPE_ERROR) {
+ 		spa_log_error(this->log, "ModemManager method failed: %s", dbus_message_get_error_name(r));
+-		goto finish;
++		goto failed;
++	}
++	if (!dbus_message_get_args(r, NULL, DBUS_TYPE_OBJECT_PATH, &path, DBUS_TYPE_INVALID)) {
++		spa_log_error(this->log, "Invalid arguments in CreateCall() reply");
++		goto failed;
+ 	}
+ 
+-	this->ops->send_cmd_result(true, 0, user_data);
++	m = dbus_message_new_method_call(MM_DBUS_SERVICE, path, MM_DBUS_INTERFACE_CALL, MM_CALL_METHOD_START);
++	if (m == NULL)
++		goto failed;
++	this->voice_pending = send_with_reply(this->conn, m, mm_get_call_start_reply, data);
++	if (!this->voice_pending)
++		goto failed;
+ 	return;
+ 
++failed:
++	this->ops->send_cmd_result(false, CMEE_AG_FAILURE, user_data, this->user_data);
+ finish:
+-	this->ops->send_cmd_result(false, CMEE_AG_FAILURE, user_data);
++	free(data);
+ }
+ 
+ bool mm_answer_call(void *modemmanager, void *user_data, enum cmee_error *error)
+ {
+ 	struct impl *this = modemmanager;
+-	struct call *call_object, *call_tmp;
++	struct call *call_object;
+ 	spa_autofree struct dbus_cmd_data *data = NULL;
+ 	spa_autoptr(DBusMessage) m = NULL;
+ 
+-	call_object = NULL;
+-	spa_list_for_each(call_tmp, &this->call_list, link) {
+-		if (call_tmp->state == CLCC_INCOMING) {
+-			call_object = call_tmp;
+-			break;
+-		}
+-	}
+-	if (!call_object) {
++	/* The service holds an active call for it. */
++	call_object = find_caller(this);
++	if (!call_object || is_busy(this)) {
+ 		spa_log_debug(this->log, "No ringing in call");
+ 		if (error)
+ 			*error = CMEE_OPERATION_NOT_ALLOWED;
+@@ -894,28 +1050,19 @@
+ bool mm_hangup_call(void *modemmanager, void *user_data, enum cmee_error *error)
+ {
+ 	struct impl *this = modemmanager;
+-	struct call *call_object, *call_tmp;
++	struct call *call_object;
+ 	spa_autofree struct dbus_cmd_data *data= NULL;
+ 	spa_autoptr(DBusMessage) m = NULL;
+ 
+-	call_object = NULL;
+-	spa_list_for_each(call_tmp, &this->call_list, link) {
+-		if (call_tmp->state == CLCC_ACTIVE) {
+-			call_object = call_tmp;
+-			break;
+-		}
+-	}
+-	if (!call_object) {
+-		spa_list_for_each(call_tmp, &this->call_list, link) {
+-			if (call_tmp->state == CLCC_DIALING ||
+-				call_tmp->state == CLCC_ALERTING ||
+-				call_tmp->state == CLCC_INCOMING) {
+-				call_object = call_tmp;
+-				break;
+-			}
+-		}
+-	}
+-	if (!call_object) {
++	/* A lone held call is not ended by this: the person does not hear it. */
++	call_object = find_call(this, CLCC_ACTIVE);
++	if (!call_object)
++		call_object = find_call(this, CLCC_DIALING);
++	if (!call_object)
++		call_object = find_call(this, CLCC_ALERTING);
++	if (!call_object)
++		call_object = find_caller(this);
++	if (!call_object || is_busy(this)) {
+ 		spa_log_debug(this->log, "No call to reject or hang up");
+ 		if (error)
+ 			*error = CMEE_OPERATION_NOT_ALLOWED;
+@@ -976,6 +1123,7 @@
+ 	spa_autofree struct dbus_cmd_data *data = NULL;
+ 	spa_autoptr(DBusMessage) m = NULL;
+ 	DBusMessageIter iter, dict;
++	struct modem *modem, *line = NULL;
+ 	size_t i = 0;
+ 
+ 	/* Allow memory dial for PTS tests HFP/AG/OCM/BV-01-C and HFP/AG/OCM/BV-02-C */
+@@ -1000,7 +1148,19 @@
+ 	data->this = this;
+ 	data->user_data = user_data;
+ 
+-	m = dbus_message_new_method_call(MM_DBUS_SERVICE, this->modem.path, MM_DBUS_INTERFACE_MODEM_VOICE, MM_MODEM_VOICE_METHOD_CREATECALL);
++	spa_list_for_each(modem, &this->modem_list, link) {
++		if (modem->has_service) {
++			line = modem;
++			break;
++		}
++	}
++	if (line == NULL) {
++		if (error)
++			*error = CMEE_NO_NETWORK_SERVICE;
++		return false;
++	}
++
++	m = dbus_message_new_method_call(MM_DBUS_SERVICE, line->path, MM_DBUS_INTERFACE_MODEM_VOICE, MM_MODEM_VOICE_METHOD_CREATECALL);
+ 	if (m == NULL) {
+ 		if (error)
+ 			*error = CMEE_AG_FAILURE;
+@@ -1022,21 +1182,149 @@
+ 	return spa_steal_ptr(data), true;
+ }
+ 
+-bool mm_send_dtmf(void *modemmanager, const char *dtmf, void *user_data, enum cmee_error *error)
++/* Only the service knows the last number and its line. It creates the call
++ * itself, so a changed SIM can not turn it into a call on another line. */
++bool mm_redial(void *modemmanager, void *user_data, enum cmee_error *error)
+ {
+ 	struct impl *this = modemmanager;
+-	struct call *call_object, *call_tmp;
+ 	spa_autofree struct dbus_cmd_data *data = NULL;
+ 	spa_autoptr(DBusMessage) m = NULL;
+ 
+-	call_object = NULL;
+-	spa_list_for_each(call_tmp, &this->call_list, link) {
+-		if (call_tmp->state == CLCC_ACTIVE) {
+-			call_object = call_tmp;
++	if (is_busy(this)) {
++		if (error)
++			*error = CMEE_OPERATION_NOT_ALLOWED;
++		return false;
++	}
++
++	if (error)
++		*error = CMEE_AG_FAILURE;
++	data = calloc(1, sizeof(struct dbus_cmd_data));
++	if (!data)
++		return false;
++	data->this = this;
++	data->user_data = user_data;
++
++	m = dbus_message_new_method_call(MM_DBUS_SERVICE, "/org/freedesktop/ModemManager1",
++			"org.a22x.CallAudio", "Redial");
++	if (m == NULL)
++		return false;
++
++	this->voice_pending = send_with_reply(this->conn, m, mm_get_call_create_reply, data);
++	if (!this->voice_pending) {
++		spa_log_error(this->log, "dbus call failure");
++		return false;
++	}
++
++	return spa_steal_ptr(data), true;
++}
++
++static bool voice_command(struct impl *this, const char *path, const char *interface,
++		const char *method, const dbus_bool_t *value, void *user_data)
++{
++	spa_autofree struct dbus_cmd_data *data = NULL;
++	spa_autoptr(DBusMessage) m = NULL;
++
++	data = calloc(1, sizeof(struct dbus_cmd_data));
++	if (!data)
++		return false;
++	data->this = this;
++	data->user_data = user_data;
++
++	m = dbus_message_new_method_call(MM_DBUS_SERVICE, path, interface, method);
++	if (m == NULL)
++		return false;
++	if (value && !dbus_message_append_args(m, DBUS_TYPE_BOOLEAN, value, DBUS_TYPE_INVALID))
++		return false;
++
++	/* The call can end before the answer, so its own reply slot is not used. */
++	this->voice_pending = send_with_reply(this->conn, m, mm_get_call_start_reply, data);
++	if (!this->voice_pending) {
++		spa_log_error(this->log, "dbus call failure");
++		return false;
++	}
++
++	return spa_steal_ptr(data), true;
++}
++
++/* AT+CHLD: the headset has one or two buttons for up to three calls.
++ *   0  refuse the caller, else end the held call
++ *   1  end the active call and take the other one
++ *   2  hold the active call and take the other one, or hold or resume a lone call
++ * With an active, a held and a waiting call at once there is no room to hold.
++ * The active one ends first, and the next press takes the caller. */
++bool mm_call_hold(void *modemmanager, unsigned int action, void *user_data, enum cmee_error *error)
++{
++	struct impl *this = modemmanager;
++	struct call *active = find_call(this, CLCC_ACTIVE);
++	struct call *held = find_call(this, CLCC_HELD);
++	struct call *caller = find_caller(this);
++	struct call *other = caller ? caller : held;
++	struct call *target = NULL;
++	const char *interface = MM_DBUS_INTERFACE_CALL, *path = NULL, *method = NULL;
++	const dbus_bool_t yes = true, no = false, *value = NULL;
++
++	switch (action) {
++	case 0:
++		target = other;
++		method = MM_CALL_METHOD_HANGUP;
++		break;
++	case 1:
++		if (active && other && !(caller && held) && active->modem == other->modem) {
++			path = active->modem->path;
++			interface = MM_DBUS_INTERFACE_MODEM_VOICE;
++			method = MM_MODEM_VOICE_METHOD_HANGUPANDACCEPT;
++			break;
++		}
++		/* A call of another SIM can only be taken once this one is over. */
++		target = active;
++		method = MM_CALL_METHOD_HANGUP;
++		if (target)
+ 			break;
++		SPA_FALLTHROUGH;
++	case 2:
++		if (active && held && caller) {
++			target = active;
++			method = MM_CALL_METHOD_HANGUP;
++		} else if (caller) {
++			target = caller;
++			method = MM_CALL_METHOD_ACCEPT;
++		} else {
++			target = active ? active : held;
++			method = "A22xSetHeld";
++			value = active ? &yes : &no;
+ 		}
++		break;
++	default:
++		if (error)
++			*error = CMEE_OPERATION_NOT_SUPPORTED;
++		return false;
++	}
++	if (target)
++		path = target->path;
++
++	if (!path || is_busy(this)) {
++		spa_log_debug(this->log, "No call for AT+CHLD=%u", action);
++		if (error)
++			*error = CMEE_OPERATION_NOT_ALLOWED;
++		return false;
++	}
++	if (!voice_command(this, path, interface, method, value, user_data)) {
++		if (error)
++			*error = CMEE_AG_FAILURE;
++		return false;
+ 	}
+-	if (!call_object) {
++	return true;
++}
++
++bool mm_send_dtmf(void *modemmanager, const char *dtmf, void *user_data, enum cmee_error *error)
++{
++	struct impl *this = modemmanager;
++	struct call *call_object;
++	spa_autofree struct dbus_cmd_data *data = NULL;
++	spa_autoptr(DBusMessage) m = NULL;
++
++	call_object = find_call(this, CLCC_ACTIVE);
++	if (!call_object || is_busy(this)) {
+ 		spa_log_debug(this->log, "No active call");
+ 		if (error)
+ 			*error = CMEE_OPERATION_NOT_ALLOWED;
+@@ -1083,24 +1371,25 @@
+ 	return spa_steal_ptr(data), true;
+ }
+ 
++/* The headset rings for a caller without another call. The service can still
++ * call that caller waiting when the other call has ended meanwhile. */
++static struct call *find_ringing(struct impl *this)
++{
++	if (find_call(this, CLCC_ACTIVE) || find_call(this, CLCC_HELD))
++		return NULL;
++	return find_caller(this);
++}
++
+ const char *mm_get_incoming_call_number(void *modemmanager)
+ {
+-	struct impl *this = modemmanager;
+-	struct call *call_object, *call_tmp;
++	struct call *call = find_ringing(modemmanager);
+ 
+-	call_object = NULL;
+-	spa_list_for_each(call_tmp, &this->call_list, link) {
+-		if (call_tmp->state == CLCC_INCOMING) {
+-			call_object = call_tmp;
+-			break;
+-		}
+-	}
+-	if (!call_object) {
+-		spa_log_debug(this->log, "No ringing in call");
+-		return NULL;
+-	}
++	return call ? call->number : NULL;
++}
+ 
+-	return call_object->number;
++bool mm_is_ringing(void *modemmanager)
++{
++	return find_ringing(modemmanager) != NULL;
+ }
+ 
+ struct spa_list *mm_get_calls(void *modemmanager)
+@@ -1149,6 +1438,7 @@
+ 			return NULL;
+ 	}
+ 	spa_list_init(&this->call_list);
++	spa_list_init(&this->modem_list);
+ 	this->pts = pts;
+ 
+ 	if (add_filters(this) < 0)
+@@ -1166,9 +1456,7 @@
+ 
+ 	cancel_and_unref(&this->pending);
+ 
+-	mm_clean_voice(this);
+-	mm_clean_modem3gpp(this);
+-	mm_clean_modem(this);
++	mm_clean_modems(this);
+ 
+ 	if (this->filters_added) {
+ 		dbus_connection_remove_filter(this->conn, mm_filter_cb, this);
+
+--- a/spa/plugins/bluez5/modemmanager.h
++++ b/spa/plugins/bluez5/modemmanager.h
+@@ -26,6 +26,12 @@
+ 	CIND_CALLSETUP_ALERTING
+ };
+ 
++enum call_held {
++	CIND_CALLHELD_NONE = 0,
++	CIND_CALLHELD_AND_ACTIVE,
++	CIND_CALLHELD_ONLY
++};
++
+ enum call_direction {
+ 	CALL_OUTGOING,
+ 	CALL_INCOMING
+@@ -45,6 +51,10 @@
+ 	struct spa_list link;
+ 	unsigned int index;
+ 	struct impl *this;
++	struct modem *modem;
++	bool ended;
++	bool known;
++	bool announced;
+ 	DBusPendingCall *pending;
+ 
+ 	char *path;
+@@ -55,8 +65,13 @@
+ 	bool multiparty;
+ };
+ 
++static inline bool mm_call_is_live(const struct call *call)
++{
++	return call->known && !call->ended;
++}
++
+ struct mm_ops {
+-	void (*send_cmd_result)(bool success, enum cmee_error error, void *user_data);
++	void (*send_cmd_result)(bool success, enum cmee_error error, void *cmd_data, void *user_data);
+ 	void (*set_modem_service)(bool available, void *user_data);
+ 	void (*set_modem_signal_strength)(unsigned int strength, void *user_data);
+ 	void (*set_modem_operator_name)(const char *name, void *user_data);
+@@ -64,6 +79,8 @@
+ 	void (*set_modem_roaming)(bool is_roaming, void *user_data);
+ 	void (*set_call_active)(bool active, void *user_data);
+ 	void (*set_call_setup)(enum call_setup value, void *user_data);
++	void (*set_call_held)(enum call_held value, void *user_data);
++	void (*call_waiting)(const char *number, void *user_data);
+ };
+ 
+ #ifdef HAVE_BLUEZ_5_BACKEND_NATIVE_MM
+@@ -75,8 +92,11 @@
+ bool mm_answer_call(void *modemmanager, void *user_data, enum cmee_error *error);
+ bool mm_hangup_call(void *modemmanager, void *user_data, enum cmee_error *error);
+ bool mm_do_call(void *modemmanager, const char* number, void *user_data, enum cmee_error *error);
++bool mm_redial(void *modemmanager, void *user_data, enum cmee_error *error);
++bool mm_call_hold(void *modemmanager, unsigned int action, void *user_data, enum cmee_error *error);
+ bool mm_send_dtmf(void *modemmanager, const char *dtmf, void *user_data, enum cmee_error *error);
+ const char *mm_get_incoming_call_number(void *modemmanager);
++bool mm_is_ringing(void *modemmanager);
+ struct spa_list *mm_get_calls(void *modemmanager);
+ #else
+ static inline void *mm_register(struct spa_log *log, void *dbus_connection, const struct spa_dict *info,
+@@ -120,6 +140,20 @@
+ 	return false;
+ }
+ 
++static inline bool mm_redial(void *modemmanager, void *user_data, enum cmee_error *error)
++{
++	if (error)
++		*error = CMEE_OPERATION_NOT_SUPPORTED;
++	return false;
++}
++
++static inline bool mm_call_hold(void *modemmanager, unsigned int action, void *user_data, enum cmee_error *error)
++{
++	if (error)
++		*error = CMEE_OPERATION_NOT_SUPPORTED;
++	return false;
++}
++
+ static inline bool mm_send_dtmf(void *modemmanager, const char *dtmf, void *user_data, enum cmee_error *error)
+ {
+ 	if (error)
+@@ -132,6 +166,11 @@
+ 	return NULL;
+ }
+ 
++static inline bool mm_is_ringing(void *modemmanager)
++{
++	return false;
++}
++
+ static inline struct spa_list *mm_get_calls(void *modemmanager)
+ {
+ 	return NULL;

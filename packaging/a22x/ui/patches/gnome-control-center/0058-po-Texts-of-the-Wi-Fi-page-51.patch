@@ -1,0 +1,155 @@
+From: a22x <a22x@localhost>
+Subject: [PATCH] po: Ukrainian and German for the Wi-Fi page
+
+Texts of the hotspot, of several adapters and of the airplane mode.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+diff --git a/po/de.po b/po/de.po
+index 18f29e8..42c4647 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -1024,6 +1024,69 @@ msgstr "Bluetooth ist im Flugzeugmodus deaktiviert"
+ msgid "_Turn Off Airplane Mode"
+ msgstr "Flugzeugmodus _ausschalten"
+ 
++msgid "Wi-Fi Hotspot"
++msgstr "Hotspot"
++
++msgid "The password needs at least 8 characters"
++msgstr "Das Passwort braucht mindestens 8 Zeichen"
++
++msgid "The password can have up to 63 Latin characters"
++msgstr "Höchstens 63 lateinische Zeichen im Passwort"
++
++msgid "Wi-Fi Adapter"
++msgstr "WLAN-Adapter"
++
++msgid "Turns off Wi-Fi, Bluetooth and the mobile network"
++msgstr "Schaltet WLAN, Bluetooth und das Mobilfunknetz aus"
++
++msgid "Wi-Fi can be turned on again on its own"
++msgstr "WLAN lässt sich einzeln wieder einschalten"
++
++msgid "Scan with another device to connect to the hotspot."
++msgstr "Mit einem anderen Gerät scannen, um es mit dem Hotspot zu verbinden."
++
++msgid "USB Adapter"
++msgstr "USB-Adapter"
++
++msgid "Built-In Adapter"
++msgstr "Eingebauter Adapter"
++
++msgid "Wi-Fi _Hotspot"
++msgstr "_Hotspot"
++
++msgid "Hotspot Name"
++msgstr "Name des Hotspots"
++
++msgid "Hotspot Password"
++msgstr "Passwort des Hotspots"
++
++msgid "Turn on Wi-Fi first"
++msgstr "Zuerst WLAN einschalten"
++
++msgid "Turn on mobile data first"
++msgstr "Zuerst mobile Daten einschalten"
++
++msgid "Turning on…"
++msgstr "Wird eingeschaltet …"
++
++msgid "On, but there is no mobile internet"
++msgstr "Ein, aber ohne mobiles Internet"
++
++msgid "It did not start. Try again."
++msgstr "Nicht gestartet. Bitte erneut versuchen."
++
++msgid "Wi-Fi disconnects while it is on"
++msgstr "WLAN wird solange getrennt"
++
++msgid "Shares the mobile internet"
++msgstr "Teilt das mobile Internet"
++
++msgid "Turning off…"
++msgstr "Wird ausgeschaltet …"
++
++msgid "Created when the hotspot turns on"
++msgstr "Entsteht beim Einschalten"
++
+ msgid "Without a network and during calls"
+ msgstr "Ohne Netz und während Anrufen"
+ 
+diff --git a/po/uk.po b/po/uk.po
+index 9bcb1f1..fc498c2 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -1134,6 +1134,69 @@ msgstr "Bluetooth вимкнено, коли режим польоту ввім
+ msgid "_Turn Off Airplane Mode"
+ msgstr "Ви_мкнути режим польоту"
+ 
++msgid "Wi-Fi Hotspot"
++msgstr "Точка доступу"
++
++msgid "The password needs at least 8 characters"
++msgstr "Пароль має містити щонайменше 8 символів"
++
++msgid "The password can have up to 63 Latin characters"
++msgstr "У паролі може бути до 63 латинських символів"
++
++msgid "Wi-Fi Adapter"
++msgstr "Адаптер Wi-Fi"
++
++msgid "Turns off Wi-Fi, Bluetooth and the mobile network"
++msgstr "Вимикає Wi-Fi, Bluetooth і мобільну мережу"
++
++msgid "Wi-Fi can be turned on again on its own"
++msgstr "Wi-Fi можна ввімкнути окремо"
++
++msgid "Scan with another device to connect to the hotspot."
++msgstr "Скануйте іншим пристроєм, щоб під'єднатися до точки доступу."
++
++msgid "USB Adapter"
++msgstr "USB-адаптер"
++
++msgid "Built-In Adapter"
++msgstr "Вбудований адаптер"
++
++msgid "Wi-Fi _Hotspot"
++msgstr "_Точка доступу"
++
++msgid "Hotspot Name"
++msgstr "Назва точки доступу"
++
++msgid "Hotspot Password"
++msgstr "Пароль точки доступу"
++
++msgid "Turn on Wi-Fi first"
++msgstr "Спершу ввімкніть Wi-Fi"
++
++msgid "Turn on mobile data first"
++msgstr "Спершу ввімкніть мобільні дані"
++
++msgid "Turning on…"
++msgstr "Вмикається…"
++
++msgid "On, but there is no mobile internet"
++msgstr "Увімкнено, але мобільного інтернету немає"
++
++msgid "It did not start. Try again."
++msgstr "Не вдалося ввімкнути. Спробуйте ще раз."
++
++msgid "Wi-Fi disconnects while it is on"
++msgstr "Поки ввімкнено, Wi-Fi від'єднається"
++
++msgid "Shares the mobile internet"
++msgstr "Роздає мобільний інтернет"
++
++msgid "Turning off…"
++msgstr "Вимикається…"
++
++msgid "Created when the hotspot turns on"
++msgstr "Створиться, коли ввімкнете"
++
+ msgid "Without a network and during calls"
+ msgstr "Без мережі й під час дзвінків"
+ 

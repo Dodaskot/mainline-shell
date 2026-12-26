@@ -1,0 +1,224 @@
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -109,6 +109,16 @@
+   dependencies: phosh_tool_dep,
+   link_with: testlib,
+ )
++
++t = executable(
++  'test-ofono-strength',
++  'test-ofono-strength.c',
++  c_args: test_cflags,
++  pie: true,
++  link_args: test_link_args,
++  dependencies: [phosh_static_lib_dep, testlib_dep],
++)
++test('ofono-strength', t, env: test_env_unit, depends: [compiled_schemas], suite: ['unit'])
+
+ tests_unit = [
+   'activity',
+--- /dev/null
++++ b/tests/test-ofono-strength.c
+@@ -0,0 +1,202 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++
++#include <gio/gio.h>
++
++#include "phosh-wwan-ofono-dbus.h"
++#include "wwan/phosh-wwan-ofono.h"
++
++#define MODEM_PATH "/test/radio"
++
++
++static gboolean
++on_modems (PhoshDBusOfonoManager *manager, GDBusMethodInvocation *invocation, gpointer user_data)
++{
++  GVariantBuilder modems;
++
++  g_variant_builder_init (&modems, G_VARIANT_TYPE ("a(oa{sv})"));
++  g_variant_builder_add (&modems, "(oa{sv})", MODEM_PATH, NULL);
++  phosh_dbus_ofono_manager_complete_get_modems (manager, invocation, g_variant_builder_end (&modems));
++
++  return TRUE;
++}
++
++
++static gboolean
++on_card (PhoshDBusOfonoSimManager *card, GDBusMethodInvocation *invocation, gpointer user_data)
++{
++  GVariantBuilder props;
++
++  g_variant_builder_init (&props, G_VARIANT_TYPE_VARDICT);
++  g_variant_builder_add (&props, "{sv}", "Present", g_variant_new_boolean (TRUE));
++  phosh_dbus_ofono_sim_manager_complete_get_properties (card, invocation, g_variant_builder_end (&props));
++
++  return TRUE;
++}
++
++
++static gboolean
++on_network (PhoshDBusOfonoNetworkRegistration *net,
++            GDBusMethodInvocation            *invocation,
++            gpointer                          user_data)
++{
++  GVariantBuilder props;
++
++  g_variant_builder_init (&props, G_VARIANT_TYPE_VARDICT);
++  g_variant_builder_add (&props, "{sv}", "Strength", g_variant_new_byte (42));
++  g_variant_builder_add (&props, "{sv}", "Name", g_variant_new_string ("Initial"));
++  phosh_dbus_ofono_network_registration_complete_get_properties (net, invocation,
++                                                                  g_variant_builder_end (&props));
++
++  return TRUE;
++}
++
++
++static void
++on_acquired (GDBusConnection *bus, const char *name, gpointer data)
++{
++  gboolean *ready = data;
++
++  *ready = TRUE;
++}
++
++
++static void
++on_quality (GObject *object, GParamSpec *spec, guint *changes)
++{
++  (*changes)++;
++}
++
++
++static void
++export_mock (GDBusConnection *bus, gpointer skeleton, const char *path)
++{
++  g_autoptr (GError) error = NULL;
++
++  g_dbus_interface_skeleton_export (G_DBUS_INTERFACE_SKELETON (skeleton), bus, path, &error);
++  g_assert_no_error (error);
++}
++
++
++static void
++send_quality (PhoshDBusOfonoNetworkRegistration *net, PhoshWWan *radio, GVariant *value)
++{
++  /* A second signal from the same object acknowledges even unchanged values. */
++  const char *marker = g_strcmp0 (phosh_wwan_get_operator (radio), "Blue") == 0 ? "Green" : "Blue";
++  g_autoptr (GVariant) strength = g_variant_ref_sink (g_variant_new_variant (value));
++  g_autoptr (GVariant) name = g_variant_ref_sink (g_variant_new_variant (g_variant_new_string (marker)));
++
++  phosh_dbus_ofono_network_registration_emit_property_changed (net, "Strength", strength);
++  phosh_dbus_ofono_network_registration_emit_property_changed (net, "Name", name);
++  while (g_strcmp0 (phosh_wwan_get_operator (radio), marker))
++    g_main_context_iteration (NULL, TRUE);
++}
++
++
++static void
++test_quality (gconstpointer data)
++{
++  const char *scenario = data;
++  g_autoptr (GDBusConnection) connection = NULL;
++  g_autoptr (PhoshDBusOfonoManager) service = NULL;
++  g_autoptr (PhoshDBusOfonoSimManager) card = NULL;
++  g_autoptr (PhoshDBusOfonoNetworkRegistration) net = NULL;
++  g_autoptr (PhoshWWan) radio = NULL;
++  g_autoptr (GError) error = NULL;
++  gboolean acquired = FALSE;
++  guint owner, changes = 0;
++
++  if (!g_test_subprocess ()) {
++    g_test_trap_subprocess (NULL, 8 * G_TIME_SPAN_SECOND, G_TEST_SUBPROCESS_DEFAULT);
++    g_test_trap_assert_passed ();
++    return;
++  }
++
++  g_assert_nonnull (g_getenv ("DBUS_SYSTEM_BUS_ADDRESS"));
++  g_assert_cmpstr (g_getenv ("DBUS_SYSTEM_BUS_ADDRESS"), ==, g_getenv ("DBUS_SESSION_BUS_ADDRESS"));
++  connection = g_bus_get_sync (G_BUS_TYPE_SYSTEM, NULL, &error);
++  g_assert_no_error (error);
++  service = phosh_dbus_ofono_manager_skeleton_new ();
++  card = phosh_dbus_ofono_sim_manager_skeleton_new ();
++  net = phosh_dbus_ofono_network_registration_skeleton_new ();
++  g_signal_connect (service, "handle-get-modems", G_CALLBACK (on_modems), NULL);
++  g_signal_connect (card, "handle-get-properties", G_CALLBACK (on_card), NULL);
++  g_signal_connect (net, "handle-get-properties", G_CALLBACK (on_network), NULL);
++  export_mock (connection, service, "/");
++  export_mock (connection, card, MODEM_PATH);
++  export_mock (connection, net, MODEM_PATH);
++  owner = g_bus_own_name_on_connection (connection, "org.ofono", G_BUS_NAME_OWNER_FLAGS_NONE,
++                                        on_acquired, NULL, &acquired, NULL);
++  while (!acquired)
++    g_main_context_iteration (NULL, TRUE);
++
++  radio = PHOSH_WWAN (phosh_wwan_ofono_new ());
++  while (!phosh_wwan_has_sim (radio) || !phosh_wwan_get_operator (radio))
++    g_main_context_iteration (NULL, TRUE);
++  g_assert_cmpuint (phosh_wwan_get_signal_quality (radio), ==, 42);
++  g_signal_connect (radio, "notify::signal-quality", G_CALLBACK (on_quality), &changes);
++  if (g_str_equal (scenario, "percent")) {
++    for (guint i = 0; i <= 100; i++) {
++      send_quality (net, radio, g_variant_new_byte (i));
++      g_assert_cmpuint (phosh_wwan_get_signal_quality (radio), ==, i);
++    }
++    g_assert_cmpuint (changes, ==, 101);
++  } else if (g_str_equal (scenario, "range")) {
++    for (guint i = 101; i <= G_MAXUINT8; i++) {
++      send_quality (net, radio, g_variant_new_byte (i));
++      g_assert_cmpuint (phosh_wwan_get_signal_quality (radio), ==, 0);
++    }
++    g_assert_cmpuint (changes, ==, 1);
++    send_quality (net, radio, g_variant_new_byte (100));
++    g_assert_cmpuint (phosh_wwan_get_signal_quality (radio), ==, 100);
++  } else if (g_str_equal (scenario, "type")) {
++    send_quality (net, radio, g_variant_new_uint32 (80));
++    g_assert_cmpuint (phosh_wwan_get_signal_quality (radio), ==, 0);
++    send_quality (net, radio, g_variant_new_string ("unknown"));
++    g_assert_cmpuint (changes, ==, 1);
++    send_quality (net, radio, g_variant_new_byte (54));
++    g_assert_cmpuint (phosh_wwan_get_signal_quality (radio), ==, 54);
++  } else {
++    g_assert_cmpstr (scenario, ==, "notify");
++    send_quality (net, radio, g_variant_new_byte (42));
++    g_assert_cmpuint (changes, ==, 0);
++    send_quality (net, radio, g_variant_new_byte (0));
++    send_quality (net, radio, g_variant_new_byte (0));
++    g_assert_cmpuint (changes, ==, 1);
++    phosh_dbus_ofono_manager_emit_modem_removed (service, MODEM_PATH);
++    while (phosh_wwan_is_present (radio))
++      g_main_context_iteration (NULL, TRUE);
++    g_assert_cmpuint (changes, ==, 1);
++  }
++
++  g_clear_object (&radio);
++  g_bus_unown_name (owner);
++  g_dbus_interface_skeleton_unexport (G_DBUS_INTERFACE_SKELETON (net));
++  g_dbus_interface_skeleton_unexport (G_DBUS_INTERFACE_SKELETON (card));
++  g_dbus_interface_skeleton_unexport (G_DBUS_INTERFACE_SKELETON (service));
++}
++
++
++int
++main (int argc, char **argv)
++{
++  g_autoptr (GTestDBus) bus = NULL;
++  int result;
++
++  g_test_init (&argc, &argv, NULL);
++  if (!g_test_subprocess ()) {
++    bus = g_test_dbus_new (G_TEST_DBUS_NONE);
++    g_test_dbus_up (bus);
++    g_setenv ("DBUS_SYSTEM_BUS_ADDRESS", g_test_dbus_get_bus_address (bus), TRUE);
++  }
++
++  g_test_add_data_func ("/phosh/ofono/strength/percent", "percent", test_quality);
++  g_test_add_data_func ("/phosh/ofono/strength/range", "range", test_quality);
++  g_test_add_data_func ("/phosh/ofono/strength/type", "type", test_quality);
++  g_test_add_data_func ("/phosh/ofono/strength/notify", "notify", test_quality);
++
++  result = g_test_run ();
++  if (bus)
++    g_test_dbus_down (bus);
++
++  return result;
++}

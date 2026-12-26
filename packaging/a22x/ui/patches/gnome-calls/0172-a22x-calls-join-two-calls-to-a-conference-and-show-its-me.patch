@@ -1,0 +1,1542 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 06:31:36 +0100
+Subject: [PATCH] calls: join two calls to a conference and show its members
+
+The service says with A22xCanJoin on the held call that both calls of a line
+can become a conference. The call screen then has a button for it. The
+network takes its time, which A22xJoining tells: the screen says so, the
+calls cannot be held, and the red button ends both. If the calls are no
+members afterwards, the user learns that they could not be joined.
+
+The members have Multiparty set. They are one conversation, active or held:
+the call screen and the shell show "Conference Call", the red button ends
+it, and a list names the members and removes one of them. The service does
+not notice when somebody leaves alone, and the list says so.
+---
+ plugins/provider/mm/calls-mm-origin.c         | 123 +++-
+ po/de.po                                      |  20 +
+ po/uk.po                                      |  20 +
+ src/calls-call-window.c                       | 108 ++++
+ src/calls-call.c                              | 101 ++++
+ src/calls-call.h                              |   6 +
+ src/calls-manager.c                           |   2 +
+ src/calls-ui-call-data.c                      | 137 ++++-
+ src/calls-ui-call-data.h                      |   5 +
+ src/ui/call-window.ui                         |  77 ++-
+ subprojects/libcall-ui/src/cui-call-display.c |   4 +-
+ tests/meson.build                             |  21 +
+ tests/test-mm-join.c                          | 565 ++++++++++++++++++
+ 13 files changed, 1178 insertions(+), 11 deletions(-)
+ create mode 100644 tests/test-mm-join.c
+
+diff --git a/plugins/provider/mm/calls-mm-origin.c b/plugins/provider/mm/calls-mm-origin.c
+index 608b52a..0c8b314 100644
+--- a/plugins/provider/mm/calls-mm-origin.c
++++ b/plugins/provider/mm/calls-mm-origin.c
+@@ -81,6 +81,7 @@ struct _CallsMMOrigin {
+   GHashTable *pending_calls;
+   GHashTable *drafts;
+   gboolean    managed_waiting;
++  gboolean    joining;          /* the network makes a conference */
+   gboolean    a22x_audio;
+   char            *country_code;
+   const char      *network_country_code;
+@@ -803,6 +804,101 @@ hold_requested_cb (GSimpleAction *action,
+ }
+ 
+ 
++static void
++join_requested_cb (GObject      *object,
++                   GAsyncResult *result,
++                   gpointer      user_data)
++{
++  g_autoptr (CallsCall) call = CALLS_CALL (user_data);
++  g_autoptr (GError) error = NULL;
++  g_autoptr (GVariant) reply = g_dbus_proxy_call_finish (G_DBUS_PROXY (object), result, &error);
++
++  if (reply)
++    return;   /* the properties of the calls tell how it goes on */
++
++  /* Nothing has begun. Both calls stay as they were. */
++  g_message ("The calls were not joined: %s", error->message);
++  CALLS_EMIT_MESSAGE (call, _("The calls could not be joined"), GTK_MESSAGE_INFO);
++}
++
++
++/* The held call joins the active one. */
++static void
++join_activated_cb (GSimpleAction *action,
++                   GVariant      *unused,
++                   CallsCall     *call)
++{
++  MMCall *proxy = g_object_get_data (G_OBJECT (call), "calls-a22x-proxy");
++
++  if (!proxy)
++    return;
++
++  /* until the service offers it again */
++  g_simple_action_set_enabled (action, FALSE);
++  g_dbus_proxy_call (G_DBUS_PROXY (proxy), "JoinMultiparty", NULL,
++                     G_DBUS_CALL_FLAGS_NO_AUTO_START, -1, NULL,
++                     join_requested_cb, g_object_ref (call));
++}
++
++
++static void
++hung_up_all_cb (GObject      *object,
++                GAsyncResult *result,
++                gpointer      unused)
++{
++  g_autoptr (GError) error = NULL;
++
++  if (!mm_modem_voice_hangup_all_finish (MM_MODEM_VOICE (object), result, &error))
++    g_warning ("Failed to end all calls: %s", error->message);
++}
++
++
++/* A conference, or calls that are becoming one, end together. */
++static void
++hang_up_all_activated_cb (CallsMMOrigin *self)
++{
++  if (self->voice)
++    mm_modem_voice_hangup_all (self->voice, NULL, hung_up_all_cb, NULL);
++}
++
++
++static gboolean
++proxy_flag (MMCall *proxy, const char *name)
++{
++  g_autoptr (GVariant) value = g_dbus_proxy_get_cached_property (G_DBUS_PROXY (proxy), name);
++
++  return value && g_variant_is_of_type (value, G_VARIANT_TYPE_BOOLEAN) &&
++         g_variant_get_boolean (value);
++}
++
++
++/* The network has done, for both calls of the line, what it was asked for or
++ * not. Calls that ended meanwhile need no words. */
++static void
++check_joined (CallsMMOrigin *self)
++{
++  GHashTableIter iter;
++  gpointer value;
++  gboolean joining = FALSE;
++  guint live = 0, members = 0;
++  CallsCall *call = NULL;
++
++  g_hash_table_iter_init (&iter, self->calls);
++  while (g_hash_table_iter_next (&iter, NULL, &value)) {
++    if (calls_call_get_state (value) == CALLS_CALL_STATE_DISCONNECTED)
++      continue;
++    call = value;
++    live++;
++    joining |= calls_call_get_joining (call);
++    members += calls_call_get_conference (call);
++  }
++
++  if (self->joining && !joining && live > 1 && members < live)
++    CALLS_EMIT_MESSAGE (call, _("The calls could not be joined"), GTK_MESSAGE_INFO);
++  self->joining = joining;
++}
++
++
+ /* An explicit per-call decision supersedes the older profile flag. Once
+  * observed, an invalidated property must not restore the legacy action. */
+ static const char *
+@@ -864,10 +960,12 @@ refresh_legs (CallsMMOrigin *self)
+     GSimpleAction *leg = g_object_get_data (G_OBJECT (call), "calls-a22x-leg");
+     GSimpleAction *hold = g_object_get_data (G_OBJECT (call), "calls-set-held");
+     GSimpleAction *add = g_object_get_data (G_OBJECT (call), "calls-add-call");
++    GSimpleAction *join = g_object_get_data (G_OBJECT (call), "calls-join");
+     MMCall *proxy = g_object_get_data (G_OBJECT (call), "calls-a22x-proxy");
+     g_autoptr (GVariant) allowed =
+       g_dbus_proxy_get_cached_property (G_DBUS_PROXY (proxy), "A22xCanAcceptWaiting");
+     const char *state = "checking";
++    gboolean live, talking, joining;
+     gboolean managed = hold && management &&
+                        g_variant_is_of_type (management, G_VARIANT_TYPE_BOOLEAN) &&
+                        g_variant_get_boolean (management);
+@@ -902,12 +1000,17 @@ refresh_legs (CallsMMOrigin *self)
+       }
+     }
+ 
++    live = g_str_equal (state, "active") || g_str_equal (state, "held");
++    /* "checking" between two signals of one change must not take a mark away */
++    talking = current && !g_strcmp0 (self->owner, owner) &&
++              (calls_call_get_state (call) == CALLS_CALL_STATE_ACTIVE ||
++               calls_call_get_state (call) == CALLS_CALL_STATE_HELD);
++    joining = talking && proxy_flag (proxy, "A22xJoining");
+     if (hold) {
+       g_autoptr (GVariant) enabled =
+         g_dbus_proxy_get_cached_property (G_DBUS_PROXY (proxy), "A22xCanHold");
+ 
+-      g_simple_action_set_enabled (hold, managed &&
+-                                   (g_str_equal (state, "active") || g_str_equal (state, "held")) &&
++      g_simple_action_set_enabled (hold, managed && live && !joining &&
+                                    enabled && g_variant_is_of_type (enabled,
+                                                                     G_VARIANT_TYPE_BOOLEAN) &&
+                                    g_variant_get_boolean (enabled));
+@@ -917,9 +1020,15 @@ refresh_legs (CallsMMOrigin *self)
+                                    (g_str_equal (state, "active") || g_str_equal (state, "held")) &&
+                                    room && g_variant_is_of_type (room, G_VARIANT_TYPE_BOOLEAN) &&
+                                    g_variant_get_boolean (room));
++    if (join)
++      g_simple_action_set_enabled (join, managed && count == 2 && g_str_equal (state, "held") &&
++                                   !joining && proxy_flag (proxy, "A22xCanJoin"));
++    calls_call_set_conference (call, talking && mm_call_get_multiparty (proxy));
++    calls_call_set_joining (call, joining);
+     g_simple_action_set_state (leg, g_variant_new_string (state));
+     alert_refresh (self, call);
+   }
++  check_joined (self);
+ }
+ 
+ 
+@@ -959,6 +1068,16 @@ add_call (CallsMMOrigin *self,
+     action = g_simple_action_new ("add-call", NULL);
+     g_simple_action_set_enabled (action, FALSE);
+     g_object_set_data_full (G_OBJECT (call), "calls-add-call", action, g_object_unref);
++
++    action = g_simple_action_new ("join", NULL);
++    g_simple_action_set_enabled (action, FALSE);
++    g_signal_connect_object (action, "activate", G_CALLBACK (join_activated_cb), call, 0);
++    g_object_set_data_full (G_OBJECT (call), "calls-join", action, g_object_unref);
++
++    action = g_simple_action_new ("hang-up-all", NULL);
++    g_signal_connect_object (action, "activate", G_CALLBACK (hang_up_all_activated_cb), self,
++                             G_CONNECT_SWAPPED);
++    g_object_set_data_full (G_OBJECT (call), "calls-hang-up-all", action, g_object_unref);
+   }
+ 
+   g_signal_connect (call, "notify::state",
+diff --git a/po/de.po b/po/de.po
+index fa07e2c..a4d808d 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -1338,3 +1338,23 @@ msgstr "_Töne und Vibration"
+ #: src/calls-ui-call-data.c
+ msgid "Wi-Fi call"
+ msgstr "WLAN-Anruf"
++
++#: src/calls-call-window.c
++msgid "Remove from the conference"
++msgstr "Aus der Konferenz entfernen"
++
++#: src/ui/call-window.ui
++msgid "_Join the Calls"
++msgstr "Anrufe _verbinden"
++
++#: src/ui/call-window.ui
++msgid "These calls were joined. Somebody who leaves is not removed from the list."
++msgstr "Diese Anrufe wurden verbunden. Wer selbst auflegt, bleibt in der Liste."
++
++#: plugins/provider/mm/calls-mm-origin.c
++msgid "The calls could not be joined"
++msgstr "Die Anrufe konnten nicht verbunden werden"
++
++#: src/ui/call-window.ui
++msgid "Joining the calls…"
++msgstr "Anrufe werden verbunden…"
+diff --git a/po/uk.po b/po/uk.po
+index 8eef159..ca4abae 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -1407,3 +1407,23 @@ msgstr "_Звуки й вібрація"
+ #: src/calls-ui-call-data.c
+ msgid "Wi-Fi call"
+ msgstr "Дзвінок через Wi-Fi"
++
++#: src/calls-call-window.c
++msgid "Remove from the conference"
++msgstr "Вилучити з конференції"
++
++#: src/ui/call-window.ui
++msgid "_Join the Calls"
++msgstr "_Об’єднати дзвінки"
++
++#: src/ui/call-window.ui
++msgid "These calls were joined. Somebody who leaves is not removed from the list."
++msgstr "Ці дзвінки об’єднано. Хто вийде сам, залишиться у списку."
++
++#: plugins/provider/mm/calls-mm-origin.c
++msgid "The calls could not be joined"
++msgstr "Не вдалося об’єднати дзвінки"
++
++#: src/ui/call-window.ui
++msgid "Joining the calls…"
++msgstr "Об’єднання дзвінків…"
+diff --git a/src/calls-call-window.c b/src/calls-call-window.c
+index eab751a..7dc88da 100644
+--- a/src/calls-call-window.c
++++ b/src/calls-call-window.c
+@@ -54,6 +54,10 @@ struct _CallsCallWindow {
+   GtkButton        *other_call;
+   GtkButton        *reply_sms;
+   GtkButton        *second_call;
++  GtkButton        *join_calls;
++  GtkWidget        *joining;
++  GtkWidget        *conference;
++  GtkListBox       *members;
+   CallsOrigin      *reply_origin;
+   gulong            reply_changed;
+   GtkStack               *call_stack;
+@@ -142,6 +146,11 @@ other_live_display (CallsCallWindow *self)
+     if (GTK_WIDGET (display) == current || !call ||
+         cui_call_get_state (call) == CUI_CALL_STATE_DISCONNECTED)
+       continue;
++    /* another member of the shown conference is no other conversation */
++    if (calls_ui_call_data_get_conference (CALLS_UI_CALL_DATA (call)) &&
++        calls_ui_call_data_get_conference (
++          CALLS_UI_CALL_DATA (cui_call_display_get_call (CUI_CALL_DISPLAY (current)))))
++      continue;
+     if (other)
+       return NULL; /* Use the selector for more than two calls. */
+     other = display;
+@@ -203,6 +212,81 @@ second_call_clicked (CallsCallWindow *self)
+ }
+ 
+ 
++/* The held call that the service can join to the active one right now. */
++static GAction *
++join_target (CallsCallWindow *self)
++{
++  for (guint i = 0; self->calls && i < g_list_model_get_n_items (G_LIST_MODEL (self->calls)); i++) {
++    g_autoptr (CallsCallSelectorItem) item = g_list_model_get_item (G_LIST_MODEL (self->calls), i);
++    CuiCall *call = cui_call_display_get_call (calls_call_selector_item_get_display (item));
++    GAction *join = call ? g_object_get_data (G_OBJECT (call), "calls-join") : NULL;
++
++    if (join && g_action_get_enabled (join))
++      return join;
++  }
++  return NULL;
++}
++
++
++static void
++join_calls_clicked (CallsCallWindow *self)
++{
++  GAction *join = join_target (self);
++
++  if (join)
++    g_action_activate (join, NULL);
++}
++
++
++static void
++add_member (CallsCallWindow *self, CallsUiCallData *call)
++{
++  const char *number = cui_call_get_id (CUI_CALL (call));
++  const char *name = calls_ui_call_data_get_member_name (call);
++  GtkWidget *row = adw_action_row_new ();
++  GtkWidget *remove = gtk_button_new_from_icon_name ("call-stop-symbolic");
++  gboolean named = !STR_IS_NULL_OR_EMPTY (name) && g_strcmp0 (name, number);
++
++  adw_preferences_row_set_use_markup (ADW_PREFERENCES_ROW (row), FALSE);
++  adw_preferences_row_set_title (ADW_PREFERENCES_ROW (row), named ? name :
++                                 STR_IS_NULL_OR_EMPTY (number) ? _("Unknown") : number);
++  if (named && number)
++    adw_action_row_set_subtitle (ADW_ACTION_ROW (row), number);
++
++  gtk_widget_set_tooltip_text (remove, _("Remove from the conference"));
++  gtk_widget_set_valign (remove, GTK_ALIGN_CENTER);
++  gtk_widget_add_css_class (remove, "flat");
++  g_signal_connect_object (remove, "clicked", G_CALLBACK (calls_ui_call_data_remove_member),
++                           call, G_CONNECT_SWAPPED);
++  adw_action_row_add_suffix (ADW_ACTION_ROW (row), remove);
++  gtk_list_box_append (self->members, row);
++}
++
++
++static void
++update_conference (CallsCallWindow *self)
++{
++  gboolean joining = FALSE;
++  guint members = 0;
++
++  gtk_list_box_remove_all (self->members);
++  for (guint i = 0; self->calls && i < g_list_model_get_n_items (G_LIST_MODEL (self->calls)); i++) {
++    g_autoptr (CallsCallSelectorItem) item = g_list_model_get_item (G_LIST_MODEL (self->calls), i);
++    CuiCall *call = cui_call_display_get_call (calls_call_selector_item_get_display (item));
++
++    if (!CALLS_IS_UI_CALL_DATA (call))
++      continue;
++    joining |= calls_ui_call_data_get_joining (CALLS_UI_CALL_DATA (call));
++    if (!calls_ui_call_data_get_conference (CALLS_UI_CALL_DATA (call)))
++      continue;
++    add_member (self, CALLS_UI_CALL_DATA (call));
++    members++;
++  }
++  gtk_widget_set_visible (self->conference, members > 0);
++  gtk_widget_set_visible (self->joining, joining);
++}
++
++
+ static void
+ update_shortcut (CallsCallWindow *self)
+ {
+@@ -251,6 +335,7 @@ update_shortcut (CallsCallWindow *self)
+     gtk_widget_set_visible (GTK_WIDGET (self->reply_sms), reply_target (self) != NULL);
+   }
+   gtk_widget_set_visible (GTK_WIDGET (self->second_call), second_call_target (self) != NULL);
++  gtk_widget_set_visible (GTK_WIDGET (self->join_calls), join_target (self) != NULL);
+   gtk_widget_set_visible (GTK_WIDGET (self->other_call), label != NULL);
+   if (label) {
+     GtkWidget *text;
+@@ -328,6 +413,14 @@ use_compact_layout (GBinding     *binding,
+ }
+ 
+ 
++static void
++on_conference_changed (CallsCallWindow *self)
++{
++  update_conference (self);
++  update_shortcut (self);
++}
++
++
+ static void
+ add_call_to_window (CallsCallWindow *self,
+                     CallsUiCallData *ui_call_data)
+@@ -361,6 +454,15 @@ add_call_to_window (CallsCallWindow *self,
+                              "notify::enabled", G_CALLBACK (update_shortcut),
+                              self, G_CONNECT_SWAPPED);
+ 
++  if (g_object_get_data (G_OBJECT (call), "calls-join"))
++    g_signal_connect_object (g_object_get_data (G_OBJECT (call), "calls-join"),
++                             "notify::enabled", G_CALLBACK (update_shortcut),
++                             self, G_CONNECT_SWAPPED);
++  g_signal_connect_object (call, "notify::conference", G_CALLBACK (on_conference_changed),
++                           self, G_CONNECT_SWAPPED);
++  g_signal_connect_object (call, "notify::joining", G_CALLBACK (on_conference_changed),
++                           self, G_CONNECT_SWAPPED);
++
+   update_visibility (self);
+   if (!g_object_get_data (G_OBJECT (call), "calls-a22x-context") ||
+       cui_call_get_state (call) == CUI_CALL_STATE_INCOMING) {
+@@ -448,6 +550,7 @@ remove_call (CallsCallWindow *self,
+   }
+ 
+   update_visibility (self);
++  update_conference (self);
+   update_shortcut (self);
+ }
+ 
+@@ -557,6 +660,11 @@ calls_call_window_class_init (CallsCallWindowClass *klass)
+   gtk_widget_class_bind_template_callback (widget_class, reply_sms_clicked);
+   gtk_widget_class_bind_template_child (widget_class, CallsCallWindow, second_call);
+   gtk_widget_class_bind_template_callback (widget_class, second_call_clicked);
++  gtk_widget_class_bind_template_child (widget_class, CallsCallWindow, join_calls);
++  gtk_widget_class_bind_template_callback (widget_class, join_calls_clicked);
++  gtk_widget_class_bind_template_child (widget_class, CallsCallWindow, joining);
++  gtk_widget_class_bind_template_child (widget_class, CallsCallWindow, conference);
++  gtk_widget_class_bind_template_child (widget_class, CallsCallWindow, members);
+   gtk_widget_class_bind_template_child (widget_class, CallsCallWindow, call_stack);
+   gtk_widget_class_bind_template_child (widget_class, CallsCallWindow, call_size);
+   gtk_widget_class_bind_template_child (widget_class, CallsCallWindow, call_selector);
+diff --git a/src/calls-call.c b/src/calls-call.c
+index 89a820d..f9849a6 100644
+--- a/src/calls-call.c
++++ b/src/calls-call.c
+@@ -60,6 +60,8 @@ enum {
+   PROP_PROTOCOL,
+   PROP_CALL_TYPE,
+   PROP_ENCRYPTED,
++  PROP_CONFERENCE,
++  PROP_JOINING,
+   N_PROPS,
+ };
+ 
+@@ -87,6 +89,8 @@ typedef struct {
+   gboolean       hung_up;
+   gboolean       local_end;
+   gboolean       yielded;
++  gboolean       conference;
++  gboolean       joining;
+ } CallsCallPrivate;
+ 
+ G_DEFINE_ABSTRACT_TYPE_WITH_PRIVATE (CallsCall, calls_call, G_TYPE_OBJECT)
+@@ -188,6 +192,14 @@ calls_call_get_property (GObject    *object,
+     g_value_set_boolean (value, calls_call_get_forwarded (self));
+     break;
+ 
++  case PROP_CONFERENCE:
++    g_value_set_boolean (value, calls_call_get_conference (self));
++    break;
++
++  case PROP_JOINING:
++    g_value_set_boolean (value, calls_call_get_joining (self));
++    break;
++
+   case PROP_HD:
+     g_value_set_boolean (value, calls_call_get_hd (self));
+     break;
+@@ -343,6 +355,27 @@ calls_call_class_init (CallsCallClass *klass)
+                           FALSE,
+                           G_PARAM_READABLE | G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS);
+ 
++  /**
++   * CallsCall:conference: (attributes org.gtk.Property.get=calls_call_get_conference)
++   *
++   * %TRUE while this call and the others with the same value are one
++   * conversation that the user has joined.
++   */
++  properties[PROP_CONFERENCE] =
++    g_param_spec_boolean ("conference", "", "",
++                          FALSE,
++                          G_PARAM_READABLE | G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS);
++
++  /**
++   * CallsCall:joining: (attributes org.gtk.Property.get=calls_call_get_joining)
++   *
++   * %TRUE while the network makes a conference of this call and another one.
++   */
++  properties[PROP_JOINING] =
++    g_param_spec_boolean ("joining", "", "",
++                          FALSE,
++                          G_PARAM_READABLE | G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS);
++
+   /**
+    * CallsCall:state: (attributes org.gtk.Property.get=calls_call_get_state org.gtk.Property.set=calls_call_set_state)
+    *
+@@ -680,6 +713,74 @@ calls_call_set_over_wifi (CallsCall *self,
+ }
+ 
+ 
++/**
++ * calls_call_get_conference: (attributes org.gtk.Method.get_property=conference)
++ * @self: a #CallsCall
++ *
++ * Returns: %TRUE while the call is a member of a conference of the user
++ */
++gboolean
++calls_call_get_conference (CallsCall *self)
++{
++  CallsCallPrivate *priv = calls_call_get_instance_private (self);
++
++  g_return_val_if_fail (CALLS_IS_CALL (self), FALSE);
++
++  return priv->conference;
++}
++
++
++void
++calls_call_set_conference (CallsCall *self,
++                           gboolean   conference)
++{
++  CallsCallPrivate *priv = calls_call_get_instance_private (self);
++
++  g_return_if_fail (CALLS_IS_CALL (self));
++
++  conference = !!conference;
++  if (priv->conference == conference)
++    return;
++
++  priv->conference = conference;
++  g_object_notify_by_pspec (G_OBJECT (self), properties[PROP_CONFERENCE]);
++}
++
++
++/**
++ * calls_call_get_joining: (attributes org.gtk.Method.get_property=joining)
++ * @self: a #CallsCall
++ *
++ * Returns: %TRUE while the network makes a conference of this call
++ */
++gboolean
++calls_call_get_joining (CallsCall *self)
++{
++  CallsCallPrivate *priv = calls_call_get_instance_private (self);
++
++  g_return_val_if_fail (CALLS_IS_CALL (self), FALSE);
++
++  return priv->joining;
++}
++
++
++void
++calls_call_set_joining (CallsCall *self,
++                        gboolean   joining)
++{
++  CallsCallPrivate *priv = calls_call_get_instance_private (self);
++
++  g_return_if_fail (CALLS_IS_CALL (self));
++
++  joining = !!joining;
++  if (priv->joining == joining)
++    return;
++
++  priv->joining = joining;
++  g_object_notify_by_pspec (G_OBJECT (self), properties[PROP_JOINING]);
++}
++
++
+ /**
+  * calls_call_get_yielded:
+  * @self: a #CallsCall
+diff --git a/src/calls-call.h b/src/calls-call.h
+index 5bec838..77d9572 100644
+--- a/src/calls-call.h
++++ b/src/calls-call.h
+@@ -108,6 +108,12 @@ gboolean       calls_call_get_over_wifi          (CallsCall *self);
+ void           calls_call_set_over_wifi          (CallsCall *self,
+                                                   gboolean   over_wifi);
+ gboolean       calls_call_get_yielded            (CallsCall *self);
++gboolean       calls_call_get_conference         (CallsCall *self);
++void           calls_call_set_conference         (CallsCall *self,
++                                                  gboolean   conference);
++gboolean       calls_call_get_joining            (CallsCall *self);
++void           calls_call_set_joining            (CallsCall *self,
++                                                  gboolean   joining);
+ void           calls_call_mark_yielded           (CallsCall *self);
+ gboolean       calls_call_get_hd                 (CallsCall *self);
+ gboolean       calls_call_get_remotely_held      (CallsCall *self);
+diff --git a/src/calls-manager.c b/src/calls-manager.c
+index c204118..2223cae 100644
+--- a/src/calls-manager.c
++++ b/src/calls-manager.c
+@@ -373,6 +373,8 @@ add_call (CallsManager *self, CallsCall *call, CallsOrigin *origin)
+       g_signal_connect_object (pd, "notify::state", G_CALLBACK (on_post_dial_state), self, 0);
+   }
+   g_signal_connect_object (call, "state-changed", G_CALLBACK (on_call_state), self, 0);
++  g_signal_connect_object (call, "notify::conference", G_CALLBACK (refresh_call_contexts),
++                           self, G_CONNECT_SWAPPED);
+   if (CALLS_IS_MESSAGE_SOURCE (call))
+     g_signal_connect_object (call, "message", G_CALLBACK (on_call_message), self, 0);
+   g_signal_connect_object (call_data, "notify::state", G_CALLBACK (refresh_call_contexts),
+diff --git a/src/calls-ui-call-data.c b/src/calls-ui-call-data.c
+index 27f0532..122384b 100644
+--- a/src/calls-ui-call-data.c
++++ b/src/calls-ui-call-data.c
+@@ -49,6 +49,8 @@ enum {
+   PROP_ACTIVE_TIME,
+   PROP_SILENCED,
+   PROP_FORWARDED,
++  PROP_CONFERENCE,
++  PROP_JOINING,
+   PROP_HD,
+   PROP_OVER_WIFI,
+   PROP_UI_ACTIVE,
+@@ -102,10 +104,66 @@ calls_ui_call_data_get_display_name (CuiCall *call_data)
+   g_return_val_if_fail (CALLS_IS_UI_CALL_DATA (self), NULL);
+   g_return_val_if_fail (!!self->call, NULL);
+ 
++  /* The call screen shows one conversation. Its members have own names. */
++  if (calls_call_get_conference (self->call))
++    return _("Conference Call");
++
++  return calls_ui_call_data_get_member_name (self);
++}
++
++
++/**
++ * calls_ui_call_data_get_member_name:
++ *
++ * Returns: (nullable): the name of the other party, also during a conference
++ */
++const char *
++calls_ui_call_data_get_member_name (CallsUiCallData *self)
++{
++  g_return_val_if_fail (CALLS_IS_UI_CALL_DATA (self), NULL);
++
+   if (calls_best_match_has_individual (self->best_match))
+     return calls_best_match_get_name (self->best_match);
+-  else
+-    return calls_call_get_name (self->call);
++  return calls_call_get_name (self->call);
++}
++
++
++/**
++ * calls_ui_call_data_get_conference:
++ *
++ * Returns: whether the call is a member of a conference of the user
++ */
++gboolean
++calls_ui_call_data_get_conference (CallsUiCallData *self)
++{
++  g_return_val_if_fail (CALLS_IS_UI_CALL_DATA (self), FALSE);
++
++  return self->call && calls_call_get_conference (self->call);
++}
++
++
++/**
++ * calls_ui_call_data_get_joining:
++ *
++ * Returns: whether the network makes a conference of this call now
++ */
++gboolean
++calls_ui_call_data_get_joining (CallsUiCallData *self)
++{
++  g_return_val_if_fail (CALLS_IS_UI_CALL_DATA (self), FALSE);
++
++  return self->call && calls_call_get_joining (self->call);
++}
++
++
++/** Ends only the part of this member. The others go on talking. */
++void
++calls_ui_call_data_remove_member (CallsUiCallData *self)
++{
++  g_return_if_fail (CALLS_IS_UI_CALL_DATA (self));
++
++  if (calls_call_get_conference (self->call))
++    calls_call_hang_up (self->call);
+ }
+ 
+ static const char *
+@@ -264,6 +322,13 @@ call_context (CallsUiCallData *self,
+     if (item->state == CUI_CALL_STATE_DISCONNECTED)
+       continue;
+ 
++    /* The members of a conference are one conversation. The other member keeps
++     * the audio path, whichever of the pages shows its controls. */
++    if (calls_call_get_conference (self->call) && calls_call_get_conference (item->call)) {
++      *keep_audio = TRUE;
++      continue;
++    }
++
+     if (item->state == CUI_CALL_STATE_ACTIVE || item->state == CUI_CALL_STATE_CALLING)
+       competing = TRUE;
+     if (competing || item->state == CUI_CALL_STATE_HELD)
+@@ -542,8 +607,19 @@ calls_ui_call_data_hang_up (CuiCall *call_data)
+   g_return_if_fail (CALLS_IS_UI_CALL_DATA (self));
+   g_return_if_fail (!!self->call);
+ 
+-  if (calls_ui_call_data_can_release (self))
+-    dispatch_response (self, FALSE);
++  if (!calls_ui_call_data_can_release (self))
++    return;
++
++  /* One button ends a conference, also while it is being made. */
++  if (calls_call_get_conference (self->call) || calls_call_get_joining (self->call)) {
++    GAction *all = g_object_get_data (G_OBJECT (self->call), "calls-hang-up-all");
++
++    if (all) {
++      g_action_activate (all, NULL);
++      return;
++    }
++  }
++  dispatch_response (self, FALSE);
+ }
+ 
+ 
+@@ -673,6 +749,25 @@ on_notify_name (CallsUiCallData *self)
+ }
+ 
+ 
++static void
++on_notify_conference (CallsUiCallData *self)
++{
++  gboolean conference = calls_call_get_conference (self->call);
++
++  /* The number of one member would mislead next to the common name. */
++  g_object_set_data (G_OBJECT (self), "cui-hide-number", GINT_TO_POINTER (conference));
++  on_notify_name (self);
++  g_object_notify_by_pspec (G_OBJECT (self), props[PROP_CONFERENCE]);
++}
++
++
++static void
++on_notify_joining (CallsUiCallData *self)
++{
++  g_object_notify_by_pspec (G_OBJECT (self), props[PROP_JOINING]);
++}
++
++
+ static void
+ on_notify_avatar (CallsUiCallData *self)
+ {
+@@ -741,6 +836,17 @@ set_call_data (CallsUiCallData *self,
+                            self,
+                            G_CONNECT_SWAPPED);
+ 
++  g_signal_connect_object (self->call,
++                           "notify::conference",
++                           G_CALLBACK (on_notify_conference),
++                           self,
++                           G_CONNECT_SWAPPED);
++  g_signal_connect_object (self->call,
++                           "notify::joining",
++                           G_CALLBACK (on_notify_joining),
++                           self,
++                           G_CONNECT_SWAPPED);
++
+   g_signal_connect_object (self->call,
+                            "notify::forwarded",
+                            G_CALLBACK (on_notify_forwarded),
+@@ -851,6 +957,7 @@ calls_ui_call_data_constructed (GObject *object)
+   CallsUiCallData *self = CALLS_UI_CALL_DATA (object);
+   GAction *hold;
+   GAction *add;
++  GAction *join;
+   GAction *alert;
+   GVariant *audio;
+ 
+@@ -864,6 +971,10 @@ calls_ui_call_data_constructed (GObject *object)
+   if (add)
+     g_object_set_data_full (object, "calls-add-call", g_object_ref (add), g_object_unref);
+ 
++  join = g_object_get_data (G_OBJECT (self->call), "calls-join");
++  if (join)
++    g_object_set_data_full (object, "calls-join", g_object_ref (join), g_object_unref);
++
+   audio = g_object_get_data (G_OBJECT (self->call), "calls-a22x-audio");
+   if (audio && g_variant_is_of_type (audio, G_VARIANT_TYPE ("(soo)"))) {
+     g_object_set_data_full (object, "calls-a22x-audio",
+@@ -998,6 +1109,14 @@ calls_ui_call_data_get_property (GObject    *object,
+     g_value_set_boolean (value, calls_ui_call_data_get_forwarded (self));
+     break;
+ 
++  case PROP_CONFERENCE:
++    g_value_set_boolean (value, calls_ui_call_data_get_conference (self));
++    break;
++
++  case PROP_JOINING:
++    g_value_set_boolean (value, calls_ui_call_data_get_joining (self));
++    break;
++
+   case PROP_HD:
+     g_value_set_boolean (value, self->call && calls_call_get_hd (self->call));
+     break;
+@@ -1106,6 +1225,16 @@ calls_ui_call_data_class_init (CallsUiCallDataClass *klass)
+ 
+   g_object_class_install_property (object_class, PROP_UI_ACTIVE, props[PROP_UI_ACTIVE]);
+ 
++  props[PROP_JOINING] =
++    g_param_spec_boolean ("joining", "", "",
++                          FALSE,
++                          G_PARAM_READABLE | G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS);
++
++  props[PROP_CONFERENCE] =
++    g_param_spec_boolean ("conference", "", "",
++                          FALSE,
++                          G_PARAM_READABLE | G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS);
++
+   props[PROP_FORWARDED] =
+     g_param_spec_boolean ("forwarded", "", "",
+                           FALSE,
+diff --git a/src/calls-ui-call-data.h b/src/calls-ui-call-data.h
+index b701a46..2979e4e 100644
+--- a/src/calls-ui-call-data.h
++++ b/src/calls-ui-call-data.h
+@@ -56,7 +56,12 @@ char         *calls_ui_call_data_dup_origin_name   (CallsUiCallData *self);
+ CallsCall    *calls_ui_call_data_get_call          (CallsUiCallData *self);
+ gboolean      calls_ui_call_data_get_forwarded     (CallsUiCallData *self);
+ char         *calls_ui_call_data_dup_line_label    (CallsUiCallData *self);
++const char   *calls_ui_call_data_get_member_name   (CallsUiCallData *self);
++gboolean      calls_ui_call_data_get_conference    (CallsUiCallData *self);
++gboolean      calls_ui_call_data_get_joining       (CallsUiCallData *self);
++void          calls_ui_call_data_remove_member     (CallsUiCallData *self);
+ 
+ CuiCallState  calls_call_state_to_cui_call_state   (CallsCallState state);
+ CuiCallType   calls_call_type_to_cui_call_type     (CallsCallType type);
++
+ G_END_DECLS
+diff --git a/src/ui/call-window.ui b/src/ui/call-window.ui
+index 9892b81..293c1c1 100644
+--- a/src/ui/call-window.ui
++++ b/src/ui/call-window.ui
+@@ -45,10 +45,79 @@
+                       <object class="GtkScrolledWindow">
+                         <property name="hscrollbar-policy">never</property>
+                         <property name="child">
+-                          <object class="GtkStack" id="call_stack">
+-                            <property name="hexpand">True</property>
+-                            <property name="vexpand">True</property>
+-                            <property name="vhomogeneous">False</property>
++                          <object class="GtkBox">
++                            <property name="orientation">vertical</property>
++                            <child>
++                              <object class="GtkButton" id="join_calls">
++                                <property name="visible">False</property>
++                                <property name="label" translatable="yes">_Join the Calls</property>
++                                <property name="use-underline">True</property>
++                                <property name="can-shrink">True</property>
++                                <property name="halign">center</property>
++                                <property name="margin-top">12</property>
++                                <property name="margin-start">12</property>
++                                <property name="margin-end">12</property>
++                                <signal name="clicked" handler="join_calls_clicked" swapped="yes"/>
++                                <style>
++                                  <class name="pill"/>
++                                </style>
++                              </object>
++                            </child>
++                            <child>
++                              <object class="GtkBox" id="joining">
++                                <property name="visible">False</property>
++                                <property name="halign">center</property>
++                                <property name="spacing">6</property>
++                                <property name="margin-top">12</property>
++                                <property name="margin-start">12</property>
++                                <property name="margin-end">12</property>
++                                <child>
++                                  <object class="AdwSpinner"/>
++                                </child>
++                                <child>
++                                  <object class="GtkLabel">
++                                    <property name="label" translatable="yes">Joining the calls…</property>
++                                    <property name="wrap">True</property>
++                                  </object>
++                                </child>
++                              </object>
++                            </child>
++                            <child>
++                              <object class="GtkBox" id="conference">
++                                <property name="visible">False</property>
++                                <property name="orientation">vertical</property>
++                                <property name="spacing">6</property>
++                                <property name="margin-top">12</property>
++                                <property name="margin-start">12</property>
++                                <property name="margin-end">12</property>
++                                <child>
++                                  <object class="GtkListBox" id="members">
++                                    <property name="selection-mode">none</property>
++                                    <style>
++                                      <class name="boxed-list"/>
++                                    </style>
++                                  </object>
++                                </child>
++                                <child>
++                                  <object class="GtkLabel">
++                                    <property name="label" translatable="yes">These calls were joined. Somebody who leaves is not removed from the list.</property>
++                                    <property name="wrap">True</property>
++                                    <property name="xalign">0</property>
++                                    <style>
++                                      <class name="caption"/>
++                                      <class name="dim-label"/>
++                                    </style>
++                                  </object>
++                                </child>
++                              </object>
++                            </child>
++                            <child>
++                              <object class="GtkStack" id="call_stack">
++                                <property name="hexpand">True</property>
++                                <property name="vexpand">True</property>
++                                <property name="vhomogeneous">False</property>
++                              </object>
++                            </child>
+                           </object>
+                         </property>
+                       </object>
+diff --git a/subprojects/libcall-ui/src/cui-call-display.c b/subprojects/libcall-ui/src/cui-call-display.c
+index 6ebed68..78c0dce 100644
+--- a/subprojects/libcall-ui/src/cui-call-display.c
++++ b/subprojects/libcall-ui/src/cui-call-display.c
+@@ -626,7 +626,9 @@ on_update_contact_information (CuiCallDisplay *self)
+     show_initials = TRUE;
+ 
+     gtk_label_set_label (self->primary_contact_info, display_name);
+-    gtk_label_set_label (self->secondary_contact_info, number);
++    /* A conference has no number of its own. */
++    gtk_label_set_label (self->secondary_contact_info,
++                         g_object_get_data (G_OBJECT (self->call), "cui-hide-number") ? "" : number);
+   } else {
+     show_initials = FALSE;
+ 
+diff --git a/tests/meson.build b/tests/meson.build
+index e601d62..feccad7 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -466,6 +466,27 @@ mm_add_call_test = executable(
+ )
+ test('mm-add-call', mm_add_call_test, env: test_env)
+ 
++mm_join_test = executable(
++  'mm-join',
++  'test-mm-join.c',
++  calls_resources,
++  '../plugins/provider/mm/calls-mm-call.c',
++  '../plugins/provider/mm/calls-mm-origin.c',
++  include_directories: [
++    calls_includes,
++    include_directories('../plugins/provider/mm'),
++  ],
++  dependencies: calls_deps + mm_deps,
++  link_with: [calls_vala, libcalls],
++)
++test(
++  'mm-join',
++  find_program('dbus-run-session'),
++  args: mm_join_test.full_path(),
++  env: test_env,
++  depends: [mm_join_test, compiled],
++)
++
+ foreach t : tests
+   test_name = t[0]
+   test_sources = t[1]
+diff --git a/tests/test-mm-join.c b/tests/test-mm-join.c
+new file mode 100644
+index 0000000..e98ad0a
+--- /dev/null
++++ b/tests/test-mm-join.c
+@@ -0,0 +1,565 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++/* Two calls on one line become a conference: offered only while the modem
++ * service says so on the held call, and done by the service. The call screen
++ * then shows one conversation and its members. */
++#include "e2e-app.h"
++#include "calls-call-window.h"
++#include "calls-manager.h"
++#include "calls-mm-origin.h"
++#include "calls-origin.h"
++#include "calls-ui-call-data.h"
++
++#include <adwaita.h>
++#include <call-ui.h>
++
++#define MODEM_PATH MM_DBUS_PATH "/Modem/1"
++#define SIM_PATH MM_DBUS_PATH "/SIM/1"
++#define FIRST_PATH MM_DBUS_PATH "/Call/First"
++#define SECOND_PATH MM_DBUS_PATH "/Call/Second"
++
++static const char xml[] =
++  "<node>"
++  " <interface name='" MM_DBUS_INTERFACE_CALL "'>"
++  "  <property name='State' type='i' access='read'/>"
++  "  <property name='StateReason' type='i' access='read'/>"
++  "  <property name='Direction' type='i' access='read'/>"
++  "  <property name='Number' type='s' access='read'/>"
++  "  <property name='Multiparty' type='b' access='read'/>"
++  "  <method name='JoinMultiparty'/>"
++  "  <method name='Hangup'/>"
++  " </interface>"
++  "</node>";
++
++typedef struct {
++  MMManager *manager;
++  GPtrArray *calls;
++  guint      joined;                 /* JoinMultiparty on the held call */
++  guint      hung_up[2];
++  gboolean   refuse;
++  guint      all_hung_up;            /* HangupAll of the line */
++  int        state[2];
++  gboolean   multiparty;
++  gboolean   expired;
++} Fixture;
++
++
++static void
++on_manager (GObject *object, GAsyncResult *result, gpointer user_data)
++{
++  Fixture *f = user_data;
++  g_autoptr (GError) error = NULL;
++
++  f->manager = mm_manager_new_finish (result, &error);
++  g_assert_no_error (error);
++}
++
++
++static GVariant *
++on_property (GDBusConnection *bus,
++             const char      *sender,
++             const char      *path,
++             const char      *interface,
++             const char      *key,
++             GError         **error,
++             gpointer         user_data)
++{
++  Fixture *f = user_data;
++  gboolean second = g_str_equal (path, SECOND_PATH);
++
++  if (g_str_equal (key, "Number"))
++    return g_variant_new_string (second ? "+4930222222" : "+4930111111");
++  if (g_str_equal (key, "Direction"))
++    return g_variant_new_int32 (MM_CALL_DIRECTION_OUTGOING);
++  if (g_str_equal (key, "State"))
++    return g_variant_new_int32 (f->state[second]);
++  if (g_str_equal (key, "Multiparty"))
++    return g_variant_new_boolean (f->multiparty);
++  return g_variant_new_int32 (0);
++}
++
++
++static void
++on_method (GDBusConnection       *bus,
++           const char            *sender,
++           const char            *path,
++           const char            *interface,
++           const char            *method,
++           GVariant              *parameters,
++           GDBusMethodInvocation *invocation,
++           gpointer               user_data)
++{
++  Fixture *f = user_data;
++
++  if (g_str_equal (method, "Hangup")) {
++    f->hung_up[g_str_equal (path, SECOND_PATH)]++;
++  } else {
++    g_assert_cmpstr (method, ==, "JoinMultiparty");
++    g_assert_cmpstr (path, ==, FIRST_PATH);
++    f->joined++;
++    if (f->refuse) {
++      g_dbus_method_invocation_return_dbus_error (invocation, "org.example.Refused", "fixture");
++      return;
++    }
++  }
++  g_dbus_method_invocation_return_value (invocation, NULL);
++}
++
++
++static void
++on_visible (CallsOrigin *origin, CallsCall *call, Fixture *f)
++{
++  g_ptr_array_add (f->calls, g_object_ref (call));
++}
++
++
++static void
++tell (GDBusConnection *bus,
++      const char      *path,
++      const char      *interface,
++      const char      *key,
++      GVariant        *value)
++{
++  GVariantBuilder values = G_VARIANT_BUILDER_INIT (G_VARIANT_TYPE_VARDICT);
++  g_autoptr (GError) error = NULL;
++
++  g_variant_builder_add (&values, "{sv}", key, value);
++  g_dbus_connection_emit_signal (bus, NULL, path, "org.freedesktop.DBus.Properties",
++                                 "PropertiesChanged",
++                                 g_variant_new ("(sa{sv}as)", interface, &values, NULL), &error);
++  g_assert_no_error (error);
++}
++
++
++static void
++tell_state (GDBusConnection *bus, Fixture *f, guint call, int state)
++{
++  const char *path = call ? SECOND_PATH : FIRST_PATH;
++  g_autoptr (GError) error = NULL;
++  int old = f->state[call];
++
++  f->state[call] = state;
++  tell (bus, path, MM_DBUS_INTERFACE_CALL, "State", g_variant_new_int32 (state));
++  g_dbus_connection_emit_signal (bus, NULL, path, MM_DBUS_INTERFACE_CALL, "StateChanged",
++                                 g_variant_new ("(iiu)", old, state, 0u), &error);
++  g_assert_no_error (error);
++}
++
++
++static void
++on_message (CallsManager *manager, const char *text, GtkMessageType type, char **last)
++{
++  g_free (*last);
++  *last = g_strdup (text);
++}
++
++
++static gboolean
++expire (gpointer data)
++{
++  Fixture *f = data;
++
++  f->expired = TRUE;
++  return G_SOURCE_REMOVE;
++}
++
++
++typedef gboolean (*Match) (GtkWidget *widget, gconstpointer data);
++
++static GtkWidget *
++find (GtkWidget *w, Match match, gconstpointer data)
++{
++  if (!gtk_widget_get_visible (w))
++    return NULL;
++  if (match (w, data))
++    return w;
++  for (GtkWidget *c = gtk_widget_get_first_child (w); c; c = gtk_widget_get_next_sibling (c)) {
++    GtkWidget *found = find (c, match, data);
++
++    if (found)
++      return found;
++  }
++  return NULL;
++}
++
++
++static gboolean
++is_join (GtkWidget *w, gconstpointer unused)
++{
++  return GTK_IS_BUTTON (w) && !g_strcmp0 (gtk_button_get_label (GTK_BUTTON (w)), "_Join the Calls");
++}
++
++
++static gboolean
++is_member (GtkWidget *w, gconstpointer number)
++{
++  return ADW_IS_ACTION_ROW (w) &&
++         !g_strcmp0 (adw_preferences_row_get_title (ADW_PREFERENCES_ROW (w)), number);
++}
++
++
++static gboolean
++is_label (GtkWidget *w, gconstpointer text)
++{
++  return GTK_IS_LABEL (w) && !g_strcmp0 (gtk_label_get_text (GTK_LABEL (w)), text);
++}
++
++
++static gboolean
++can_hold (gpointer call)
++{
++  return g_action_get_enabled (g_object_get_data (call, "calls-set-held"));
++}
++
++
++static gboolean
++on_hang_up_all (MmGdbusModemVoice     *voice,
++                GDBusMethodInvocation *invocation,
++                Fixture               *f)
++{
++  f->all_hung_up++;
++  mm_gdbus_modem_voice_complete_hangup_all (voice, invocation);
++  return TRUE;
++}
++
++
++static void
++tell_joining (GDBusConnection *bus, gboolean joining)
++{
++  tell (bus, FIRST_PATH, MM_DBUS_INTERFACE_CALL, "A22xJoining", g_variant_new_boolean (joining));
++  tell (bus, SECOND_PATH, MM_DBUS_INTERFACE_CALL, "A22xJoining", g_variant_new_boolean (joining));
++}
++
++
++static gboolean
++is_remove (GtkWidget *w, gconstpointer unused)
++{
++  return GTK_IS_BUTTON (w) &&
++         !g_strcmp0 (gtk_widget_get_tooltip_text (w), "Remove from the conference");
++}
++
++
++/* Who needs the room, down to the widget itself */
++static void
++report_width (GtkWidget *widget, guint depth)
++{
++  int minimum;
++
++  gtk_widget_measure (widget, GTK_ORIENTATION_HORIZONTAL, -1, &minimum, NULL, NULL, NULL);
++  if (minimum < 100 || !gtk_widget_get_visible (widget))
++    return;
++  g_test_message ("%*s%s %s: %d px", depth, "", G_OBJECT_TYPE_NAME (widget),
++                  GTK_IS_LABEL (widget) ? gtk_label_get_text (GTK_LABEL (widget)) : "", minimum);
++  for (GtkWidget *c = gtk_widget_get_first_child (widget); c; c = gtk_widget_get_next_sibling (c))
++    report_width (c, depth + 1);
++}
++
++
++/* Ordinary and large text need no more than a phone has. */
++static void
++look (GtkWidget *window, const char *name)
++{
++  GtkSettings *settings = gtk_settings_get_default ();
++  const char *dir = g_getenv ("CALLS_SNAPSHOT_DIR");
++  int dpi;
++
++  g_object_get (settings, "gtk-xft-dpi", &dpi, NULL);
++  for (guint large = 0; large < 2; large++) {
++    int minimum;
++
++    g_object_set (settings, "gtk-xft-dpi", large ? dpi * 3 / 2 : dpi, NULL);
++    e2e_pump (0.5);
++    gtk_widget_measure (window, GTK_ORIENTATION_HORIZONTAL, -1, &minimum, NULL, NULL, NULL);
++    if (minimum > 360)
++      report_width (window, 0);
++    g_assert_cmpint (minimum, <=, 360);
++    if (dir) {
++      g_autofree char *path = g_strdup_printf ("%s/%s%s.png", dir, name, large ? "-large" : "");
++      g_autoptr (GdkPaintable) paintable = gtk_widget_paintable_new (window);
++      g_autoptr (GtkSnapshot) snapshot = gtk_snapshot_new ();
++      g_autoptr (GskRenderNode) node = NULL;
++      g_autoptr (GdkTexture) texture = NULL;
++
++      gdk_paintable_snapshot (paintable, snapshot, gtk_widget_get_width (window),
++                              gtk_widget_get_height (window));
++      node = gtk_snapshot_free_to_node (g_steal_pointer (&snapshot));
++      texture = gsk_renderer_render_texture (gtk_native_get_renderer (GTK_NATIVE (window)), node, NULL);
++      g_assert_true (gdk_texture_save_to_png (texture, path));
++    }
++  }
++  g_object_set (settings, "gtk-xft-dpi", dpi, NULL);
++}
++
++
++/* The calls appear on the screen through the manager, like any other call. */
++static CallsUiCallData *
++ui_call (CallsCall *call)
++{
++  g_autoptr (GList) calls = calls_manager_get_calls (calls_manager_get_default ());
++
++  for (GList *it = calls; it; it = it->next) {
++    g_autoptr (CallsCall) source = NULL;
++
++    g_object_get (it->data, "call", &source, NULL);
++    if (source == call)
++      return it->data;
++  }
++  g_assert_not_reached ();
++}
++
++
++static gboolean
++managed (MMModemVoice *voice)
++{
++  g_autoptr (GVariant) seen =
++    g_dbus_proxy_get_cached_property (G_DBUS_PROXY (voice), "A22xCallManagement");
++
++  return seen != NULL;
++}
++
++
++#define WAIT_FOR(condition) \
++        G_STMT_START { \
++          while (!f.expired && !(condition)) \
++          g_main_context_iteration (NULL, TRUE); \
++          g_assert_false (f.expired); \
++        } G_STMT_END
++
++
++/* The offer on the held call is taken back and made again. */
++static void
++offer_join (GDBusConnection *bus, GtkWidget *window)
++{
++  gint64 limit = g_get_monotonic_time () + 5 * G_TIME_SPAN_SECOND;
++
++  tell (bus, FIRST_PATH, MM_DBUS_INTERFACE_CALL, "A22xCanJoin", g_variant_new_boolean (FALSE));
++  tell (bus, FIRST_PATH, MM_DBUS_INTERFACE_CALL, "A22xCanJoin", g_variant_new_boolean (TRUE));
++  while (!find (window, is_join, NULL)) {
++    g_assert_cmpint (g_get_monotonic_time (), <, limit);
++    g_main_context_iteration (NULL, TRUE);
++  }
++}
++
++
++static void
++test_join (gconstpointer data)
++{
++  GDBusConnection *bus = (GDBusConnection *) data;
++  g_autoptr (GDBusObjectManagerServer) server = g_dbus_object_manager_server_new (MM_DBUS_PATH);
++  g_autoptr (MmGdbusObjectSkeleton) object = mm_gdbus_object_skeleton_new (MODEM_PATH);
++  g_autoptr (GDBusInterfaceSkeleton) sim = G_DBUS_INTERFACE_SKELETON (mm_gdbus_sim_skeleton_new ());
++  g_autoptr (GDBusNodeInfo) node = NULL;
++  g_autoptr (GDBusObject) proxy = NULL;
++  g_autoptr (MMModemVoice) client = NULL;
++  g_autoptr (CallsMMOrigin) origin = NULL;
++  g_autoptr (GVariant) reply = NULL;
++  g_autoptr (GError) error = NULL;
++  MmGdbusModem *modem = mm_gdbus_modem_skeleton_new ();
++  MmGdbusModemVoice *voice = mm_gdbus_modem_voice_skeleton_new ();
++  const GDBusInterfaceVTable handlers = { .method_call = on_method, .get_property = on_property };
++  const char *none[] = { NULL };
++  const char *two[] = { FIRST_PATH, SECOND_PATH, NULL };
++  Fixture f = { .state = { MM_CALL_STATE_HELD, MM_CALL_STATE_ACTIVE } };
++  GtkFlattenListModel *origins =
++    GTK_FLATTEN_LIST_MODEL (calls_manager_get_origins (calls_manager_get_default ()));
++  g_autoptr (GListStore) list = g_list_store_new (CALLS_TYPE_ORIGIN);
++  g_autoptr (GtkApplication) app = gtk_application_new ("org.example.Join", G_APPLICATION_NON_UNIQUE);
++  g_autofree char *message = NULL;
++  GtkWidget *window, *member;
++  CallsUiCallData *first_ui, *second_ui;
++  guint deadline, first, second;
++
++  reply = g_dbus_connection_call_sync (bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
++                                       "org.freedesktop.DBus", "RequestName",
++                                       g_variant_new ("(su)", MM_DBUS_SERVICE, 0u),
++                                       G_VARIANT_TYPE ("(u)"), 0, 3000, NULL, &error);
++  g_assert_no_error (error);
++  mm_gdbus_modem_set_plugin (modem, "a22x-ipc1");
++  mm_gdbus_modem_set_model (modem, "Fixture");
++  mm_gdbus_modem_set_state (modem, MM_MODEM_STATE_REGISTERED);
++  mm_gdbus_modem_set_unlock_required (modem, MM_MODEM_LOCK_NONE);
++  mm_gdbus_modem_set_sim (modem, SIM_PATH);
++#if MM_CHECK_VERSION (1, 16, 0)
++  {
++    const char *slots[] = { SIM_PATH, NULL };
++
++    mm_gdbus_modem_set_sim_slots (modem, slots);
++    mm_gdbus_modem_set_primary_sim_slot (modem, 1);
++  }
++#endif
++  if (g_object_class_find_property (G_OBJECT_GET_CLASS (sim), "active"))
++    g_object_set (sim, "active", TRUE, NULL);
++  g_dbus_interface_skeleton_export (sim, bus, SIM_PATH, &error);
++  g_assert_no_error (error);
++  mm_gdbus_modem_voice_set_calls (voice, none);
++  g_signal_connect (voice, "handle-hangup-all", G_CALLBACK (on_hang_up_all), &f);
++  mm_gdbus_object_skeleton_set_modem (object, modem);
++  mm_gdbus_object_skeleton_set_modem_voice (object, voice);
++  g_dbus_object_manager_server_export (server, G_DBUS_OBJECT_SKELETON (object));
++  g_dbus_object_manager_server_set_connection (server, bus);
++  node = g_dbus_node_info_new_for_xml (xml, &error);
++  g_assert_no_error (error);
++  first = g_dbus_connection_register_object (bus, FIRST_PATH, node->interfaces[0],
++                                             &handlers, &f, NULL, &error);
++  g_assert_no_error (error);
++  second = g_dbus_connection_register_object (bus, SECOND_PATH, node->interfaces[0],
++                                              &handlers, &f, NULL, &error);
++  g_assert_no_error (error);
++
++  deadline = g_timeout_add_seconds (25, expire, &f);
++  mm_manager_new (bus, G_DBUS_OBJECT_MANAGER_CLIENT_FLAGS_DO_NOT_AUTO_START, NULL, on_manager, &f);
++  WAIT_FOR (f.manager);
++  proxy = g_dbus_object_manager_get_object (G_DBUS_OBJECT_MANAGER (f.manager), MODEM_PATH);
++  g_assert_nonnull (proxy);
++  client = mm_object_get_modem_voice (MM_OBJECT (proxy));
++  tell (bus, MODEM_PATH, MM_DBUS_INTERFACE_MODEM_VOICE, "A22xCallManagement",
++        g_variant_new_boolean (TRUE));
++  WAIT_FOR (managed (client));
++  origin = calls_mm_origin_new (MM_OBJECT (proxy), "fixture");
++  g_signal_connect (origin, "call-added", G_CALLBACK (on_visible), &f);
++  WAIT_FOR (calls_origin_is_available (CALLS_ORIGIN (origin)));
++  f.calls = g_ptr_array_new_with_free_func (g_object_unref);
++  g_signal_connect (calls_manager_get_default (), "message", G_CALLBACK (on_message), &message);
++  g_assert_true (g_application_register (G_APPLICATION (app), NULL, &error));
++  window = GTK_WIDGET (calls_call_window_new (app));
++  g_list_store_append (list, origin);
++  g_list_store_append (G_LIST_STORE (gtk_flatten_list_model_get_model (origins)), list);
++  mm_gdbus_modem_voice_set_calls (voice, two);
++  g_dbus_interface_skeleton_flush (G_DBUS_INTERFACE_SKELETON (voice));
++  mm_gdbus_modem_voice_emit_call_added (voice, FIRST_PATH);
++  mm_gdbus_modem_voice_emit_call_added (voice, SECOND_PATH);
++  WAIT_FOR (f.calls->len == 2 &&
++            calls_call_get_state (f.calls->pdata[0]) == CALLS_CALL_STATE_HELD &&
++            calls_call_get_state (f.calls->pdata[1]) == CALLS_CALL_STATE_ACTIVE);
++  WAIT_FOR (gtk_widget_get_visible (window));
++  first_ui = ui_call (f.calls->pdata[0]);
++  second_ui = ui_call (f.calls->pdata[1]);
++
++  tell (bus, FIRST_PATH, MM_DBUS_INTERFACE_CALL, "A22xCanHold", g_variant_new_boolean (TRUE));
++  tell (bus, SECOND_PATH, MM_DBUS_INTERFACE_CALL, "A22xCanHold", g_variant_new_boolean (TRUE));
++
++  /* An older service does not know the property: no button. */
++  g_assert_null (find (window, is_join, NULL));
++  tell (bus, FIRST_PATH, MM_DBUS_INTERFACE_CALL, "A22xCanJoin", g_variant_new_boolean (TRUE));
++  WAIT_FOR (find (window, is_join, NULL));
++
++  look (window, "join-offered");
++
++  /* The service refuses to begin: the user learns it and both calls stay. */
++  f.refuse = TRUE;
++  g_signal_emit_by_name (find (window, is_join, NULL), "clicked");
++  g_assert_null (find (window, is_join, NULL));          /* no second request meanwhile */
++  WAIT_FOR (message);
++  g_assert_cmpstr (message, ==, "The calls could not be joined");
++  g_assert_cmpuint (f.joined, ==, 1);
++  g_assert_false (calls_ui_call_data_get_conference (first_ui));
++  f.refuse = FALSE;
++
++  /* The network is asked, for a while, and refuses */
++  g_clear_pointer (&message, g_free);
++  offer_join (bus, window);
++  g_signal_emit_by_name (find (window, is_join, NULL), "clicked");
++  WAIT_FOR (f.joined == 2);
++  tell_joining (bus, TRUE);
++  WAIT_FOR (find (window, is_label, "Joining the calls…"));
++  g_assert_null (find (window, is_join, NULL));
++  WAIT_FOR (!can_hold (f.calls->pdata[0]) && !can_hold (f.calls->pdata[1]));
++  g_assert_null (message);
++  tell_joining (bus, FALSE);
++  WAIT_FOR (message);
++  g_assert_cmpstr (message, ==, "The calls could not be joined");
++  g_assert_null (find (window, is_label, "Joining the calls…"));
++  WAIT_FOR (can_hold (f.calls->pdata[1]));
++
++  /* While the network works on it, the red button ends everything */
++  g_clear_pointer (&message, g_free);
++  tell_joining (bus, TRUE);
++  WAIT_FOR (calls_ui_call_data_get_joining (second_ui) && calls_ui_call_data_get_joining (first_ui));
++  cui_call_hang_up (CUI_CALL (second_ui));
++  WAIT_FOR (f.all_hung_up == 1);
++  g_assert_cmpuint (f.hung_up[0] + f.hung_up[1], ==, 0);
++
++  /* This time it succeeds: the marks first, the end of the work last */
++  f.multiparty = TRUE;
++  tell (bus, FIRST_PATH, MM_DBUS_INTERFACE_CALL, "Multiparty", g_variant_new_boolean (TRUE));
++  tell_state (bus, &f, 0, MM_CALL_STATE_ACTIVE);
++  tell (bus, SECOND_PATH, MM_DBUS_INTERFACE_CALL, "Multiparty", g_variant_new_boolean (TRUE));
++  tell_joining (bus, FALSE);
++
++  /* One conversation with two members */
++  WAIT_FOR (find (window, is_member, "+4930111111") && find (window, is_member, "+4930222222"));
++  g_assert_null (find (window, is_join, NULL));
++  WAIT_FOR (!find (window, is_label, "Joining the calls…"));
++  g_assert_null (message);
++  g_assert_cmpstr (cui_call_get_display_name (CUI_CALL (first_ui)), ==, "Conference Call");
++  g_assert_cmpstr (cui_call_get_display_name (CUI_CALL (second_ui)), ==, "Conference Call");
++  g_assert_cmpstr (cui_call_get_id (CUI_CALL (second_ui)), ==, "+4930222222");
++
++  look (window, "join-members");
++
++  /* One member is removed, the other stays */
++  member = find (window, is_member, "+4930111111");
++  g_signal_emit_by_name (find (member, is_remove, NULL), "clicked");
++  WAIT_FOR (f.hung_up[0] == 1);
++  g_assert_cmpuint (f.hung_up[1], ==, 0);
++
++  /* The red button ends the conversation, not one member */
++  cui_call_hang_up (CUI_CALL (second_ui));
++  WAIT_FOR (f.all_hung_up == 2);
++  g_assert_cmpuint (f.hung_up[0], ==, 1);
++  g_assert_cmpuint (f.hung_up[1], ==, 0);
++
++  /* A held conference is still one, whichever member is shown */
++  tell_state (bus, &f, 0, MM_CALL_STATE_HELD);
++  tell_state (bus, &f, 1, MM_CALL_STATE_HELD);
++  WAIT_FOR (cui_call_get_state (CUI_CALL (first_ui)) == CUI_CALL_STATE_HELD &&
++            cui_call_get_state (CUI_CALL (second_ui)) == CUI_CALL_STATE_HELD);
++  g_assert_true (calls_ui_call_data_get_conference (first_ui));
++  g_assert_nonnull (find (window, is_member, "+4930222222"));
++  WAIT_FOR (can_hold (f.calls->pdata[0]) && can_hold (f.calls->pdata[1]));
++  tell_state (bus, &f, 0, MM_CALL_STATE_ACTIVE);
++  tell_state (bus, &f, 1, MM_CALL_STATE_ACTIVE);
++
++  /* The first has gone: an ordinary call is left */
++  tell_state (bus, &f, 0, MM_CALL_STATE_TERMINATED);
++  tell (bus, SECOND_PATH, MM_DBUS_INTERFACE_CALL, "Multiparty", g_variant_new_boolean (FALSE));
++  WAIT_FOR (!calls_ui_call_data_get_conference (second_ui));
++  g_assert_null (find (window, is_member, "+4930222222"));
++  g_assert_cmpstr (cui_call_get_display_name (CUI_CALL (second_ui)), !=, "Conference Call");
++
++  g_source_remove (deadline);
++  gtk_window_destroy (GTK_WINDOW (window));
++  g_list_store_remove_all (list);
++  calls_mm_origin_retire (origin);
++  g_ptr_array_unref (f.calls);
++  g_dbus_connection_unregister_object (bus, second);
++  g_dbus_connection_unregister_object (bus, first);
++  g_dbus_interface_skeleton_unexport (sim);
++  g_dbus_object_manager_server_set_connection (server, NULL);
++  g_object_unref (voice);
++  g_object_unref (modem);
++  g_object_unref (f.manager);
++}
++
++
++int
++main (int argc, char **argv)
++{
++  g_autoptr (GDBusConnection) bus = NULL;
++  g_autoptr (GError) error = NULL;
++  int result;
++
++  e2e_init (&argc, &argv);
++  bus = g_dbus_connection_new_for_address_sync (g_getenv ("DBUS_SESSION_BUS_ADDRESS"),
++                                                G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT |
++                                                G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION,
++                                                NULL, NULL, &error);
++  g_assert_no_error (error);
++  e2e_start_daemons ();
++  adw_init ();
++  cui_init (TRUE);
++  g_test_add_data_func ("/mm/join", bus, test_join);
++  result = g_test_run ();
++  g_dbus_connection_close_sync (bus, NULL, &error);
++  g_assert_no_error (error);
++  return result;
++}

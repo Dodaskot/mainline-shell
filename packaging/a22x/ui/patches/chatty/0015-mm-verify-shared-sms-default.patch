@@ -1,0 +1,785 @@
+Description: Verify the shared SMS default and support temporary chat overrides
+ Match only a current line in this bus instance and modem epoch. Give a
+ one-send choice priority over the chat preference and the shared default.
+ Do not let a previous SMS override an explicit Ask policy.
+Forwarded: no
+Last-Update: 2026-12-20
+---
+diff --git a/src/mm/mobile-line-authority.h b/src/mm/mobile-line-authority.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..a633cfc20cb11897a2e7c7a98df93c3e9b342428
+--- /dev/null
++++ b/src/mm/mobile-line-authority.h
+@@ -0,0 +1,317 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#pragma once
++
++#include <gio/gio.h>
++#include <string.h>
++
++/* Read-only companion to the standard MM objects. The saved value can
++ * match only this bus instance, owner and authority epoch. Tray labels,
++ * equipment, subscriber and contact details never enter this key. */
++#define LINE_MM_NAME "org.freedesktop.ModemManager1"
++#define LINE_MM_ROOT "/org/freedesktop/ModemManager1"
++#define LINE_AUTH_IFACE "org.a22x.ModemAuthority1"
++#define LINE_DEFAULT_VOICE "voice-default"
++#define LINE_DEFAULT_SMS "sms-default"
++#define LINE_ASK "ask"
++
++enum { LINE_EPOCH = 0, LINE_VOICE = 1, LINE_SMS = 2 };
++
++static inline gboolean
++line_defaults_supported (GSettings *settings)
++{
++  g_autoptr (GSettingsSchema) schema = NULL;
++
++  if (!settings)
++    return FALSE;
++  g_object_get (settings, "settings-schema", &schema, NULL);
++  return schema && g_settings_schema_has_key (schema, LINE_DEFAULT_VOICE) &&
++         g_settings_schema_has_key (schema, LINE_DEFAULT_SMS);
++}
++
++typedef struct {
++  GDBusConnection *bus;
++  GDBusProxy *modem;
++  char *owner;
++  GWeakRef target;
++  void (*notify) (GObject *);
++  GVariant *lines;
++  GCancellable *cancel;
++  guint changed, owner_changed;
++  guint64 revision;
++  gboolean closed, pending;
++} LineAuthority;
++
++typedef struct {
++  LineAuthority *authority;
++  guint64 revision;
++  GVariant *lines;
++  void (*checked) (gboolean current, gpointer data);
++  gpointer data;
++} LineRequest;
++
++static inline gboolean
++line_path_valid (const char *path, const char *prefix)
++{
++  return g_str_has_prefix (path, prefix) && path[strlen (prefix)] &&
++         !strchr (path + strlen (prefix), '/');
++}
++
++/* Validate the whole mapping, including duplicate dictionary entries.
++ * Object-path suffixes are opaque. They never imply a slot number. */
++static inline GVariant *
++line_snapshot (GVariant *body)
++{
++  g_autoptr (GVariant) lines = NULL;
++  const char *modem, *sim, *first_modem = NULL, *first_sim = NULL;
++  guint64 generation, epochs[2] = {0, 0};
++  guint version, slot, flags;
++  GVariantIter iter;
++
++  if (!body || !g_variant_is_of_type (body, G_VARIANT_TYPE ("(ua{o(outu)})")))
++    return NULL;
++  g_variant_get (body, "(u@a{o(outu)})", &version, &lines);
++  if (version != 1 || g_variant_n_children (lines) > 2)
++    return NULL;
++  g_variant_iter_init (&iter, lines);
++  while (g_variant_iter_next (&iter, "{&o(&outu)}", &modem, &sim, &slot, &generation, &flags)) {
++    if (!line_path_valid (modem, LINE_MM_ROOT "/Modem/") ||
++        !line_path_valid (sim, LINE_MM_ROOT "/SIM/") ||
++        !g_strcmp0 (first_modem, modem) || !g_strcmp0 (first_sim, sim) ||
++        slot < 1 || slot > 2 || epochs[slot - 1] || !generation ||
++        (flags & ~(LINE_VOICE | LINE_SMS)))
++      return NULL;
++    first_modem = modem;
++    first_sim = sim;
++    epochs[slot - 1] = generation;
++  }
++  return g_steal_pointer (&lines);
++}
++
++static inline gboolean
++line_authority_live (LineAuthority *auth, GDBusProxy *modem)
++{
++  g_autofree char *owner = NULL;
++
++  if (!auth || auth->closed || !modem || g_dbus_connection_is_closed (auth->bus) ||
++      g_dbus_proxy_get_connection (modem) != auth->bus)
++    return FALSE;
++  owner = g_dbus_proxy_get_name_owner (modem);
++  return !g_strcmp0 (owner, auth->owner);
++}
++
++static inline char *
++line_authority_key (LineAuthority *auth, GDBusProxy *modem, guint service)
++{
++  g_autoptr (GVariant) primary = NULL;
++  g_autoptr (GVariant) slots = NULL;
++  g_autoptr (GVariant) sim_path = NULL;
++  g_autofree char *input = NULL;
++  g_autofree char *digest = NULL;
++  const char *path, *sim, *active, *other, *guid;
++  guint64 generation;
++  guint slot, flags;
++
++  if (!line_authority_live (auth, modem) || !auth->lines)
++    return NULL;
++  path = g_dbus_proxy_get_object_path (modem);
++  guid = g_dbus_connection_get_guid (auth->bus);
++  if (!guid || !g_dbus_is_guid (guid) ||
++      !g_variant_lookup (auth->lines, path, "(&outu)", &sim, &slot, &generation, &flags) ||
++      (service && !(flags & service)))
++    return NULL;
++  primary = g_dbus_proxy_get_cached_property (modem, "PrimarySimSlot");
++  slots = g_dbus_proxy_get_cached_property (modem, "SimSlots");
++  sim_path = g_dbus_proxy_get_cached_property (modem, "Sim");
++  if (!primary || !g_variant_is_of_type (primary, G_VARIANT_TYPE_UINT32) ||
++      g_variant_get_uint32 (primary) != slot ||
++      !slots || !g_variant_is_of_type (slots, G_VARIANT_TYPE ("ao")) ||
++      g_variant_n_children (slots) != 2 ||
++      !sim_path || !g_variant_is_of_type (sim_path, G_VARIANT_TYPE_OBJECT_PATH) ||
++      g_strcmp0 (g_variant_get_string (sim_path, NULL), sim))
++    return NULL;
++  g_variant_get_child (slots, slot - 1, "&o", &active);
++  g_variant_get_child (slots, 2 - slot, "&o", &other);
++  if (g_strcmp0 (active, sim) || !g_strcmp0 (other, sim))
++    return NULL;
++  /* The authenticated server GUID changes when the bus restarts, even
++   * if the new daemon issues an identical unique name to a new owner. */
++  input = g_strdup_printf ("mobile-line-v1|%s|%s|%s|%s|%u|%" G_GUINT64_FORMAT "|%u",
++                           guid, auth->owner, path, sim, slot, generation, service);
++  digest = g_compute_checksum_for_string (G_CHECKSUM_SHA256, input, -1);
++  return g_strconcat ("v1:", digest, NULL);
++}
++
++static inline void
++line_authority_destroy (gpointer data)
++{
++  LineAuthority *auth = data;
++
++  g_clear_pointer (&auth->lines, g_variant_unref);
++  g_weak_ref_clear (&auth->target);
++  g_object_unref (auth->cancel);
++  g_object_unref (auth->bus);
++  g_object_unref (auth->modem);
++  g_free (auth->owner);
++}
++
++static inline void
++line_authority_release (gpointer data)
++{
++  g_rc_box_release_full (data, line_authority_destroy);
++}
++
++static inline void
++line_authority_close (LineAuthority *auth)
++{
++  if (auth->closed)
++    return;
++  auth->closed = TRUE;
++  auth->revision++;
++  g_cancellable_cancel (auth->cancel);
++  g_dbus_connection_signal_unsubscribe (auth->bus, auth->changed);
++  g_dbus_connection_signal_unsubscribe (auth->bus, auth->owner_changed);
++  g_clear_pointer (&auth->lines, g_variant_unref);
++}
++
++static inline void
++line_authority_free (gpointer data)
++{
++  line_authority_close (data);
++  line_authority_release (data);
++}
++
++static inline void line_authority_read (LineAuthority *auth,
++                                        void (*checked) (gboolean, gpointer),
++                                        gpointer data);
++
++static inline void
++line_authority_done (LineRequest *read, gboolean valid)
++{
++  LineAuthority *auth = read->authority;
++  g_autoptr (GObject) target = g_weak_ref_get (&auth->target);
++  gboolean current = target && line_authority_live (auth, auth->modem) &&
++                     read->revision == auth->revision;
++  gboolean changed = FALSE;
++
++  if (!read->checked)
++    auth->pending = FALSE;
++  if (current) {
++    changed = valid ? !auth->lines || !g_variant_equal (auth->lines, read->lines) : !!auth->lines;
++    g_clear_pointer (&auth->lines, g_variant_unref);
++    if (valid)
++      auth->lines = g_steal_pointer (&read->lines);
++    if (changed || !read->checked)
++      auth->notify (target);
++  } else if (!read->checked && target && !auth->closed && read->revision != auth->revision) {
++    /* Coalesce a burst of Changed signals into one follow-up read. */
++    line_authority_read (auth, NULL, NULL);
++  }
++  if (read->checked)
++    read->checked (current && valid && !auth->closed && read->revision == auth->revision, read->data);
++  g_clear_pointer (&read->lines, g_variant_unref);
++  line_authority_release (auth);
++  g_free (read);
++}
++
++static inline void
++line_owner_reply (GObject *object, GAsyncResult *result, gpointer data)
++{
++  LineRequest *read = data;
++  g_autoptr (GVariant) body = g_dbus_connection_call_finish (G_DBUS_CONNECTION (object), result, NULL);
++  const char *owner = NULL;
++
++  if (body)
++    g_variant_get (body, "(&s)", &owner);
++  line_authority_done (read, !g_strcmp0 (owner, read->authority->owner));
++}
++
++static inline void
++line_snapshot_reply (GObject *object, GAsyncResult *result, gpointer data)
++{
++  LineRequest *read = data;
++  LineAuthority *auth = read->authority;
++  g_autoptr (GDBusMessage) reply =
++    g_dbus_connection_send_message_with_reply_finish (G_DBUS_CONNECTION (object), result, NULL);
++
++  if (reply && !auth->closed && read->revision == auth->revision &&
++      g_dbus_message_get_message_type (reply) == G_DBUS_MESSAGE_TYPE_METHOD_RETURN &&
++      !g_strcmp0 (g_dbus_message_get_sender (reply), auth->owner))
++    read->lines = line_snapshot (g_dbus_message_get_body (reply));
++  if (!read->lines) {
++    line_authority_done (read, FALSE);
++    return;
++  }
++  g_dbus_connection_call (auth->bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
++                          "org.freedesktop.DBus", "GetNameOwner", g_variant_new ("(s)", LINE_MM_NAME),
++                          G_VARIANT_TYPE ("(s)"), G_DBUS_CALL_FLAGS_NO_AUTO_START,
++                          1000, auth->cancel, line_owner_reply, read);
++}
++
++static inline void
++line_authority_read (LineAuthority *auth, void (*checked) (gboolean, gpointer), gpointer data)
++{
++  g_autoptr (GDBusMessage) request = NULL;
++  LineRequest *read;
++
++  if (!auth || !line_authority_live (auth, auth->modem) || auth->pending) {
++    if (checked)
++      checked (FALSE, data);
++    return;
++  }
++  read = g_new0 (LineRequest, 1);
++  read->authority = g_rc_box_acquire (auth);
++  read->revision = auth->revision;
++  read->checked = checked;
++  read->data = data;
++  if (!checked)
++    auth->pending = TRUE;
++  request = g_dbus_message_new_method_call (auth->owner, LINE_MM_ROOT, LINE_AUTH_IFACE, "GetMobileLines");
++  g_dbus_message_set_flags (request, G_DBUS_MESSAGE_FLAGS_NO_AUTO_START);
++  g_dbus_connection_send_message_with_reply (auth->bus, request, G_DBUS_SEND_MESSAGE_FLAGS_NONE,
++                                              1000, NULL, auth->cancel, line_snapshot_reply, read);
++}
++
++static inline void
++line_authority_event (GDBusConnection *bus, const char *sender, const char *path,
++                      const char *interface, const char *member, GVariant *args, gpointer data)
++{
++  LineAuthority *auth = data;
++  g_autoptr (GObject) target = g_weak_ref_get (&auth->target);
++
++  if (!target || auth->closed)
++    return;
++  if (!g_strcmp0 (member, "NameOwnerChanged")) {
++    line_authority_close (auth);
++  } else {
++    auth->revision++;
++    g_clear_pointer (&auth->lines, g_variant_unref);
++    line_authority_read (auth, NULL, NULL);
++  }
++  auth->notify (target);
++}
++
++static inline LineAuthority *
++line_authority_new (GObject *target, GDBusProxy *modem, void (*notify) (GObject *))
++{
++  g_autofree char *owner = g_dbus_proxy_get_name_owner (modem);
++  LineAuthority *auth;
++
++  if (!owner || !g_dbus_is_unique_name (owner))
++    return NULL;
++  auth = g_rc_box_new0 (LineAuthority);
++  auth->owner = g_steal_pointer (&owner);
++  auth->modem = g_object_ref (modem);
++  auth->bus = g_object_ref (g_dbus_proxy_get_connection (modem));
++  auth->notify = notify;
++  auth->cancel = g_cancellable_new ();
++  g_weak_ref_init (&auth->target, target);
++  auth->owner_changed = g_dbus_connection_signal_subscribe (auth->bus,
++    "org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged",
++    "/org/freedesktop/DBus", LINE_MM_NAME, G_DBUS_SIGNAL_FLAGS_NONE, line_authority_event,
++    g_rc_box_acquire (auth), line_authority_release);
++  auth->changed = g_dbus_connection_signal_subscribe (auth->bus, auth->owner,
++    LINE_AUTH_IFACE, "Changed", LINE_MM_ROOT, NULL, G_DBUS_SIGNAL_FLAGS_NONE,
++    line_authority_event, g_rc_box_acquire (auth), line_authority_release);
++  line_authority_read (auth, NULL, NULL);
++  return auth;
++}
+diff --git a/src/mm/chatty-mm-account-private.h b/src/mm/chatty-mm-account-private.h
+index a312ceb0fa92ab77785234f8aa56c4d9e760d352..6180d222f3dbee940cd08a6c4769a3edf98b92c3 100644
+--- a/src/mm/chatty-mm-account-private.h
++++ b/src/mm/chatty-mm-account-private.h
+@@ -33,6 +33,16 @@ const char *chatty_mm_route_label         (ChattyMmRoute   *route);
+ G_GNUC_INTERNAL
+ const char *chatty_mm_route_line_id       (ChattyMmRoute   *route);
+ G_GNUC_INTERNAL
++gboolean    chatty_mm_route_shared        (ChattyMmRoute   *route);
++G_GNUC_INTERNAL
++const char *chatty_mm_route_selection     (ChattyMmRoute   *route);
++G_GNUC_INTERNAL
++gboolean    chatty_mm_route_verified      (ChattyMmRoute   *route);
++G_GNUC_INTERNAL
++void        chatty_mm_route_check         (ChattyMmRoute   *route,
++                                           void (*checked) (gboolean current, gpointer data),
++                                           gpointer         data);
++G_GNUC_INTERNAL
+ gboolean    chatty_mm_route_preferred     (ChattyMmRoute   *route);
+ G_GNUC_INTERNAL
+ void        chatty_mm_account_prefer_sms  (ChattyMmAccount *self,
+diff --git a/src/mm/chatty-mm-account.c b/src/mm/chatty-mm-account.c
+index 7e67995fd3838a8fae20060ad8e0f0ce6b9d4bdf..5a5448063a6e5d9055f899d547161722a0c1cf7f 100644
+--- a/src/mm/chatty-mm-account.c
++++ b/src/mm/chatty-mm-account.c
+@@ -24,6 +24,7 @@
+ #include "chatty-mm-line-label.h"
+ #include "a22x-line-style.h"
+ #include "mobile-line-identity.h"
++#include "mobile-line-authority.h"
+ #include "chatty-mm-account.h"
+ #include "chatty-log.h"
+ #include "chatty-mmsd.h"
+@@ -52,6 +53,8 @@ struct _ChattyMmDevice
+   guint64 generation;
+   int create_supported;
+   char *session_line_id;
++  LineAuthority *authority;
++  char *epoch;
+   GHashTable *receiving;
+   GHashTable *processed;
+   GHashTable *deleted_during_list;
+@@ -69,6 +72,8 @@ chatty_mm_device_finalize (GObject *object)
+ {
+   ChattyMmDevice *self = (ChattyMmDevice *)object;
+
++  g_clear_pointer (&self->authority, line_authority_free);
++  g_free (self->epoch);
+   g_clear_signal_handler (&self->modem_state_id, self->modem);
+   g_clear_object (&self->modem);
+   g_clear_object (&self->messaging);
+@@ -147,6 +152,7 @@ struct _ChattyMmAccount
+   gboolean          several_seen;
+   char             *session_preference;
+   GSettings        *line_styles;
++  gboolean          shared_defaults;
+   GHashTable       *stuck_sms;
+   GCancellable     *cancellable;
+
+@@ -164,6 +170,8 @@ struct _ChattyMmRoute {
+   ChattyMmDevice *device;
+   guint64 topology, generation;
+   char *sim, *owner, *label, *line_id;
++  char *selection, *epoch, *key;
++  gboolean shared;
+   guint slot;
+   gboolean mms;
+   gboolean preferred;
+@@ -179,6 +187,9 @@ mm_route_clear (gpointer data)
+   g_free (route->owner);
+   g_free (route->label);
+   g_free (route->line_id);
++  g_free (route->selection);
++  g_free (route->epoch);
++  g_free (route->key);
+ }
+
+ static void
+@@ -207,6 +218,28 @@ mm_lines_changed (ChattyMmAccount *self)
+     g_signal_emit_by_name (self, "sms-lines-changed");
+ }
+
++static void
++mm_authority_changed (GObject *object)
++{
++  ChattyMmDevice *device = CHATTY_MM_DEVICE (object);
++  LineAuthority *auth = device->authority;
++
++  if (!auth || !device->account)
++    return;
++  if (!auth->pending) {
++    g_autofree char *epoch = line_authority_key (auth, auth->modem, LINE_EPOCH);
++
++    /* Expire conversation selections without modifying the SMS inbox. */
++    if (device->epoch && g_strcmp0 (epoch, device->epoch)) {
++      g_free (device->session_line_id);
++      device->session_line_id = g_uuid_string_random ();
++    }
++    g_free (device->epoch);
++    device->epoch = g_steal_pointer (&epoch);
++  }
++  mm_lines_changed (device->account);
++}
++
+ static void
+ mm_device_new_generation (ChattyMmDevice *device)
+ {
+@@ -434,6 +467,15 @@ mm_route_live (ChattyMmAccount *self, ChattyMmRoute *route)
+
+   g_autofree char *line_id = mm_device_line_id (self, device);
+
++  if (route->shared) {
++    LineAuthority *auth = device->authority;
++    g_autofree char *epoch = line_authority_key (auth, G_DBUS_PROXY (device->modem), LINE_EPOCH);
++
++    if ((auth && (auth->pending || auth->closed)) ||
++        (auth && auth->lines && !chatty_mm_route_verified (route)) ||
++        g_strcmp0 (route->selection, device->session_line_id) || g_strcmp0 (route->epoch, epoch))
++      return FALSE;
++  }
+   if (self->topology != route->topology || device->generation != route->generation ||
+       g_strcmp0 (route->line_id, line_id) ||
+       !g_list_store_find (self->device_list, device, NULL) ||
+@@ -560,7 +602,12 @@ chatty_mm_account_routes (ChattyMmAccount *self, gboolean mms, gboolean *ask)
+     chatty_settings_dup_preferred_sms_line (chatty_settings_get_default ());
+   const char *preferred = self->session_preference ? self->session_preference : stored;
+
+-  *ask = self->several_seen || count > 1;
++  g_autofree char *shared = !mms && self->shared_defaults ?
++    g_settings_get_string (self->line_styles, LINE_DEFAULT_SMS) : NULL;
++
++  /* Keep the selector visible for Ask or an expired default even with a
++   * single remaining line. Only the exact matching route can be chosen. */
++  *ask = shared || self->several_seen || count > 1;
+   if (mms && count != 1)
+     return choices;
+
+@@ -592,7 +639,17 @@ chatty_mm_account_routes (ChattyMmAccount *self, gboolean mms, gboolean *ask)
+     route->mms = mms;
+     route->line_id = mm_device_line_id (self, device);
+     route->label = mm_device_line_label (self, device, route->line_id);
+-    route->preferred = !mms && g_strcmp0 (preferred, route->line_id) == 0;
++    if (shared) {
++      GDBusProxy *modem = G_DBUS_PROXY (device->modem);
++
++      route->shared = TRUE;
++      route->selection = g_strdup (device->session_line_id);
++      route->epoch = line_authority_key (device->authority, modem, LINE_EPOCH);
++      route->key = line_authority_key (device->authority, modem, LINE_SMS);
++      route->preferred = route->key && !g_strcmp0 (shared, route->key);
++    } else {
++      route->preferred = !mms && g_strcmp0 (preferred, route->line_id) == 0;
++    }
+     if (mm_route_live (self, route))
+       g_ptr_array_add (choices, route);
+     else
+@@ -622,6 +679,35 @@ chatty_mm_route_line_id (ChattyMmRoute *route)
+   return route->line_id;
+ }
+
++gboolean
++chatty_mm_route_shared (ChattyMmRoute *route)
++{
++  return route->shared;
++}
++
++const char *
++chatty_mm_route_selection (ChattyMmRoute *route)
++{
++  return route->shared ? route->selection : route->line_id;
++}
++
++gboolean
++chatty_mm_route_verified (ChattyMmRoute *route)
++{
++  g_autofree char *live = line_authority_key (route->device->authority,
++                                               G_DBUS_PROXY (route->device->modem), LINE_SMS);
++
++  return route->key && !g_strcmp0 (route->key, live);
++}
++
++void
++chatty_mm_route_check (ChattyMmRoute *route,
++                       void (*checked) (gboolean current, gpointer data),
++                       gpointer data)
++{
++  line_authority_read (route->device->authority, checked, data);
++}
++
+ gboolean
+ chatty_mm_route_preferred (ChattyMmRoute *route)
+ {
+@@ -637,6 +723,11 @@ chatty_mm_account_prefer_sms (ChattyMmAccount *self, ChattyMmRoute *route)
+     return;
+
+   g_clear_pointer (&self->session_preference, g_free);
++  if (self->shared_defaults) {
++    if (!route || chatty_mm_route_verified (route))
++      g_settings_set_string (self->line_styles, LINE_DEFAULT_SMS, route ? route->key : LINE_ASK);
++    return;
++  }
+   if (route) {
+     if (g_str_equal (route->line_id, route->device->session_line_id))
+       self->session_preference = g_strdup (route->line_id);
+@@ -1636,6 +1727,15 @@ mm_object_added_cb (ChattyMmAccount *self,
+   owner = g_dbus_proxy_get_name_owner (G_DBUS_PROXY (device->messaging));
+   device->owner = g_strdup (owner);
+   g_set_weak_pointer (&device->account, self);
++  if (line_defaults_supported (self->line_styles)) {
++    g_autoptr (GVariant) saved = g_settings_get_user_value (self->line_styles, LINE_DEFAULT_SMS);
++
++    if (mm_device_slot (device) || saved || !g_strcmp0 (mm_modem_get_plugin (device->modem), "a22x")) {
++      self->shared_defaults = TRUE;
++      device->authority = line_authority_new (G_OBJECT (device), G_DBUS_PROXY (device->modem),
++                                              mm_authority_changed);
++    }
++  }
+   if (owner && g_dbus_is_unique_name (owner))
+     g_dbus_connection_call (g_dbus_proxy_get_connection (G_DBUS_PROXY (device->messaging)),
+                             owner, mm_object_get_path (device->mm_object),
+@@ -1728,6 +1828,7 @@ mm_object_removed_cb (ChattyMmAccount *self,
+
+       g_signal_handlers_disconnect_by_func (device->messaging, mm_account_sms_received_cb, device);
+       g_signal_handlers_disconnect_by_func (device->messaging, mm_account_sms_deleted_cb, device);
++      g_clear_pointer (&device->authority, line_authority_free);
+       mm_device_new_generation (device);
+       self->status = CHATTY_UNKNOWN;
+       g_hash_table_foreach_remove (self->stuck_sms, delete_stuck_sms, (gpointer) object_path);
+diff --git a/src/chatty-message-bar.c b/src/chatty-message-bar.c
+index bc457bf13988ad1df1ed53a30179f52a89d833fb..9b820e23b99a1c572de54e81c81710cc387339e9 100644
+--- a/src/chatty-message-bar.c
++++ b/src/chatty-message-bar.c
+@@ -357,6 +357,25 @@ view_send_message_async_cb (GObject      *object,
+  * (or an explicit choice in this session) only preselects a line that is
+  * live right now. A missing line is never replaced by another one. */
+ #define MM_LINE_CHOICE "mm-sms-line"
++#define MM_CHAT_CHOICE "mm-sms-chat-line"
++
++/* One send > explicit chat preference > system default. An old message
++ * must not silently override Ask every time. Neither override is saved. */
++static gboolean
++message_bar_shared (GPtrArray *routes)
++{
++  return routes && routes->len && chatty_mm_route_shared (g_ptr_array_index (routes, 0));
++}
++
++static const char *
++message_bar_choice (ChattyMessageBar *self, GPtrArray *routes)
++{
++  const char *once = g_object_get_data (G_OBJECT (self->chat), MM_LINE_CHOICE);
++
++  if (once || !message_bar_shared (routes))
++    return once;
++  return g_object_get_data (G_OBJECT (self->chat), MM_CHAT_CHOICE);
++}
+
+ static char *
+ message_bar_conversation_line (ChattyChat *chat)
+@@ -407,7 +426,7 @@ message_bar_find_route (GPtrArray *routes, const char *line_id)
+   for (guint i = 0; line_id && i < routes->len; i++) {
+     ChattyMmRoute *route = g_ptr_array_index (routes, i);
+
+-    if (g_strcmp0 (chatty_mm_route_line_id (route), line_id) == 0)
++    if (g_strcmp0 (chatty_mm_route_selection (route), line_id) == 0)
+       return route;
+   }
+
+@@ -418,12 +437,13 @@ message_bar_find_route (GPtrArray *routes, const char *line_id)
+ static ChattyMmRoute *
+ message_bar_selected_route (ChattyMessageBar *self, GPtrArray *routes)
+ {
+-  const char *choice = g_object_get_data (G_OBJECT (self->chat), MM_LINE_CHOICE);
++  const char *choice = message_bar_choice (self, routes);
+   g_autofree char *line = NULL;
+
+   if (choice)
+     return message_bar_find_route (routes, choice);
+-  line = message_bar_conversation_line (self->chat);
++  if (!message_bar_shared (routes))
++    line = message_bar_conversation_line (self->chat);
+   if (line)
+     return message_bar_find_route (routes, line);
+   for (guint i = 0; i < routes->len; i++) {
+@@ -442,8 +462,9 @@ message_bar_selected_route (ChattyMessageBar *self, GPtrArray *routes)
+ static gboolean
+ message_bar_stale_selection (ChattyMessageBar *self, GPtrArray *routes)
+ {
+-  const char *choice = g_object_get_data (G_OBJECT (self->chat), MM_LINE_CHOICE);
+-  g_autofree char *line = choice ? NULL : message_bar_conversation_line (self->chat);
++  const char *choice = message_bar_choice (self, routes);
++  g_autofree char *line = choice || message_bar_shared (routes) ? NULL :
++    message_bar_conversation_line (self->chat);
+
+   return (choice || line) && !message_bar_find_route (routes, choice ?: line);
+ }
+@@ -454,8 +475,19 @@ message_bar_sim_chosen_cb (ChattyMessageBar *self, GtkButton *button)
+   const char *line_id = g_object_get_data (G_OBJECT (button), "line-id");
+   GtkWidget *popover = gtk_widget_get_ancestor (GTK_WIDGET (button), GTK_TYPE_POPOVER);
+
+-  if (self->chat && line_id)
++  GtkCheckButton *remember = g_object_get_data (G_OBJECT (button), "remember-choice");
++
++  if (!gtk_widget_is_ancestor (GTK_WIDGET (button), self->sim_box))
++    return;
++  if (self->chat && !line_id) {
++    g_object_set_data (G_OBJECT (self->chat), MM_LINE_CHOICE, NULL);
++    g_object_set_data (G_OBJECT (self->chat), MM_CHAT_CHOICE, NULL);
++  } else if (self->chat && remember && gtk_check_button_get_active (remember)) {
++    g_object_set_data (G_OBJECT (self->chat), MM_LINE_CHOICE, NULL);
++    g_object_set_data_full (G_OBJECT (self->chat), MM_CHAT_CHOICE, g_strdup (line_id), g_free);
++  } else if (self->chat) {
+     g_object_set_data_full (G_OBJECT (self->chat), MM_LINE_CHOICE, g_strdup (line_id), g_free);
++  }
+   if (popover)
+     gtk_popover_popdown (GTK_POPOVER (popover));
+   message_bar_update_sim_button (self);
+@@ -468,6 +500,7 @@ message_bar_fill_sim_popover (ChattyMessageBar *self)
+   g_autoptr(GPtrArray) routes = NULL;
+   ChattyMmRoute *selected = NULL;
+   GtkWidget *box = self->sim_box, *child, *title;
++  GtkWidget *remember = NULL;
+   gboolean ask;
+
+   while ((child = gtk_widget_get_first_child (box)))
+@@ -480,6 +513,8 @@ message_bar_fill_sim_popover (ChattyMessageBar *self)
+   routes = message_bar_sms_routes (self, &ask);
+   if (routes)
+     selected = message_bar_selected_route (self, routes);
++  if (message_bar_shared (routes))
++    remember = gtk_check_button_new_with_label (_("Remember for this chat"));
+   for (guint i = 0; routes && i < routes->len; i++) {
+     ChattyMmRoute *route = g_ptr_array_index (routes, i);
+     GtkWidget *button, *row, *label, *check;
+@@ -497,11 +532,26 @@ message_bar_fill_sim_popover (ChattyMessageBar *self)
+     gtk_button_set_child (GTK_BUTTON (button), row);
+     gtk_widget_add_css_class (button, "flat");
+     g_object_set_data_full (G_OBJECT (button), "line-id",
+-                            g_strdup (chatty_mm_route_line_id (route)), g_free);
++                            g_strdup (chatty_mm_route_selection (route)), g_free);
++    if (remember) {
++      if (!chatty_mm_route_verified (route))
++        gtk_widget_set_sensitive (remember, FALSE);
++      g_object_set_data_full (G_OBJECT (button), "remember-choice",
++                              g_object_ref (remember), g_object_unref);
++    }
+     g_signal_connect_object (button, "clicked", G_CALLBACK (message_bar_sim_chosen_cb),
+                              self, G_CONNECT_SWAPPED);
+     gtk_box_append (GTK_BOX (box), button);
+   }
++  if (remember) {
++    GtkWidget *reset = gtk_button_new_with_label (_("Use SMS default"));
++
++    gtk_box_append (GTK_BOX (box), remember);
++    gtk_widget_add_css_class (reset, "flat");
++    g_signal_connect_object (reset, "clicked", G_CALLBACK (message_bar_sim_chosen_cb),
++                             self, G_CONNECT_SWAPPED);
++    gtk_box_append (GTK_BOX (box), reset);
++  }
+ }
+
+ static void
+@@ -583,6 +633,7 @@ typedef struct {
+   GPtrArray *routes;
+   GtkCheckButton *remember;
+   ChattyMmRoute *preferred;
++  ChattyMmRoute *automatic;
+   guint64 revision;
+ } MmComposition;
+
+@@ -650,12 +701,36 @@ mm_submit (MmComposition *pending, ChattyMmRoute *route)
+
+   if (pending->remember && gtk_check_button_get_active (pending->remember))
+     pending->preferred = route;
+-  /* Keep the explicit choice for this conversation, as shown by the selector. */
+-  g_object_set_data_full (G_OBJECT (pending->chat), MM_LINE_CHOICE,
+-                          g_strdup (chatty_mm_route_line_id (route)), g_free);
++  if (chatty_mm_route_shared (route))
++    g_object_set_data (G_OBJECT (pending->chat), MM_LINE_CHOICE, NULL);
++  else
++    g_object_set_data_full (G_OBJECT (pending->chat), MM_LINE_CHOICE,
++                            g_strdup (chatty_mm_route_line_id (route)), g_free);
+   chatty_chat_send_message_async (pending->chat, pending->message, mm_sent_cb, pending);
+ }
+
++static void
++mm_route_checked (gboolean current, gpointer data)
++{
++  MmComposition *pending = data;
++  ChattyMessageBar *self = pending->bar;
++  g_autoptr(GPtrArray) routes = NULL;
++  ChattyMmRoute *selected = NULL;
++  gboolean ask;
++
++  if (current && self->chat == pending->chat && self->revision == pending->revision &&
++      gtk_widget_get_root (GTK_WIDGET (self)) && chatty_mm_route_verified (pending->automatic)) {
++    routes = message_bar_sms_routes (self, &ask);
++    if (routes)
++      selected = message_bar_selected_route (self, routes);
++  }
++  if (selected && !g_strcmp0 (chatty_mm_route_selection (selected),
++                              chatty_mm_route_selection (pending->automatic)))
++    mm_submit (pending, pending->automatic);
++  else
++    mm_composition_done (pending, _("The message or SIM card changed. Please choose again."));
++}
++
+ static void
+ mm_choice_cb (GObject *object, GAsyncResult *result, gpointer user_data)
+ {
+@@ -706,10 +781,15 @@ mm_choose (ChattyMessageBar *self, ChattyMessage *message)
+   if (!mms && self->sim_button && gtk_widget_get_visible (self->sim_button)) {
+     ChattyMmRoute *route = message_bar_selected_route (self, pending->routes);
+
+-    if (route) {
++    if (route && !chatty_mm_route_shared (route)) {
+       mm_submit (pending, route);
+       return;
+     }
++    if (route && chatty_mm_route_verified (route)) {
++      pending->automatic = route;
++      chatty_mm_route_check (route, mm_route_checked, pending);
++      return;
++    }
+   }
+
+   dialog = ADW_ALERT_DIALOG (adw_alert_dialog_new (mms ? _("MMS") : _("SMS"),
+@@ -722,6 +802,12 @@ mm_choose (ChattyMessageBar *self, ChattyMessage *message)
+       gtk_check_button_new_with_label (_("Prefer this line for SMS after sending"))));
+     gtk_widget_set_tooltip_text (GTK_WIDGET (pending->remember),
+                                  _("If the SIM cannot be identified, the preference lasts until the modem changes."));
++    if (message_bar_shared (pending->routes)) {
++      for (guint i = 0; i < pending->routes->len; i++) {
++        if (!chatty_mm_route_verified (g_ptr_array_index (pending->routes, i)))
++          gtk_widget_set_sensitive (GTK_WIDGET (pending->remember), FALSE);
++      }
++    }
+     adw_alert_dialog_set_extra_child (dialog, GTK_WIDGET (pending->remember));
+     adw_alert_dialog_add_response (dialog, "forget", _("Clear SMS preference"));
+   }
+diff --git a/po/uk.po b/po/uk.po
+index c8393a7ced94d07c9a1b72bab09ad6f62340b57d..9c979ff563070882d5abc8c111165c29efaf3ad6 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -2193,3 +2193,11 @@ msgstr "SIM %u"
+
+ #~ msgid "Login failed"
+ #~ msgstr "Невдала спроба увійти"
++
++#: src/chatty-message-bar.c
++msgid "Remember for this chat"
++msgstr "Запам’ятати для цього чату"
++
++#: src/chatty-message-bar.c
++msgid "Use SMS default"
++msgstr "Використовувати типову SIM для SMS"

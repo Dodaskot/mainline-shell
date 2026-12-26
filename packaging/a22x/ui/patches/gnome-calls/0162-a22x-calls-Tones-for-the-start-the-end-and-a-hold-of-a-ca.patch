@@ -1,0 +1,1356 @@
+From 2fe287e5b9749195bc409e20847588bdee78de08 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 02:46:01 +0100
+Subject: [PATCH 162/163] calls: Tones for the start, the end and a hold of a
+ call
+
+One tone when the other phone rings (off by default), one at the end of a
+conversation, and a quiet one every ten seconds while the other side holds the
+call. feedbackd plays them, so the profile of the phone applies. The voicemail
+ends without a tone, as does a call that leaves another one behind. The old
+"phone-hangup" event stays for attempts which never became a conversation.
+---
+ data/meson.build                    |   2 +
+ data/org.gnome.Calls.gschema.xml    |  18 ++
+ data/sounds/make-tones.py           |  60 +++++
+ data/sounds/meson.build             |  16 ++
+ meson.build                         |   4 +
+ plugins/provider/mm/calls-mm-call.c |   5 +
+ src/calls-application.c             |   4 +
+ src/calls-call-cues.c               | 354 ++++++++++++++++++++++++++++
+ src/calls-call-cues.h               |  20 ++
+ src/calls-call.c                    |  54 +++++
+ src/calls-call.h                    |   3 +
+ src/calls-manager.c                 |   9 -
+ src/calls-new-call-box.c            |   1 +
+ src/calls-ui-call-data.c            |  15 ++
+ src/calls-ui-call-data.h            |   1 +
+ src/calls-voicemail.inc             |   6 +-
+ src/meson.build                     |   1 +
+ tests/fake-feedbackd.h              | 276 ++++++++++++++++++++++
+ tests/meson.build                   |  15 ++
+ tests/test-call-cues.c              | 198 ++++++++++++++++
+ 20 files changed, 1051 insertions(+), 11 deletions(-)
+ create mode 100644 data/sounds/make-tones.py
+ create mode 100644 data/sounds/meson.build
+ create mode 100644 src/calls-call-cues.c
+ create mode 100644 src/calls-call-cues.h
+ create mode 100644 tests/fake-feedbackd.h
+ create mode 100644 tests/test-call-cues.c
+
+diff --git a/data/meson.build b/data/meson.build
+index 6e93084..bf0a702 100644
+--- a/data/meson.build
++++ b/data/meson.build
+@@ -110,3 +110,5 @@ if compile_schemas.found()
+     args: ['--strict', '--dry-run', meson.current_source_dir()],
+   )
+ endif
++
++subdir('sounds')
+diff --git a/data/org.gnome.Calls.gschema.xml b/data/org.gnome.Calls.gschema.xml
+index d3b8301..7e29993 100644
+--- a/data/org.gnome.Calls.gschema.xml
++++ b/data/org.gnome.Calls.gschema.xml
+@@ -50,6 +50,24 @@
+       <description>A reminder to call back is sent this many minutes after the missed-call notification, until the number is called or the notification dismissed. 0 turns the reminder off.</description>
+     </key>
+ 
++    <key name="call-connect-tone" type="b">
++      <default>false</default>
++      <summary>Tone when the other side is being called</summary>
++      <description>Play one short tone when the network reports that the other phone rings. It does not mean that somebody answered.</description>
++    </key>
++
++    <key name="call-end-tone" type="b">
++      <default>true</default>
++      <summary>Tone at the end of a conversation</summary>
++      <description>Play a short tone when a conversation ends. A call to the voicemail ends without it.</description>
++    </key>
++
++    <key name="call-hold-tone" type="b">
++      <default>true</default>
++      <summary>Tone while the other side holds the call</summary>
++      <description>Repeat a quiet tone every ten seconds while the other side holds the call.</description>
++    </key>
++
+     <key name="country-code" type="s">
+       <default>''</default>
+       <summary>The country code as reported by the modem</summary>
+diff --git a/data/sounds/make-tones.py b/data/sounds/make-tones.py
+new file mode 100644
+index 0000000..2efa6b7
+--- /dev/null
++++ b/data/sounds/make-tones.py
+@@ -0,0 +1,60 @@
++#!/usr/bin/env python3
++# SPDX-License-Identifier: GPL-3.0-or-later
++"""Write the short call and key tones as 16 bit mono WAV files.
++
++usage: make-tones.py DIRECTORY
++"""
++import math
++import struct
++import sys
++import wave
++from pathlib import Path
++
++RATE = 16000
++# ITU-T Q.23: rows and columns of the keypad.
++ROWS = (697, 770, 852, 941)
++COLUMNS = (1209, 1336, 1477, 1633)
++KEYS = ("123A", "456B", "789C", "*0#D")
++NAMES = {"*": "star", "#": "hash"}
++
++
++def tone(freqs, ms, level):
++    """A sum of sines with 5 ms edges, so nothing clicks."""
++    n = RATE * ms // 1000
++    edge = RATE * 5 // 1000
++    out = []
++    for i in range(n):
++        gain = min(1.0, i / edge, (n - 1 - i) / edge)
++        value = sum(math.sin(2 * math.pi * f * i / RATE) for f in freqs) / len(freqs)
++        out.append(round(32767 * level * gain * value))
++    return out
++
++
++def silence(ms):
++    return [0] * (RATE * ms // 1000)
++
++
++def sounds():
++    # The other side is being called: one short high tone.
++    yield "call-connect", tone([880], 120, 0.3)
++    # The conversation is over: two falling tones.
++    yield "call-end", tone([620], 110, 0.3) + silence(60) + tone([440], 150, 0.3)
++    # Somebody holds the call: the call waiting tone, repeated by the caller.
++    yield "call-hold", tone([440], 300, 0.2)
++    for row, keys in zip(ROWS, KEYS):
++        for column, key in zip(COLUMNS, keys):
++            yield f"key-{NAMES.get(key, key.lower())}", tone([row, column], 120, 0.25)
++
++
++def main():
++    directory = Path(sys.argv[1])
++    for name, samples in sounds():
++        with wave.open(str(directory / f"{name}.wav"), "wb") as out:
++            out.setnchannels(1)
++            out.setsampwidth(2)
++            out.setframerate(RATE)
++            out.writeframes(struct.pack(f"<{len(samples)}h", *samples))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/data/sounds/meson.build b/data/sounds/meson.build
+new file mode 100644
+index 0000000..6e5c0c0
+--- /dev/null
++++ b/data/sounds/meson.build
+@@ -0,0 +1,16 @@
++# Generated, so the tones can be read and changed as text.
++sound_files = ['call-connect.wav', 'call-end.wav', 'call-hold.wav']
++foreach key : [
++  '0', '1', '2', '3', '4', '5', '6', '7', '8', '9',
++  'a', 'b', 'c', 'd', 'star', 'hash',
++]
++  sound_files += 'key-@0@.wav'.format(key)
++endforeach
++
++call_sounds = custom_target(
++  'call-sounds',
++  output: sound_files,
++  command: [find_program('python3'), files('make-tones.py'), '@OUTDIR@'],
++  install: true,
++  install_dir: get_option('prefix') / get_option('datadir') / 'gnome-calls' / 'sounds',
++)
+diff --git a/meson.build b/meson.build
+index fef543c..ddcfef6 100644
+--- a/meson.build
++++ b/meson.build
+@@ -77,6 +77,10 @@ config_data.set_quoted('APP_ID', calls_id)
+ config_data.set_quoted('APP_DATA_NAME', calls_name)
+ config_data.set_quoted('GETTEXT_PACKAGE', calls_name)
+ config_data.set_quoted('LOCALEDIR', full_localedir)
++config_data.set_quoted(
++  'SOUNDSDIR',
++  prefix / get_option('datadir') / 'gnome-calls' / 'sounds',
++)
+ config_data.set_quoted('PLUGIN_LIBDIR', full_calls_plugin_libdir)
+ config_data.set_quoted('PACKAGE_URL', calls_homepage)
+ config_data.set_quoted('PACKAGE_VERSION', calls_version)
+diff --git a/plugins/provider/mm/calls-mm-call.c b/plugins/provider/mm/calls-mm-call.c
+index e1d9259..1dcc1ff 100644
+--- a/plugins/provider/mm/calls-mm-call.c
++++ b/plugins/provider/mm/calls-mm-call.c
+@@ -237,6 +237,10 @@ on_call_notice (GDBusConnection *bus,
+       calls_call_get_state (CALLS_CALL (self)) == CALLS_CALL_STATE_DISCONNECTED)
+     return;
+ 
++  if (g_str_equal (kind, "held-by-peer"))
++    calls_call_set_remotely_held (CALLS_CALL (self), TRUE);
++  else if (g_str_equal (kind, "resumed-by-peer"))
++    calls_call_set_remotely_held (CALLS_CALL (self), FALSE);
+   CALLS_EMIT_MESSAGE (self, text, GTK_MESSAGE_INFO);
+ }
+ 
+@@ -264,6 +268,7 @@ on_call_properties (GDBusProxy         *proxy,
+    * end of the call takes the mark away without a word. */
+   if (g_variant_lookup (changed, "A22xHeldByPeer", "b", &held) && held != self->held_by_peer) {
+     self->held_by_peer = held;
++    calls_call_set_remotely_held (CALLS_CALL (self), held);
+     if (mm_call_get_state (self->mm_call) == MM_CALL_STATE_ACTIVE)
+       CALLS_EMIT_MESSAGE (self, notice_text (held ? "held-by-peer" : "resumed-by-peer"),
+                           GTK_MESSAGE_INFO);
+diff --git a/src/calls-application.c b/src/calls-application.c
+index 0a00734..62027e6 100644
+--- a/src/calls-application.c
++++ b/src/calls-application.c
+@@ -43,6 +43,7 @@
+ #include "calls-notifier.h"
+ #include "calls-plugin-manager.h"
+ #include "calls-record-store.h"
++#include "calls-call-cues.h"
+ #include "calls-ringer.h"
+ #include "version.h"
+ 
+@@ -62,6 +63,7 @@ struct _CallsApplication {
+   AdwApplication      parent_instance;
+ 
+   CallsRinger        *ringer;
++  CallsCallCues      *call_cues;
+   CallsNotifier      *notifier;
+   CallsRecordStore   *record_store;
+   CallsMainWindow    *main_window;
+@@ -760,6 +762,7 @@ start_proper (CallsApplication *self)
+ 
+   self->ringer = calls_ringer_new ();
+   g_assert (self->ringer != NULL);
++  self->call_cues = calls_call_cues_new ();
+ 
+   self->record_store = calls_record_store_new ();
+   g_assert (self->record_store != NULL);
+@@ -869,6 +872,7 @@ finalize (GObject *object)
+     gtk_window_destroy (GTK_WINDOW (self->call_window));
+ 
+   g_clear_object (&self->record_store);
++  g_clear_object (&self->call_cues);
+   g_clear_object (&self->ringer);
+   g_clear_object (&self->notifier);
+   g_clear_object (&self->manager);
+diff --git a/src/calls-call-cues.c b/src/calls-call-cues.c
+new file mode 100644
+index 0000000..1f4b70b
+--- /dev/null
++++ b/src/calls-call-cues.c
+@@ -0,0 +1,354 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * Short tones about the progress of a call: the other side is being called,
++ * the conversation is over, the other side holds the call. feedbackd plays
++ * them, so the quiet and the silent profile of the phone apply. The ringer of
++ * an incoming call is not concerned. */
++#define G_LOG_DOMAIN "CallsCallCues"
++
++#include "calls-config.h"
++
++#include "calls-call-cues.h"
++#include "calls-manager.h"
++#include "calls-ui-call-data.h"
++
++/* Like the call waiting tone of Android for a call held by its peer. */
++#define HOLD_REPEAT_SECONDS 10
++
++typedef struct {
++  CallsCallCues *owner;      /* unowned */
++  CallsCall     *call;
++  gboolean       connect_done;
++  gboolean       was_active;
++  gboolean       end_done;
++  gboolean       voicemail;
++} Track;
++
++struct _CallsCallCues {
++  GObject     parent_instance;
++
++  GSettings  *settings;
++  GHashTable *tracks;        /* CallsUiCallData -> Track */
++  LfbEvent   *hold_event;
++  guint       hold_timer;
++};
++
++G_DEFINE_TYPE (CallsCallCues, calls_call_cues, G_TYPE_OBJECT)
++
++/* The mailbox which is being dialled, until its call appears. */
++static char *voicemail_number;
++
++
++static void
++forget_voicemail (void)
++{
++  for (volatile char *p = voicemail_number; p && *p; p++)
++    *p = 0;
++  g_clear_pointer (&voicemail_number, g_free);
++}
++
++
++/**
++ * calls_call_cues_note_voicemail:
++ * @number: the voicemail number which is about to be dialled
++ *
++ * A call to the voicemail ends without the end tone.
++ */
++void
++calls_call_cues_note_voicemail (const char *number)
++{
++  forget_voicemail ();
++  voicemail_number = g_strdup (number);
++}
++
++
++/**
++ * calls_call_cues_dup_sound:
++ * @name: the name of a tone of this application
++ *
++ * Returns: (transfer full) (nullable): the file, or %NULL if it is missing
++ */
++char *
++calls_call_cues_dup_sound (const char *name)
++{
++  const char *dir = g_getenv ("CALLS_SOUNDS_DIR");
++  g_autofree char *file = g_strdup_printf ("%s.wav", name);
++  g_autofree char *path = g_build_filename (dir ? dir : SOUNDSDIR, file, NULL);
++
++  return g_file_test (path, G_FILE_TEST_IS_REGULAR) ? g_steal_pointer (&path) : NULL;
++}
++
++
++static void
++on_triggered (GObject      *event,
++              GAsyncResult *result,
++              gpointer      unused)
++{
++  g_autoptr (GError) error = NULL;
++
++  if (!lfb_event_trigger_feedback_finish (LFB_EVENT (event), result, &error)) {
++    g_debug ("No feedback: %s", error->message);
++    g_object_unref (event);
++  }
++}
++
++
++/**
++ * calls_call_cues_fire:
++ * @event: (transfer none): an event nobody waits for
++ *
++ * libfeedback learns of the end of a feedback only through its event. Keep
++ * the event until then.
++ */
++void
++calls_call_cues_fire (LfbEvent *event)
++{
++  g_signal_connect (g_object_ref (event), "feedback-ended", G_CALLBACK (g_object_unref), NULL);
++  lfb_event_trigger_feedback_async (event, NULL, on_triggered, NULL);
++}
++
++
++/* A custom event has only the sound of its file, without a vibration of the
++ * theme. Without the file there is no tone, but never an error. */
++static LfbEvent *
++play (const char *name)
++{
++  g_autofree char *path = calls_call_cues_dup_sound (name);
++  LfbEvent *event;
++
++  if (!path || !lfb_is_initted ())
++    return NULL;
++
++  g_debug ("Cue %s", name);
++  event = lfb_event_new ("x-gnome-calls-cue");
++  lfb_event_set_sound_file (event, path);
++  calls_call_cues_fire (event);
++  return event;
++}
++
++
++static gboolean
++is_live (CallsCall *call)
++{
++  CallsCallState state = calls_call_get_state (call);
++
++  return state != CALLS_CALL_STATE_DISCONNECTED && state != CALLS_CALL_STATE_UNKNOWN;
++}
++
++
++static gboolean
++on_hold_timer (gpointer data)
++{
++  CallsCallCues *self = data;
++
++  g_clear_object (&self->hold_event);
++  self->hold_event = play ("call-hold");
++  return G_SOURCE_CONTINUE;
++}
++
++
++static void
++stop_hold (CallsCallCues *self)
++{
++  g_clear_handle_id (&self->hold_timer, g_source_remove);
++  if (self->hold_event && lfb_event_get_state (self->hold_event) == LFB_EVENT_STATE_RUNNING)
++    lfb_event_end_feedback_async (self->hold_event, NULL, NULL, NULL);
++  g_clear_object (&self->hold_event);
++}
++
++
++/* Only the conversation the user is in, and never over a ringing call. */
++static void
++update_hold (CallsCallCues *self)
++{
++  GHashTableIter iter;
++  Track *track;
++  gboolean held = FALSE, ringing = FALSE;
++
++  g_hash_table_iter_init (&iter, self->tracks);
++  while (g_hash_table_iter_next (&iter, NULL, (gpointer *) &track)) {
++    CallsCallState state = calls_call_get_state (track->call);
++
++    held |= state == CALLS_CALL_STATE_ACTIVE && calls_call_get_remotely_held (track->call);
++    ringing |= state == CALLS_CALL_STATE_INCOMING;
++  }
++
++  if (!held || ringing || !g_settings_get_boolean (self->settings, "call-hold-tone")) {
++    stop_hold (self);
++  } else if (!self->hold_timer) {
++    on_hold_timer (self);
++    self->hold_timer = g_timeout_add_seconds (HOLD_REPEAT_SECONDS, on_hold_timer, self);
++  }
++}
++
++
++static gboolean
++other_live_call (CallsCallCues *self,
++                 Track         *ended)
++{
++  GHashTableIter iter;
++  Track *track;
++
++  g_hash_table_iter_init (&iter, self->tracks);
++  while (g_hash_table_iter_next (&iter, NULL, (gpointer *) &track)) {
++    if (track != ended && is_live (track->call))
++      return TRUE;
++  }
++  return FALSE;
++}
++
++
++static void
++play_end (CallsCallCues *self,
++          Track         *track)
++{
++  g_autoptr (LfbEvent) event = NULL;
++
++  if (track->end_done)
++    return;
++  track->end_done = TRUE;
++
++  if (!track->was_active) {
++    /* The other side ended an attempt. The sound theme decides. */
++    if (!calls_call_get_we_hung_up (track->call) && lfb_is_initted ()) {
++      event = lfb_event_new ("phone-hangup");
++      calls_call_cues_fire (event);
++    }
++    return;
++  }
++
++  if (!g_settings_get_boolean (self->settings, "call-end-tone") ||
++      track->voicemail || other_live_call (self, track))
++    return;
++
++  event = play ("call-end");
++}
++
++
++static void
++on_state (Track *track)
++{
++  CallsCallCues *self = track->owner;
++
++  switch (calls_call_get_state (track->call)) {
++  case CALLS_CALL_STATE_ALERTING:
++    /* The tone belongs to this stage. It says nothing about an answer, so it
++     * is never made up for once the stage has passed. */
++    if (!track->connect_done && !track->was_active &&
++        g_settings_get_boolean (self->settings, "call-connect-tone")) {
++      g_autoptr (LfbEvent) event = play ("call-connect");
++    }
++    track->connect_done = TRUE;
++    break;
++  case CALLS_CALL_STATE_ACTIVE:
++    track->was_active = TRUE;
++    break;
++  case CALLS_CALL_STATE_DISCONNECTED:
++    play_end (self, track);
++    break;
++  case CALLS_CALL_STATE_UNKNOWN:
++  case CALLS_CALL_STATE_HELD:
++  case CALLS_CALL_STATE_DIALING:
++  case CALLS_CALL_STATE_INCOMING:
++  default:
++    break;
++  }
++  update_hold (self);
++}
++
++
++static void
++on_remotely_held (Track *track)
++{
++  update_hold (track->owner);
++}
++
++
++static void
++track_free (gpointer data)
++{
++  Track *track = data;
++
++  g_signal_handlers_disconnect_by_data (track->call, track);
++  g_object_unref (track->call);
++  g_free (track);
++}
++
++
++static void
++on_call_added (CallsCallCues   *self,
++               CallsUiCallData *ui_call)
++{
++  Track *track = g_new0 (Track, 1);
++
++  track->owner = self;
++  track->call = g_object_ref (calls_ui_call_data_get_call (ui_call));
++  g_signal_connect_swapped (track->call, "notify::state", G_CALLBACK (on_state), track);
++  g_signal_connect_swapped (track->call, "notify::remotely-held",
++                            G_CALLBACK (on_remotely_held), track);
++  g_hash_table_insert (self->tracks, ui_call, track);
++  if (voicemail_number && !calls_call_get_inbound (track->call)) {
++    track->voicemail = g_strcmp0 (calls_call_get_id (track->call), voicemail_number) == 0;
++    forget_voicemail ();
++  }
++  /* The application can start in the middle of a call. */
++  if (is_live (track->call))
++    on_state (track);
++  else
++    track->end_done = TRUE;
++}
++
++
++static void
++on_call_removed (CallsCallCues   *self,
++                 CallsUiCallData *ui_call)
++{
++  g_hash_table_remove (self->tracks, ui_call);
++  update_hold (self);
++}
++
++
++static void
++calls_call_cues_dispose (GObject *object)
++{
++  CallsCallCues *self = CALLS_CALL_CUES (object);
++
++  stop_hold (self);
++  g_clear_pointer (&self->tracks, g_hash_table_unref);
++  g_clear_object (&self->settings);
++
++  G_OBJECT_CLASS (calls_call_cues_parent_class)->dispose (object);
++}
++
++
++static void
++calls_call_cues_class_init (CallsCallCuesClass *klass)
++{
++  G_OBJECT_CLASS (klass)->dispose = calls_call_cues_dispose;
++}
++
++
++static void
++calls_call_cues_init (CallsCallCues *self)
++{
++  CallsManager *manager = calls_manager_get_default ();
++  g_autoptr (GList) calls = calls_manager_get_calls (manager);
++
++  self->settings = g_settings_new ("org.gnome.Calls");
++  self->tracks = g_hash_table_new_full (NULL, NULL, NULL, track_free);
++  g_signal_connect_object (self->settings, "changed::call-hold-tone",
++                           G_CALLBACK (update_hold), self, G_CONNECT_SWAPPED);
++  g_signal_connect_object (manager, "ui-call-added",
++                           G_CALLBACK (on_call_added), self, G_CONNECT_SWAPPED);
++  g_signal_connect_object (manager, "ui-call-removed",
++                           G_CALLBACK (on_call_removed), self, G_CONNECT_SWAPPED);
++  for (GList *it = calls; it; it = it->next)
++    on_call_added (self, it->data);
++}
++
++
++CallsCallCues *
++calls_call_cues_new (void)
++{
++  return g_object_new (CALLS_TYPE_CALL_CUES, NULL);
++}
+diff --git a/src/calls-call-cues.h b/src/calls-call-cues.h
+new file mode 100644
+index 0000000..1db25f8
+--- /dev/null
++++ b/src/calls-call-cues.h
+@@ -0,0 +1,20 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#pragma once
++
++#include <glib-object.h>
++
++#define LIBFEEDBACK_USE_UNSTABLE_API
++#include <libfeedback.h>
++
++G_BEGIN_DECLS
++
++#define CALLS_TYPE_CALL_CUES (calls_call_cues_get_type ())
++
++G_DECLARE_FINAL_TYPE (CallsCallCues, calls_call_cues, CALLS, CALL_CUES, GObject)
++
++CallsCallCues *calls_call_cues_new            (void);
++void           calls_call_cues_note_voicemail (const char *number);
++void           calls_call_cues_fire           (LfbEvent *event);
++char          *calls_call_cues_dup_sound      (const char *name);
++
++G_END_DECLS
+diff --git a/src/calls-call.c b/src/calls-call.c
+index cd4db91..4f5bfe7 100644
+--- a/src/calls-call.c
++++ b/src/calls-call.c
+@@ -55,6 +55,7 @@ enum {
+   PROP_INCOMING_DISPOSITION,
+   PROP_FORWARDED,
+   PROP_HD,
++  PROP_REMOTELY_HELD,
+   PROP_PROTOCOL,
+   PROP_CALL_TYPE,
+   PROP_ENCRYPTED,
+@@ -77,6 +78,7 @@ typedef struct {
+   gboolean       inbound;
+   gboolean       forwarded;
+   gboolean       hd;
++  gboolean       remotely_held;
+   gboolean       encrypted;
+   CallsCallType  call_type;
+   gboolean       hung_up;
+@@ -187,6 +189,10 @@ calls_call_get_property (GObject    *object,
+     g_value_set_boolean (value, calls_call_get_hd (self));
+     break;
+ 
++  case PROP_REMOTELY_HELD:
++    g_value_set_boolean (value, calls_call_get_remotely_held (self));
++    break;
++
+   case PROP_STATE:
+     g_value_set_enum (value, calls_call_get_state (self));
+     break;
+@@ -309,6 +315,16 @@ calls_call_class_init (CallsCallClass *klass)
+                           FALSE,
+                           G_PARAM_READABLE | G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS);
+ 
++  /**
++   * CallsCall:remotely-held: (attributes org.gtk.Property.get=calls_call_get_remotely_held)
++   *
++   * %TRUE while the other side holds this call. The own hold is a state.
++   */
++  properties[PROP_REMOTELY_HELD] =
++    g_param_spec_boolean ("remotely-held", "", "",
++                          FALSE,
++                          G_PARAM_READABLE | G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS);
++
+   /**
+    * CallsCall:state: (attributes org.gtk.Property.get=calls_call_get_state org.gtk.Property.set=calls_call_set_state)
+    *
+@@ -644,6 +660,44 @@ calls_call_set_hd (CallsCall *self,
+ }
+ 
+ 
++/**
++ * calls_call_get_remotely_held: (attributes org.gtk.Method.get_property=remotely-held)
++ * @self: a #CallsCall
++ *
++ * Returns: %TRUE while the other side holds this call
++ */
++gboolean
++calls_call_get_remotely_held (CallsCall *self)
++{
++  CallsCallPrivate *priv = calls_call_get_instance_private (self);
++
++  g_return_val_if_fail (CALLS_IS_CALL (self), FALSE);
++
++  return priv->remotely_held;
++}
++
++
++/**
++ * calls_call_set_remotely_held:
++ * @self: a #CallsCall
++ * @held: whether the other side holds this call
++ */
++void
++calls_call_set_remotely_held (CallsCall *self,
++                              gboolean   held)
++{
++  CallsCallPrivate *priv = calls_call_get_instance_private (self);
++
++  g_return_if_fail (CALLS_IS_CALL (self));
++
++  if (priv->remotely_held == !!held)
++    return;
++
++  priv->remotely_held = !!held;
++  g_object_notify_by_pspec (G_OBJECT (self), properties[PROP_REMOTELY_HELD]);
++}
++
++
+ /**
+  * calls_call_set_state: (attributes org.gtk.Method.set_property=state org.gtk.Method.signal=state-changed)
+  * @self: a #CallsCall
+diff --git a/src/calls-call.h b/src/calls-call.h
+index 26fc296..ff8cfd7 100644
+--- a/src/calls-call.h
++++ b/src/calls-call.h
+@@ -104,6 +104,9 @@ void           calls_call_mark_forwarded         (CallsCall *self);
+ gboolean       calls_call_get_yielded            (CallsCall *self);
+ void           calls_call_mark_yielded           (CallsCall *self);
+ gboolean       calls_call_get_hd                 (CallsCall *self);
++gboolean       calls_call_get_remotely_held      (CallsCall *self);
++void           calls_call_set_remotely_held      (CallsCall *self,
++                                                  gboolean   held);
+ void           calls_call_set_hd                 (CallsCall *self,
+                                                   gboolean   hd);
+ CallsCallState calls_call_get_state              (CallsCall *self);
+diff --git a/src/calls-manager.c b/src/calls-manager.c
+index 328c3dd..f180329 100644
+--- a/src/calls-manager.c
++++ b/src/calls-manager.c
+@@ -42,8 +42,6 @@
+ #include <glib/gi18n.h>
+ #include <libpeas.h>
+ 
+-#define LIBFEEDBACK_USE_UNSTABLE_API
+-#include <libfeedback.h>
+ 
+ 
+ /**
+@@ -468,13 +466,6 @@ remove_call (CallsManager *self, CallsCall *call, gchar *reason, CallsOrigin *or
+ 
+   /* Preserve the ordinary display interval for remote or uncertain ends. */
+   queue_removal (self, call, DELAY_CALL_REMOVE_MS);
+-
+-  /* Notify that remote side hung up */
+-  if (!calls_call_get_we_hung_up (call) && lfb_is_initted ()) {
+-    LfbEvent *event = lfb_event_new ("phone-hangup");
+-
+-    lfb_event_trigger_feedback_async (event, NULL, NULL, NULL);
+-  }
+ }
+ #undef DELAY_CALL_REMOVE_MS
+ 
+diff --git a/src/calls-new-call-box.c b/src/calls-new-call-box.c
+index ecb3841..bbd4947 100644
+--- a/src/calls-new-call-box.c
++++ b/src/calls-new-call-box.c
+@@ -25,6 +25,7 @@
+ #define G_LOG_DOMAIN "CallsNewCallBox"
+ 
+ #include "calls-account.h"
++#include "calls-call-cues.h"
+ #include "calls-emergency-call-types.h"
+ #include "calls-emergency-dial.h"
+ #include "calls-main-window.h"
+diff --git a/src/calls-ui-call-data.c b/src/calls-ui-call-data.c
+index 1eec30e..3482290 100644
+--- a/src/calls-ui-call-data.c
++++ b/src/calls-ui-call-data.c
+@@ -1266,6 +1266,21 @@ calls_ui_call_data_dup_origin_name (CallsUiCallData *self)
+ }
+ 
+ 
++/**
++ * calls_ui_call_data_get_call:
++ * @self: a #CallsUiCallData
++ *
++ * Returns: (transfer none): the call behind this data
++ */
++CallsCall *
++calls_ui_call_data_get_call (CallsUiCallData *self)
++{
++  g_return_val_if_fail (CALLS_IS_UI_CALL_DATA (self), NULL);
++
++  return self->call;
++}
++
++
+ /**
+  * calls_ui_call_data_get_forwarded:
+  * @self: a #CallsUiCallData
+diff --git a/src/calls-ui-call-data.h b/src/calls-ui-call-data.h
+index 0b55d91..b9b6c46 100644
+--- a/src/calls-ui-call-data.h
++++ b/src/calls-ui-call-data.h
+@@ -53,6 +53,7 @@ gboolean      calls_ui_call_data_get_ui_active     (CallsUiCallData *self);
+ CallsCallType calls_ui_call_data_get_call_type     (CallsUiCallData *self);
+ const char   *calls_ui_call_data_get_origin_id     (CallsUiCallData *self);
+ char         *calls_ui_call_data_dup_origin_name   (CallsUiCallData *self);
++CallsCall    *calls_ui_call_data_get_call          (CallsUiCallData *self);
+ gboolean      calls_ui_call_data_get_forwarded     (CallsUiCallData *self);
+ 
+ CuiCallState  calls_call_state_to_cui_call_state   (CallsCallState state);
+diff --git a/src/calls-voicemail.inc b/src/calls-voicemail.inc
+index e40d29c..3140e5f 100644
+--- a/src/calls-voicemail.inc
++++ b/src/calls-voicemail.inc
+@@ -404,12 +404,14 @@ mail_checked (gboolean current, gpointer data)
+     view->dialing = FALSE;
+     if (self->dial_revision == request->dial_revision && !self->rebuilding &&
+         !view->dialog && !self->chooser) {
+-      if (current && view->revision == request->revision && mail_can_listen (self, line))
++      if (current && view->revision == request->revision && mail_can_listen (self, line)) {
++        calls_call_cues_note_voicemail (mail_number (view, line));
+         calls_origin_dial (line->origin, mail_number (view, line));
+-      else
++      } else {
+         calls_message_source_emit_message (CALLS_MESSAGE_SOURCE (calls_manager_get_default ()),
+                                           _("Voicemail access could not be verified. Check the line."),
+                                           GTK_MESSAGE_WARNING);
++      }
+     }
+     mail_render (self);
+   }
+diff --git a/src/meson.build b/src/meson.build
+index 7e37821..ec45bc9 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -95,6 +95,7 @@ calls_sources = files(
+   'calls-call-record.c',
+   'calls-callback-reminder.c',
+   'calls-call-accent.c',
++  'calls-call-cues.c',
+   'calls-call-duration.c',
+   'calls-call-keys.c',
+   'calls-call-selector-item.c',
+diff --git a/tests/fake-feedbackd.h b/tests/fake-feedbackd.h
+new file mode 100644
+index 0000000..0a6c0e9
+--- /dev/null
++++ b/tests/fake-feedbackd.h
+@@ -0,0 +1,276 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * The D-Bus side of feedbackd 0.8 for tests: it writes down what it was asked
++ * to do. It has its own thread, because libfeedback also makes blocking calls.
++ * The real libfeedback talks to it. Each feedback is over after a
++ * moment, unless its timeout is 0: that one runs until it is ended. */
++#pragma once
++
++#include <gio/gio.h>
++
++typedef struct {
++  GTestDBus       *sandbox;
++  GDBusConnection *bus;
++  GDBusConnection *haptic_bus;
++  const char      *profile;
++  GString         *log;
++  guint32          last;
++  GHashTable      *running;
++  guint            sounds;    /* still playing by themselves */
++  GMutex           lock;      /* of the log and both counters above */
++  GMainContext    *context;
++  GMainLoop       *loop;
++  GThread         *thread;
++} FakeFeedbackd;
++
++static const char fake_xml[] =
++  "<node>"
++  " <interface name='org.sigxcpu.Feedback'>"
++  "  <property name='Profile' type='s' access='readwrite'/>"
++  "  <method name='TriggerFeedback'><arg type='s'/><arg type='s'/><arg type='a{sv}'/><arg type='i'/>"
++  "   <arg type='u' direction='out'/></method>"
++  "  <method name='EndFeedback'><arg type='u'/></method>"
++  "  <signal name='FeedbackEnded'><arg type='u'/><arg type='u'/></signal>"
++  " </interface>"
++  " <interface name='org.sigxcpu.Feedback.Haptic'>"
++  "  <method name='Vibrate'><arg type='s'/><arg type='a(du)'/><arg type='b' direction='out'/></method>"
++  " </interface>"
++  "</node>";
++
++
++static void
++fake_ended (FakeFeedbackd *self, guint32 id, guint reason)
++{
++  if (g_hash_table_remove (self->running, GUINT_TO_POINTER (id)))
++    g_dbus_connection_emit_signal (self->bus, NULL, "/org/sigxcpu/Feedback", "org.sigxcpu.Feedback",
++                                   "FeedbackEnded", g_variant_new ("(uu)", id, reason), NULL);
++}
++
++
++typedef struct {
++  FakeFeedbackd *self;
++  guint32        id;
++} FakeSound;
++
++
++static gboolean
++fake_sound_over (gpointer data)
++{
++  FakeSound *sound = data;
++
++  g_mutex_lock (&sound->self->lock);
++  fake_ended (sound->self, sound->id, 0);
++  sound->self->sounds--;
++  g_mutex_unlock (&sound->self->lock);
++  g_free (sound);
++  return G_SOURCE_REMOVE;
++}
++
++
++static void
++fake_method (GDBusConnection *bus, const char *sender, const char *path, const char *iface,
++             const char *method, GVariant *parameters, GDBusMethodInvocation *invocation,
++             gpointer data)
++{
++  FakeFeedbackd *self = data;
++
++  g_mutex_lock (&self->lock);
++  if (g_str_equal (method, "TriggerFeedback")) {
++    g_autoptr (GVariant) hints = NULL;
++    const char *event, *sound = NULL, *profile = NULL;
++    g_autofree char *name = NULL;
++    int timeout;
++
++    g_variant_get (parameters, "(&s&s@a{sv}i)", NULL, &event, &hints, &timeout);
++    g_variant_lookup (hints, "sound-file", "&s", &sound);
++    g_variant_lookup (hints, "profile", "&s", &profile);
++    name = sound ? g_path_get_basename (sound) : g_strdup ("-");
++    if (sound)
++      g_assert_true (g_file_test (sound, G_FILE_TEST_IS_REGULAR));
++    g_string_append_printf (self->log, "%s:%s%s%s ", event, name, profile ? "@" : "",
++                            profile ? profile : "");
++    g_hash_table_add (self->running, GUINT_TO_POINTER (++self->last));
++    g_dbus_method_invocation_return_value (invocation, g_variant_new ("(u)", self->last));
++    if (timeout != 0) {
++      g_autoptr (GSource) source = NULL;
++      FakeSound *over = g_new (FakeSound, 1);
++
++      over->self = self;
++      over->id = self->last;
++      self->sounds++;
++      source = g_timeout_source_new (60);
++      g_source_set_callback (source, fake_sound_over, over, NULL);
++      g_source_attach (source, self->context);
++    }
++  } else if (g_str_equal (method, "EndFeedback")) {
++    guint32 id;
++
++    g_variant_get (parameters, "(u)", &id);
++    if (g_hash_table_contains (self->running, GUINT_TO_POINTER (id)))
++      g_string_append (self->log, "end ");
++    g_dbus_method_invocation_return_value (invocation, NULL);
++    fake_ended (self, id, 2);
++  } else {
++    g_autoptr (GVariant) pattern = NULL;
++
++    g_assert_cmpstr (method, ==, "Vibrate");
++    g_variant_get (parameters, "(&s@a(du))", NULL, &pattern);
++    g_string_append_printf (self->log, "vibrate%" G_GSIZE_FORMAT " ", g_variant_n_children (pattern));
++    g_dbus_method_invocation_return_value (invocation, g_variant_new ("(b)", TRUE));
++  }
++  g_mutex_unlock (&self->lock);
++}
++
++
++static GVariant *
++fake_property (GDBusConnection *bus, const char *sender, const char *path, const char *iface,
++               const char *name, GError **error, gpointer data)
++{
++  FakeFeedbackd *self = data;
++
++  return g_variant_new_string (self->profile);
++}
++
++
++static gboolean
++fake_set_property (GDBusConnection *bus, const char *sender, const char *path, const char *iface,
++                   const char *name, GVariant *value, GError **error, gpointer data)
++{
++  return TRUE;
++}
++
++
++static gpointer
++fake_run (gpointer data)
++{
++  static const GDBusInterfaceVTable vtable = { fake_method, fake_property, fake_set_property, { 0 } };
++  FakeFeedbackd *self = data;
++  g_autoptr (GDBusNodeInfo) node = g_dbus_node_info_new_for_xml (fake_xml, NULL);
++  g_autoptr (GError) error = NULL;
++
++  /* The objects answer in the context in which they were registered. */
++  g_main_context_push_thread_default (self->context);
++  for (guint i = 0; i < 2; i++) {
++    g_dbus_connection_register_object (self->bus, "/org/sigxcpu/Feedback", node->interfaces[i],
++                                       &vtable, self, NULL, &error);
++    g_assert_no_error (error);
++  }
++  g_variant_unref (g_dbus_connection_call_sync (self->bus, "org.freedesktop.DBus", "/",
++                                                "org.freedesktop.DBus", "RequestName",
++                                                g_variant_new ("(su)", "org.sigxcpu.Feedback", 0u),
++                                                NULL, G_DBUS_CALL_FLAGS_NONE, -1, NULL, &error));
++  g_assert_no_error (error);
++  g_main_loop_run (self->loop);
++  g_main_context_pop_thread_default (self->context);
++  return NULL;
++}
++
++
++static void
++fake_feedbackd_up (FakeFeedbackd *self)
++{
++  g_autoptr (GError) error = NULL;
++  g_autofree char *display = g_strdup (g_getenv ("DISPLAY"));
++  g_autofree char *runtime = g_strdup (g_getenv ("XDG_RUNTIME_DIR"));
++
++  self->sandbox = g_test_dbus_new (G_TEST_DBUS_NONE);
++  g_test_dbus_up (self->sandbox);
++  /* The private bus takes these away. */
++  if (display)
++    g_setenv ("DISPLAY", display, TRUE);
++  if (runtime)
++    g_setenv ("XDG_RUNTIME_DIR", runtime, TRUE);
++  g_setenv ("GDK_DISABLE", "gl,vulkan", TRUE);
++  g_setenv ("DBUS_SYSTEM_BUS_ADDRESS", g_test_dbus_get_bus_address (self->sandbox), TRUE);
++  self->profile = "full";
++  self->log = g_string_new (NULL);
++  self->running = g_hash_table_new (NULL, NULL);
++  self->bus = g_dbus_connection_new_for_address_sync (g_test_dbus_get_bus_address (self->sandbox),
++                                                      G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT |
++                                                      G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION,
++                                                      NULL, NULL, &error);
++  g_assert_no_error (error);
++  g_mutex_init (&self->lock);
++  self->context = g_main_context_new ();
++  self->loop = g_main_loop_new (self->context, FALSE);
++  self->thread = g_thread_new ("feedbackd", fake_run, self);
++  /* Ready when it answers. */
++  for (gboolean ready = FALSE; !ready;) {
++    g_autoptr (GVariant) owned =
++      g_dbus_connection_call_sync (self->bus, "org.freedesktop.DBus", "/", "org.freedesktop.DBus",
++                                   "NameHasOwner", g_variant_new ("(s)", "org.sigxcpu.Feedback"),
++                                   G_VARIANT_TYPE ("(b)"), G_DBUS_CALL_FLAGS_NONE, -1, NULL, &error);
++
++    g_assert_no_error (error);
++    g_variant_get (owned, "(b)", &ready);
++  }
++}
++
++
++static G_GNUC_UNUSED void
++fake_set_profile (FakeFeedbackd *self, const char *profile)
++{
++  GVariantBuilder fields;
++
++  self->profile = profile;
++  g_variant_builder_init (&fields, G_VARIANT_TYPE_VARDICT);
++  g_variant_builder_add (&fields, "{sv}", "Profile", g_variant_new_string (profile));
++  g_dbus_connection_emit_signal (self->bus, NULL, "/org/sigxcpu/Feedback",
++                                 "org.freedesktop.DBus.Properties", "PropertiesChanged",
++                                 g_variant_new ("(sa{sv}as)", "org.sigxcpu.Feedback", &fields, NULL),
++                                 NULL);
++}
++
++
++static G_GNUC_UNUSED void
++fake_wait (guint ms)
++{
++  gint64 end = g_get_monotonic_time () + (gint64) ms * 1000;
++
++  while (g_get_monotonic_time () < end) {
++    if (!g_main_context_iteration (NULL, FALSE))
++      g_usleep (1000);
++  }
++}
++
++
++/* At least this time, so nothing unexpected can hide. On a busy computer an
++ * expected request and the end of a short sound may take longer. */
++static void
++fake_expect (FakeFeedbackd *self, guint ms, const char *expected)
++{
++  gint64 end = g_get_monotonic_time () + 10 * G_TIME_SPAN_SECOND;
++  gboolean settled = FALSE;
++
++  fake_wait (ms);
++  while (!settled && g_get_monotonic_time () < end) {
++    g_mutex_lock (&self->lock);
++    settled = !self->sounds && g_str_equal (self->log->str, expected);
++    g_mutex_unlock (&self->lock);
++    fake_wait (settled ? 30 : 10);
++  }
++  g_mutex_lock (&self->lock);
++  g_assert_cmpstr (self->log->str, ==, expected);
++  g_string_truncate (self->log, 0);
++  g_mutex_unlock (&self->lock);
++}
++
++
++static void
++fake_feedbackd_down (FakeFeedbackd *self)
++{
++  g_autoptr (GDBusConnection) session = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
++
++  /* GTK keeps its connection for the whole process, so do not wait for it. */
++  if (session)
++    g_dbus_connection_set_exit_on_close (session, FALSE);
++  g_main_loop_quit (self->loop);
++  g_thread_join (self->thread);
++  g_main_loop_unref (self->loop);
++  g_main_context_unref (self->context);
++  g_dbus_connection_close_sync (self->bus, NULL, NULL);
++  g_clear_object (&self->bus);
++  g_string_free (self->log, TRUE);
++  g_hash_table_unref (self->running);
++  g_test_dbus_stop (self->sandbox);
++}
+diff --git a/tests/meson.build b/tests/meson.build
+index 7305419..6ba084a 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -95,6 +95,21 @@ test(
+   depends: [history_ring, compiled],
+ )
+ 
++call_cues = executable(
++  'call-cues',
++  ['test-call-cues.c', 'mock-call.c'],
++  include_directories: [calls_includes],
++  dependencies: calls_deps,
++  link_with: [calls_vala, libcalls],
++)
++test(
++  'call-cues',
++  call_cues,
++  env: test_env + ['CALLS_SOUNDS_DIR=@0@/data/sounds'.format(meson.project_build_root())],
++  depends: [call_sounds, compiled],
++  timeout: 180,
++)
++
+ tests = [
+   ['contacts', ['test-contacts.c']],
+   ['contact-action', ['test-contact-action.c']],
+diff --git a/tests/test-call-cues.c b/tests/test-call-cues.c
+new file mode 100644
+index 0000000..5edcf0f
+--- /dev/null
++++ b/tests/test-call-cues.c
+@@ -0,0 +1,198 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * From the state of a call to the request feedbackd receives. */
++
++#include "calls-call-cues.h"
++#include "calls-manager.h"
++#include "calls-ui-call-data.h"
++#include "fake-feedbackd.h"
++#include "mock-call.h"
++
++#include <gtk/gtk.h>
++
++#define WAIT 150
++
++static FakeFeedbackd fbd;
++
++typedef struct {
++  CallsCall       *call;
++  CallsUiCallData *ui;
++} Item;
++
++
++static Item
++add (gboolean inbound, const char *id, CallsCallState state)
++{
++  Item item;
++
++  item.call = g_object_new (CALLS_TYPE_MOCK_CALL, "inbound", inbound, "id", id,
++                            "call-type", CALLS_CALL_TYPE_CELLULAR, NULL);
++  calls_call_set_state (item.call, state);
++  item.ui = calls_ui_call_data_new (item.call, "one");
++  g_signal_emit_by_name (calls_manager_get_default (), "ui-call-added", item.ui, NULL);
++  return item;
++}
++
++
++static void
++drop (Item *item)
++{
++  g_signal_emit_by_name (calls_manager_get_default (), "ui-call-removed", item->ui, NULL);
++  g_clear_object (&item->ui);
++  g_clear_object (&item->call);
++}
++
++
++static void
++test_connect (void)
++{
++  g_autoptr (GSettings) settings = g_settings_new ("org.gnome.Calls");
++  g_autoptr (CallsCallCues) cues = calls_call_cues_new ();
++  Item item = add (FALSE, "1", CALLS_CALL_STATE_DIALING);
++
++  /* Off is the default. Switching it on later is not for a passed stage. */
++  calls_call_set_state (item.call, CALLS_CALL_STATE_ALERTING);
++  g_settings_set_boolean (settings, "call-connect-tone", TRUE);
++  calls_call_set_state (item.call, CALLS_CALL_STATE_DIALING);
++  calls_call_set_state (item.call, CALLS_CALL_STATE_ALERTING);
++  fake_expect (&fbd, WAIT, "");
++  drop (&item);
++
++  item = add (FALSE, "1", CALLS_CALL_STATE_DIALING);
++  fake_expect (&fbd, WAIT, "");
++  calls_call_set_state (item.call, CALLS_CALL_STATE_ALERTING);
++  fake_expect (&fbd, WAIT, "x-gnome-calls-cue:call-connect.wav ");
++  /* The same stage twice is one tone. */
++  calls_call_set_state (item.call, CALLS_CALL_STATE_DIALING);
++  calls_call_set_state (item.call, CALLS_CALL_STATE_ALERTING);
++  fake_expect (&fbd, WAIT, "");
++  calls_call_set_state (item.call, CALLS_CALL_STATE_ACTIVE);
++  drop (&item);
++
++  /* Answered at once: the stage never happened. */
++  item = add (FALSE, "1", CALLS_CALL_STATE_DIALING);
++  calls_call_set_state (item.call, CALLS_CALL_STATE_ACTIVE);
++  fake_expect (&fbd, WAIT, "");
++  drop (&item);
++  g_settings_reset (settings, "call-connect-tone");
++}
++
++
++static void
++test_end (void)
++{
++  g_autoptr (GSettings) settings = g_settings_new ("org.gnome.Calls");
++  g_autoptr (CallsCallCues) cues = calls_call_cues_new ();
++  Item item, other;
++
++  for (guint inbound = 0; inbound < 2; inbound++) {
++    item = add (inbound, "1", inbound ? CALLS_CALL_STATE_INCOMING : CALLS_CALL_STATE_DIALING);
++    calls_call_set_state (item.call, CALLS_CALL_STATE_ACTIVE);
++    fake_expect (&fbd, WAIT, "");
++    calls_call_set_state (item.call, CALLS_CALL_STATE_DISCONNECTED);
++    fake_expect (&fbd, WAIT, "x-gnome-calls-cue:call-end.wav ");
++    g_object_notify (G_OBJECT (item.call), "state");
++    fake_expect (&fbd, WAIT, "");
++    drop (&item);
++  }
++
++  /* An unanswered attempt is not a conversation. */
++  item = add (FALSE, "1", CALLS_CALL_STATE_ALERTING);
++  calls_call_set_state (item.call, CALLS_CALL_STATE_DISCONNECTED);
++  fake_expect (&fbd, WAIT, "phone-hangup:- ");
++  drop (&item);
++
++  /* The user goes on talking with somebody else. */
++  other = add (FALSE, "2", CALLS_CALL_STATE_HELD);
++  item = add (FALSE, "1", CALLS_CALL_STATE_ACTIVE);
++  calls_call_set_state (item.call, CALLS_CALL_STATE_DISCONNECTED);
++  fake_expect (&fbd, WAIT, "");
++  drop (&item);
++  drop (&other);
++
++  /* The voicemail: exactly the call which was dialled as such. */
++  calls_call_cues_note_voicemail ("5555");
++  item = add (FALSE, "5555", CALLS_CALL_STATE_DIALING);
++  calls_call_set_state (item.call, CALLS_CALL_STATE_ACTIVE);
++  calls_call_set_state (item.call, CALLS_CALL_STATE_DISCONNECTED);
++  fake_expect (&fbd, WAIT, "");
++  drop (&item);
++  item = add (FALSE, "5555", CALLS_CALL_STATE_ACTIVE);
++  calls_call_set_state (item.call, CALLS_CALL_STATE_DISCONNECTED);
++  fake_expect (&fbd, WAIT, "x-gnome-calls-cue:call-end.wav ");
++  drop (&item);
++
++  g_settings_set_boolean (settings, "call-end-tone", FALSE);
++  item = add (FALSE, "1", CALLS_CALL_STATE_ACTIVE);
++  calls_call_set_state (item.call, CALLS_CALL_STATE_DISCONNECTED);
++  fake_expect (&fbd, WAIT, "");
++  drop (&item);
++  g_settings_reset (settings, "call-end-tone");
++}
++
++
++static void
++test_hold (void)
++{
++  g_autoptr (GSettings) settings = g_settings_new ("org.gnome.Calls");
++  g_autoptr (CallsCallCues) cues = calls_call_cues_new ();
++  const char *tone = "x-gnome-calls-cue:call-hold.wav ";
++  Item item = add (FALSE, "1", CALLS_CALL_STATE_ACTIVE);
++  Item caller;
++
++  calls_call_set_remotely_held (item.call, TRUE);
++  fake_expect (&fbd, WAIT, tone);
++  /* Ten seconds later again, and only then. */
++  fake_expect (&fbd, 9000, "");
++  fake_expect (&fbd, 1500, tone);
++
++  /* Another caller has the word, then the tone returns. */
++  caller = add (TRUE, "2", CALLS_CALL_STATE_INCOMING);
++  fake_expect (&fbd, WAIT, "");
++  drop (&caller);
++  fake_expect (&fbd, WAIT, tone);
++
++  /* The own hold is no news for the person who pressed it. */
++  calls_call_set_state (item.call, CALLS_CALL_STATE_HELD);
++  fake_expect (&fbd, WAIT, "");
++  calls_call_set_state (item.call, CALLS_CALL_STATE_ACTIVE);
++  fake_expect (&fbd, WAIT, tone);
++  calls_call_set_remotely_held (item.call, FALSE);
++  fake_expect (&fbd, WAIT, "");
++
++  calls_call_set_remotely_held (item.call, TRUE);
++  fake_expect (&fbd, WAIT, tone);
++  g_settings_set_boolean (settings, "call-hold-tone", FALSE);
++  fake_expect (&fbd, WAIT, "");
++  g_settings_reset (settings, "call-hold-tone");
++  fake_expect (&fbd, WAIT, tone);
++
++  /* Nothing is left after the end of the call. */
++  calls_call_set_state (item.call, CALLS_CALL_STATE_DISCONNECTED);
++  fake_expect (&fbd, WAIT, "x-gnome-calls-cue:call-end.wav ");
++  drop (&item);
++  fake_expect (&fbd, 10500, "");
++}
++
++
++int
++main (int argc, char **argv)
++{
++  g_autoptr (GError) error = NULL;
++  int status;
++
++  g_test_init (&argc, &argv, NULL);
++  fake_feedbackd_up (&fbd);
++  gtk_init ();
++  lfb_init ("org.gnome.Calls", &error);
++  g_assert_no_error (error);
++
++  g_test_add_func ("/Calls/cues/connect", test_connect);
++  g_test_add_func ("/Calls/cues/end", test_end);
++  g_test_add_func ("/Calls/cues/hold", test_hold);
++  status = g_test_run ();
++
++  lfb_uninit ();
++  fake_feedbackd_down (&fbd);
++  return status;
++}

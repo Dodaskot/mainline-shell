@@ -1,0 +1,110 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 08:15:26 +0100
+Subject: [PATCH] mm: Take the country of a SIM from its home operator
+
+A service may keep the IMSI to itself. Then no country was known, and a
+number without a country code stayed apart from the contact and from the
+conversation with the same number. The home operator of the card tells the
+country as well. It can become known some time after the card.
+
+Group: 2
+---
+ src/mm/chatty-mm-account.c | 27 ++++++++++++++++++++++-----
+ tests/mm-account.c         | 10 ++++++++--
+ 2 files changed, 30 insertions(+), 7 deletions(-)
+
+diff --git a/src/mm/chatty-mm-account.c b/src/mm/chatty-mm-account.c
+index 35cc5fd..2806b94 100644
+--- a/src/mm/chatty-mm-account.c
++++ b/src/mm/chatty-mm-account.c
+@@ -299,6 +299,19 @@ mm_device_new_generation (ChattyMmDevice *device)
+   device->session_line_id = g_uuid_string_random ();
+ }
+ 
++/* A service may keep the subscriber number to itself. The home operator of
++ * the card tells the country as well. */
++static const char *
++mm_sim_country (MMSim *sim)
++{
++  const char *mcc = sim ? mm_sim_get_imsi (sim) : NULL;
++
++  if (sim && (!mcc || !*mcc))
++    mcc = mm_sim_get_operator_identifier (sim);
++
++  return mcc && *mcc ? get_country_iso_for_mcc (mcc) : NULL;
++}
++
+ static void
+ mm_sim_changed (GDBusProxy          *proxy,
+                 GVariant            *changed,
+@@ -323,6 +336,13 @@ mm_sim_changed (GDBusProxy          *proxy,
+   operator_name = g_variant_lookup_value (changed, "OperatorName", NULL);
+   if (operator_name || (invalidated && g_strv_contains (invalidated, "OperatorName")))
+     mm_lines_changed (device->account);
++  /* The service learns the home operator some time after the card. */
++  if (g_variant_lookup (changed, "OperatorIdentifier", "&s", NULL)) {
++    const char *country = mm_sim_country (device->sim);
++
++    if (country)
++      chatty_settings_set_country_iso_code (chatty_settings_get_default (), country);
++  }
+ }
+ 
+ static void
+@@ -1530,10 +1550,7 @@ sms_display_text (MMSms *sms)
+ static const char *
+ mm_device_country (ChattyMmDevice *device)
+ {
+-  const char *code = NULL;
+-
+-  if (device->sim && mm_sim_get_imsi (device->sim))
+-    code = get_country_iso_for_mcc (mm_sim_get_imsi (device->sim));
++  const char *code = mm_sim_country (device->sim);
+ 
+   if (code && *code)
+     return code;
+@@ -2339,7 +2356,7 @@ mm_object_added_cb (ChattyMmAccount *self,
+     if (!device->sim)
+       mm_device_bind_sim (device, sim);
+ 
+-    code = get_country_iso_for_mcc (mm_sim_get_imsi (sim));
++    code = mm_sim_country (sim);
+ 
+     if (code && *code)
+       chatty_settings_set_country_iso_code (settings, code);
+diff --git a/tests/mm-account.c b/tests/mm-account.c
+index 5336963..441e4f0 100644
+--- a/tests/mm-account.c
++++ b/tests/mm-account.c
+@@ -247,10 +247,13 @@ test_sms_line_country (void)
+   g_autoptr (ChattyMmDevice) german = chatty_mm_device_new ();
+   g_autoptr (ChattyMmDevice) ukrainian = chatty_mm_device_new ();
+   g_autoptr (ChattyMmDevice) empty = chatty_mm_device_new ();
++  g_autoptr (ChattyMmDevice) austrian = chatty_mm_device_new ();
++  /* The last service keeps the subscriber number to itself. */
+   const struct {
+     ChattyMmDevice *device;
+-    const char *imsi;
+-  } lines[] = { { german, "262010000000000" }, { ukrainian, "255010000000000" } };
++    const char *imsi, *operator;
++  } lines[] = { { german, "262010000000000", "" }, { ukrainian, "255010000000000", "26201" },
++                { austrian, "", "23201" } };
+   g_autofree char *one = NULL;
+   g_autofree char *two = NULL;
+ 
+@@ -261,11 +264,14 @@ test_sms_line_country (void)
+ 
+     g_dbus_proxy_set_cached_property (G_DBUS_PROXY (sim), "Imsi",
+                                       g_variant_new_string (lines[i].imsi));
++    g_dbus_proxy_set_cached_property (G_DBUS_PROXY (sim), "OperatorIdentifier",
++                                      g_variant_new_string (lines[i].operator));
+     lines[i].device->sim = sim;
+   }
+ 
+   g_assert_cmpstr (mm_device_country (german), ==, "DE");
+   g_assert_cmpstr (mm_device_country (ukrainian), ==, "UA");
++  g_assert_cmpstr (mm_device_country (austrian), ==, "AT");
+   g_assert_cmpstr (mm_device_country (empty), ==,
+                    chatty_settings_get_country_iso_code (chatty_settings_get_default ()));
+   one = chatty_utils_check_phonenumber ("050 1234567", mm_device_country (german));

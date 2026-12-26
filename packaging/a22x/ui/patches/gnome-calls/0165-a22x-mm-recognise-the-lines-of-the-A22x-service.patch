@@ -1,0 +1,133 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 08:04:35 +0100
+Subject: [PATCH] mm: recognise the lines of the A22x service by what they can
+ do
+
+The service gives its two modems different plugin names, "a22x" and
+"a22x-ipc1". Calls compared the name with the first one only, so calls of
+the second SIM card had no line name on the call screen, no hold, no second
+call, no reply by SMS and no audio controls of the service.
+
+Every line of the service has the property A22xCallManagement. Look for it
+instead of a name. The tests gave both lines one name and did not notice; now
+they use the names of the service.
+---
+ plugins/provider/mm/calls-mm-origin.c | 23 +++++++++++++++++------
+ tests/test-mm-add-call.c              |  2 +-
+ tests/test-mm-draft.c                 |  5 ++++-
+ tests/test-mm-quiet.c                 |  7 ++++++-
+ 4 files changed, 28 insertions(+), 9 deletions(-)
+
+diff --git a/plugins/provider/mm/calls-mm-origin.c b/plugins/provider/mm/calls-mm-origin.c
+index 39e79b8..2e1ed01 100644
+--- a/plugins/provider/mm/calls-mm-origin.c
++++ b/plugins/provider/mm/calls-mm-origin.c
+@@ -1562,11 +1562,23 @@ ussd_properties_changed_cb (CallsMMOrigin *self,
+ }
+ 
+ 
++/* The A22x service says on every line whether it manages the calls. Other
++ * services do not know the property. The name of a modem or its plugin says
++ * nothing: it is different on each line. */
++static gboolean
++is_a22x_line (MMObject *object)
++{
++  MMModemVoice *voice = mm_object_peek_modem_voice (object);
++  g_autoptr (GVariant) management =
++    voice ? g_dbus_proxy_get_cached_property (G_DBUS_PROXY (voice), "A22xCallManagement") : NULL;
++
++  return management && g_variant_is_of_type (management, G_VARIANT_TYPE_BOOLEAN);
++}
++
++
+ static void
+ call_mm_ussd_changed_cb (CallsMMOrigin *self)
+ {
+-  g_autoptr (MMModem) modem = NULL;
+-
+   g_assert (CALLS_IS_MM_ORIGIN (self));
+ 
+   g_clear_signal_handler (&self->ussd_handle_id, self->ussd);
+@@ -1575,9 +1587,8 @@ call_mm_ussd_changed_cb (CallsMMOrigin *self)
+   self->ussd = mm_object_get_modem_3gpp_ussd (self->mm_obj);
+ 
+   /* The A22x controller allows up to 30 s before returning its own
+-   * refusal. Leave longer timeouts and other modem plugins untouched. */
+-  modem = mm_object_get_modem (self->mm_obj);
+-  if (self->ussd && modem && g_strcmp0 (mm_modem_get_plugin (modem), "a22x") == 0) {
++   * refusal. Leave longer timeouts and other services untouched. */
++  if (self->ussd && is_a22x_line (self->mm_obj)) {
+     GDBusProxy *proxy = G_DBUS_PROXY (self->ussd);
+ 
+     if (g_dbus_proxy_get_default_timeout (proxy) < 35000)
+@@ -1761,7 +1772,7 @@ constructed (GObject *object)
+ 
+   managed = g_dbus_proxy_get_cached_property (G_DBUS_PROXY (self->voice),
+                                               "A22xCallManagement");
+-  self->a22x_audio = g_strcmp0 (mm_modem_get_plugin (modem), "a22x") == 0;
++  self->a22x_audio = is_a22x_line (self->mm_obj);
+   g_object_set_data (object, "calls-bound-sms", GINT_TO_POINTER (self->a22x_audio));
+   self->managed_waiting = self->a22x_audio &&
+                           managed && g_variant_is_of_type (managed, G_VARIANT_TYPE_BOOLEAN) &&
+diff --git a/tests/test-mm-add-call.c b/tests/test-mm-add-call.c
+index d0920e3..d08d2b3 100644
+--- a/tests/test-mm-add-call.c
++++ b/tests/test-mm-add-call.c
+@@ -168,7 +168,7 @@ test_add_call (gconstpointer data)
+                                        g_variant_new ("(su)", MM_DBUS_SERVICE, 0u),
+                                        G_VARIANT_TYPE ("(u)"), 0, 3000, NULL, &error);
+   g_assert_no_error (error);
+-  mm_gdbus_modem_set_plugin (modem, "a22x");
++  mm_gdbus_modem_set_plugin (modem, "a22x-ipc1");
+   mm_gdbus_modem_set_model (modem, "Fixture");
+   mm_gdbus_modem_set_state (modem, MM_MODEM_STATE_REGISTERED);
+   mm_gdbus_modem_set_unlock_required (modem, MM_MODEM_LOCK_NONE);
+diff --git a/tests/test-mm-draft.c b/tests/test-mm-draft.c
+index bab41b9..440f78a 100644
+--- a/tests/test-mm-draft.c
++++ b/tests/test-mm-draft.c
+@@ -376,7 +376,8 @@ test_draft (gconstpointer data)
+                                        g_variant_new ("(su)", MM_DBUS_SERVICE, 0u),
+                                        G_VARIANT_TYPE ("(u)"), 0, 3000, NULL, &error);
+   g_assert_no_error (error);
+-  mm_gdbus_modem_set_plugin (modem, "a22x");
++  /* the names that the service gives to the two lines */
++  mm_gdbus_modem_set_plugin (modem, slot == 1 ? "a22x" : "a22x-ipc1");
+   mm_gdbus_modem_set_model (modem, "Fixture");
+   mm_gdbus_modem_set_state (modem, MM_MODEM_STATE_REGISTERED);
+   mm_gdbus_modem_set_unlock_required (modem, MM_MODEM_LOCK_NONE);
+@@ -430,6 +431,8 @@ test_draft (gconstpointer data)
+     g_settings_set_uint (styles, "sim1-color", 3);
+     g_settings_set_uint (styles, "sim2-color", 5);
+   }
++  g_dbus_proxy_set_cached_property (G_DBUS_PROXY (mm_object_peek_modem_voice (MM_OBJECT (proxy))),
++                                    "A22xCallManagement", g_variant_new_boolean (FALSE));
+   origin = calls_mm_origin_new (MM_OBJECT (proxy), "fixture");
+   g_signal_connect (origin, "call-added", G_CALLBACK (on_visible), &f);
+   g_signal_connect (origin, "message", G_CALLBACK (on_message), &f);
+diff --git a/tests/test-mm-quiet.c b/tests/test-mm-quiet.c
+index b490d68..4ca6bb6 100644
+--- a/tests/test-mm-quiet.c
++++ b/tests/test-mm-quiet.c
+@@ -314,7 +314,8 @@ export_line (Fixture                  *f,
+   line->card = mm_gdbus_sim_skeleton_new ();
+   line->voice = mm_gdbus_modem_voice_skeleton_new ();
+   line->item = mm_gdbus_call_skeleton_new ();
+-  mm_gdbus_modem_set_plugin (modem, f->scenario == GENERIC ? "generic" : "a22x");
++  mm_gdbus_modem_set_plugin (modem, f->scenario == GENERIC ? "generic" :
++                             index == 0 ? "a22x" : "a22x-ipc1");
+   mm_gdbus_modem_set_model (modem, "Fixture");
+   mm_gdbus_modem_set_state (modem, MM_MODEM_STATE_REGISTERED);
+   mm_gdbus_modem_set_unlock_required (modem, MM_MODEM_LOCK_NONE);
+@@ -668,6 +669,10 @@ run_scenario (gconstpointer data)
+                                         g_variant_new_uint32 (i + 1));
+     }
+ #endif
++    if (scenario != GENERIC)
++      g_dbus_proxy_set_cached_property (
++        G_DBUS_PROXY (mm_object_peek_modem_voice (MM_OBJECT (proxy))),
++        "A22xCallManagement", g_variant_new_boolean (FALSE));
+     line->origin = calls_mm_origin_new (MM_OBJECT (proxy), "fixture");
+     g_signal_connect (line->origin, "call-added", G_CALLBACK (on_added), line);
+     if (scenario == STARTUP)

@@ -1,0 +1,34 @@
+Description: Explain unconfirmed support for IPv6-only data profiles
+ Keep this separate from conflicts in a profile. Update the Ukrainian
+ translation and leave all actions and admission rules unchanged.
+Forwarded: no
+Last-Update: 2026-12-21
+---
+diff --git a/panels/wwan/cc-wwan-panel.c b/panels/wwan/cc-wwan-panel.c
+index bdeb7aa47a1c69b53e23217aaee241028ef3fbca..ecfa9af0e7763ed8b89661605146715fabd4897b 100644
+--- a/panels/wwan/cc-wwan-panel.c
++++ b/panels/wwan/cc-wwan-panel.c
+@@ -628,7 +628,7 @@ data_notice_description (CcWwanFamilyIssue issue, gboolean ambiguous)
+     case CC_WWAN_FAMILY_INVALID:
+         return _("Check the default routes and priorities in your mobile data profiles.");
+     case CC_WWAN_FAMILY_IPV6_ONLY:
+-        return _("This version of Settings can’t choose a line for IPv6-only profiles.");
++        return _("Couldn’t confirm support for profiles that use only IPv6.");
+     case CC_WWAN_FAMILY_OK:
+         return NULL;
+     }
+diff --git a/po/uk.po b/po/uk.po
+index 406057502fe1293b625a20ab9948754dfccec381..342cdac71ec87113a6300b7ada24e82d920c3514 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -8969,8 +8969,8 @@ msgstr "Пріоритети маршрутів IPv4 та IPv6 різнятьс
+ msgid "Check the default routes and priorities in your mobile data profiles."
+ msgstr "Перевірте типові маршрути й пріоритети у профілях мобільних даних."
+
+-msgid "This version of Settings can’t choose a line for IPv6-only profiles."
+-msgstr "Ця версія «Налаштувань» не підтримує вибору лінії для профілів лише з IPv6."
++msgid "Couldn’t confirm support for profiles that use only IPv6."
++msgstr "Не вдалося підтвердити підтримку профілів лише з IPv6."
+
+ #. A22x dual SIM additions to the WWAN panel.
+ msgid "Choose a line"

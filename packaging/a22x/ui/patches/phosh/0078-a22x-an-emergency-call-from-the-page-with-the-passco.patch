@@ -1,0 +1,491 @@
+From efb8ccdcad8bc985bb442037cde0b29430f0fb5b Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Thu, 24 Dec 2026 19:32:07 +0100
+Subject: [PATCH 78/78] a22x: an emergency call from the page with the passcode
+
+Below the passcode there is a button for it, as long as Calls can take such a
+call. It opens the menu which the power button has too, and calls nobody by
+itself. There a number has to be dialed, and a contact has to be tapped twice
+within five seconds, because one touch is easily one by mistake in a pocket.
+
+In the top bar the two lines are farther apart than the signs of one line.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ data/00_mobi.Phosh.gschema.override |   4 +
+ po/de.po                            |   8 ++
+ po/uk.po                            |   8 ++
+ src/emergency-menu.c                |  59 +++++++++
+ src/lockscreen.c                    |  18 +++
+ src/stylesheet/common.css           |   5 +
+ src/ui/lockscreen.ui                |  12 ++
+ src/wwan-info.c                     |   3 +-
+ tests/test-lockscreen.c             | 180 ++++++++++++++++++++++++++++
+ 9 files changed, 296 insertions(+), 1 deletion(-)
+
+diff --git a/data/00_mobi.Phosh.gschema.override b/data/00_mobi.Phosh.gschema.override
+index 8025254..cc25ee9 100644
+--- a/data/00_mobi.Phosh.gschema.override
++++ b/data/00_mobi.Phosh.gschema.override
+@@ -40,3 +40,7 @@ quick-settings=['wifi-calling-quick-setting', 'wifi-hotspot-quick-setting', 'mob
+ # The default of feedbackd, and Calls: only a call which the user wants to hear
+ # also with "Do not disturb" is important. Both exceptions are off by default.
+ allow-important=['mobi.phosh.Shell', 'mobi.phosh.Stevia', 'org.sigxcpu.FbdAlertSlider', 'org.gnome.clocks', 'sm.puri.OSK0', 'org.gnome.Calls']
++
++[mobi.phosh.shell.emergency-calls]
++# The button is there only while Calls can take such a call.
++enabled=true
+diff --git a/po/de.po b/po/de.po
+index 8a65846..29e84c7 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -1720,6 +1720,14 @@ msgstr "Internet über SIM %u"
+ msgid "Internet goes over the mobile network"
+ msgstr "Internet über das Mobilfunknetz"
+ 
++#: src/ui/lockscreen.ui
++msgid "Emergency Call"
++msgstr "Notruf"
++
++#: src/emergency-menu.c
++msgid "Tap again to call"
++msgstr "Zum Anrufen noch einmal tippen"
++
+ #: src/notifications/mobile-data-notifier.c
+ #, c-format
+ msgid "Use mobile data of SIM %u during this call?"
+diff --git a/po/uk.po b/po/uk.po
+index bdfa494..805faf6 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -1921,6 +1921,14 @@ msgstr "Інтернет через SIM %u"
+ msgid "Internet goes over the mobile network"
+ msgstr "Інтернет через мобільну мережу"
+ 
++#: src/ui/lockscreen.ui
++msgid "Emergency Call"
++msgstr "Екстрений виклик"
++
++#: src/emergency-menu.c
++msgid "Tap again to call"
++msgstr "Торкніться ще раз, щоб подзвонити"
++
+ #: src/notifications/mobile-data-notifier.c
+ #, c-format
+ msgid "Use mobile data of SIM %u during this call?"
+diff --git a/src/emergency-menu.c b/src/emergency-menu.c
+index 9dd32b6..50bf32d 100644
+--- a/src/emergency-menu.c
++++ b/src/emergency-menu.c
+@@ -59,10 +59,16 @@ struct _PhoshEmergencyMenu {
+   GtkBox                       *emergency_info_box;
+   GtkListBox                   *emergency_contacts_list_box;
+   GtkLabel                     *emergency_owner_name;
++  GtkWidget                    *armed;     /* the contact which was tapped once */
++  guint                         armed_id;
+   GtkWidget                    *placeholder;
+ 
+   GSimpleActionGroup           *actions;
+ };
++static void on_contacts_changed (PhoshEmergencyMenu *self);
++
++#define ARMED_S 5
++
+ G_DEFINE_TYPE (PhoshEmergencyMenu, phosh_emergency_menu, PHOSH_TYPE_SYSTEM_MODAL_DIALOG);
+ 
+ 
+@@ -163,6 +169,8 @@ emergency_menu_constructed (GObject *object)
+                            self,
+                            G_CONNECT_SWAPPED);
+   on_n_items_changed (self, NULL, emergency_contacts_list);
++  g_signal_connect_object (emergency_contacts_list, "items-changed",
++                           G_CALLBACK (on_contacts_changed), self, G_CONNECT_SWAPPED);
+ 
+   gtk_label_set_label (self->emergency_owner_name, g_get_real_name ());
+   g_signal_connect_swapped (self->manager,
+@@ -177,11 +185,51 @@ emergency_menu_dispose (GObject *object)
+ {
+   PhoshEmergencyMenu *self = PHOSH_EMERGENCY_MENU (object);
+ 
++  g_clear_handle_id (&self->armed_id, g_source_remove);
++  self->armed = NULL;
+   g_clear_object (&self->actions);
+ 
+   G_OBJECT_CLASS (phosh_emergency_menu_parent_class)->dispose (object);
+ }
+ 
++static void
++disarm (PhoshEmergencyMenu *self)
++{
++  g_autoptr (PhoshEmergencyContact) contact = NULL;
++  g_autofree char *id = NULL;
++
++  g_clear_handle_id (&self->armed_id, g_source_remove);
++  if (!self->armed)
++    return;
++
++  g_object_get (self->armed, "contact", &contact, NULL);
++  if (contact)
++    g_object_get (contact, "id", &id, NULL);
++  hdy_action_row_set_subtitle (HDY_ACTION_ROW (self->armed), id);
++  gtk_style_context_remove_class (gtk_widget_get_style_context (self->armed), "emergency-button");
++  self->armed = NULL;
++}
++
++
++static void
++on_armed_timeout (gpointer data)
++{
++  PhoshEmergencyMenu *self = data;
++
++  self->armed_id = 0;
++  disarm (self);
++}
++
++
++static void
++on_contacts_changed (PhoshEmergencyMenu *self)
++{
++  /* The row is gone, and with it what it said. */
++  g_clear_handle_id (&self->armed_id, g_source_remove);
++  self->armed = NULL;
++}
++
++
+ static void
+ on_dialpad_dialed (PhoshEmergencyMenu *self, const char *number)
+ {
+@@ -197,6 +245,17 @@ on_dialpad_dialed (PhoshEmergencyMenu *self, const char *number)
+ static void
+ on_emergency_contacts_list_box_activated (PhoshEmergencyMenu *self, PhoshEmergencyContactRow* row, GtkListBox* list)
+ {
++  /* One touch is easily one by mistake here, for example in a pocket. */
++  if (self->armed != GTK_WIDGET (row)) {
++    disarm (self);
++    self->armed = GTK_WIDGET (row);
++    gtk_style_context_add_class (gtk_widget_get_style_context (self->armed), "emergency-button");
++    hdy_action_row_set_subtitle (HDY_ACTION_ROW (row), _("Tap again to call"));
++    self->armed_id = g_timeout_add_seconds_once (ARMED_S, on_armed_timeout, self);
++    return;
++  }
++
++  disarm (self);
+   phosh_emergency_contact_row_call (row, self->manager);
+ }
+ 
+diff --git a/src/lockscreen.c b/src/lockscreen.c
+index 9ee66d4..d7d1308 100644
+--- a/src/lockscreen.c
++++ b/src/lockscreen.c
+@@ -102,6 +102,7 @@ typedef struct {
+   GtkGesture         *long_press_del_gesture;
+   GtkWidget          *lbl_unlock_status;
+   GtkWidget          *btn_submit;
++  GtkWidget          *btn_emergency;
+   GtkWidget          *btn_keyboard;
+   guint               idle_timer;
+   gint64              last_input;
+@@ -1060,6 +1061,15 @@ phosh_lockscreen_add_background (PhoshLockscreen *self)
+ }
+ 
+ 
++/* It opens the menu, and only a number which is dialed there makes a call. */
++static void
++on_emergency_clicked (PhoshLockscreen *self)
++{
++  g_action_group_activate_action (G_ACTION_GROUP (phosh_shell_get_default ()),
++                                  "emergency.toggle-menu", NULL);
++}
++
++
+ static void
+ phosh_lockscreen_constructed (GObject *object)
+ {
+@@ -1069,6 +1079,7 @@ phosh_lockscreen_constructed (GObject *object)
+   const char *active;
+   PhoshNotifyManager *manager;
+   PhoshOskManager *osk_manager;
++  GAction *emergency;
+   PhoshShell *shell;
+   g_autoptr (GSettings) plugin_settings = NULL;
+   g_auto (GStrv) plugins = NULL;
+@@ -1161,6 +1172,11 @@ phosh_lockscreen_constructed (GObject *object)
+                           priv->btn_keyboard, "sensitive",
+                           G_BINDING_SYNC_CREATE);
+ 
++  /* Only while Calls can take an emergency call */
++  emergency = g_action_map_lookup_action (G_ACTION_MAP (shell), "emergency.toggle-menu");
++  if (emergency)
++    g_object_bind_property (emergency, "enabled", priv->btn_emergency, "visible", G_BINDING_SYNC_CREATE);
++
+   priv->lockscreen_settings = g_settings_new ("mobi.phosh.shell.lockscreen");
+   g_settings_bind (priv->lockscreen_settings, "shuffle-keypad",
+                    priv->keypad, "shuffle",
+@@ -1406,6 +1422,8 @@ phosh_lockscreen_class_init (PhoshLockscreenClass *klass)
+   gtk_widget_class_bind_template_child_private (widget_class, PhoshLockscreen,
+                                                 long_press_del_gesture);
+   gtk_widget_class_bind_template_child_private (widget_class, PhoshLockscreen, btn_submit);
++  gtk_widget_class_bind_template_child_private (widget_class, PhoshLockscreen, btn_emergency);
++  gtk_widget_class_bind_template_callback (widget_class, on_emergency_clicked);
+   gtk_widget_class_bind_template_child_private (widget_class, PhoshLockscreen, btn_keyboard);
+ 
+   gtk_widget_class_bind_template_callback (widget_class, delete_button_clicked_cb);
+diff --git a/src/stylesheet/common.css b/src/stylesheet/common.css
+index 8f9fe1a..966fbda 100644
+--- a/src/stylesheet/common.css
++++ b/src/stylesheet/common.css
+@@ -1131,6 +1131,11 @@ phosh-power-menu .phosh-dialog-close-button {
+ }
+ 
+ /* Emergency button in the power menu */
++.phosh-lockscreen-emergency {
++  min-height: 32px;
++  padding: 6px 24px;
++}
++
+ .emergency-button {
+   background: @phosh_emergency_button_bg_color;
+   color: @phosh_emergency_button_fg_color;
+diff --git a/src/ui/lockscreen.ui b/src/ui/lockscreen.ui
+index a53e558..7a42ef7 100644
+--- a/src/ui/lockscreen.ui
++++ b/src/ui/lockscreen.ui
+@@ -345,6 +345,18 @@
+                 </child>
+               </object>
+             </child>
++            <child>
++              <object class="GtkButton" id="btn_emergency">
++                <property name="halign">center</property>
++                <property name="focus-on-click">0</property>
++                <property name="label" translatable="yes">Emergency Call</property>
++                <signal name="clicked" handler="on_emergency_clicked" swapped="yes"/>
++                <style>
++                  <class name="flat"/>
++                  <class name="phosh-lockscreen-emergency"/>
++                </style>
++              </object>
++            </child>
+           </object>
+         </child>
+         <!-- box_unlock -->
+diff --git a/src/wwan-info.c b/src/wwan-info.c
+index 4e4f0ac..31e467a 100644
+--- a/src/wwan-info.c
++++ b/src/wwan-info.c
+@@ -367,7 +367,8 @@ update_extra_widgets (PhoshWWanInfo *self, GArray *extras, guint first)
+     GtkWidget *icon = gtk_image_new ();
+     GtkWidget *label = gtk_label_new (NULL);
+ 
+-    gtk_widget_set_margin_start (icon, 4);
++    /* A line keeps together: farther from the line before than within itself */
++    gtk_widget_set_margin_start (icon, 10);
+     /* As far as from the icon of the first line, see status-icon.ui */
+     gtk_widget_set_margin_start (label, 6);
+     gtk_box_pack_start (GTK_BOX (box), icon, FALSE, FALSE, 0);
+diff --git a/tests/test-lockscreen.c b/tests/test-lockscreen.c
+index 17a8220..6f265df 100644
+--- a/tests/test-lockscreen.c
++++ b/tests/test-lockscreen.c
+@@ -6,8 +6,12 @@
+ 
+ #include "testlib-wait-for-shell-state.h"
+ 
++#include "testlib-emergency-calls.h"
+ #include "testlib-full-shell.h"
+ 
++#include "emergency-contact-row.h"
++#include "emergency-menu.h"
++
+ #define POP_TIMEOUT 50000000
+ #define WAIT_TIMEOUT 30000
+ 
+@@ -131,6 +135,176 @@ test_phosh_lockscreen_extra_page (Fixture *fixture, gconstpointer unused)
+ }
+ 
+ 
++/* Everything below looks at the shell from its own thread. */
++typedef struct {
++  Fixture         *fixture;
++  void           (*func) (Fixture *fixture, gpointer data);
++  gpointer         data;
++} Job;
++
++
++static void
++run_job (gpointer data)
++{
++  Job *job = data;
++
++  job->func (job->fixture, job->data);
++  g_async_queue_push (job->fixture->base.queue, (gpointer) TRUE);
++}
++
++
++static void
++in_shell (Fixture *fixture, void (*func) (Fixture *fixture, gpointer data), gpointer data)
++{
++  Job job = { fixture, func, data };
++
++  g_idle_add_once (run_job, &job);
++  g_assert_nonnull (g_async_queue_timeout_pop (fixture->base.queue, POP_TIMEOUT));
++}
++
++
++typedef struct {
++  GType       type;
++  const char *label;
++  guint       skip;
++  GtkWidget  *found;
++} Wanted;
++
++
++static void
++find_widget (GtkWidget *widget, gpointer data)
++{
++  Wanted *wanted = data;
++
++  if (wanted->found || !gtk_widget_get_visible (widget))
++    return;
++  if (g_type_is_a (G_OBJECT_TYPE (widget), wanted->type) &&
++      (!wanted->label || !g_strcmp0 (gtk_button_get_label (GTK_BUTTON (widget)), wanted->label)) &&
++      !wanted->skip--) {
++    wanted->found = widget;
++    return;
++  }
++  if (GTK_IS_CONTAINER (widget))
++    gtk_container_forall (GTK_CONTAINER (widget), find_widget, data);
++}
++
++
++static GtkWidget *
++find (GType type, const char *label, guint skip)
++{
++  g_autoptr (GList) windows = gtk_window_list_toplevels ();
++  Wanted wanted = { type, label, skip, NULL };
++
++  for (GList *it = windows; it; it = it->next)
++    find_widget (it->data, &wanted);
++  return wanted.found;
++}
++
++
++static void
++look_for_button (Fixture *fixture, gpointer data)
++{
++  *(gboolean *) data = find (GTK_TYPE_BUTTON, "Emergency Call", 0) != NULL;
++}
++
++
++/* The page with the passcode still fits, and the button is no small target. */
++static void
++check_place (Fixture *fixture, gpointer data)
++{
++  GtkWidget *button = find (GTK_TYPE_BUTTON, "Emergency Call", 0);
++  GtkWidget *window = gtk_widget_get_toplevel (button);
++  int page = gtk_widget_get_allocated_height (window);
++  int y, height = gtk_widget_get_allocated_height (button);
++
++  g_assert_true (gtk_widget_translate_coordinates (button, window, 0, 0, NULL, &y));
++  g_test_message ("%d+%d of %d", y, height, page);
++  g_assert_cmpint (height, >=, 40);
++  /* The page with the clock is above it, as high as the screen. */
++  g_assert_cmpint (y % page + height, <=, page);
++}
++
++
++static void
++click_button (Fixture *fixture, gpointer data)
++{
++  GtkWidget *button = find (GTK_TYPE_BUTTON, "Emergency Call", 0);
++
++  g_assert_nonnull (button);
++  gtk_button_clicked (GTK_BUTTON (button));
++  /* The menu alone calls nobody. */
++  g_assert_nonnull (find (PHOSH_TYPE_EMERGENCY_MENU, NULL, 0));
++}
++
++
++static void
++tap_contact (Fixture *fixture, gpointer data)
++{
++  GtkWidget *row = find (PHOSH_TYPE_EMERGENCY_CONTACT_ROW, NULL, GPOINTER_TO_UINT (data));
++
++  g_assert_nonnull (row);
++  g_signal_emit_by_name (gtk_widget_get_parent (row), "row-activated", row);
++}
++
++
++static gboolean
++on_call (PhoshDBusEmergencyCalls *skel, GDBusMethodInvocation *invocation, const char *id,
++         gpointer data)
++{
++  g_async_queue_push (data, g_strdup (id));
++  phosh_dbus_emergency_calls_complete_call_emergency_contact (skel, invocation);
++  return TRUE;
++}
++
++
++static void
++test_phosh_lockscreen_emergency (Fixture *fixture, gconstpointer unused)
++{
++  g_autoptr (PhoshTestWaitForShellState) waiter = NULL;
++  PhoshTestEmergencyCallsMock *calls;
++  g_autoptr (GAsyncQueue) called = g_async_queue_new ();
++  g_autoptr (GMainContext) context = g_main_context_new ();
++  g_autoptr (GMainLoop) loop = g_main_loop_new (context, FALSE);
++  g_autoptr (GSettings) settings = g_settings_new ("mobi.phosh.shell.emergency-calls");
++  g_autofree char *id = NULL;
++  gboolean there = TRUE;
++
++  g_settings_set_boolean (settings, "enabled", TRUE);
++  g_assert_nonnull (g_async_queue_timeout_pop (fixture->base.queue, POP_TIMEOUT));
++  waiter = phosh_test_wait_for_shell_state_new (phosh_shell_get_default ());
++  g_idle_add_once (lock_shell, fixture);
++  g_assert_nonnull (g_async_queue_timeout_pop (fixture->base.queue, POP_TIMEOUT));
++  phosh_test_wait_for_shell_state_wait (waiter, PHOSH_STATE_LOCKED, TRUE, WAIT_TIMEOUT);
++
++  /* Without Calls nobody could take the call. */
++  in_shell (fixture, look_for_button, &there);
++  g_assert_false (there);
++
++  calls = phosh_test_emergency_calls_mock_new ();
++  g_signal_connect (calls->skel, "handle-call-emergency-contact", G_CALLBACK (on_call), called);
++  phosh_test_emergency_calls_mock_export (calls);
++  for (guint i = 0; i < 100 && !there; i++) {
++    g_usleep (50000);
++    in_shell (fixture, look_for_button, &there);
++  }
++  g_assert_true (there);
++  g_usleep (300000);
++  in_shell (fixture, check_place, NULL);
++
++  in_shell (fixture, click_button, NULL);
++  /* One touch, or one on each of two contacts, is no call. */
++  in_shell (fixture, tap_contact, GUINT_TO_POINTER (0));
++  in_shell (fixture, tap_contact, GUINT_TO_POINTER (1));
++  g_assert_null (g_async_queue_timeout_pop (called, 500000));
++  in_shell (fixture, tap_contact, GUINT_TO_POINTER (1));
++  id = g_async_queue_timeout_pop (called, POP_TIMEOUT);
++  g_assert_cmpstr (id, ==, "105");
++  g_assert_null (g_async_queue_timeout_pop (called, 200000));
++
++  phosh_test_emergency_calls_mock_dispose (calls);
++}
++
++
+ int
+ main (int argc, char *argv[])
+ {
+@@ -146,5 +320,11 @@ main (int argc, char *argv[])
+               fixture_setup,
+               test_phosh_lockscreen_extra_page,
+               fixture_teardown);
++  g_test_add ("/phosh/lockscreen/emergency",
++              Fixture,
++              cfg,
++              fixture_setup,
++              test_phosh_lockscreen_emergency,
++              fixture_teardown);
+   return g_test_run ();
+ }

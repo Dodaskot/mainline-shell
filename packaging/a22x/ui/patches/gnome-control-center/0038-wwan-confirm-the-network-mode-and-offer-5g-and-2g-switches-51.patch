@@ -1,0 +1,399 @@
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -14409,3 +14409,31 @@
+ #: panels/wwan/a22x-line-style.h
+ msgid "Brown"
+ msgstr "Коричневий"
++
++#: panels/wwan/cc-wwan-mode-dialog.blp
++msgid "Allow 5G"
++msgstr "Дозволити 5G"
++
++#: panels/wwan/cc-wwan-mode-dialog.blp
++msgid "Allow 2G"
++msgstr "Дозволити 2G"
++
++#: panels/wwan/cc-wwan-mode-dialog.blp
++msgid "5G may be available for only one SIM at a time, normally the SIM used for mobile data."
++msgstr "5G може бути доступним лише для однієї SIM одночасно, зазвичай для SIM мобільного інтернету."
++
++#: panels/wwan/cc-wwan-mode-dialog.c
++msgid "The network mode was not changed."
++msgstr "Режим мережі не змінено."
++
++#: panels/wwan/cc-wwan-mode-dialog.c
++msgid "The network mode could not be confirmed."
++msgstr "Не вдалося підтвердити режим мережі."
++
++#: panels/wwan/cc-wwan-mode-dialog.c
++msgid "The modem applied a different choice."
++msgstr "Модем застосував інший вибір."
++
++#: panels/wwan/cc-wwan-mode-dialog.c
++msgid "The network mode can’t be changed during a call."
++msgstr "Режим мережі не можна змінити під час дзвінка."
+--- a/po/de.po
++++ b/po/de.po
+@@ -12920,3 +12920,31 @@
+ 
+ #~ msgid "_When the Power Button is pressed"
+ #~ msgstr "_Wenn die Ausschalttaste gedrückt wird"
++
++#: panels/wwan/cc-wwan-mode-dialog.blp
++msgid "Allow 5G"
++msgstr "5G zulassen"
++
++#: panels/wwan/cc-wwan-mode-dialog.blp
++msgid "Allow 2G"
++msgstr "2G zulassen"
++
++#: panels/wwan/cc-wwan-mode-dialog.blp
++msgid "5G may be available for only one SIM at a time, normally the SIM used for mobile data."
++msgstr "5G ist möglicherweise jeweils nur für eine SIM verfügbar, normalerweise für die SIM der mobilen Daten."
++
++#: panels/wwan/cc-wwan-mode-dialog.c
++msgid "The network mode was not changed."
++msgstr "Der Netzwerkmodus wurde nicht geändert."
++
++#: panels/wwan/cc-wwan-mode-dialog.c
++msgid "The network mode could not be confirmed."
++msgstr "Der Netzwerkmodus konnte nicht bestätigt werden."
++
++#: panels/wwan/cc-wwan-mode-dialog.c
++msgid "The modem applied a different choice."
++msgstr "Das Modem hat eine andere Auswahl übernommen."
++
++#: panels/wwan/cc-wwan-mode-dialog.c
++msgid "The network mode can’t be changed during a call."
++msgstr "Der Netzwerkmodus kann während eines Anrufs nicht geändert werden."
+--- a/po/POTFILES.in
++++ b/po/POTFILES.in
+@@ -289,6 +289,7 @@
+ panels/wwan/cc-wwan-line-services.c
+ panels/wwan/cc-wwan-line-status.h
+ panels/wwan/cc-wwan-mode-dialog.blp
++panels/wwan/cc-wwan-mode-dialog.c
+ panels/wwan/cc-wwan-network-dialog.blp
+ panels/wwan/cc-wwan-network-dialog.c
+ panels/wwan/cc-wwan-panel.blp
+--- a/panels/wwan/cc-wwan-mode-dialog.c
++++ b/panels/wwan/cc-wwan-mode-dialog.c
+@@ -29,7 +29,9 @@
+ #include <glib/gi18n.h>
+ #include <libmm-glib.h>
+ 
++#include "cc-wwan-call-guard.h"
+ #include "cc-wwan-mode-dialog.h"
++#include "cc-wwan-mode-logic.h"
+ #include "cc-wwan-resources.h"
+ 
+ /**
+@@ -44,6 +46,16 @@
+ 
+     CcWwanDevice *device;
+     GtkListBox *network_mode_list;
++    AdwToastOverlay *toast_overlay;
++    AdwSwitchRow *nr_row;
++    AdwSwitchRow *gsm_row;
++    GtkWidget *nr_note;
++    GtkWidget *button_ok;
++    GtkWidget *applying;
++    CcWwanModePair offered[16];
++    guint n_offered;
++    gboolean syncing;
++    gboolean busy;
+     CcWwanModeRow *selected_row;
+ 
+     MMModemMode preferred;
+@@ -81,6 +93,9 @@
+ {
+ }
+ 
++static void cc_wwan_mode_dialog_sync_switches (CcWwanModeDialog *self);
++static void cc_wwan_mode_dialog_select_current (CcWwanModeDialog *self);
++
+ static void
+ cc_wwan_mode_changed_cb (CcWwanModeDialog *self, CcWwanModeRow *row)
+ {
+@@ -96,21 +111,141 @@
+         gtk_widget_set_visible (GTK_WIDGET (self->selected_row->ok_emblem), FALSE);
+ 
+     self->selected_row = row;
++    cc_wwan_mode_dialog_sync_switches (self);
+ }
+ 
+ static void
+-cc_wwan_mode_dialog_ok_clicked_cb (CcWwanModeDialog *self)
++cc_wwan_mode_dialog_set_busy (CcWwanModeDialog *self, gboolean busy)
+ {
+-    g_assert (CC_IS_WWAN_MODE_DIALOG (self));
++    self->busy = busy;
++    gtk_widget_set_sensitive (GTK_WIDGET (self->network_mode_list), !busy);
++    gtk_widget_set_sensitive (GTK_WIDGET (self->nr_row), !busy);
++    gtk_widget_set_sensitive (GTK_WIDGET (self->gsm_row), !busy);
++    gtk_widget_set_sensitive (self->button_ok, !busy);
++    gtk_widget_set_visible (self->applying, busy);
++    if (!busy)
++        cc_wwan_mode_dialog_sync_switches (self);
++}
++
++/* The switches say what the chosen combination allows; a switch with no
++ * offered combination for the other position cannot be used. */
++static void
++cc_wwan_mode_dialog_sync_switches (CcWwanModeDialog *self)
++{
++    const struct {
++        AdwSwitchRow *row;
++        MMModemMode bit;
++    } toggles[] = { { self->nr_row, MM_MODEM_MODE_5G }, { self->gsm_row, MM_MODEM_MODE_2G } };
++    /* With no offered row for what the modem reports, the switches still show it. */
++    CcWwanModePair current = { self->allowed, self->preferred };
++    CcWwanModePair other;
+ 
+     if (self->selected_row) {
+-        cc_wwan_device_set_current_mode (self->device, self->selected_row->allowed, self->selected_row->preferred, NULL,
+-                                         NULL, NULL);
+-    } else {
+-        g_return_if_reached ();
++        current.allowed = self->selected_row->allowed;
++        current.preferred = self->selected_row->preferred;
+     }
++    self->syncing = TRUE;
++    for (guint i = 0; i < G_N_ELEMENTS (toggles); i++) {
++        gboolean supported = FALSE, on = current.allowed & toggles[i].bit;
++
++        for (guint j = 0; j < self->n_offered; j++)
++            supported |= !!(self->offered[j].allowed & toggles[i].bit);
++        gtk_widget_set_visible (GTK_WIDGET (toggles[i].row), supported);
++        adw_switch_row_set_active (toggles[i].row, on);
++        gtk_widget_set_sensitive (GTK_WIDGET (toggles[i].row),
++                                  !self->busy && self->selected_row &&
++                                  cc_wwan_mode_toggle (self->offered, self->n_offered, current, toggles[i].bit, !on,
++                                                       &other));
++    }
++    gtk_widget_set_visible (self->nr_note, gtk_widget_get_visible (GTK_WIDGET (self->nr_row)));
++    self->syncing = FALSE;
++}
+ 
+-    adw_dialog_close (ADW_DIALOG (self));
++static void
++cc_wwan_mode_dialog_select_pair (CcWwanModeDialog *self, CcWwanModePair pair)
++{
++    for (GtkWidget *child = gtk_widget_get_first_child (GTK_WIDGET (self->network_mode_list)); child;
++         child = gtk_widget_get_next_sibling (child)) {
++        CcWwanModeRow *row = CC_WWAN_MODE_ROW (child);
++
++        if (row->allowed == pair.allowed && row->preferred == pair.preferred) {
++            cc_wwan_mode_changed_cb (self, row);
++            return;
++        }
++    }
++}
++
++static void
++cc_wwan_mode_dialog_toggled_cb (CcWwanModeDialog *self, GParamSpec *pspec, AdwSwitchRow *row)
++{
++    MMModemMode bit = row == self->nr_row ? MM_MODEM_MODE_5G : MM_MODEM_MODE_2G;
++    CcWwanModePair current, wanted;
++
++    if (self->syncing || !self->selected_row)
++        return;
++    current.allowed = self->selected_row->allowed;
++    current.preferred = self->selected_row->preferred;
++    /* Only choose a combination; nothing is sent to the modem before Set. */
++    if (cc_wwan_mode_toggle (self->offered, self->n_offered, current, bit, adw_switch_row_get_active (row), &wanted))
++        cc_wwan_mode_dialog_select_pair (self, wanted);
++    cc_wwan_mode_dialog_sync_switches (self);
++}
++
++typedef struct {
++    CcWwanModeDialog *dialog;
++    CcWwanModePair wanted;
++} ModeRequest;
++
++static void
++cc_wwan_mode_dialog_set_done_cb (GObject *object, GAsyncResult *result, gpointer user_data)
++{
++    ModeRequest *request = user_data;
++    g_autoptr(CcWwanModeDialog) self = request->dialog;
++    g_autoptr(GError) error = NULL;
++    CcWwanModePair got = { 0 };
++    const char *message = NULL;
++
++    if (!cc_wwan_device_set_current_mode_finish (self->device, result, &error))
++        message = _("The network mode was not changed.");
++    else if (!cc_wwan_device_get_current_mode (self->device, &got.allowed, &got.preferred))
++        message = _("The network mode could not be confirmed.");
++    else if (got.allowed != request->wanted.allowed)
++        message = _("The modem applied a different choice.");
++    g_free (request);
++    if (!message) {
++        adw_dialog_close (ADW_DIALOG (self));
++        return;
++    }
++    /* Show what the modem says now, not what was asked for. */
++    cc_wwan_device_get_current_mode (self->device, &self->allowed, &self->preferred);
++    cc_wwan_mode_dialog_set_busy (self, FALSE);
++    cc_wwan_mode_dialog_select_current (self);
++    cc_wwan_mode_dialog_sync_switches (self);
++    adw_toast_overlay_add_toast (self->toast_overlay, adw_toast_new (message));
++}
++
++static void
++cc_wwan_mode_dialog_ok_clicked_cb (CcWwanModeDialog *self)
++{
++    ModeRequest *request;
++
++    g_assert (CC_IS_WWAN_MODE_DIALOG (self));
++
++    if (self->busy || !self->selected_row)
++        return;
++    /* A change of technology could drop a call. Change nothing now. */
++    if (cc_wwan_device_calls_active (self->device)) {
++        adw_toast_overlay_add_toast (self->toast_overlay,
++                                     adw_toast_new (_("The network mode can’t be changed during a call.")));
++        return;
++    }
++    request = g_new0 (ModeRequest, 1);
++    request->dialog = g_object_ref (self);
++    request->wanted.allowed = self->selected_row->allowed;
++    request->wanted.preferred = self->selected_row->preferred;
++    cc_wwan_mode_dialog_set_busy (self, TRUE);
++    cc_wwan_device_set_current_mode (self->device, request->wanted.allowed, request->wanted.preferred, NULL,
++                                     cc_wwan_mode_dialog_set_done_cb, request);
+ }
+ 
+ static void
+@@ -189,6 +324,8 @@
+         if (modes[i][1] && !(modes[i][1] & allowed))
+             continue;
+ 
++        if (self->n_offered < G_N_ELEMENTS (self->offered))
++            self->offered[self->n_offered++] = (CcWwanModePair){ modes[i][0], modes[i][1] };
+         row = cc_wwan_mode_dialog_row_new (self, modes[i][0], modes[i][1]);
+         gtk_list_box_append (GTK_LIST_BOX (self->network_mode_list), row);
+     }
+@@ -209,8 +346,6 @@
+     }
+ }
+ 
+-static void cc_wwan_mode_dialog_select_current (CcWwanModeDialog *self);
+-
+ static void
+ cc_wwan_mode_dialog_constructed (GObject *object)
+ {
+@@ -223,6 +358,7 @@
+ 
+     cc_wwan_mode_dialog_update (self);
+     cc_wwan_mode_dialog_select_current (self);
++    cc_wwan_mode_dialog_sync_switches (self);
+ }
+ 
+ static void
+@@ -274,6 +410,13 @@
+     gtk_widget_class_set_template_from_resource (widget_class, "/org/gnome/control-center/wwan/cc-wwan-mode-dialog.ui");
+ 
+     gtk_widget_class_bind_template_child (widget_class, CcWwanModeDialog, network_mode_list);
++    gtk_widget_class_bind_template_child (widget_class, CcWwanModeDialog, toast_overlay);
++    gtk_widget_class_bind_template_child (widget_class, CcWwanModeDialog, nr_row);
++    gtk_widget_class_bind_template_child (widget_class, CcWwanModeDialog, gsm_row);
++    gtk_widget_class_bind_template_child (widget_class, CcWwanModeDialog, nr_note);
++    gtk_widget_class_bind_template_child (widget_class, CcWwanModeDialog, button_ok);
++    gtk_widget_class_bind_template_child (widget_class, CcWwanModeDialog, applying);
++    gtk_widget_class_bind_template_callback (widget_class, cc_wwan_mode_dialog_toggled_cb);
+ 
+     gtk_widget_class_bind_template_callback (widget_class, cc_wwan_mode_changed_cb);
+     gtk_widget_class_bind_template_callback (widget_class, cc_wwan_mode_dialog_ok_clicked_cb);
+--- a/panels/wwan/cc-wwan-mode-logic.h
++++ b/panels/wwan/cc-wwan-mode-logic.h
+@@ -0,0 +1,35 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * Turn one technology (5G or 2G) on or off: choose a combination the modem
++ * offers. Pure logic; it never invents a combination and never applies one. */
++#pragma once
++
++#include <glib.h>
++#include <libmm-glib.h>
++
++typedef struct {
++    MMModemMode allowed;
++    MMModemMode preferred;
++} CcWwanModePair;
++
++/* The offered combination with exactly @current allowed, @bit flipped to @on.
++ * The same preference is kept when it is still allowed; otherwise the first
++ * offered combination with that set is used. FALSE: the modem offers none. */
++static inline gboolean
++cc_wwan_mode_toggle (const CcWwanModePair *offered, guint n_offered, CcWwanModePair current, MMModemMode bit,
++                     gboolean on, CcWwanModePair *out)
++{
++    MMModemMode wanted = on ? current.allowed | bit : current.allowed & ~bit;
++    gboolean found = FALSE;
++
++    for (guint i = 0; i < n_offered; i++) {
++        if (offered[i].allowed != wanted)
++            continue;
++        if (!found || offered[i].preferred == current.preferred) {
++            *out = offered[i];
++            found = TRUE;
++        }
++        if (offered[i].preferred == current.preferred)
++            break;
++    }
++    return found;
++}
+--- a/panels/wwan/cc-wwan-mode-dialog.blp
++++ b/panels/wwan/cc-wwan-mode-dialog.blp
+@@ -20,6 +20,11 @@
+       }
+ 
+       [end]
++      Adw.Spinner applying {
++        visible: false;
++      }
++
++      [end]
+       Button button_ok {
+         use-underline: true;
+         label: _("_Set");
+@@ -31,7 +36,31 @@
+       }
+     }
+ 
+-    content: Adw.PreferencesPage {
++    content: Adw.ToastOverlay toast_overlay {
++      child: Adw.PreferencesPage {
++      Adw.PreferencesGroup {
++        Adw.SwitchRow nr_row {
++          title: _("Allow 5G");
++          notify::active => $cc_wwan_mode_dialog_toggled_cb(template);
++        }
++
++        Adw.SwitchRow gsm_row {
++          title: _("Allow 2G");
++          notify::active => $cc_wwan_mode_dialog_toggled_cb(template);
++        }
++
++        Label nr_note {
++          wrap: true;
++          xalign: 0;
++          margin-top: 6;
++          label: _("5G may be available for only one SIM at a time, normally the SIM used for mobile data.");
++
++          styles [
++            "dim-label",
++          ]
++        }
++      }
++
+       Adw.PreferencesGroup {
+         ListBox network_mode_list {
+           selection-mode: none;
+@@ -42,6 +71,7 @@
+           ]
+         }
+       }
++      };
+     };
+   };
+ }

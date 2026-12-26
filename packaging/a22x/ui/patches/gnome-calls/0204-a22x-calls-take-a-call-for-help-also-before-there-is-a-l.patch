@@ -1,0 +1,1246 @@
+From 7b4b0b8467a195952872e74dd675546114814eb8 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Fri, 25 Dec 2026 15:18:11 +0100
+Subject: [PATCH] a22x: calls: take a call for help also before there is a line
+
+The dial pad was grey as long as the service had no line: for some seconds
+after a start, and after the last card was taken out. Nobody could even type
+112 then. Now it always takes a number. A call for help waits for the line, up
+to a minute, with a dialog that says so and takes it back. Any other number
+stays, and the answer says why.
+
+Without a usable card the window said that a modem or an account is needed,
+although 112 works. It names the reason now: no card, a locked one or a
+blocked one, and that emergency calls are possible.
+
+A number from a link or another program is put on the dial pad, and the user
+presses the button. Before, a web page could call an expensive number or 112
+by itself. The same holds for an emergency number of a shortcut. A touch in
+the application dials at once, as before, also 112 without a card, which did
+nothing until now.
+
+Tested with a stand-in service only. No emergency number was ever dialed.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ plugins/provider/mm/calls-mm-provider.c |  33 +++
+ po/de.po                                |  21 ++
+ po/uk.po                                |  21 ++
+ src/calls-application.c                 |  62 ++++-
+ src/calls-emergency-dial.c              |  43 ++-
+ src/calls-emergency-dial.h              |   4 +
+ src/calls-main-window.c                 |  23 +-
+ src/calls-main-window.h                 |   2 +
+ src/calls-manager.c                     |   6 +-
+ src/calls-new-call-box.c                | 132 +++++++++-
+ src/calls-new-call-box.h                |   2 +
+ tests/meson.build                       |  16 ++
+ tests/test-e2e-emergency.c              | 332 ++++++++++++++++++++++--
+ tests/test-e2e-look.c                   |  25 ++
+ 14 files changed, 684 insertions(+), 38 deletions(-)
+
+diff --git a/plugins/provider/mm/calls-mm-provider.c b/plugins/provider/mm/calls-mm-provider.c
+index 1323774..a0357eb 100644
+--- a/plugins/provider/mm/calls-mm-provider.c
++++ b/plugins/provider/mm/calls-mm-provider.c
+@@ -28,6 +28,7 @@
+ #include "calls-provider.h"
+ #include "calls-mm-origin.h"
+ #include "calls-message-source.h"
++#include "calls-emergency-dial.h"
+ #include "calls-modem-stopped.h"
+ #include "calls-origin.h"
+ #include "calls-util.h"
+@@ -97,21 +98,49 @@ calls_mm_provider_is_operational (CallsProvider *provider)
+ }
+ 
+ 
++/* What the user can do about it, if the modem takes only calls for help */
++static const char *
++help_reason (CallsMMProvider *self)
++{
++  GListModel *origins = G_LIST_MODEL (self->origins);
++  gboolean blocked = FALSE;
++
++  if (!g_list_model_get_n_items (origins) ||
++      calls_mm_provider_is_operational (CALLS_PROVIDER (self)))
++    return NULL;
++  for (guint i = 0; i < g_list_model_get_n_items (origins); i++) {
++    g_autoptr (CallsMMOrigin) origin = g_list_model_get_item (origins, i);
++    MMModem *modem = mm_object_peek_modem (calls_mm_origin_get_modem (origin));
++    MMModemLock lock = modem ? mm_modem_get_unlock_required (modem) : MM_MODEM_LOCK_UNKNOWN;
++
++    if (lock == MM_MODEM_LOCK_SIM_PIN || lock == MM_MODEM_LOCK_SIM_PUK)
++      return _("The SIM card is locked. Until you unlock it, only emergency calls are possible.");
++    blocked |= modem && mm_modem_get_state (modem) == MM_MODEM_STATE_LOCKED;
++  }
++  return blocked ? _("The SIM card is blocked. Only emergency calls are possible.") :
++         _("No SIM card. Only emergency calls are possible.");
++}
++
++
+ static void
+ update_status (CallsMMProvider *self)
+ {
++  const char *reason = help_reason (self);
+   const gchar *s;
+ 
+   if (self->stopped.stopped) {
+     s = calls_modem_stopped_get_text ();
+   } else if (!self->mm) {
+     s = _("ModemManager unavailable");
++  } else if (reason) {
++    s = reason;
+   } else if (!calls_mm_provider_is_operational (CALLS_PROVIDER (self))) {
+     s = _("No voice-capable modem available");
+   } else {
+     s = _("Normal");
+   }
+ 
++  calls_emergency_set_reason (reason);
+   set_status (self, s);
+ }
+ 
+@@ -454,6 +483,9 @@ static void
+ modems_changed_cb (CallsMMProvider *self)
+ {
+   modem_stopped_update (&self->stopped, (GDBusObjectManager *) self->mm);
++  /* The lock of a card is a part of it. */
++  if (self->mm)
++    update_status (self);
+ }
+ 
+ 
+@@ -607,6 +639,7 @@ dispose (GObject *object)
+ 
+   modem_stopped_clear (&self->stopped);
+   calls_modem_stopped_set (FALSE);
++  calls_emergency_set_reason (NULL);
+   if (self->mm)
+     g_signal_handlers_disconnect_by_data (self->mm, self);
+   g_clear_object (&self->mm);
+diff --git a/po/de.po b/po/de.po
+index 6a526d8..eefee93 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -1382,6 +1382,27 @@ msgstr "Anrufe werden verbunden…"
+ msgid "Airplane mode is on. Turn it off to make a call."
+ msgstr "Der Flugmodus ist eingeschaltet. Schalten Sie ihn aus, um anzurufen."
+ 
++#: plugins/provider/mm/calls-mm-provider.c
++msgid "No SIM card. Only emergency calls are possible."
++msgstr "Keine SIM-Karte. Nur Notrufe sind möglich."
++
++#: plugins/provider/mm/calls-mm-provider.c
++msgid "The SIM card is locked. Until you unlock it, only emergency calls are possible."
++msgstr "Die SIM-Karte ist gesperrt. Bis Sie sie entsperren, sind nur Notrufe möglich."
++
++#: plugins/provider/mm/calls-mm-provider.c
++msgid "The SIM card is blocked. Only emergency calls are possible."
++msgstr "Die SIM-Karte ist endgültig gesperrt. Nur Notrufe sind möglich."
++
++#: src/calls-new-call-box.c
++msgid "Waiting for the Modem"
++msgstr "Warten auf das Modem"
++
++#: src/calls-new-call-box.c
++#, c-format
++msgid "%s will be called as soon as the modem is ready. This can take up to a minute. If there is another phone, use it."
++msgstr "%s wird angerufen, sobald das Modem bereit ist. Das kann bis zu einer Minute dauern. Wenn es ein anderes Telefon gibt, benutzen Sie es."
++
+ #: src/calls-modem-stopped.c
+ msgid "The mobile service has stopped. Restart the phone."
+ msgstr "Mobilfunk ist ausgefallen. Starten Sie das Telefon neu."
+diff --git a/po/uk.po b/po/uk.po
+index 3d62bf6..1287fc9 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -639,6 +639,27 @@ msgstr "Утримуваний виклик завершено"
+ msgid "The call is being transferred"
+ msgstr "Виклик переводиться"
+ 
++#: plugins/provider/mm/calls-mm-provider.c
++msgid "No SIM card. Only emergency calls are possible."
++msgstr "Немає SIM-картки. Можливі лише екстрені виклики."
++
++#: plugins/provider/mm/calls-mm-provider.c
++msgid "The SIM card is locked. Until you unlock it, only emergency calls are possible."
++msgstr "SIM-картку замкнено. Доки ви її не розблокуєте, можливі лише екстрені виклики."
++
++#: plugins/provider/mm/calls-mm-provider.c
++msgid "The SIM card is blocked. Only emergency calls are possible."
++msgstr "SIM-картку заблоковано назавжди. Можливі лише екстрені виклики."
++
++#: src/calls-new-call-box.c
++msgid "Waiting for the Modem"
++msgstr "Чекаю на модем"
++
++#: src/calls-new-call-box.c
++#, c-format
++msgid "%s will be called as soon as the modem is ready. This can take up to a minute. If there is another phone, use it."
++msgstr "Подзвоню на %s, щойно модем буде готовий. Це може тривати до хвилини. Якщо поруч є інший телефон, скористайтеся ним."
++
+ #: src/calls-modem-stopped.c
+ msgid "The mobile service has stopped. Restart the phone."
+ msgstr "Мобільний зв’язок зупинився. Перезапустіть телефон."
+diff --git a/src/calls-application.c b/src/calls-application.c
+index fbb4019..2632896 100644
+--- a/src/calls-application.c
++++ b/src/calls-application.c
+@@ -34,6 +34,7 @@
+ #include "calls-call-window.h"
+ #include "calls-dbus-manager.h"
+ #include "calls-dial-shortcut.h"
++#include "calls-emergency-dial.h"
+ #include "calls-history-box.h"
+ #include "calls-log.h"
+ #include "calls-main-window.h"
+@@ -44,6 +45,7 @@
+ #include "calls-new-call-box.h"
+ #include "calls-notifier.h"
+ #include "calls-plugin-manager.h"
++#include "calls-post-dial.h"
+ #include "calls-record-store.h"
+ #include "calls-call-cues.h"
+ #include "calls-ringer.h"
+@@ -334,6 +336,38 @@ call_number (CallsApplication *self,
+ }
+ 
+ 
++/* A web page or another program must not call by itself: the number may be
++ * expensive, or one for help. It is put on the dial pad, and the user presses
++ * the button.
++ *
++ * @any: whether it is so for every number, and not only for calls for help
++ *
++ * Returns: whether that has settled it */
++static gboolean
++offer_number (CallsApplication *self,
++              const char       *number,
++              gboolean          any)
++{
++  gboolean help;
++  g_autofree char *dial_string = check_dial_number (number) ? extract_dial_string (number) : NULL;
++  g_autofree char *first = NULL;
++  g_autofree char *sequence = NULL;
++
++  if (!dial_string)
++    return FALSE;
++  if (!calls_post_dial_split (dial_string, &first, &sequence))
++    g_set_str (&first, dial_string);
++  help = calls_emergency_is_number (first, calls_manager_get_origins (calls_manager_get_default ()));
++  if (!help && !any)
++    return FALSE;
++
++  start_proper (self);
++  /* No tones follow a call for help. */
++  calls_main_window_offer (self->main_window, help ? first : dial_string);
++  return TRUE;
++}
++
++
+ static void
+ open_sip_uri (CallsApplication *self,
+               const char       *uri)
+@@ -357,7 +391,8 @@ open_sip_uri (CallsApplication *self,
+ 
+ static void
+ open_tel_uri (CallsApplication *self,
+-              const char       *uri)
++              const char       *uri,
++              gboolean          from_outside)
+ {
+   const char *number = NULL;
+   g_autofree char* uri_str = g_uri_unescape_string (uri, NULL);
+@@ -376,7 +411,8 @@ open_tel_uri (CallsApplication *self,
+     return;
+   }
+ 
+-  call_number (self, number);
++  if (!from_outside || !offer_number (self, number, TRUE))
++    call_number (self, number);
+ }
+ 
+ 
+@@ -395,7 +431,7 @@ dial_action (GSimpleAction *action,
+       g_str_has_prefix (number, "sips:"))
+     open_sip_uri (self, number);
+   else if (g_str_has_prefix (number, "tel:"))
+-    open_tel_uri (self, number);
++    open_tel_uri (self, number, FALSE);
+   else
+     call_number (self, number);
+ }
+@@ -517,7 +553,8 @@ manager_state_changed_cb (GApplication *application)
+ {
+   GAction* dial_action = g_action_map_lookup_action (G_ACTION_MAP (application), "dial");
+   CallsManagerFlags state_flags = calls_manager_get_state_flags (calls_manager_get_default ());
+-  gboolean enabled = (state_flags & CALLS_MANAGER_FLAGS_HAS_CELLULAR_MODEM) ||
++  /* Without a line it says why, and a call for help waits for one. */
++  gboolean enabled = (state_flags & CALLS_MANAGER_FLAGS_HAS_CELLULAR_PROVIDER) ||
+                      (state_flags & CALLS_MANAGER_FLAGS_HAS_VOIP_ACCOUNT);
+ 
+   g_simple_action_set_enabled (G_SIMPLE_ACTION (dial_action), enabled);
+@@ -669,12 +706,15 @@ calls_application_command_line (GApplication            *application,
+   }
+ 
+   g_variant_dict_lookup (options, "contact", "&s", &contact);
+-  if (g_variant_dict_lookup (options, "dial", "&s", &arg) && contact)
+-    g_action_group_activate_action (G_ACTION_GROUP (application),
+-                                    "dial-shortcut", g_variant_new ("(ss)", contact, arg));
+-  else if (g_variant_dict_lookup (options, "dial", "&s", &arg))
+-    g_action_group_activate_action (G_ACTION_GROUP (application),
+-                                    "dial", g_variant_new_string (arg));
++  if (g_variant_dict_lookup (options, "dial", "&s", &arg) &&
++      !offer_number (CALLS_APPLICATION (application), arg, FALSE)) {
++    if (contact)
++      g_action_group_activate_action (G_ACTION_GROUP (application),
++                                      "dial-shortcut", g_variant_new ("(ss)", contact, arg));
++    else
++      g_action_group_activate_action (G_ACTION_GROUP (application),
++                                      "dial", g_variant_new_string (arg));
++  }
+   arguments = g_application_command_line_get_arguments (command_line, &argc);
+ 
+   /* Keep only the first URI, if there are many */
+@@ -835,7 +875,7 @@ activate (GApplication *application)
+ 
+   if (self->uri) {
+     if (g_str_has_prefix (self->uri, "tel:"))
+-      open_tel_uri (self, self->uri);
++      open_tel_uri (self, self->uri, TRUE);
+ 
+     else if (g_str_has_prefix (self->uri, "sip:") ||
+              g_str_has_prefix (self->uri, "sips:"))
+diff --git a/src/calls-emergency-dial.c b/src/calls-emergency-dial.c
+index d4cfcf8..a6ded23 100644
+--- a/src/calls-emergency-dial.c
++++ b/src/calls-emergency-dial.c
+@@ -32,6 +32,9 @@ static char *wanted;
+ static GPtrArray *asked;
+ static GTask *waiting;
+ 
++/* Why the modem takes no other call, or NULL */
++static const char *help_reason;
++
+ 
+ static gboolean
+ has_number (CallsOrigin *origin,
+@@ -54,7 +57,8 @@ gboolean
+ calls_emergency_is_number (const char *number,
+                            GListModel *origins)
+ {
+-  /* The numbers which the A22x service treats so on every line. */
++  /* The numbers which the A22x service treats so on every line. It names only
++   * a part of them on the bus, and none at all without a card or a line. */
+   const char * const always[] = { "112", "911", "110", NULL };
+ 
+   if (!number)
+@@ -237,6 +241,43 @@ listen_to (GTask       *task,
+ }
+ 
+ 
++/**
++ * calls_emergency_has_line:
++ * @origins: the lines of the phone
++ * @number: an emergency number
++ *
++ * Returns: whether there is a line that can be asked for @number. After a
++ * start, and when the last card was taken out, the service needs some seconds.
++ */
++gboolean
++calls_emergency_has_line (GListModel *origins,
++                          const char *number)
++{
++  g_autoptr (CallsOrigin) origin = find_origin (origins, NULL, number, NULL);
++
++  return origin != NULL;
++}
++
++
++/**
++ * calls_emergency_set_reason:
++ * @reason: (nullable): static, for the user: why every line of the modem takes
++ *   only calls for help
++ */
++void
++calls_emergency_set_reason (const char *reason)
++{
++  help_reason = reason;
++}
++
++
++const char *
++calls_emergency_get_reason (void)
++{
++  return help_reason;
++}
++
++
+ /**
+  * calls_emergency_set_lines:
+  * @origins: the lines of the phone, not kept alive
+diff --git a/src/calls-emergency-dial.h b/src/calls-emergency-dial.h
+index e7de130..a83107d 100644
+--- a/src/calls-emergency-dial.h
++++ b/src/calls-emergency-dial.h
+@@ -21,5 +21,9 @@ void        calls_emergency_set_lines   (GListModel  *origins);
+ gboolean    calls_emergency_ask_next    (CallsOrigin *refused,
+                                          const char  *number);
+ void        calls_emergency_settled     (void);
++gboolean    calls_emergency_has_line    (GListModel  *origins,
++                                         const char  *number);
++void        calls_emergency_set_reason  (const char  *reason);
++const char *calls_emergency_get_reason  (void);
+ 
+ G_END_DECLS
+diff --git a/src/calls-main-window.c b/src/calls-main-window.c
+index dfe3b5a..c577767 100644
+--- a/src/calls-main-window.c
++++ b/src/calls-main-window.c
+@@ -28,6 +28,7 @@
+ 
+ #include "calls-account-overview.h"
+ #include "calls-contacts-box.h"
++#include "calls-emergency-dial.h"
+ #include "calls-in-app-notification.h"
+ #include "calls-history-box.h"
+ #include "calls-main-window.h"
+@@ -380,7 +381,8 @@ state_changed_cb (CallsMainWindow *self,
+     error = calls_modem_stopped_get_text ();
+   else if (!(state_flags & CALLS_MANAGER_FLAGS_HAS_CELLULAR_MODEM) &&
+            !(state_flags & CALLS_MANAGER_FLAGS_HAS_VOIP_ACCOUNT))
+-    error = _("Can't place calls: No modem or VoIP account available");
++    error = calls_emergency_get_reason () ?:
++            _("Can't place calls: No modem or VoIP account available");
+   else if (state_flags & CALLS_MANAGER_FLAGS_UNKNOWN)
+     error = _("Can't place calls: No plugin loaded");
+ 
+@@ -580,6 +582,25 @@ calls_main_window_dial (CallsMainWindow *self,
+ }
+ 
+ 
++/**
++ * calls_main_window_offer:
++ * @self: the window
++ * @number: a telephone number
++ *
++ * Shows @number on the dial pad. Only the user calls it.
++ */
++void
++calls_main_window_offer (CallsMainWindow *self,
++                         const char      *number)
++{
++  g_return_if_fail (CALLS_IS_MAIN_WINDOW (self));
++
++  calls_new_call_box_offer (self->new_call, number);
++  adw_view_stack_set_visible_child_name (self->main_stack, "dial-pad");
++  gtk_window_present (GTK_WINDOW (self));
++}
++
++
+ void
+ calls_main_window_dial_contact (CallsMainWindow *self,
+                                 GObject         *contact,
+diff --git a/src/calls-main-window.h b/src/calls-main-window.h
+index b31b4be..ee23411 100644
+--- a/src/calls-main-window.h
++++ b/src/calls-main-window.h
+@@ -39,6 +39,8 @@ CallsMainWindow *calls_main_window_new                      (GtkApplication *app
+                                                              GListModel     *record_store);
+ void             calls_main_window_dial                     (CallsMainWindow *self,
+                                                              const gchar     *target);
++void             calls_main_window_offer (CallsMainWindow *self,
++                                          const char      *number);
+ void             calls_main_window_dial_contact (CallsMainWindow *self,
+                                                 GObject         *contact,
+                                                 const char      *target,
+diff --git a/src/calls-manager.c b/src/calls-manager.c
+index 5e05a94..734f17e 100644
+--- a/src/calls-manager.c
++++ b/src/calls-manager.c
+@@ -29,6 +29,7 @@
+ 
+ #include "calls-account.h"
+ #include "calls-manager.h"
++#include "calls-emergency-dial.h"
+ #include "calls-modem-stopped.h"
+ #include "calls-message-source.h"
+ #include "calls-plugin-manager.h"
+@@ -91,6 +92,7 @@ struct _CallsManager {
+   CallsKnownCallers     *known_callers;
+ 
+   CallsManagerFlags      state_flags;
++  const char            *help_reason;
+   CallsSettings         *settings;
+ };
+ 
+@@ -126,10 +128,12 @@ static guint signals[SIGNAL_LAST_SIGNAL];
+ static void
+ set_state_flags (CallsManager *self, CallsManagerFlags state_flags)
+ {
+-  if (self->state_flags == state_flags)
++  /* The words for the same state can change, too. */
++  if (self->state_flags == state_flags && self->help_reason == calls_emergency_get_reason ())
+     return;
+ 
+   self->state_flags = state_flags;
++  self->help_reason = calls_emergency_get_reason ();
+ 
+   g_object_notify_by_pspec (G_OBJECT (self), props[PROP_STATE_FLAGS]);
+ }
+diff --git a/src/calls-new-call-box.c b/src/calls-new-call-box.c
+index 498342c..44cb41a 100644
+--- a/src/calls-new-call-box.c
++++ b/src/calls-new-call-box.c
+@@ -91,6 +91,13 @@ struct _CallsNewCallBox {
+   GSimpleAction      *show_line_action;
+   AdwDialog          *chooser;
+ 
++  /* A call for help which waits for the modem */
++  char               *help_number;
++  AdwDialog          *help_dialog;
++  guint               help_tick;
++  guint               help_seen;  /* ticks in which a line was there */
++  gint64              help_until;
++
+   gboolean      numeric_input_only;
+ };
+ 
+@@ -155,6 +162,7 @@ set_numeric (CallsNewCallBox *self,
+ 
+ 
+ static void origin_count_changed_cb (CallsNewCallBox *self);
++static void help_wait_end (CallsNewCallBox *self);
+ 
+ 
+ static LineAuthority *
+@@ -604,7 +612,6 @@ origin_count_changed_cb (CallsNewCallBox *self)
+   sync_line_controls (self, self->defaults && count == 1 && !self->needs_choice &&
+                       (g_str_equal (key, LINE_ASK) || matches == 1 || only),
+                       count > 1 || (count && (!index || self->explicit_choice || *key)));
+-  gtk_widget_set_sensitive (GTK_WIDGET (self->dialpad), count > 0);
+   rebuild_line_menu (self, count, use_default ? preferred : 0, use_default ? matches : 0);
+   mail_update (self);
+   self->rebuilding = FALSE;
+@@ -687,6 +694,7 @@ calls_new_call_box_dispose (GObject *object)
+   if (self->chooser)
+     adw_dialog_force_close (self->chooser);
+   g_clear_weak_pointer (&self->chooser);
++  help_wait_end (self);
+   g_clear_pointer (&self->mail, mail_dispose);
+   clear_choices (self);
+   self->dial_revision++;
+@@ -1004,11 +1012,110 @@ tell_no_line (gboolean flight,
+                                      calls_modem_stopped_get_text () :
+                                      flight ?
+                                      _("Airplane mode is on. Turn it off to make a call.") :
++                                     calls_emergency_get_reason () ? calls_emergency_get_reason () :
+                                      _("No line is available to call."),
+                                      GTK_MESSAGE_WARNING);
+ }
+ 
+ 
++/* The modem needs some seconds after a start, and when the last card was taken
++ * out. A call for help is dialed as soon as there is a line, while the user
++ * sees it and can take it back. */
++#define HELP_WAIT_SECONDS 60
++#define HELP_TICK_MS      250
++
++static gboolean dial_for_help (CallsNewCallBox *self, const char *target);
++
++
++static void
++help_wait_end (CallsNewCallBox *self)
++{
++  AdwDialog *dialog = self->help_dialog;
++
++  g_clear_handle_id (&self->help_tick, g_source_remove);
++  g_clear_pointer (&self->help_number, g_free);
++  g_clear_weak_pointer (&self->help_dialog);
++  if (!dialog)
++    return;
++  g_signal_handlers_disconnect_by_data (dialog, self);
++  adw_dialog_force_close (dialog);
++}
++
++
++/* The user has taken it back. It closes already, and must not be closed twice. */
++static void
++on_help_closed (CallsNewCallBox *self)
++{
++  g_clear_weak_pointer (&self->help_dialog);
++  help_wait_end (self);
++}
++
++
++static gboolean
++help_wait_tick (gpointer data)
++{
++  CallsNewCallBox *self = data;
++  GListModel *origins = calls_manager_get_origins (calls_manager_get_default ());
++  GtkRoot *root = gtk_widget_get_root (GTK_WIDGET (self));
++
++  /* Nobody sees it any more, so nobody expects the call. */
++  if (!self->help_dialog || !root || !gtk_widget_get_visible (GTK_WIDGET (root))) {
++    self->help_tick = 0;
++    help_wait_end (self);
++    return G_SOURCE_REMOVE;
++  }
++  /* The card of a new line is read a moment later. */
++  self->help_seen = calls_emergency_has_line (origins, self->help_number) ? self->help_seen + 1 : 0;
++  if (self->help_seen >= 2) {
++    g_autofree char *number = g_steal_pointer (&self->help_number);
++
++    self->help_tick = 0;
++    help_wait_end (self);
++    dial_for_help (self, number);
++    return G_SOURCE_REMOVE;
++  }
++  if (calls_modem_stopped_get () || g_get_monotonic_time () > self->help_until) {
++    self->help_tick = 0;
++    help_wait_end (self);
++    calls_message_source_emit_message (CALLS_MESSAGE_SOURCE (calls_manager_get_default ()),
++                                       calls_emergency_get_refusal (), GTK_MESSAGE_ERROR);
++    return G_SOURCE_REMOVE;
++  }
++  return G_SOURCE_CONTINUE;
++}
++
++
++static void
++help_wait_begin (CallsNewCallBox *self,
++                 const char      *number)
++{
++  GtkRoot *root = gtk_widget_get_root (GTK_WIDGET (self));
++  g_autofree char *body = NULL;
++  AdwDialog *dialog;
++
++  if (self->help_dialog && !g_strcmp0 (self->help_number, number))
++    return;
++  help_wait_end (self);
++  /* Translators: %s is an emergency number, such as 112 */
++  body = g_strdup_printf (_("%s will be called as soon as the modem is ready. This can take up to a minute. If there is another phone, use it."),
++                          number);
++  dialog = adw_alert_dialog_new (_("Waiting for the Modem"), body);
++  adw_alert_dialog_set_extra_child (ADW_ALERT_DIALOG (dialog), adw_spinner_new ());
++  adw_alert_dialog_add_response (ADW_ALERT_DIALOG (dialog), "cancel", _("_Cancel"));
++  adw_alert_dialog_set_close_response (ADW_ALERT_DIALOG (dialog), "cancel");
++  g_signal_connect_object (dialog, "closed", G_CALLBACK (on_help_closed), self, G_CONNECT_SWAPPED);
++
++  self->help_number = g_strdup (number);
++  self->help_seen = 0;
++  self->help_until = g_get_monotonic_time () + HELP_WAIT_SECONDS * G_TIME_SPAN_SECOND;
++  g_set_weak_pointer (&self->help_dialog, dialog);
++  if (GTK_IS_WINDOW (root) && !gtk_widget_get_visible (GTK_WIDGET (root)))
++    gtk_window_present (GTK_WINDOW (root));
++  adw_dialog_present (dialog, GTK_WIDGET (self));
++  self->help_tick = g_timeout_add (HELP_TICK_MS, help_wait_tick, self);
++}
++
++
+ /* Whoever calls for help is not asked anything. The line is found as from the
+  * lock screen, except that one picked on the dial pad comes first if it can
+  * dial. The next one is asked if the first certainly has not dialed. */
+@@ -1025,6 +1132,12 @@ dial_for_help (CallsNewCallBox *self,
+   self->dial_revision++;
+   if (self->chooser)
+     adw_dialog_force_close (self->chooser);
++  /* A failed modem brings no line. */
++  if (!calls_emergency_has_line (origins, target) && !calls_modem_stopped_get ()) {
++    help_wait_begin (self, target);
++    return TRUE;
++  }
++  help_wait_end (self);
+   calls_emergency_dial_async (origins, self->explicit_choice ? self->selected : NULL, target,
+                               on_emergency_dialed, NULL);
+   /* It was picked for one call, as always. */
+@@ -1254,6 +1367,23 @@ calls_new_call_box_dial (CallsNewCallBox *self,
+ }
+ 
+ 
++/**
++ * calls_new_call_box_offer:
++ * @self: the dial pad
++ * @number: a telephone number
++ *
++ * Puts @number on the dial pad, and calls nobody.
++ */
++void
++calls_new_call_box_offer (CallsNewCallBox *self,
++                          const char      *number)
++{
++  g_return_if_fail (CALLS_IS_NEW_CALL_BOX (self));
++
++  cui_dialpad_set_number (self->dialpad, number);
++}
++
++
+ /**
+  * calls_new_call_box_add_to:
+  * @self: the dial pad
+diff --git a/src/calls-new-call-box.h b/src/calls-new-call-box.h
+index d681797..5877085 100644
+--- a/src/calls-new-call-box.h
++++ b/src/calls-new-call-box.h
+@@ -48,6 +48,8 @@ char *calls_new_call_box_send_ussd_finish (CallsNewCallBox *self,
+ 
+ void          calls_new_call_box_dial (CallsNewCallBox *self,
+                                        const gchar     *target);
++void          calls_new_call_box_offer (CallsNewCallBox *self,
++                                        const char      *number);
+ void          calls_new_call_box_dial_contact (CallsNewCallBox *self,
+                                                GObject         *contact,
+                                                const char      *target,
+diff --git a/tests/meson.build b/tests/meson.build
+index 83230ae..2a7b679 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -340,6 +340,22 @@ test(
+   depends: [e2e_emergency, compiled, calls_plugins],
+   timeout: 300,
+ )
++test(
++  'e2e-emergency-help',
++  find_program('dbus-run-session'),
++  args: [e2e_emergency.full_path(), 'help'],
++  env: test_env,
++  depends: [e2e_emergency, compiled, calls_plugins],
++  timeout: 400,
++)
++test(
++  'e2e-emergency-links',
++  find_program('dbus-run-session'),
++  args: [e2e_emergency.full_path(), 'links'],
++  env: test_env,
++  depends: [e2e_emergency, compiled, calls_plugins],
++  timeout: 300,
++)
+ 
+ folks_stand_in = static_library(
+   'folks-stand-in',
+diff --git a/tests/test-e2e-emergency.c b/tests/test-e2e-emergency.c
+index 6fb2bea..608317b 100644
+--- a/tests/test-e2e-emergency.c
++++ b/tests/test-e2e-emergency.c
+@@ -7,6 +7,7 @@
+  */
+ 
+ #include "e2e-app.h"
++#include "calls-main-window.h"
+ #include "calls-message-source.h"
+ #include "calls-new-call-box.h"
+ #include "calls-origin.h"
+@@ -23,6 +24,9 @@
+ #define REFUSAL_RESTART "This phone cannot call the emergency number right now. " \
+                         "Use another phone, or restart this one."
+ #define STOPPED "The mobile service has stopped. Restart the phone."
++#define NO_CARD_TEXT "No SIM card. Only emergency calls are possible."
++#define LOCKED_TEXT "The SIM card is locked. Until you unlock it, only emergency calls are possible."
++#define BLOCKED_TEXT "The SIM card is blocked. Only emergency calls are possible."
+ #define ORDINARY "+4930888888"
+ 
+ /* How a line meets a call. */
+@@ -34,11 +38,21 @@ typedef enum {
+   DIALS_FIRST, /* the call goes out, and the Start fails afterwards */
+ } Manner;
+ 
++/* Why a modem takes only calls for help. */
++typedef enum {
++  USABLE,
++  NO_CARD,
++  NEEDS_PIN,
++  NEEDS_PUK,
++  BLOCKED,
++} Card;
++
+ typedef struct {
+   gboolean present; /* there is a card */
+   gboolean wifi;    /* registered over Wi-Fi alone */
+   Manner   manner;
+   gboolean away;    /* no mobile network, while the other card may have one */
++  Card     card;
+ } Line;
+ 
+ typedef struct {
+@@ -58,6 +72,7 @@ static struct {
+   GDBusConnection          *bus;
+   GDBusObjectManagerServer *manager;
+   MmGdbusObjectSkeleton    *objects[2];
++  Card                      cards[2];
+   World                     world;
+   guint                     calls;
+   guint                     call_object;
+@@ -116,7 +131,7 @@ refresh_lines (void)
+                       line->manner != NO_NETWORK && !line->away;
+     MmGdbusModem *modem;
+ 
+-    if (!service.objects[i])
++    if (!service.objects[i] || line->card != USABLE)
+       continue;
+     modem = mm_gdbus_object_peek_modem (MM_GDBUS_OBJECT (service.objects[i]));
+     mm_gdbus_modem_set_access_technologies (modem, mobile ? MM_MODEM_ACCESS_TECHNOLOGY_LTE :
+@@ -334,7 +349,7 @@ on_authority_method (GDBusConnection *bus, const char *sender, const char *path,
+     g_autofree char *card = g_strdup_printf (LINE_MM_ROOT "/SIM/%u", i);
+ 
+     /* In flight mode a line has rights only over Wi-Fi. */
+-    if (!service.world.lines[i].present ||
++    if (!service.world.lines[i].present || service.world.lines[i].card != USABLE ||
+         (service.world.flight && !service.world.lines[i].wifi))
+       continue;
+     if (status) {
+@@ -411,7 +426,9 @@ add_line (guint slot)
+ {
+   g_autofree char *modem_path = g_strdup_printf (LINE_MM_ROOT "/Modem/%u", slot);
+   g_autofree char *card = g_strdup_printf (LINE_MM_ROOT "/SIM/%u", slot);
+-  const char *cards[] = { slot == 0 ? card : "/", slot == 1 ? card : "/", NULL };
++  Card kind = service.cards[slot] = service.world.lines[slot].card;
++  const char *here = kind == NO_CARD ? "/" : card;
++  const char *cards[] = { slot == 0 ? here : "/", slot == 1 ? here : "/", NULL };
+   const char *numbers[] = { "112", "9991", NULL };
+   MmGdbusModem *modem = mm_gdbus_modem_skeleton_new ();
+   MmGdbusModemVoice *voice = g_object_new (stand_in_voice_get_type (), NULL);
+@@ -421,9 +438,16 @@ add_line (guint slot)
+   /* the names that the service gives to the two lines */
+   mm_gdbus_modem_set_plugin (modem, slot == 0 ? "a22x" : "a22x-ipc1");
+   mm_gdbus_modem_set_model (modem, "Stand-in");
+-  mm_gdbus_modem_set_state (modem, MM_MODEM_STATE_SEARCHING);
+-  mm_gdbus_modem_set_unlock_required (modem, MM_MODEM_LOCK_NONE);
+-  mm_gdbus_modem_set_sim (modem, card);
++  mm_gdbus_modem_set_state (modem, kind == USABLE ? MM_MODEM_STATE_SEARCHING :
++                            kind == NO_CARD ? MM_MODEM_STATE_FAILED : MM_MODEM_STATE_LOCKED);
++  if (kind == NO_CARD)
++    mm_gdbus_modem_set_state_failed_reason (modem, MM_MODEM_STATE_FAILED_REASON_SIM_MISSING);
++  mm_gdbus_modem_set_unlock_required (modem, kind == USABLE ? MM_MODEM_LOCK_NONE :
++                                      kind == NEEDS_PIN ? MM_MODEM_LOCK_SIM_PIN :
++                                      kind == NEEDS_PUK ? MM_MODEM_LOCK_SIM_PUK :
++                                      MM_MODEM_LOCK_UNKNOWN);
++  mm_gdbus_modem_voice_set_emergency_only (voice, kind != USABLE);
++  mm_gdbus_modem_set_sim (modem, here);
+   mm_gdbus_modem_set_sim_slots (modem, cards);
+   mm_gdbus_modem_set_primary_sim_slot (modem, slot + 1);
+   if (!sims[slot]) {
+@@ -495,12 +519,14 @@ apply_world (gpointer world)
+   for (guint i = 0; i < 2; i++) {
+     g_autofree char *path = g_strdup_printf (LINE_MM_ROOT "/Modem/%u", i);
+ 
+-    if (service.world.lines[i].present && !service.objects[i])
+-      add_line (i);
+-    if (!service.world.lines[i].present && service.objects[i]) {
++    /* Another lock comes with another object. */
++    if (service.objects[i] && (!service.world.lines[i].present ||
++                               service.world.lines[i].card != service.cards[i])) {
+       g_dbus_object_manager_server_unexport (service.manager, path);
+       g_clear_object (&service.objects[i]);
+     }
++    if (service.world.lines[i].present && !service.objects[i])
++      add_line (i);
+   }
+   if (service.world.stopped)
+     show_stopped (TRUE);
+@@ -560,13 +586,10 @@ on_message (CallsMessageSource *source, const char *text, GtkMessageType type, g
+ }
+ 
+ 
+-/* Also after a number that nobody can dial: the application hears it at once. */
+ static void
+-set_world (World world)
++change_world (World world)
+ {
+-  GListModel *origins = calls_manager_get_origins (calls_manager_get_default ());
+   g_autoptr (GSource) source = g_idle_source_new ();
+-  guint lines = world.lines[0].present + world.lines[1].present;
+ 
+   world.airplane = world.flight && !world.lines[0].wifi && !world.lines[1].wifi;
+   world.mobile_part = world.flight;
+@@ -574,6 +597,17 @@ set_world (World world)
+   g_source_attach (source, service.context);
+   while (!g_source_is_destroyed (source))
+     g_usleep (1000);
++}
++
++
++/* Also after a number that nobody can dial: the application hears it at once. */
++static void
++set_world (World world)
++{
++  GListModel *origins = calls_manager_get_origins (calls_manager_get_default ());
++  guint lines = world.lines[0].present + world.lines[1].present;
++
++  change_world (world);
+   WAIT_UNTIL (g_list_model_get_n_items (origins) == lines + world.help_only, 10);
+   /* the cards and the rights of the lines are read */
+   e2e_pump (0.3);
+@@ -582,7 +616,8 @@ set_world (World world)
+     const Line *line = &world.lines[world.lines[0].present && i == 0 ? 0 : 1];
+ 
+     WAIT_UNTIL (calls_origin_is_available (origin) ==
+-                (line->wifi || (!world.flight && world.network && !line->away)), 10);
++                (line->card == USABLE &&
++                 (line->wifi || (!world.flight && world.network && !line->away))), 10);
+   }
+   g_mutex_lock (&log_lock);
+   g_string_truncate (log_text, 0);
+@@ -647,6 +682,8 @@ press_dial (const char *number)
+   cui_dialpad_set_number (CUI_DIALPAD (pad), number);
+   button = e2e_find_below (pad, is_dial_button, NULL);
+   g_assert_nonnull (button);
++  /* Whatever the modem does, it can be pressed. */
++  g_assert_true (gtk_widget_is_sensitive (button));
+   g_signal_emit_by_name (button, "clicked");
+ }
+ 
+@@ -840,9 +877,6 @@ check_no_card (GApplication *app)
+   g_autofree char *answer = NULL;
+ 
+   set_world ((World) { .flight = TRUE });
+-  press_dial ("112");
+-  expect_log ("");
+-  g_assert_cmpstr (message, ==, REFUSAL);
+   answer = press_lock_screen (app, "112");
+   g_assert_cmpstr (answer, ==, REFUSAL);
+ }
+@@ -1233,9 +1267,239 @@ check_stopped (GApplication *app)
+   /* An empty holder is something else. */
+   set_world ((World) { .network = TRUE });
+   e2e_pump (6);
++  g_assert_null (e2e_find (is_banner, STOPPED));
++}
++
++
++static gboolean
++is_any_banner (GtkWidget *w, gconstpointer unused)
++{
++  return ADW_IS_BANNER (w) && adw_banner_get_revealed (ADW_BANNER (w));
++}
++
++
++/* Both cards, one of them, or none, with every lock, with and without flight
++ * mode. A call for help goes out, and any other number stays with the reason. */
++static void
++check_help_only (void)
++{
++  const char *texts[] = { NULL, NO_CARD_TEXT, LOCKED_TEXT, LOCKED_TEXT, BLOCKED_TEXT };
++
++  for (Card card = NO_CARD; card <= BLOCKED; card++) {
++    /* Only the first modem is there without any card. */
++    for (guint slots = 1; slots <= (card == NO_CARD ? 1 : 3); slots++) {
++      for (guint flight = 0; flight < 2; flight++) {
++        guint line = slots == 2 ? 2 : 1;
++        World world = { { { slots & 1, .card = card }, { !!(slots & 2), .card = card } },
++                        .network = !flight, .flight = flight };
++        g_autofree char *log = g_strdup_printf ("sim%u create 112, sim%u start, %ssim%u dials", line, line,
++                                                flight ? "flight ends, AirplaneMode off, " : "", line);
++
++        set_world (world);
++        WAIT_UNTIL (e2e_find (is_banner, texts[card]), 10);
++        press_dial (ORDINARY);
++        WAIT_UNTIL (message, 10);
++        g_assert_cmpstr (message, ==, flight ? "Airplane mode is on. Turn it off to make a call." :
++                         texts[card]);
++        expect_log ("");
++        g_clear_pointer (&message, g_free);
++        press_dial ("112");
++        expect_log (log);
++        g_assert_null (message);
++        g_assert_null (e2e_find (is_question, NULL));
++        hang_up ();
++      }
++    }
++  }
++  /* One card is locked, and the other one works: nothing is missing. */
++  for (guint slot = 0; slot < 2; slot++) {
++    World world = { { { TRUE }, { TRUE } }, .network = TRUE };
++    g_autofree char *log = g_strdup_printf ("sim%u create 112, sim%u start, sim%u dials",
++                                            2 - slot, 2 - slot, 2 - slot);
++
++    world.lines[slot].card = NEEDS_PIN;
++    set_world (world);
++    WAIT_UNTIL (!e2e_find (is_any_banner, NULL), 10);
++    press_dial ("112");
++    expect_log (log);
++    hang_up ();
++  }
++  /* The card is unlocked, and the words go. */
++  set_world ((World) { { { TRUE, .card = NEEDS_PIN } }, .network = TRUE });
++  WAIT_UNTIL (e2e_find (is_banner, LOCKED_TEXT), 10);
++  set_world ((World) { { { TRUE } }, .network = TRUE });
++  WAIT_UNTIL (!e2e_find (is_any_banner, NULL), 10);
++}
++
++
++/* Ordinary calls with both cards, with one of them, and with none. */
++static void
++check_cards (void)
++{
++  for (guint slots = 0; slots < 4; slots++) {
++    guint line = slots == 2 ? 2 : 1;
++    g_autofree char *log = g_strdup_printf ("sim%u create " ORDINARY ", sim%u start, sim%u dials",
++                                            line, line, line);
++
++    /* The first line of the list is the lower slot then. */
++    set_world ((World) { .network = TRUE });
++    set_world ((World) { { { slots & 1 }, { !!(slots & 2) } }, .network = TRUE });
++    if (slots)
++      set_default_line (0);
++    press_dial (ORDINARY);
++    if (slots) {
++      expect_log (log);
++      hang_up ();
++    } else {
++      WAIT_UNTIL (message, 10);
++      g_assert_cmpstr (message, ==, "No line is available to call.");
++      g_assert_null (e2e_find (is_question, NULL));
++      expect_log ("");
++    }
++  }
++}
++
++
++static gboolean
++is_cancel (GtkWidget *w, gconstpointer unused)
++{
++  return GTK_IS_BUTTON (w) && !g_strcmp0 (gtk_button_get_label (GTK_BUTTON (w)), "_Cancel");
++}
++
++
++/* The service has no line yet. */
++static void
++check_waiting (GApplication *app)
++{
++  const World none = { .network = TRUE };
++  const World lines[] = {
++    { { { TRUE, .card = NO_CARD } }, .network = TRUE },
++    { { { TRUE, .card = NEEDS_PIN } }, .network = TRUE },
++    { { { TRUE } }, .network = TRUE },
++    { { { FALSE }, { TRUE } }, .network = TRUE },
++    { { { TRUE }, { TRUE } }, .network = TRUE },
++  };
++  GtkWidget *question = NULL;
++  gint64 begin;
++
++  for (guint i = 0; i < G_N_ELEMENTS (lines); i++) {
++    const char *line = i == 3 ? "sim2" : "sim1";
++    g_autofree char *log = g_strdup_printf ("%s create 112, %s start, %s dials", line, line, line);
++
++    set_world (none);
++    press_dial ("112");
++    WAIT_UNTIL (e2e_find (is_question, NULL), 10);
++    /* Pressed again, it is the same call. */
++    press_dial ("112");
++    expect_log ("");
++    g_assert_null (message);
++    change_world (lines[i]);
++    expect_log (log);
++    WAIT_UNTIL (!e2e_find (is_question, NULL), 10);
++    g_assert_cmpuint (e2e_calls_to ("112"), ==, 1);
++    hang_up ();
++  }
++
++  /* Taken back, by the button, by a swipe or with the window: no call later. */
++  for (guint i = 0; i < 3; i++) {
++    set_world (none);
++    press_dial ("112");
++    WAIT_UNTIL ((question = e2e_find (is_question, NULL)), 10);
++    if (i == 0)
++      adw_dialog_close (ADW_DIALOG (question));
++    else if (i == 2)
++      g_signal_emit_by_name (e2e_find_below (question, is_cancel, NULL), "clicked");
++    else
++      gtk_widget_set_visible (GTK_WIDGET (gtk_widget_get_root (question)), FALSE);
++    e2e_pump (1);
++    change_world (lines[2]);
++    e2e_pump (1.5);
++    expect_log ("");
++    if (i == 1)
++      gtk_window_present (GTK_WINDOW (gtk_application_get_windows (GTK_APPLICATION (app))->data));
++    WAIT_UNTIL (!e2e_find (is_question, NULL), 10);
++  }
++
++  /* The modem fails meanwhile. */
++  set_world (none);
+   press_dial ("112");
+-  WAIT_UNTIL (message, 10);
++  WAIT_UNTIL (e2e_find (is_question, NULL), 10);
++  change_world ((World) { .stopped = TRUE });
++  WAIT_UNTIL (message, 20);
++  g_assert_cmpstr (message, ==, REFUSAL_RESTART);
++  WAIT_UNTIL (!e2e_find (is_question, NULL), 10);
++  expect_log ("");
++
++  /* Nothing comes. */
++  set_world (none);
++  begin = g_get_monotonic_time ();
++  press_dial ("112");
++  WAIT_UNTIL (message, 80);
++  g_assert_cmpint (g_get_monotonic_time () - begin, >, 55 * G_TIME_SPAN_SECOND);
+   g_assert_cmpstr (message, ==, REFUSAL);
++  WAIT_UNTIL (!e2e_find (is_question, NULL), 10);
++  expect_log ("");
++}
++
++
++static void
++open_link (GApplication *app, const char *uri)
++{
++  g_autoptr (GFile) file = g_file_new_for_uri (uri);
++
++  g_application_open (app, &file, 1, "");
++}
++
++
++/* A link is no finger. Its number waits on the dial pad. */
++static void
++check_links (GApplication *app)
++{
++  const char *links[] = { "tel:112", "tel:1-1-2", "tel:112,,1", "tel:110" };
++  GtkWidget *pad = NULL;
++
++  for (guint i = 0; i < G_N_ELEMENTS (links); i++) {
++    for (guint usable = 0; usable < 2; usable++) {
++      const char *number = i == 3 ? "110" : "112";
++      g_autofree char *log = g_strdup_printf ("sim1 create %s, sim1 start, sim1 dials", number);
++
++      set_world ((World) { { { TRUE, .card = usable ? USABLE : NO_CARD } }, .network = TRUE });
++      WAIT_UNTIL ((pad = e2e_find (is_dialpad, NULL)), 10);
++      cui_dialpad_set_number (CUI_DIALPAD (pad), "");
++      open_link (app, links[i]);
++      WAIT_UNTIL (g_str_equal (cui_dialpad_get_number (CUI_DIALPAD (pad)), number), 10);
++      expect_log ("");
++      g_assert_true (gtk_widget_get_mapped (pad));
++      g_signal_emit_by_name (e2e_find_below (pad, is_dial_button, NULL), "clicked");
++      expect_log (log);
++      hang_up ();
++    }
++  }
++  /* A contact in the application was touched. */
++  set_world ((World) { { { TRUE, .card = NEEDS_PUK } }, .network = TRUE });
++  g_action_group_activate_action (G_ACTION_GROUP (app), "dial", g_variant_new_string ("112"));
++  expect_log ("sim1 create 112, sim1 start, sim1 dials");
++  hang_up ();
++  /* Any other link waits as well, also one which would change a setting of the
++   * operator. The touch in the application dials at once, as always. */
++  set_world ((World) { { { TRUE } }, .network = TRUE });
++  /* The line has left for a moment, and the dial pad asks once then. */
++  set_default_line (-1);
++  set_default_line (0);
++  open_link (app, "tel:" ORDINARY);
++  WAIT_UNTIL (g_str_equal (cui_dialpad_get_number (CUI_DIALPAD (pad)), ORDINARY), 10);
++  open_link (app, "tel:*21%23");
++  WAIT_UNTIL (g_str_equal (cui_dialpad_get_number (CUI_DIALPAD (pad)), "*21#"), 10);
++  open_link (app, "tel:+49-30-888888,,1");
++  WAIT_UNTIL (g_str_has_prefix (cui_dialpad_get_number (CUI_DIALPAD (pad)), ORDINARY ","), 10);
++  expect_log ("");
++  g_signal_emit_by_name (e2e_find_below (pad, is_dial_button, NULL), "clicked");
++  expect_log ("sim1 create " ORDINARY ", sim1 start, sim1 dials");
++  hang_up ();
++  set_world ((World) { { { TRUE } }, .network = TRUE });
++  g_action_group_activate_action (G_ACTION_GROUP (app), "dial", g_variant_new_string (ORDINARY));
++  expect_log ("sim1 create " ORDINARY ", sim1 start, sim1 dials");
++  hang_up ();
+ }
+ 
+ 
+@@ -1268,7 +1532,25 @@ scenario_lines (GApplication *app)
+ 
+ 
+ static void
+-test_emergency (gconstpointer lines)
++scenario_help (GApplication *app)
++{
++  g_signal_connect (calls_manager_get_default (), "message", G_CALLBACK (on_message), NULL);
++  check_cards ();
++  check_help_only ();
++  check_waiting (app);
++}
++
++
++static void
++scenario_links (GApplication *app)
++{
++  g_signal_connect (calls_manager_get_default (), "message", G_CALLBACK (on_message), NULL);
++  check_links (app);
++}
++
++
++static void
++test_emergency (gconstpointer run)
+ {
+   g_autoptr (GAsyncQueue) ready = g_async_queue_new ();
+   g_autoptr (GThread) thread = NULL;
+@@ -1280,17 +1562,21 @@ test_emergency (gconstpointer lines)
+   g_async_queue_pop (ready);
+   g_main_context_invoke (service.context, apply_world, &world);
+   e2e.plugin = "mm";
+-  e2e_run (lines ? scenario_lines : scenario);
++  e2e_run ((void (*) (GApplication *)) run);
+ }
+ 
+ 
+ int
+ main (int argc, char **argv)
+ {
+-  gboolean lines = argc > 1 && g_str_equal (argv[argc - 1], "lines");
++  const char *part = argc > 1 ? argv[argc - 1] : "";
++  void (*run) (GApplication *) = g_str_equal (part, "lines") ? scenario_lines :
++                                 g_str_equal (part, "help") ? scenario_help :
++                                 g_str_equal (part, "links") ? scenario_links : scenario;
++  g_autofree char *name = g_strdup_printf ("/Calls/e2e/emergency%s%s", run == scenario ? "" : "-",
++                                           run == scenario ? "" : part);
+ 
+   e2e_init (&argc, &argv);
+-  g_test_add_data_func (lines ? "/Calls/e2e/emergency-lines" : "/Calls/e2e/emergency",
+-                        GINT_TO_POINTER (lines), test_emergency);
++  g_test_add_data_func (name, run, test_emergency);
+   return g_test_run ();
+ }
+diff --git a/tests/test-e2e-look.c b/tests/test-e2e-look.c
+index 7c5cc8e..8394d5f 100644
+--- a/tests/test-e2e-look.c
++++ b/tests/test-e2e-look.c
+@@ -9,6 +9,9 @@
+  */
+ 
+ #include "e2e-app.h"
++#include "calls-provider.h"
++#include "calls-plugin-manager.h"
++#include "calls-emergency-dial.h"
+ #include "calls-contacts-row.h"
+ #include "calls-origin.h"
+ #include "calls-speed-dial-ui.h"
+@@ -214,6 +217,26 @@ scenario (GApplication *app)
+   look ("sounds");
+   close_dialog (window);
+ 
++  {
++    /* The last line has left. The words for it, and a call for help which waits. */
++    const char *locked = dgettext ("calls", "The SIM card is locked. Until you unlock it, only emergency calls are possible.");
++    GListModel *providers = calls_plugin_manager_get_providers (calls_plugin_manager_get_default ());
++    g_autoptr (CallsProvider) provider = g_list_model_get_item (providers, 0);
++    GtkWidget *label = NULL;
++
++    calls_emergency_set_reason (locked);
++    g_list_store_remove_all (G_LIST_STORE (calls_provider_get_origins (provider)));
++    show_page ("dial-pad");
++    WAIT_UNTIL ((label = e2e_find (is_text, locked)), 10);
++    look ("only-help");
++    g_assert_false (pango_layout_is_ellipsized (gtk_label_get_layout (GTK_LABEL (label))));
++    g_action_group_activate_action (G_ACTION_GROUP (app), "dial", g_variant_new_string ("112"));
++    WAIT_UNTIL (e2e_find (is_text, dgettext ("calls", "Waiting for the Modem")), 10);
++    look ("waiting");
++    close_dialog (window);
++    calls_emergency_set_reason (NULL);
++  }
++
+   {
+     /* the texts really are in this language */
+     gboolean english = g_str_equal (language, "en");
+@@ -221,6 +244,8 @@ scenario (GApplication *app)
+     g_assert_cmpint (g_str_equal (dgettext ("calls", "Favourites"), "Favourites"), ==, english);
+     g_assert_cmpint (g_str_equal (dgettext ("calls", "Call interrupted"), "Call interrupted"), ==,
+                      english);
++    g_assert_cmpint (g_str_equal (dgettext ("calls", "Waiting for the Modem"), "Waiting for the Modem"),
++                     ==, english);
+     g_assert_cmpint (g_str_equal (calls_block_reason_get_label ("stranger"),
+                                   "Blocked: not in contacts"), ==, english);
+   }

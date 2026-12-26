@@ -1,0 +1,220 @@
+Description: Explain unavailable WWAN data line selection
+ Use static translated text when two ready lines cannot be matched or
+ a bound profile blocks the preference. Keep all save decisions intact.
+Forwarded: no
+Last-Update: 2026-12-21
+---
+diff --git a/panels/wwan/cc-wwan-data.c b/panels/wwan/cc-wwan-data.c
+index ddcee183d30169c613c09920b7feb32ac6d7f750..b570baa4ff99ad475ea1279857e9e980108ef6eb 100644
+--- a/panels/wwan/cc-wwan-data.c
++++ b/panels/wwan/cc-wwan-data.c
+@@ -592,6 +592,31 @@ cc_wwan_data_has_invalid_family (CcWwanData *data)
+     return FALSE;
+ }
+
++/* This read-only explanation must follow the actual gate. It must never
++ * be used to authorize a write or to change the selected line. */
++CcWwanFamilyIssue
++cc_wwan_data_profile_issue (NMConnection *profile)
++{
++    NMSettingIPConfig *ip4, *ip6;
++
++    if (compatible_metric (profile) >= 0)
++        return CC_WWAN_FAMILY_OK;
++    if (profile_metric (profile) >= 0)
++        return CC_WWAN_FAMILY_IPV6_ONLY;
++
++    ip4 = nm_connection_get_setting_ip4_config (profile);
++    ip6 = nm_connection_get_setting_ip6_config (profile);
++    if (family_enabled (ip4) && family_enabled (ip6)) {
++        gint64 m4 = nm_setting_ip_config_get_route_metric (ip4);
++        gint64 m6 = nm_setting_ip_config_get_route_metric (ip6);
++
++        if ((m4 == CC_WWAN_ROUTE_PRIORITY_HIGH && m6 == CC_WWAN_ROUTE_PRIORITY_LOW) ||
++            (m4 == CC_WWAN_ROUTE_PRIORITY_LOW && m6 == CC_WWAN_ROUTE_PRIORITY_HIGH))
++            return CC_WWAN_FAMILY_CONFLICT;
++    }
++    return CC_WWAN_FAMILY_INVALID;
++}
++
+ /* Before libnm can normalize or drop fields, reject duplicate dictionary
+  * keys and malformed route policy. Keep all other values verbatim. */
+ static gboolean
+diff --git a/panels/wwan/cc-wwan-data.h b/panels/wwan/cc-wwan-data.h
+index a1bf11746e166cd2a63d38d88846745aa2bfc22a..4a03a7be125fa0f4a2ca815d1419d5c7828d1dcd 100644
+--- a/panels/wwan/cc-wwan-data.h
++++ b/panels/wwan/cc-wwan-data.h
+@@ -30,6 +30,14 @@
+
+ G_BEGIN_DECLS
+
++/* Ordered by diagnostic precedence, independent of profile enumeration. */
++typedef enum {
++    CC_WWAN_FAMILY_OK,
++    CC_WWAN_FAMILY_IPV6_ONLY,
++    CC_WWAN_FAMILY_INVALID,
++    CC_WWAN_FAMILY_CONFLICT,
++} CcWwanFamilyIssue;
++
+ #define CC_WWAN_APN_PRIORITY_LOW  (1)
+ #define CC_WWAN_APN_PRIORITY_HIGH (2)
+
+@@ -108,6 +116,7 @@ gboolean cc_wwan_data_apn_should_configure_initial_eps_bearer (CcWwanDataApn *ap
+ void cc_wwan_data_apn_set_should_configure_initial_eps_bearer (CcWwanDataApn *apn,
+                                                                gboolean       configure);
+
++CcWwanFamilyIssue cc_wwan_data_profile_issue (NMConnection *profile);
+ gboolean cc_wwan_data_has_invalid_family (CcWwanData *self);
+ gboolean cc_wwan_data_priority_conflict (CcWwanData *self, gboolean listed);
+ NMRemoteConnection *cc_wwan_data_get_priority_profile (CcWwanData *self);
+diff --git a/panels/wwan/cc-wwan-panel.c b/panels/wwan/cc-wwan-panel.c
+index 740d3b4ef4c585dec58f4480aa8393007e26565a..237255415b1677bb890f0dbf3adad0cb94bf1b17 100644
+--- a/panels/wwan/cc-wwan-panel.c
++++ b/panels/wwan/cc-wwan-panel.c
+@@ -54,6 +54,7 @@ struct _CcWwanPanel
+   GtkListBox       *data_sim_select_listbox;
+   GSettings *line_styles;
+   GtkWidget *line_manager;
++  GtkWidget *data_notice;
+   guint relabel_id;
+   GtkStack         *devices_stack;
+   GtkStackSwitcher *devices_switcher;
+@@ -554,6 +555,103 @@ cc_wwan_panel_update_view (CcWwanPanel *self)
+                                  enabled && g_list_model_get_n_items (G_LIST_MODEL (self->devices)) > 1);
+ }
+
++/* Use only fixed, translatable text. Profile and subscriber data must
++ * never be included in this explanation. */
++static const char *
++data_notice_description (CcWwanFamilyIssue issue, gboolean ambiguous)
++{
++    if (ambiguous)
++        return _("Settings can’t tell which SIM card belongs to each line.");
++    switch (issue) {
++    case CC_WWAN_FAMILY_CONFLICT:
++        return _("IPv4 and IPv6 have different route priorities. Check your mobile data profiles.");
++    case CC_WWAN_FAMILY_INVALID:
++        return _("Check the default routes and priorities in your mobile data profiles.");
++    case CC_WWAN_FAMILY_IPV6_ONLY:
++        return _("This version of Settings can’t choose a line for IPv6-only profiles.");
++    case CC_WWAN_FAMILY_OK:
++        return NULL;
++    }
++    g_assert_not_reached ();
++}
++
++static GtkWidget *
++data_notice_new (void)
++{
++    GtkWidget *list = gtk_list_box_new ();
++    GtkWidget *row = adw_action_row_new ();
++
++    gtk_widget_add_css_class (list, "boxed-list");
++    gtk_list_box_set_selection_mode (GTK_LIST_BOX (list), GTK_SELECTION_NONE);
++    gtk_list_box_row_set_activatable (GTK_LIST_BOX_ROW (row), FALSE);
++    gtk_list_box_row_set_selectable (GTK_LIST_BOX_ROW (row), FALSE);
++    adw_preferences_row_set_title (ADW_PREFERENCES_ROW (row), _("Can’t choose a data line"));
++    adw_action_row_set_title_lines (ADW_ACTION_ROW (row), 0);
++    adw_action_row_set_subtitle_lines (ADW_ACTION_ROW (row), 0);
++    adw_action_row_add_prefix (ADW_ACTION_ROW (row), gtk_image_new_from_icon_name ("dialog-information-symbolic"));
++    gtk_list_box_append (GTK_LIST_BOX (list), row);
++    return list;
++}
++
++/* A missing or still rebuilding subscription is not evidence of an
++ * inconsistent profile. Wait for a bound profile on each ready line. */
++static const char *
++data_notice_text (CcWwanPanel *self, gboolean invalid)
++{
++    CcWwanFamilyIssue issue = CC_WWAN_FAMILY_OK;
++    gboolean ambiguous = FALSE;
++    guint count = g_list_model_get_n_items (G_LIST_MODEL (self->devices));
++
++    if (count < 2 || gtk_widget_get_visible (GTK_WIDGET (self->data_sim_select_listbox)) ||
++        !self->mm_manager || !self->nm_client || !nm_client_get_nm_running (self->nm_client))
++        return NULL;
++
++    for (guint i = 0; i < count; i++) {
++        g_autoptr(CcWwanDevice) device = g_list_model_get_item (G_LIST_MODEL (self->devices), i);
++        CcWwanData *data = cc_wwan_device_get_data (device);
++        g_autoptr(GPtrArray) profiles = NULL;
++
++        if (!data || !cc_wwan_device_subscription_ready (device))
++            return NULL;
++        profiles = cc_wwan_data_dup_bound_profiles (data);
++        if (!profiles->len)
++            return NULL;
++        if (!unique_data_line (self, device))
++            ambiguous = TRUE;
++        for (guint j = 0; invalid && j < profiles->len; j++) {
++            CcWwanFamilyIssue current = cc_wwan_data_profile_issue (NM_CONNECTION (profiles->pdata[j]));
++
++            issue = MAX (issue, current);
++        }
++    }
++    return data_notice_description (issue, ambiguous);
++}
++
++static void
++update_data_notice (CcWwanPanel *self, gboolean invalid)
++{
++    const char *description = data_notice_text (self, invalid);
++    GtkListBoxRow *row;
++
++    if (!description) {
++        if (self->data_notice)
++            gtk_widget_set_visible (self->data_notice, FALSE);
++        return;
++    }
++    if (!self->data_notice) {
++        GtkWidget *selector = GTK_WIDGET (self->data_sim_select_listbox);
++        GtkWidget *parent = gtk_widget_get_parent (selector);
++
++        g_return_if_fail (GTK_IS_BOX (parent));
++        self->data_notice = data_notice_new ();
++        gtk_widget_set_margin_bottom (self->data_notice, gtk_widget_get_margin_bottom (selector));
++        gtk_box_insert_child_after (GTK_BOX (parent), self->data_notice, selector);
++    }
++    row = gtk_list_box_get_row_at_index (GTK_LIST_BOX (self->data_notice), 0);
++    adw_action_row_set_subtitle (ADW_ACTION_ROW (row), description);
++    gtk_widget_set_visible (self->data_notice, TRUE);
++}
++
+ static void
+ cc_wwan_panel_update_data_connections (CcWwanPanel *self)
+ {
+@@ -600,6 +698,7 @@ cc_wwan_panel_update_data_connections (CcWwanPanel *self)
+   cc_wwan_panel_update_data_selection (self);
+   gtk_widget_set_visible (GTK_WIDGET (self->data_sim_select_listbox),
+                           !invalid && g_list_model_get_n_items (G_LIST_MODEL (self->data_devices)) > 1);
++  update_data_notice (self, invalid);
+   self->updating_data = FALSE;
+
+   if (self->pending_data_device && !self->changing_data &&
+diff --git a/po/uk.po b/po/uk.po
+index 660ad1f05b783d30b53e70fec6e1a291f4f5502d..406057502fe1293b625a20ab9948754dfccec381 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -8956,6 +8956,22 @@ msgstr "Лише 5G"
+ msgid "2G, 3G, 4G, 5G (Preferred)"
+ msgstr "2G, 3G, 4G, 5G (бажаний)"
+
++#. Passive data line notices in the WWAN panel.
++msgid "Can’t choose a data line"
++msgstr "Не вдається вибрати лінію для даних"
++
++msgid "Settings can’t tell which SIM card belongs to each line."
++msgstr "Не вдалося визначити, яка SIM-картка відповідає кожній лінії."
++
++msgid "IPv4 and IPv6 have different route priorities. Check your mobile data profiles."
++msgstr "Пріоритети маршрутів IPv4 та IPv6 різняться. Перевірте профілі мобільних даних."
++
++msgid "Check the default routes and priorities in your mobile data profiles."
++msgstr "Перевірте типові маршрути й пріоритети у профілях мобільних даних."
++
++msgid "This version of Settings can’t choose a line for IPv6-only profiles."
++msgstr "Ця версія «Налаштувань» не підтримує вибору лінії для профілів лише з IPv6."
++
+ #. A22x dual SIM additions to the WWAN panel.
+ msgid "Choose a line"
+ msgstr "Виберіть лінію"

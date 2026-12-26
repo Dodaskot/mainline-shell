@@ -1,0 +1,851 @@
+From 15a8a39503f3e648ab0f6a60e5e69ea79e3ec8c3 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Thu, 24 Dec 2026 16:50:28 +0100
+Subject: [PATCH 70/71] a22x: offer the data of the SIM of a call
+
+The mobile service can offer to use the mobile data of the SIM of a call when
+the user allowed it to ask. Show one silent notice for it. Only a tap on the
+unlocked phone uses the other SIM; swiping it away means no for this call.
+With Wi-Fi nothing is asked.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ po/POTFILES.in                           |   1 +
+ po/de.po                                 |  14 +
+ po/uk.po                                 |  14 +
+ src/meson.build                          |   1 +
+ src/notifications/mobile-data-notifier.c | 300 +++++++++++++++++++++
+ src/notifications/mobile-data-notifier.h |  23 ++
+ src/shell.c                              |  20 ++
+ tests/meson.build                        |  22 ++
+ tests/test-mobile-data-notifier.c        | 315 +++++++++++++++++++++++
+ 9 files changed, 710 insertions(+)
+ create mode 100644 src/notifications/mobile-data-notifier.c
+ create mode 100644 src/notifications/mobile-data-notifier.h
+ create mode 100644 tests/test-mobile-data-notifier.c
+
+diff --git a/po/POTFILES.in b/po/POTFILES.in
+index 42faf00..e125438 100644
+--- a/po/POTFILES.in
++++ b/po/POTFILES.in
+@@ -63,6 +63,7 @@ src/notifications/mount-notification.c
+ src/notifications/notification.c
+ src/notifications/notify-manager.c
+ src/notifications/timestamp-label.c
++src/notifications/mobile-data-notifier.c
+ src/notifications/voicemail.c
+ src/osk-manager.c
+ src/overview.c
+diff --git a/po/de.po b/po/de.po
+index 36e3526..f425cac 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -1711,6 +1711,20 @@ msgstr "Nicht verbunden, neuer Versuch folgt"
+ msgid "Not available with this SIM card"
+ msgstr "Mit dieser SIM-Karte nicht verfügbar"
+ 
++#: src/notifications/mobile-data-notifier.c
++#, c-format
++msgid "Use mobile data of SIM %u during this call?"
++msgstr "Mobile Daten von SIM %u während dieses Anrufs nutzen?"
++
++#: src/notifications/mobile-data-notifier.c
++#, c-format
++msgid "Use SIM %u"
++msgstr "SIM %u nutzen"
++
++#: src/notifications/mobile-data-notifier.c
++msgid "Its operator charges this data. After the call the other SIM is used again."
++msgstr "Ihr Anbieter berechnet diese Daten. Nach dem Anruf läuft das Internet wieder über die andere SIM."
++
+ #: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
+ msgid "Not connected"
+ msgstr "Nicht verbunden"
+diff --git a/po/uk.po b/po/uk.po
+index 9627308..08ba63e 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -1912,6 +1912,20 @@ msgstr "Немає з’єднання, буде нова спроба"
+ msgid "Not available with this SIM card"
+ msgstr "Недоступно з цією SIM-карткою"
+ 
++#: src/notifications/mobile-data-notifier.c
++#, c-format
++msgid "Use mobile data of SIM %u during this call?"
++msgstr "Використовувати дані SIM %u під час цього дзвінка?"
++
++#: src/notifications/mobile-data-notifier.c
++#, c-format
++msgid "Use SIM %u"
++msgstr "Через SIM %u"
++
++#: src/notifications/mobile-data-notifier.c
++msgid "Its operator charges this data. After the call the other SIM is used again."
++msgstr "Її оператор рахує ці дані. Після дзвінка інтернет знову піде через іншу SIM."
++
+ #: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.c
+ msgid "Not connected"
+ msgstr "Немає з’єднання"
+diff --git a/src/meson.build b/src/meson.build
+index 87be15f..d4b014b 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -424,6 +424,7 @@ phosh_sources = files(
+   'monitor-manager.c',
+   'network-auth-manager.c',
+   'network-auth-prompt.c',
++  'notifications/mobile-data-notifier.c',
+   'notifications/voicemail.c',
+   'osk-manager.c',
+   'polkit-auth-agent.c',
+diff --git a/src/notifications/mobile-data-notifier.c b/src/notifications/mobile-data-notifier.c
+new file mode 100644
+index 0000000..10d1a6e
+--- /dev/null
++++ b/src/notifications/mobile-data-notifier.c
+@@ -0,0 +1,300 @@
++/*
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#define G_LOG_DOMAIN "phosh-mobile-data-notifier"
++
++#include "phosh-config.h"
++
++#include "mobile-data-notifier.h"
++#include "shell-notification.h"
++#include "shell-priv.h"
++#include "util.h"
++
++#include <glib/gi18n.h>
++
++#define DATA_NAME "org.freedesktop.ModemManager1"
++#define DATA_PATH "/org/a22x/MobileData"
++#define DATA_IFACE "org.a22x.MobileData1"
++#define DATA_TIMEOUT_MS 5000
++
++/**
++ * PhoshMobileDataNotifier:
++ *
++ * During a call the mobile service can offer to use the mobile data of the
++ * SIM of this call, if the user allowed it to ask. That can cost money, so
++ * it happens only when the user presses the button, on an unlocked phone.
++ * Another ModemManager has no such interface, and then nothing is shown.
++ */
++
++struct _PhoshMobileDataNotifier {
++  GObject             parent;
++
++  PhoshNotifyManager *manager;
++  GDBusConnection    *bus;
++  char               *owner;
++  GCancellable       *cancel;
++  guint               name_id;
++  guint               signal_id;
++  guint               offered; /* the SIM in the offer; 0: none */
++  PhoshNotification  *offer;
++};
++
++G_DEFINE_TYPE (PhoshMobileDataNotifier, phosh_mobile_data_notifier, G_TYPE_OBJECT)
++
++
++static void
++on_answer (GObject *object, GAsyncResult *result, gpointer unused)
++{
++  g_autoptr (GError) err = NULL;
++  g_autoptr (GVariant) reply = NULL;
++
++  reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (object), result, &err);
++  if (!reply)
++    phosh_async_error_warn (err, "Failed to answer the mobile service");
++}
++
++
++static void
++answer (PhoshMobileDataNotifier *self, const char *method, GVariant *args)
++{
++  if (!self->owner) {
++    g_variant_unref (g_variant_ref_sink (args));
++    return;
++  }
++  g_dbus_connection_call (self->bus, self->owner, DATA_PATH, DATA_IFACE, method, args, NULL,
++                          G_DBUS_CALL_FLAGS_NO_AUTO_START, DATA_TIMEOUT_MS, self->cancel,
++                          on_answer, NULL);
++}
++
++
++static gboolean
++unlocked (void)
++{
++  return !phosh_shell_get_locked (phosh_shell_get_default ());
++}
++
++
++static void
++on_use (GSimpleAction *action, GVariant *parameter, gpointer data)
++{
++  PhoshMobileDataNotifier *self = data;
++  guint slot = GPOINTER_TO_UINT (g_object_get_data (G_OBJECT (action), "slot"));
++
++  if (unlocked () && self->offered == slot)
++    answer (self, "UseForCall", g_variant_new ("(ub)", slot, TRUE));
++}
++
++
++static void
++drop (PhoshNotification **noti)
++{
++  g_autoptr (PhoshNotification) old = g_steal_pointer (noti);
++
++  if (old)
++    phosh_notification_close (old, PHOSH_NOTIFICATION_REASON_CLOSED);
++}
++
++
++/* Wi-Fi goes on during a call, and nobody has to pay for more. */
++static gboolean
++on_wifi (void)
++{
++  PhoshWifiManager *wifi = phosh_shell_get_wifi_manager (phosh_shell_get_default ());
++
++  return wifi && phosh_wifi_manager_get_state (wifi) == NM_ACTIVE_CONNECTION_STATE_ACTIVATED;
++}
++
++
++static void
++on_offer_closed (PhoshMobileDataNotifier *self,
++                 PhoshNotificationReason  reason,
++                 PhoshNotification       *noti)
++{
++  if (self->offer != noti)
++    return;
++  g_clear_object (&self->offer);
++  /* Swiped away means no, for this call. Without an answer it stays open. */
++  if (reason == PHOSH_NOTIFICATION_REASON_DISMISSED && self->offered)
++    answer (self, "UseForCall", g_variant_new ("(ub)", self->offered, FALSE));
++}
++
++
++static void
++set_offer (PhoshMobileDataNotifier *self, guint slot)
++{
++  g_autoptr (GIcon) icon = g_themed_icon_new ("network-cellular-symbolic");
++  g_autoptr (GSimpleActionGroup) group = g_simple_action_group_new ();
++  g_autoptr (GSimpleAction) press = g_simple_action_new ("data.use", NULL);
++  g_autofree char *summary = NULL, *label = NULL;
++  char *actions[] = { (char *) "data.use", NULL, NULL };
++
++  if (slot == self->offered)
++    return;
++  self->offered = slot;
++  drop (&self->offer);
++  if (slot < 1 || slot > 2 || on_wifi ())
++    return;
++
++  /* Translators: %u is the number of a SIM card */
++  summary = g_strdup_printf (_("Use mobile data of SIM %u during this call?"), slot);
++  label = g_strdup_printf (_("Use SIM %u"), slot);
++  actions[1] = label;
++  self->offer = g_object_new (PHOSH_TYPE_SHELL_NOTIFICATION,
++                              "summary", summary,
++                              "body", _("Its operator charges this data. "
++                                        "After the call the other SIM is used again."),
++                              "image", icon,
++                              NULL);
++  g_object_set_data (G_OBJECT (press), "slot", GUINT_TO_POINTER (slot));
++  g_signal_connect_object (press, "activate", G_CALLBACK (on_use), self, 0);
++  g_action_map_add_action (G_ACTION_MAP (group), G_ACTION (press));
++  phosh_shell_notification_set_actions (PHOSH_SHELL_NOTIFICATION (self->offer), actions,
++                                        G_ACTION_GROUP (group));
++  phosh_notify_manager_add_shell_notification (self->manager, self->offer, 0, 0);
++  /* A call is running: no sound. */
++  phosh_notification_set_profile (self->offer, "silent");
++  g_signal_connect_object (self->offer, "closed", G_CALLBACK (on_offer_closed), self,
++                           G_CONNECT_SWAPPED);
++}
++
++
++static void
++on_offered (GObject *object, GAsyncResult *result, gpointer data)
++{
++  g_autoptr (GError) err = NULL;
++  g_autoptr (GVariant) reply = NULL, value = NULL;
++  PhoshMobileDataNotifier *self;
++
++  reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (object), result, &err);
++  /* The object or the owner of the name has gone. */
++  if (g_error_matches (err, G_IO_ERROR, G_IO_ERROR_CANCELLED))
++    return;
++  self = PHOSH_MOBILE_DATA_NOTIFIER (data);
++  if (reply)
++    g_variant_get (reply, "(v)", &value);
++  set_offer (self, value && g_variant_is_of_type (value, G_VARIANT_TYPE_UINT32) ?
++             g_variant_get_uint32 (value) : 0);
++}
++
++
++static void
++read_offer (PhoshMobileDataNotifier *self)
++{
++  g_dbus_connection_call (self->bus, self->owner, DATA_PATH, "org.freedesktop.DBus.Properties", "Get",
++                          g_variant_new ("(ss)", DATA_IFACE, "Offered"), G_VARIANT_TYPE ("(v)"),
++                          G_DBUS_CALL_FLAGS_NO_AUTO_START, DATA_TIMEOUT_MS, self->cancel,
++                          on_offered, self);
++}
++
++
++static void
++on_signal (GDBusConnection *bus,
++           const char      *sender,
++           const char      *path,
++           const char      *iface,
++           const char      *name,
++           GVariant        *args,
++           gpointer         data)
++{
++  PhoshMobileDataNotifier *self = data;
++
++  read_offer (self);
++}
++
++
++static void
++forget_owner (PhoshMobileDataNotifier *self)
++{
++  g_cancellable_cancel (self->cancel);
++  g_clear_object (&self->cancel);
++  if (self->signal_id)
++    g_dbus_connection_signal_unsubscribe (self->bus, self->signal_id);
++  self->signal_id = 0;
++  g_clear_pointer (&self->owner, g_free);
++  self->offered = 0;
++  drop (&self->offer);
++}
++
++
++static void
++on_appeared (GDBusConnection *bus, const char *name, const char *owner, gpointer data)
++{
++  PhoshMobileDataNotifier *self = data;
++
++  forget_owner (self);
++  self->owner = g_strdup (owner);
++  self->cancel = g_cancellable_new ();
++  self->signal_id = g_dbus_connection_signal_subscribe (bus, owner, DATA_IFACE, "Changed", DATA_PATH, NULL,
++                                                        G_DBUS_SIGNAL_FLAGS_NONE, on_signal, self,
++                                                        NULL);
++  read_offer (self);
++}
++
++
++static void
++on_vanished (GDBusConnection *bus, const char *name, gpointer data)
++{
++  forget_owner (PHOSH_MOBILE_DATA_NOTIFIER (data));
++}
++
++
++/**
++ * phosh_mobile_data_notifier_set_bus:
++ * @self: The notifier
++ * @bus: The bus of the mobile service
++ *
++ * Start to follow the mobile service on this bus. Only the first bus counts.
++ */
++void
++phosh_mobile_data_notifier_set_bus (PhoshMobileDataNotifier *self, GDBusConnection *bus)
++{
++  g_return_if_fail (PHOSH_IS_MOBILE_DATA_NOTIFIER (self));
++  g_return_if_fail (G_IS_DBUS_CONNECTION (bus));
++
++  if (self->bus)
++    return;
++  self->bus = g_object_ref (bus);
++  self->name_id = g_bus_watch_name_on_connection (bus, DATA_NAME, G_BUS_NAME_WATCHER_FLAGS_NONE,
++                                                  on_appeared, on_vanished, self, NULL);
++}
++
++
++static void
++phosh_mobile_data_notifier_dispose (GObject *object)
++{
++  PhoshMobileDataNotifier *self = PHOSH_MOBILE_DATA_NOTIFIER (object);
++
++  if (self->bus) {
++    g_clear_handle_id (&self->name_id, g_bus_unwatch_name);
++    forget_owner (self);
++  }
++  g_clear_object (&self->bus);
++  g_clear_object (&self->manager);
++
++  G_OBJECT_CLASS (phosh_mobile_data_notifier_parent_class)->dispose (object);
++}
++
++
++static void
++phosh_mobile_data_notifier_class_init (PhoshMobileDataNotifierClass *klass)
++{
++  G_OBJECT_CLASS (klass)->dispose = phosh_mobile_data_notifier_dispose;
++}
++
++
++static void
++phosh_mobile_data_notifier_init (PhoshMobileDataNotifier *self)
++{
++}
++
++
++PhoshMobileDataNotifier *
++phosh_mobile_data_notifier_new (PhoshNotifyManager *manager)
++{
++  PhoshMobileDataNotifier *self = g_object_new (PHOSH_TYPE_MOBILE_DATA_NOTIFIER, NULL);
++
++  self->manager = g_object_ref (manager);
++  return self;
++}
+diff --git a/src/notifications/mobile-data-notifier.h b/src/notifications/mobile-data-notifier.h
+new file mode 100644
+index 0000000..4757ca2
+--- /dev/null
++++ b/src/notifications/mobile-data-notifier.h
+@@ -0,0 +1,23 @@
++/*
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#pragma once
++
++#include "notify-manager.h"
++
++#include <gio/gio.h>
++
++G_BEGIN_DECLS
++
++#define PHOSH_TYPE_MOBILE_DATA_NOTIFIER (phosh_mobile_data_notifier_get_type ())
++
++G_DECLARE_FINAL_TYPE (PhoshMobileDataNotifier, phosh_mobile_data_notifier,
++                      PHOSH, MOBILE_DATA_NOTIFIER, GObject)
++
++PhoshMobileDataNotifier *phosh_mobile_data_notifier_new     (PhoshNotifyManager *manager);
++void                     phosh_mobile_data_notifier_set_bus (PhoshMobileDataNotifier *self,
++                                                             GDBusConnection         *bus);
++
++G_END_DECLS
+diff --git a/src/shell.c b/src/shell.c
+index ab927af..6e722eb 100644
+--- a/src/shell.c
++++ b/src/shell.c
+@@ -74,6 +74,7 @@
+ #include "network-auth-manager.h"
+ #include "notifications/notify-manager.h"
+ #include "notifications/notification-banner.h"
++#include "notifications/mobile-data-notifier.h"
+ #include "notifications/voicemail.h"
+ #include "osk-manager.h"
+ #include "password-entry.h"
+@@ -178,6 +179,7 @@ typedef struct {
+   PhoshScreenshotManager     *screenshot_manager;
+   PhoshNotifyManager         *notify_manager;
+   PhoshVoicemail             *voicemail;
++  PhoshMobileDataNotifier    *mobile_data;
+   PhoshFeedbackManager       *feedback_manager;
+   PhoshBatteryManager        *battery_manager;
+   PhoshBtManager             *bt_manager;
+@@ -630,6 +632,7 @@ phosh_shell_dispose (GObject *object)
+   g_clear_object (&priv->torch_manager);
+   g_clear_object (&priv->gnome_shell_manager);
+   g_clear_object (&priv->voicemail);
++  g_clear_object (&priv->mobile_data);
+   g_clear_object (&priv->wwan);
+   g_clear_object (&priv->mount_manager);
+   g_clear_object (&priv->battery_manager);
+@@ -838,6 +841,21 @@ on_startup_finished (gpointer data)
+ }
+ 
+ 
++/* The notifier may outlive the shell for the moment of this call. */
++static void
++on_mobile_data_bus (GObject *source, GAsyncResult *result, gpointer data)
++{
++  g_autoptr (PhoshMobileDataNotifier) notifier = PHOSH_MOBILE_DATA_NOTIFIER (data);
++  g_autoptr (GError) err = NULL;
++  g_autoptr (GDBusConnection) bus = g_bus_get_finish (result, &err);
++
++  if (bus)
++    phosh_mobile_data_notifier_set_bus (notifier, bus);
++  else
++    g_debug ("No offer of mobile data without a system bus: %s", err->message);
++}
++
++
+ static gboolean
+ setup_idle_cb (PhoshShell *self)
+ {
+@@ -902,6 +920,8 @@ setup_idle_cb (PhoshShell *self)
+                            G_CONNECT_SWAPPED);
+ 
+   priv->voicemail = phosh_voicemail_new (phosh_shell_get_wwan (self), priv->notify_manager);
++  priv->mobile_data = phosh_mobile_data_notifier_new (priv->notify_manager);
++  g_bus_get (G_BUS_TYPE_SYSTEM, NULL, on_mobile_data_bus, g_object_ref (priv->mobile_data));
+ 
+   phosh_shell_get_location_manager (self);
+   if (priv->sensor_proxy_manager) {
+diff --git a/tests/meson.build b/tests/meson.build
+index f99b766..908a76f 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -295,6 +295,28 @@ test(
+   suite: ['unit'],
+ )
+ 
++t = executable(
++  'test-mobile-data-notifier',
++  'test-mobile-data-notifier.c',
++  c_args: test_cflags,
++  pie: true,
++  link_args: test_link_args + [
++    '-Wl,--wrap=phosh_shell_get_default',
++    '-Wl,--wrap=phosh_shell_get_locked',
++    '-Wl,--wrap=phosh_shell_get_wifi_manager',
++    '-Wl,--wrap=phosh_wifi_manager_get_state',
++    '-Wl,--wrap=phosh_notify_feedback_new',
++  ],
++  dependencies: [phosh_static_lib_dep, testlib_dep],
++)
++test(
++  'mobile-data-notifier',
++  t,
++  env: test_env_unit,
++  depends: [compiled_schemas],
++  suite: ['unit'],
++)
++
+ t = executable(
+   'test-voicemail',
+   'test-voicemail.c',
+diff --git a/tests/test-mobile-data-notifier.c b/tests/test-mobile-data-notifier.c
+new file mode 100644
+index 0000000..5314d3d
+--- /dev/null
++++ b/tests/test-mobile-data-notifier.c
+@@ -0,0 +1,315 @@
++/*
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * Notifications about mobile data with a mobile service on a private bus.
++ * No SIM, no data and no real NetworkManager is involved.
++ */
++
++#include "phosh-config.h"
++
++#include "notifications/mobile-data-notifier.h"
++#include "notifications/notify-feedback.h"
++#include "notifications/shell-notification.h"
++#include "shell-priv.h"
++
++#include <glib/gstdio.h>
++#include <handy.h>
++
++#define NAME "org.freedesktop.ModemManager1"
++#define PATH "/org/a22x/MobileData"
++#define IFACE "org.a22x.MobileData1"
++
++static GObject *shell, *wifi;
++static gboolean locked, wireless;
++
++PhoshShell *            __wrap_phosh_shell_get_default (void);
++gboolean                __wrap_phosh_shell_get_locked (PhoshShell *self);
++PhoshWifiManager *      __wrap_phosh_shell_get_wifi_manager (PhoshShell *self);
++NMActiveConnectionState __wrap_phosh_wifi_manager_get_state (PhoshWifiManager *self);
++PhoshNotifyFeedback *   __wrap_phosh_notify_feedback_new (PhoshNotificationList *list);
++
++
++PhoshShell *
++__wrap_phosh_shell_get_default (void)
++{
++  return (PhoshShell *) shell;
++}
++
++
++gboolean
++__wrap_phosh_shell_get_locked (PhoshShell *self)
++{
++  return locked;
++}
++
++
++PhoshWifiManager *
++__wrap_phosh_shell_get_wifi_manager (PhoshShell *self)
++{
++  return (PhoshWifiManager *) wifi;
++}
++
++
++NMActiveConnectionState
++__wrap_phosh_wifi_manager_get_state (PhoshWifiManager *self)
++{
++  return wireless ? NM_ACTIVE_CONNECTION_STATE_ACTIVATED : NM_ACTIVE_CONNECTION_STATE_UNKNOWN;
++}
++
++
++PhoshNotifyFeedback *
++__wrap_phosh_notify_feedback_new (PhoshNotificationList *list)
++{
++  /* No sound or screen wakeups on the developer's desktop. */
++  return NULL;
++}
++
++
++static const char xml[] =
++  "<node><interface name='" IFACE "'>"
++  "<method name='UseForCall'><arg type='u' direction='in'/><arg type='b' direction='in'/></method>"
++  "<signal name='Changed'/>"
++  "<property name='Offered' type='u' access='read'/></interface></node>";
++
++typedef struct {
++  GTestDBus               *daemon;
++  GDBusConnection         *service, *client;
++  PhoshNotifyManager      *manager;
++  PhoshMobileDataNotifier *notifier;
++  GPtrArray               *shown;
++  GString                 *calls;
++  guint                    offered, owner;
++} Fixture;
++
++
++static void
++drain (guint milliseconds)
++{
++  gint64 deadline = g_get_monotonic_time () + 1000 * milliseconds;
++
++  do {
++    g_main_context_iteration (NULL, FALSE);
++    g_usleep (1000);
++  } while (g_get_monotonic_time () < deadline);
++}
++
++
++static void
++on_method (GDBusConnection *bus, const char *sender, const char *path, const char *interface,
++           const char *method, GVariant *args, GDBusMethodInvocation *call, gpointer data)
++{
++  Fixture *f = data;
++  g_autofree char *text = g_variant_print (args, FALSE);
++
++  g_string_append_printf (f->calls, "%s%s;", method, text);
++  g_dbus_method_invocation_return_value (call, NULL);
++}
++
++
++static GVariant *
++on_property (GDBusConnection *bus, const char *sender, const char *path, const char *interface,
++             const char *name, GError **error, gpointer data)
++{
++  return g_variant_new_uint32 (((Fixture *) data)->offered);
++}
++
++
++static void
++on_new (PhoshNotifyManager *manager, PhoshNotification *noti, Fixture *f)
++{
++  g_ptr_array_add (f->shown, g_object_ref (noti));
++}
++
++
++static void
++setup (Fixture *f, gconstpointer unused)
++{
++  static const GDBusInterfaceVTable vtable = { on_method, on_property, NULL, { 0 } };
++  g_autoptr (GDBusNodeInfo) node = g_dbus_node_info_new_for_xml (xml, NULL);
++  g_autoptr (GError) err = NULL;
++  const guint flags = G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT |
++                      G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION;
++  const char *address;
++
++  locked = wireless = FALSE;
++  shell = g_object_new (G_TYPE_OBJECT, NULL);
++  wifi = g_object_new (G_TYPE_OBJECT, NULL);
++  f->calls = g_string_new (NULL);
++  f->shown = g_ptr_array_new_with_free_func (g_object_unref);
++  f->daemon = g_test_dbus_new (G_TEST_DBUS_NONE);
++  g_test_dbus_up (f->daemon);
++  address = g_test_dbus_get_bus_address (f->daemon);
++  f->service = g_dbus_connection_new_for_address_sync (address, flags, NULL, NULL, &err);
++  g_assert_no_error (err);
++  f->client = g_dbus_connection_new_for_address_sync (address, flags, NULL, NULL, &err);
++  g_assert_no_error (err);
++  g_dbus_connection_register_object (f->service, PATH, node->interfaces[0], &vtable, f, NULL, &err);
++  g_assert_no_error (err);
++  f->owner = g_bus_own_name_on_connection (f->service, NAME, G_BUS_NAME_OWNER_FLAGS_NONE,
++                                           NULL, NULL, NULL, NULL);
++  f->manager = g_object_new (PHOSH_TYPE_NOTIFY_MANAGER, NULL);
++  g_signal_connect (f->manager, "new-notification", G_CALLBACK (on_new), f);
++  f->notifier = phosh_mobile_data_notifier_new (f->manager);
++  phosh_mobile_data_notifier_set_bus (f->notifier, f->client);
++  drain (200);
++  g_assert_cmpuint (f->shown->len, ==, 0);
++}
++
++
++static void
++teardown (Fixture *f, gconstpointer unused)
++{
++  g_assert_finalize_object (f->notifier);
++  drain (50);
++  g_bus_unown_name (f->owner);
++  g_ptr_array_unref (f->shown);
++  g_object_unref (f->manager);
++  g_dbus_connection_close_sync (f->client, NULL, NULL);
++  g_dbus_connection_close_sync (f->service, NULL, NULL);
++  g_object_unref (f->client);
++  g_object_unref (f->service);
++  g_test_dbus_down (f->daemon);
++  g_object_unref (f->daemon);
++  g_string_free (f->calls, TRUE);
++  g_clear_object (&shell);
++  g_clear_object (&wifi);
++}
++
++
++static void
++offer (Fixture *f, guint slot)
++{
++  g_autoptr (GError) err = NULL;
++
++  f->offered = slot;
++  g_dbus_connection_emit_signal (f->service, NULL, PATH, IFACE, "Changed", NULL, &err);
++  g_assert_no_error (err);
++  drain (100);
++}
++
++
++static PhoshNotification *
++last (Fixture *f, guint count)
++{
++  g_assert_cmpuint (f->shown->len, ==, count);
++  return g_ptr_array_index (f->shown, count - 1);
++}
++
++
++/* What the button of the notification does. */
++static void
++press (PhoshNotification *noti, const char *action)
++{
++  GActionGroup *group = NULL;
++
++  g_assert_cmpstr (phosh_notification_get_actions (noti)[0], ==, action);
++  g_object_get (noti, "action-group", &group, NULL);
++  g_action_group_activate_action (group, action, NULL);
++  g_object_unref (group);
++  drain (100);
++}
++
++
++static gboolean
++listed (Fixture *f, PhoshNotification *noti)
++{
++  return phosh_notification_list_get_by_id (phosh_notify_manager_get_list (f->manager),
++                                            phosh_notification_get_id (noti)) == noti;
++}
++
++
++static void
++test_offer (Fixture *f, gconstpointer unused)
++{
++  PhoshNotification *noti;
++
++  offer (f, 2);
++  noti = last (f, 1);
++  g_assert_cmpstr (phosh_notification_get_summary (noti), ==,
++                   "Use mobile data of SIM 2 during this call?");
++  /* Once, however often the service says it. */
++  offer (f, 2);
++  last (f, 1);
++  g_assert_cmpstr (f->calls->str, ==, "");
++  /* Not from the lock screen, and never by itself. */
++  locked = TRUE;
++  press (noti, "data.use");
++  g_assert_cmpstr (f->calls->str, ==, "");
++  locked = FALSE;
++  press (noti, "data.use");
++  g_assert_cmpstr (f->calls->str, ==, "UseForCall(2, true);");
++
++  /* The call is over: the question goes, and a late press does nothing. */
++  offer (f, 0);
++  g_assert_false (listed (f, noti));
++  press (noti, "data.use");
++  g_assert_cmpstr (f->calls->str, ==, "UseForCall(2, true);");
++
++  /* Swiped away means no. */
++  g_string_truncate (f->calls, 0);
++  offer (f, 1);
++  phosh_notification_close (last (f, 2), PHOSH_NOTIFICATION_REASON_DISMISSED);
++  drain (100);
++  g_assert_cmpstr (f->calls->str, ==, "UseForCall(1, false);");
++  offer (f, 0);
++
++  /* With Wi-Fi there is nothing to pay for. */
++  wireless = TRUE;
++  offer (f, 2);
++  last (f, 2);
++  wireless = FALSE;
++  offer (f, 0);
++
++  /* The service goes away with its question. */
++  offer (f, 2);
++  noti = last (f, 3);
++  g_bus_unown_name (f->owner);
++  drain (100);
++  g_assert_false (listed (f, noti));
++  f->owner = g_bus_own_name_on_connection (f->service, NAME, G_BUS_NAME_OWNER_FLAGS_NONE,
++                                           NULL, NULL, NULL, NULL);
++}
++
++
++/* A notice of the shell needs the desktop file of the installed shell */
++static char *
++install_desktop_file (void)
++{
++  g_autoptr (GError) err = NULL;
++  g_autofree char *dir = g_dir_make_tmp ("phosh-data-XXXXXX", &err);
++  g_autofree char *apps = NULL;
++  g_autofree char *file = NULL;
++
++  g_assert_no_error (err);
++  apps = g_build_filename (dir, "applications", NULL);
++  g_assert_cmpint (g_mkdir (apps, 0700), ==, 0);
++  file = g_build_filename (apps, PHOSH_APP_ID ".desktop", NULL);
++  g_file_set_contents (file, "[Desktop Entry]\nType=Application\nName=Phosh\nExec=true\n", -1, &err);
++  g_assert_no_error (err);
++  g_setenv ("XDG_DATA_HOME", dir, TRUE);
++  return g_steal_pointer (&dir);
++}
++
++
++int
++main (int argc, char *argv[])
++{
++  g_autofree char *data_home = install_desktop_file ();
++  g_autofree char *file = NULL;
++  g_autofree char *apps = NULL;
++  int ret;
++
++  gtk_test_init (&argc, &argv, NULL);
++  hdy_init ();
++
++  g_test_add ("/phosh/mobile-data-notifier/offer", Fixture, NULL, setup, test_offer, teardown);
++
++  ret = g_test_run ();
++  file = g_build_filename (data_home, "applications", PHOSH_APP_ID ".desktop", NULL);
++  apps = g_path_get_dirname (file);
++  g_assert_cmpint (g_unlink (file), ==, 0);
++  g_assert_cmpint (g_rmdir (apps), ==, 0);
++  g_assert_cmpint (g_rmdir (data_home), ==, 0);
++  return ret;
++}
+-- 
+2.56.1
+

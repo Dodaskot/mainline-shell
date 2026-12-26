@@ -1,0 +1,354 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Dodaskot <Dodaskot@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 17:26:58 +0100
+Subject: [PATCH 10/11] message-bar: show the SIM next to the send button
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Description: Like Messages on dual-SIM Android phones, an SMS conversation
+ with two available lines shows a SIM selector ("SIM 1"/"SIM 2") left of
+ the send button, in new and existing conversations. It preselects the
+ line the conversation arrived on (the keyed line of the last received
+ message from history, else of the last sent one), otherwise the
+ preferred SMS line. The popover lists the full labels ("SIM 1 ·
+ Operator"); a choice lasts for the conversation in this session, as does
+ a choice made in the send dialog. Sending uses the shown line without a
+ dialog. If the shown line is not available right now nothing is
+ preselected and the existing dialog asks; another SIM is never used in
+ its place. MMS keeps the single-modem rule and the dialog.
+Author: Dodaskot <Dodaskot@users.noreply.github.com>
+Forwarded: no
+Last-Update: 2026-12-19
+---
+ src/chatty-message-bar.c | 246 ++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 245 insertions(+), 1 deletion(-)
+
+diff --git a/src/chatty-message-bar.c b/src/chatty-message-bar.c
+index 1dae32b..c90d52d 100644
+--- a/src/chatty-message-bar.c
++++ b/src/chatty-message-bar.c
+@@ -35,6 +35,7 @@
+ #include "chatty-message.h"
+ #include "chatty-mm-chat.h"
+ #include "chatty-mm-account-private.h"
++#include "chatty-mm-line-label.h"
+ #include "chatty-purple.h"
+ #include "chatty-settings.h"
+ 
+@@ -50,6 +51,10 @@ struct _ChattyMessageBar
+   GtkWidget     *message_input;
+   GtkWidget     *send_message_button;
+   GtkSourceBuffer *message_buffer;
++  GtkWidget     *sim_button;
++  GtkWidget     *sim_box;
++  GListModel    *sim_devices;
++  GListModel    *sim_messages;
+ 
+   ChattyHistory *history;
+   ChattyChat    *chat;
+@@ -142,6 +147,8 @@ chat_page_show_file_chooser (ChattyMessageBar *self)
+   gtk_file_dialog_open (dialog, window, NULL, message_bar_file_chooser_response_cb, self);
+ }
+ 
++static void message_bar_update_sim_button (ChattyMessageBar *self);
++
+ static void
+ chatty_message_account_status_changed_cb (ChattyMessageBar *self)
+ {
+@@ -156,6 +163,7 @@ chatty_message_account_status_changed_cb (ChattyMessageBar *self)
+   gtk_widget_set_sensitive (self->send_message_button, enabled);
+ 
+   gtk_widget_set_visible (self->send_file_button, chatty_chat_has_file_upload (self->chat));
++  message_bar_update_sim_button (self);
+ }
+ 
+ static gboolean
+@@ -343,6 +351,204 @@ view_send_message_async_cb (GObject      *object,
+   chatty_chat_withdraw_notification (self->chat);
+ }
+ 
++/* Like a dual-SIM phone, an SMS conversation shows the SIM it continues
++ * from next to the send button. The keyed line identifier from history
++ * (or an explicit choice in this session) only preselects a line that is
++ * live right now. A missing line is never replaced by another one. */
++#define MM_LINE_CHOICE "mm-sms-line"
++
++static char *
++message_bar_conversation_line (ChattyChat *chat)
++{
++  GListModel *messages = chatty_chat_get_messages (chat);
++  guint n_items = messages ? g_list_model_get_n_items (messages) : 0;
++  g_autofree char *outgoing = NULL;
++
++  for (guint i = n_items; i > 0; i--) {
++    g_autoptr(ChattyMessage) message = g_list_model_get_item (messages, i - 1);
++    const char *line = chatty_message_get_sms_line_id (message);
++
++    if (!line)
++      continue;
++    if (chatty_message_get_msg_direction (message) == CHATTY_DIRECTION_IN)
++      return g_strdup (line);
++    if (!outgoing)
++      outgoing = g_strdup (line);
++  }
++
++  return g_steal_pointer (&outgoing);
++}
++
++static GPtrArray *
++message_bar_sms_routes (ChattyMessageBar *self, gboolean *ask)
++{
++  ChattyAccount *account;
++
++  *ask = FALSE;
++  if (!self->chat || !CHATTY_IS_MM_CHAT (self->chat))
++    return NULL;
++  account = chatty_chat_get_account (self->chat);
++  if (!CHATTY_IS_MM_ACCOUNT (account) || chatty_account_get_status (account) != CHATTY_CONNECTED)
++    return NULL;
++
++  return chatty_mm_account_routes (CHATTY_MM_ACCOUNT (account), FALSE, ask);
++}
++
++static gboolean
++message_bar_offers_choice (GPtrArray *routes, gboolean ask)
++{
++  return routes && (routes->len >= 2 || (ask && routes->len >= 1));
++}
++
++static ChattyMmRoute *
++message_bar_find_route (GPtrArray *routes, const char *line_id)
++{
++  for (guint i = 0; line_id && i < routes->len; i++) {
++    ChattyMmRoute *route = g_ptr_array_index (routes, i);
++
++    if (g_strcmp0 (chatty_mm_route_line_id (route), line_id) == 0)
++      return route;
++  }
++
++  return NULL;
++}
++
++/* Explicit choice, then the conversation's own line, then the SMS default. */
++static ChattyMmRoute *
++message_bar_selected_route (ChattyMessageBar *self, GPtrArray *routes)
++{
++  const char *choice = g_object_get_data (G_OBJECT (self->chat), MM_LINE_CHOICE);
++  g_autofree char *line = NULL;
++
++  if (choice)
++    return message_bar_find_route (routes, choice);
++  line = message_bar_conversation_line (self->chat);
++  if (line)
++    return message_bar_find_route (routes, line);
++  for (guint i = 0; i < routes->len; i++) {
++    ChattyMmRoute *route = g_ptr_array_index (routes, i);
++
++    if (chatty_mm_route_preferred (route))
++      return route;
++  }
++
++  return NULL;
++}
++
++static void
++message_bar_sim_chosen_cb (ChattyMessageBar *self, GtkButton *button)
++{
++  const char *line_id = g_object_get_data (G_OBJECT (button), "line-id");
++  GtkWidget *popover = gtk_widget_get_ancestor (GTK_WIDGET (button), GTK_TYPE_POPOVER);
++
++  if (self->chat && line_id)
++    g_object_set_data_full (G_OBJECT (self->chat), MM_LINE_CHOICE, g_strdup (line_id), g_free);
++  if (popover)
++    gtk_popover_popdown (GTK_POPOVER (popover));
++  message_bar_update_sim_button (self);
++}
++
++/* Rebuilt on every opening: lines and operator names may have changed. */
++static void
++message_bar_fill_sim_popover (ChattyMessageBar *self)
++{
++  g_autoptr(GPtrArray) routes = NULL;
++  ChattyMmRoute *selected = NULL;
++  GtkWidget *box = self->sim_box, *child, *title;
++  gboolean ask;
++
++  while ((child = gtk_widget_get_first_child (box)))
++    gtk_box_remove (GTK_BOX (box), child);
++  title = gtk_label_new (_("Send SMS from"));
++  gtk_widget_add_css_class (title, "heading");
++  gtk_widget_set_margin_bottom (title, 6);
++  gtk_box_append (GTK_BOX (box), title);
++
++  routes = message_bar_sms_routes (self, &ask);
++  if (routes)
++    selected = message_bar_selected_route (self, routes);
++  for (guint i = 0; routes && i < routes->len; i++) {
++    ChattyMmRoute *route = g_ptr_array_index (routes, i);
++    GtkWidget *button, *row, *label, *check;
++
++    row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 12);
++    label = gtk_label_new (chatty_mm_route_label (route));
++    gtk_label_set_xalign (GTK_LABEL (label), 0.0);
++    gtk_widget_set_hexpand (label, TRUE);
++    gtk_box_append (GTK_BOX (row), label);
++    check = gtk_image_new_from_icon_name ("object-select-symbolic");
++    gtk_widget_set_opacity (check, route == selected ? 1.0 : 0.0);
++    gtk_box_append (GTK_BOX (row), check);
++
++    button = gtk_button_new ();
++    gtk_button_set_child (GTK_BUTTON (button), row);
++    gtk_widget_add_css_class (button, "flat");
++    g_object_set_data_full (G_OBJECT (button), "line-id",
++                            g_strdup (chatty_mm_route_line_id (route)), g_free);
++    g_signal_connect_object (button, "clicked", G_CALLBACK (message_bar_sim_chosen_cb),
++                             self, G_CONNECT_SWAPPED);
++    gtk_box_append (GTK_BOX (box), button);
++  }
++}
++
++static void
++message_bar_update_sim_button (ChattyMessageBar *self)
++{
++  g_autoptr(GPtrArray) routes = NULL;
++  g_autofree char *short_label = NULL;
++  ChattyMmRoute *route;
++  gboolean ask;
++
++  if (!self->sim_button)
++    return;
++
++  routes = message_bar_sms_routes (self, &ask);
++  if (!message_bar_offers_choice (routes, ask)) {
++    gtk_widget_set_visible (self->sim_button, FALSE);
++    return;
++  }
++
++  route = message_bar_selected_route (self, routes);
++  if (route)
++    short_label = chatty_mm_line_short_label (chatty_mm_route_label (route));
++  gtk_menu_button_set_label (GTK_MENU_BUTTON (self->sim_button),
++                             short_label ? short_label : _("SIM"));
++  gtk_widget_set_tooltip_text (self->sim_button,
++                               route ? chatty_mm_route_label (route) :
++                                       _("Choose the SIM card to send from."));
++  gtk_widget_set_visible (self->sim_button, TRUE);
++}
++
++static void
++message_bar_watch_sim_sources (ChattyMessageBar *self)
++{
++  ChattyAccount *account = self->chat ? chatty_chat_get_account (self->chat) : NULL;
++  GListModel *devices = NULL, *messages = NULL;
++
++  if (self->chat && CHATTY_IS_MM_CHAT (self->chat) && CHATTY_IS_MM_ACCOUNT (account)) {
++    devices = chatty_mm_account_get_devices (CHATTY_MM_ACCOUNT (account));
++    messages = chatty_chat_get_messages (self->chat);
++  }
++
++  if (self->sim_devices != devices) {
++    if (self->sim_devices)
++      g_signal_handlers_disconnect_by_func (self->sim_devices, message_bar_update_sim_button, self);
++    g_set_object (&self->sim_devices, devices);
++    if (devices)
++      g_signal_connect_object (devices, "items-changed",
++                               G_CALLBACK (message_bar_update_sim_button), self, G_CONNECT_SWAPPED);
++  }
++  if (self->sim_messages != messages) {
++    if (self->sim_messages)
++      g_signal_handlers_disconnect_by_func (self->sim_messages, message_bar_update_sim_button, self);
++    g_set_object (&self->sim_messages, messages);
++    if (messages)
++      g_signal_connect_object (messages, "items-changed",
++                               G_CALLBACK (message_bar_update_sim_button), self, G_CONNECT_SWAPPED);
++  }
++  message_bar_update_sim_button (self);
++}
++
+ typedef struct {
+   ChattyMessageBar *bar;
+   ChattyChat *chat;
+@@ -365,6 +571,8 @@ mm_composition_done (MmComposition *pending, const char *explanation)
+     adw_dialog_present (dialog, GTK_WIDGET (self));
+   }
+   g_object_set_data (G_OBJECT (pending->chat), "mm-composing", NULL);
++  if (self->chat == pending->chat)
++    message_bar_update_sim_button (self);
+   g_clear_object (&pending->remember);
+   g_ptr_array_unref (pending->routes);
+   g_object_unref (pending->message);
+@@ -415,6 +623,9 @@ mm_submit (MmComposition *pending, ChattyMmRoute *route)
+ 
+   if (pending->remember && gtk_check_button_get_active (pending->remember))
+     pending->preferred = route;
++  /* Keep the explicit choice for this conversation, as shown by the selector. */
++  g_object_set_data_full (G_OBJECT (pending->chat), MM_LINE_CHOICE,
++                          g_strdup (chatty_mm_route_line_id (route)), g_free);
+   chatty_chat_send_message_async (pending->chat, pending->message, mm_sent_cb, pending);
+ }
+ 
+@@ -463,6 +674,15 @@ mm_choose (ChattyMessageBar *self, ChattyMessage *message)
+     mm_submit (pending, g_ptr_array_index (pending->routes, 0));
+     return;
+   }
++  /* The SIM shown next to the send button is the user's visible choice. */
++  if (!mms && self->sim_button && gtk_widget_get_visible (self->sim_button)) {
++    ChattyMmRoute *route = message_bar_selected_route (self, pending->routes);
++
++    if (route) {
++      mm_submit (pending, route);
++      return;
++    }
++  }
+ 
+   dialog = ADW_ALERT_DIALOG (adw_alert_dialog_new (mms ? _("MMS") : _("SMS"),
+       _("Choose the SIM card to send from.")));
+@@ -732,6 +952,8 @@ chatty_message_bar_finalize (GObject *object)
+   g_clear_handle_id (&self->save_timeout_id, g_source_remove);
+   g_clear_object (&self->chat);
+   g_clear_object (&self->history);
++  g_clear_object (&self->sim_devices);
++  g_clear_object (&self->sim_messages);
+ #ifdef LIBSPELL_ENABLED
+   g_clear_object (&self->checker);
+ #endif
+@@ -804,6 +1026,25 @@ chatty_message_bar_init (ChattyMessageBar *self)
+ 
+   gtk_widget_init_template (GTK_WIDGET (self));
+ 
++  self->sim_button = gtk_menu_button_new ();
++  gtk_widget_set_visible (self->sim_button, FALSE);
++  gtk_widget_set_valign (self->sim_button, GTK_ALIGN_END);
++  gtk_widget_set_margin_start (self->sim_button, 6);
++  gtk_widget_set_focus_on_click (self->sim_button, FALSE);
++  gtk_menu_button_set_always_show_arrow (GTK_MENU_BUTTON (self->sim_button), TRUE);
++  gtk_menu_button_set_direction (GTK_MENU_BUTTON (self->sim_button), GTK_ARROW_UP);
++  {
++    GtkWidget *popover = gtk_popover_new ();
++
++    self->sim_box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 2);
++    gtk_popover_set_child (GTK_POPOVER (popover), self->sim_box);
++    gtk_menu_button_set_popover (GTK_MENU_BUTTON (self->sim_button), popover);
++    g_signal_connect_object (popover, "show", G_CALLBACK (message_bar_fill_sim_popover),
++                             self, G_CONNECT_SWAPPED);
++  }
++  gtk_widget_insert_before (self->sim_button, gtk_widget_get_parent (self->send_message_button),
++                            self->send_message_button);
++
+   files = chatty_attachments_bar_get_files_list (CHATTY_ATTACHMENTS_BAR (self->attachment_bar));
+   g_signal_connect_object (files, "items-changed",
+                            G_CALLBACK (attachment_files_changed_cb),
+@@ -881,8 +1122,11 @@ chatty_message_bar_set_chat (ChattyMessageBar *self,
+     gtk_widget_set_valign (self->message_input, GTK_ALIGN_FILL);
+   }
+ 
+-  if (!g_set_object (&self->chat, chat) || !chat)
++  if (!g_set_object (&self->chat, chat) || !chat) {
++    message_bar_watch_sim_sources (self);
+     return;
++  }
++  message_bar_watch_sim_sources (self);
+ 
+   protocol = chatty_item_get_protocols (CHATTY_ITEM (chat));
+   if (protocol == CHATTY_PROTOCOL_MMS_SMS) {

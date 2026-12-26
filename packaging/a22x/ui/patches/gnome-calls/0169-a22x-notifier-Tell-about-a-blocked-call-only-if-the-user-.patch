@@ -1,0 +1,178 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 10:51:16 +0100
+Subject: [PATCH] notifier: Tell about a blocked call only if the user wants it
+
+The menu gets "Notify About Blocked Calls", off by default as on Android. One
+notification without a sound, a reminder or a button names the caller, the
+rule and the SIM card. The next one takes its place. A caller whom the user
+declined is not one of them.
+
+Matrix: FILTER-05. Group: 3
+---
+ data/org.gnome.Calls.gschema.xml |  6 +++++
+ po/de.po                         |  8 +++++++
+ po/uk.po                         |  8 +++++++
+ src/calls-application.c          |  3 +++
+ src/calls-notifier.c             | 39 +++++++++++++++++++++++++++++++-
+ src/ui/main-window.ui            |  4 ++++
+ 6 files changed, 67 insertions(+), 1 deletion(-)
+
+diff --git a/data/org.gnome.Calls.gschema.xml b/data/org.gnome.Calls.gschema.xml
+index 45ea35a..3a32e92 100644
+--- a/data/org.gnome.Calls.gschema.xml
++++ b/data/org.gnome.Calls.gschema.xml
+@@ -50,6 +50,12 @@
+       <description>A reminder to call back is sent this many minutes after the missed-call notification, until the number is called or the notification dismissed. 0 turns the reminder off.</description>
+     </key>
+ 
++    <key name="notify-blocked-calls" type="b">
++      <default>false</default>
++      <summary>Show a notification for a blocked call</summary>
++      <description>Whether a silent notification tells about a caller whom a rule of the user refused. The list of calls shows such a call in any case.</description>
++    </key>
++
+     <key name="call-connect-tone" type="b">
+       <default>false</default>
+       <summary>Tone when the other side is being called</summary>
+diff --git a/po/de.po b/po/de.po
+index d5aac8d..178d3c2 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -783,6 +783,14 @@ msgstr "Blockiert: keine Nummer"
+ msgid "Blocked: pay phone"
+ msgstr "Blockiert: Telefonzelle"
+ 
++#: src/calls-notifier.c
++msgid "Unknown caller"
++msgstr "Unbekannter Anrufer"
++
++#: src/ui/main-window.ui
++msgid "Notify About _Blocked Calls"
++msgstr "_Blockierte Anrufe melden"
++
+ #~ msgid "Hold"
+ #~ msgstr "Halten"
+ 
+diff --git a/po/uk.po b/po/uk.po
+index 0c99ab8..bf05de4 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -806,6 +806,14 @@ msgstr "Заблоковано: номера немає"
+ msgid "Blocked: pay phone"
+ msgstr "Заблоковано: таксофон"
+ 
++#: src/calls-notifier.c
++msgid "Unknown caller"
++msgstr "Невідомий абонент"
++
++#: src/ui/main-window.ui
++msgid "Notify About _Blocked Calls"
++msgstr "Сповіщати про за_блоковані дзвінки"
++
+ msgid "Bluetooth"
+ msgstr "Bluetooth"
+ 
+diff --git a/src/calls-application.c b/src/calls-application.c
+index 806b5cb..024a016 100644
+--- a/src/calls-application.c
++++ b/src/calls-application.c
+@@ -594,8 +594,11 @@ startup (GApplication *application)
+     g_autoptr (GAction) frequent = g_settings_create_action (preferences,
+                                                              "show-frequent-contacts");
+ 
++    g_autoptr (GAction) blocked = g_settings_create_action (preferences, "notify-blocked-calls");
++
+     g_action_map_add_action (G_ACTION_MAP (application), reminder);
+     g_action_map_add_action (G_ACTION_MAP (application), frequent);
++    g_action_map_add_action (G_ACTION_MAP (application), blocked);
+   }
+ 
+   {
+diff --git a/src/calls-notifier.c b/src/calls-notifier.c
+index 09fcf95..5aa9f89 100644
+--- a/src/calls-notifier.c
++++ b/src/calls-notifier.c
+@@ -55,6 +55,7 @@ struct _CallsNotifier {
+ 
+ /* One at a time: only the last interrupted attempt matters. */
+ #define YIELDED_REF "yielded-call"
++#define BLOCKED_REF "blocked-call"
+ 
+ G_DEFINE_TYPE (CallsNotifier, calls_notifier, G_TYPE_OBJECT);
+ 
+@@ -153,6 +154,36 @@ notify (CallsNotifier *self, CuiCall *call)
+ }
+ 
+ 
++/* A rule of the user refused the caller. The phone did not ring, so this makes
++ * no sound either: no category, no reminder and no button to call back. The
++ * next blocked call takes its place. */
++static void
++notify_blocked (CallsNotifier *self, CuiCall *call, CallsCall *source)
++{
++  GApplication *app = g_application_get_default ();
++  g_autoptr (GNotification) notification = NULL;
++  g_autofree char *line = NULL;
++  g_autofree char *title = NULL;
++  const char *origin = calls_ui_call_data_get_origin_id (CALLS_UI_CALL_DATA (call));
++  const char *label = calls_block_reason_get_label (calls_call_get_block_reason (source));
++  const char *name = cui_call_get_display_name (call);
++  const char *id = cui_call_get_id (call);
++
++  if (!app || !g_settings_get_boolean (self->settings, "notify-blocked-calls"))
++    return;
++
++  if (origin && g_uuid_string_is_valid (origin))
++    line = calls_ui_call_data_dup_origin_name (CALLS_UI_CALL_DATA (call));
++  if (!STR_IS_NULL_OR_EMPTY (line))
++    title = g_strdup_printf ("%s · %s", label, line);
++  notification = g_notification_new (title ?: label);
++  g_notification_set_priority (notification, G_NOTIFICATION_PRIORITY_LOW);
++  g_notification_set_body (notification, !STR_IS_NULL_OR_EMPTY (name) ? name :
++                           !STR_IS_NULL_OR_EMPTY (id) ? id : _("Unknown caller"));
++  g_application_send_notification (app, BLOCKED_REF, notification);
++}
++
++
+ /* The user was calling somebody, and suddenly another caller is on the
+  * screen. Say what happened to the call, and offer it again. */
+ static void
+@@ -247,6 +278,8 @@ state_changed_cb (CallsNotifier *self,
+                                G_CALLBACK (on_disposition_changed), self, G_CONNECT_SWAPPED);
+       return;
+     }
++    if (disposition == CALLS_INCOMING_DISPOSITION_BLOCKED)
++      notify_blocked (self, call, source);
+     if (disposition == CALLS_INCOMING_DISPOSITION_MISSED ||
+         (disposition == CALLS_INCOMING_DISPOSITION_DEFAULT &&
+          !calls_ui_call_data_was_declined (CALLS_UI_CALL_DATA (call))))
+@@ -294,8 +327,12 @@ call_added_cb (CallsNotifier *self, CuiCall *call)
+   /* There is no transition left to wait for. Notify only if the provider
+    * knows the outcome, never about a remnant of an older call. */
+   if (cui_call_get_state (call) == CUI_CALL_STATE_DISCONNECTED) {
+-    if (calls_call_get_incoming_disposition (source) == CALLS_INCOMING_DISPOSITION_MISSED)
++    CallsIncomingDisposition disposition = calls_call_get_incoming_disposition (source);
++
++    if (disposition == CALLS_INCOMING_DISPOSITION_MISSED)
+       notify (self, call);
++    else if (disposition == CALLS_INCOMING_DISPOSITION_BLOCKED)
++      notify_blocked (self, call, source);
+     return;
+   }
+ 
+diff --git a/src/ui/main-window.ui b/src/ui/main-window.ui
+index 51058e4..1356ac4 100644
+--- a/src/ui/main-window.ui
++++ b/src/ui/main-window.ui
+@@ -177,6 +177,10 @@
+         <attribute name="label" translatable="yes">Show _Frequent Contacts</attribute>
+         <attribute name="action">app.show-frequent-contacts</attribute>
+       </item>
++      <item>
++        <attribute name="label" translatable="yes">Notify About _Blocked Calls</attribute>
++        <attribute name="action">app.notify-blocked-calls</attribute>
++      </item>
+       <submenu>
+         <attribute name="label" translatable="yes">_Remind About Missed Calls</attribute>
+         <item>

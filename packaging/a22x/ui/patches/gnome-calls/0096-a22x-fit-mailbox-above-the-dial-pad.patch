@@ -1,0 +1,12 @@
+diff --git a/src/ui/new-call-box.ui b/src/ui/new-call-box.ui
+--- a/src/ui/new-call-box.ui
++++ b/src/ui/new-call-box.ui
+@@ -41,7 +41,7 @@
+                       <object class="GtkListBox" id="mailbox">
+                         <property name="visible">False</property>
+                         <property name="selection-mode">none</property>
+-                        <property name="margin-top">6</property>
++                        <property name="margin-top">2</property>
+                         <style>
+                           <class name="boxed-list"/>
+                         </style>

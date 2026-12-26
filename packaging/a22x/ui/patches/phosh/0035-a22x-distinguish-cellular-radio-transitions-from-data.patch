@@ -1,0 +1,724 @@
+diff --git a/src/ui/quick-settings.ui b/src/ui/quick-settings.ui
+index 3427915aae2d68ed889929851f0ba4b9381143d2..709eda5f72d094b5e26738faa2e5d33860afff2b 100644
+--- a/src/ui/quick-settings.ui
++++ b/src/ui/quick-settings.ui
+@@ -12,3 +12,3 @@
+             <property name="visible">1</property>
+-            <property name="sensitive" bind-source="wwaninfo" bind-property="present" bind-flags="sync-create"/>
++            <property name="sensitive" bind-source="wwaninfo" bind-property="can-toggle" bind-flags="sync-create"/>
+             <property name="status-icon">wwaninfo</property>
+diff --git a/src/wwan-info.c b/src/wwan-info.c
+index e769df1354885b84acb5a62455ebb896526381af..d25b18109276390a9541b98091cff0c95cd72bca 100644
+--- a/src/wwan-info.c
++++ b/src/wwan-info.c
+@@ -31,19 +31,20 @@ enum {
+   PROP_SHOW_DETAIL,
+   PROP_PRESENT,
+   PROP_ENABLED,
++  PROP_CAN_TOGGLE,
+   PROP_LAST_PROP,
+ };
+ static GParamSpec *props[PROP_LAST_PROP];
+
+
+-struct _PhoshWWanInfo
+-{
+-  PhoshStatusIcon  parent;
++struct _PhoshWWanInfo {
++  PhoshStatusIcon parent;
+
+-  PhoshWWan       *wwan;
+-  gboolean         present;
+-  gboolean         enabled;
+-  gboolean         show_detail;
++  PhoshWWan      *wwan;
++  gboolean        present;
++  gboolean        enabled;
++  gboolean        can_toggle;
++  gboolean        show_detail;
+   gboolean        compact;
+
+   GtkWidget      *details;
+@@ -74,9 +75,9 @@ phosh_wwan_info_set_property (GObject *object,
+
+
+ static void
+-phosh_wwan_info_get_property (GObject *object,
+-                              guint property_id,
+-                              GValue *value,
++phosh_wwan_info_get_property (GObject    *object,
++                              guint       property_id,
++                              GValue     *value,
+                               GParamSpec *pspec)
+ {
+   PhoshWWanInfo *self = PHOSH_WWAN_INFO (object);
+@@ -91,6 +92,9 @@ phosh_wwan_info_get_property (GObject *object,
+   case PROP_ENABLED:
+     g_value_set_boolean (value, self->enabled);
+     break;
++  case PROP_CAN_TOGGLE:
++    g_value_set_boolean (value, self->can_toggle);
++    break;
+   default:
+     G_OBJECT_WARN_INVALID_PROPERTY_ID (object, property_id, pspec);
+     break;
+@@ -143,9 +147,10 @@ signal_quality_icon_name (guint quality, gboolean data_enabled)
+
+
+ typedef struct {
+-  const char *icon_name;
+-  char        label[36];
+-  const char *operator_name;
++  const char        *icon_name;
++  char               label[36];
++  const char        *operator_name;
++  PhoshWWanLineState state;
+ } PhoshWWanInfoExtra;
+
+
+@@ -161,7 +166,17 @@ line_status (PhoshWWanLines     *lines,
+   PhoshWWanLineState state;
+
+   state = phosh_wwan_lines_get_line (lines, index, &quality, &tech, &line->operator_name, &roaming);
++  line->state = state;
+   switch (state) {
++  case PHOSH_WWAN_LINE_STATE_DISABLED:
++    line->icon_name = "network-cellular-disabled-symbolic";
++    break;
++  case PHOSH_WWAN_LINE_STATE_ENABLING:
++  case PHOSH_WWAN_LINE_STATE_DISABLING:
++    line->icon_name = state == PHOSH_WWAN_LINE_STATE_ENABLING ?
++                      "network-cellular-disabled-symbolic" : "network-cellular-symbolic";
++    g_strlcpy (line->label, "…", sizeof line->label);
++    break;
+   case PHOSH_WWAN_LINE_STATE_LOCKED:
+     line->icon_name = "auth-sim-locked-symbolic";
+     break;
+@@ -169,6 +184,7 @@ line_status (PhoshWWanLines     *lines,
+     line->icon_name = "network-cellular-offline-symbolic";
+     g_strlcpy (line->label, "×", sizeof line->label);
+     break;
++  case PHOSH_WWAN_LINE_STATE_RADIO_UNKNOWN:
+   case PHOSH_WWAN_LINE_STATE_UNKNOWN:
+     line->icon_name = "network-cellular-symbolic";
+     g_strlcpy (line->label, "?", sizeof line->label);
+@@ -189,20 +205,34 @@ line_status (PhoshWWanLines     *lines,
+ }
+
+
++static gboolean
++radio_unsettled (PhoshWWanLineState state)
++{
++  return state == PHOSH_WWAN_LINE_STATE_ENABLING ||
++         state == PHOSH_WWAN_LINE_STATE_DISABLING ||
++         state == PHOSH_WWAN_LINE_STATE_RADIO_UNKNOWN;
++}
++
++
+ /*
+  * Status of the modems besides the tracked one (e.g. one modem per SIM).
+  * No slot numbers are shown, just signal and access technology, "×"
+- * when not registered and "?" when unknown.
++ * when not registered, "?" when unknown and "…" during a radio transition.
+  */
+ static GArray *
+-get_extra_modems (PhoshWWanInfo *self, PhoshWWanDataState data, guint active)
++get_extra_modems (PhoshWWanInfo     *self,
++                  PhoshWWanDataState data,
++                  guint              active,
++                  gboolean          *pending)
+ {
+   GArray *extras = g_array_new (FALSE, TRUE, sizeof (PhoshWWanInfoExtra));
+   PhoshWWanLines *lines;
+   guint n;
+
+-  /* Only the top bar shows details. Quick settings stay on the tracked modem. */
+-  if (!self->show_detail || !PHOSH_IS_WWAN_LINES (self->wwan))
++  /* The tile shows the tracked modem, but NetworkManager's WwanEnabled
++   * switch affects every modem, including those still changing state. */
++  *pending = FALSE;
++  if (!PHOSH_IS_WWAN_LINES (self->wwan))
+     return extras;
+
+   lines = PHOSH_WWAN_LINES (self->wwan);
+@@ -215,7 +245,10 @@ get_extra_modems (PhoshWWanInfo *self, PhoshWWanDataState data, guint active)
+
+     if (!line_status (lines, i + 1, enabled, &extra))
+       continue;
+-    g_array_append_val (extras, extra);
++    if (radio_unsettled (extra.state))
++      *pending = TRUE;
++    if (self->show_detail)
++      g_array_append_val (extras, extra);
+   }
+
+   return extras;
+@@ -297,12 +330,14 @@ update_extra_widgets (PhoshWWanInfo *self, GArray *extras, guint first)
+
+
+ static void
+-update_icon_data(PhoshWWanInfo *self, GParamSpec *psepc, PhoshWWan *wwan)
++update_icon_data (PhoshWWanInfo *self, GParamSpec *pspec, PhoshWWan *wwan)
+ {
+   guint quality;
+   const char *icon_name = NULL;
+   const char *access_tec = NULL;
++  const char *info;
+   gboolean present, enabled, data_enabled, promote_extra;
++  gboolean pending, can_toggle;
+   g_autoptr (GArray) extras = NULL;
+   PhoshWWanInfoExtra primary = { 0 };
+   PhoshWWanDataState data = PHOSH_WWAN_DATA_DEFAULT;
+@@ -311,7 +346,7 @@ update_icon_data(PhoshWWanInfo *self, GParamSpec *psepc, PhoshWWan *wwan)
+   g_return_if_fail (PHOSH_IS_WWAN_INFO (self));
+   if (self->show_detail && PHOSH_IS_WWAN_LINES (self->wwan))
+     data = phosh_wwan_lines_get_data_line (PHOSH_WWAN_LINES (self->wwan), &active);
+-  extras = get_extra_modems (self, data, active);
++  extras = get_extra_modems (self, data, active, &pending);
+   present = phosh_wwan_is_present (self->wwan);
+   /* When the tracked modem has no usable SIM show the first extra one instead */
+   promote_extra = extras->len && (!present || !phosh_wwan_has_sim (self->wwan));
+@@ -323,37 +358,34 @@ update_icon_data(PhoshWWanInfo *self, GParamSpec *psepc, PhoshWWan *wwan)
+   }
+
+   enabled = phosh_wwan_is_enabled (self->wwan);
++  info = phosh_wwan_has_sim (self->wwan) ? phosh_wwan_get_operator (self->wwan) : NULL;
+   if (promote_extra) {
+     PhoshWWanInfoExtra *extra = &g_array_index (extras, PhoshWWanInfoExtra, 0);
+
+     icon_name = extra->icon_name;
++    info = extra->operator_name;
+     access_tec = extra->label;
+   } else if (!present) {
+     icon_name = "network-cellular-disabled-symbolic";
+   } else if (!phosh_wwan_has_sim (self->wwan)) {
+     icon_name = "auth-sim-missing-symbolic";
+-  } else if (!phosh_wwan_is_unlocked (self->wwan)) {
+-      icon_name = "auth-sim-locked-symbolic";
+-  } else if (!enabled) {
+-    icon_name = "network-cellular-disabled-symbolic";
+-  }
+-
+-  if (self->enabled != enabled) {
+-    self->enabled = enabled;
+-    g_object_notify_by_pspec (G_OBJECT (self), props[PROP_ENABLED]);
+-  }
+-
+-  if (!icon_name) {
++  } else {
+     if (data == PHOSH_WWAN_DATA_DEFAULT)
+-      data_enabled = phosh_wwan_manager_get_data_enabled (PHOSH_WWAN_MANAGER (self->wwan));
++      data_enabled = enabled &&
++                     phosh_wwan_manager_get_data_enabled (PHOSH_WWAN_MANAGER (self->wwan));
+     else
+       data_enabled = data == PHOSH_WWAN_DATA_UNKNOWN ||
+                      (data == PHOSH_WWAN_DATA_ACTIVE && active == 0);
+     if (PHOSH_IS_WWAN_LINES (self->wwan) &&
+         line_status (PHOSH_WWAN_LINES (self->wwan), 0, data_enabled, &primary)) {
+       icon_name = primary.icon_name;
++      info = primary.operator_name;
+       if (self->show_detail && primary.label[0])
+         access_tec = primary.label;
++    } else if (!phosh_wwan_is_unlocked (self->wwan)) {
++      icon_name = "auth-sim-locked-symbolic";
++    } else if (!enabled) {
++      icon_name = "network-cellular-disabled-symbolic";
+     } else {
+       quality = phosh_wwan_get_signal_quality (self->wwan);
+       icon_name = signal_quality_icon_name (quality, data_enabled);
+@@ -361,6 +393,32 @@ update_icon_data(PhoshWWanInfo *self, GParamSpec *psepc, PhoshWWan *wwan)
+         access_tec = phosh_wwan_get_access_tec (self->wwan);
+     }
+   }
++
++  /* Keep the tile on its source state during a transition. Do not infer
++   * global airplane mode from this radio, a lost bearer, Wi-Fi or Bluetooth. */
++  can_toggle = present && !pending && !radio_unsettled (primary.state);
++  if (primary.state == PHOSH_WWAN_LINE_STATE_DISABLING)
++    enabled = TRUE;
++  else if (primary.state == PHOSH_WWAN_LINE_STATE_ENABLING ||
++           primary.state == PHOSH_WWAN_LINE_STATE_DISABLED)
++    enabled = FALSE;
++
++  if (self->can_toggle != can_toggle) {
++    self->can_toggle = can_toggle;
++    g_object_notify_by_pspec (G_OBJECT (self), props[PROP_CAN_TOGGLE]);
++  }
++  if (self->enabled != enabled) {
++    self->enabled = enabled;
++    g_object_notify_by_pspec (G_OBJECT (self), props[PROP_ENABLED]);
++  }
++
++  /* The operator cache may outlive registration during a power change. */
++  if (!info || !*info) {
++    /* Translators: Refers to the cellular wireless network */
++    info = _("Cellular");
++  }
++
++  phosh_status_icon_set_info (PHOSH_STATUS_ICON (self), info);
+   phosh_status_icon_set_icon_name (PHOSH_STATUS_ICON (self), icon_name);
+
+   set_technology (self, self->access_tec, access_tec);
+@@ -432,29 +490,12 @@ on_extra_modems_changed (PhoshWWanInfo *self)
+   update_icon_data (self, NULL, NULL);
+ }
+
+-static void
+-update_info (PhoshWWanInfo *self)
+-{
+-  const char *info;
+-  g_return_if_fail (PHOSH_IS_WWAN_INFO (self));
+-
+-  info = phosh_wwan_get_operator (self->wwan);
+-  if (!info || !g_strcmp0(info, "")) {
+-    /* Translators: Refers to the cellular wireless network */
+-    info = _("Cellular");
+-  }
+-
+-  phosh_status_icon_set_info (PHOSH_STATUS_ICON (self), info);
+-}
+-
+-
+ static void
+ phosh_wwan_info_idle_init (PhoshStatusIcon *icon)
+ {
+   PhoshWWanInfo *self = PHOSH_WWAN_INFO (icon);
+
+   update_icon_data (self, NULL, NULL);
+-  update_info (self);
+ }
+
+
+@@ -462,14 +503,15 @@ static void
+ phosh_wwan_info_constructed (GObject *object)
+ {
+   PhoshWWanInfo *self = PHOSH_WWAN_INFO (object);
+-  GStrv signals = (char *[]) {"notify::signal-quality",
+-                              "notify::access-tec",
+-                              "notify::unlocked",
+-                              "notify::sim",
+-                              "notify::present",
+-                              "notify::enabled",
+-                              "notify::data-enabled",
+-                              NULL,
++  const char *signals[] = {
++    "notify::signal-quality",
++    "notify::access-tec",
++    "notify::operator",
++    "notify::unlocked",
++    "notify::sim",
++    "notify::present",
++    "notify::enabled",
++    "notify::data-enabled",
+   };
+
+   G_OBJECT_CLASS (phosh_wwan_info_parent_class)->constructed (object);
+@@ -481,16 +523,11 @@ phosh_wwan_info_constructed (GObject *object)
+                               G_CALLBACK (on_extra_modems_changed), self);
+   }
+
+-  for (int i = 0; i < g_strv_length(signals); i++) {
++  for (guint i = 0; i < G_N_ELEMENTS (signals); i++) {
+     g_signal_connect_swapped (self->wwan, signals[i],
+                               G_CALLBACK (update_icon_data),
+                               self);
+   }
+-
+-  g_signal_connect_swapped (self->wwan,
+-                            "notify::operator",
+-                            G_CALLBACK (update_info),
+-                            self);
+ }
+
+
+@@ -556,6 +593,16 @@ phosh_wwan_info_class_init (PhoshWWanInfoClass *klass)
+                           FALSE,
+                           G_PARAM_READABLE | G_PARAM_STATIC_STRINGS);
+
++  /**
++   * PhoshWWanInfo:can-toggle:
++   *
++   * Whether every displayed cellular radio has a stable power state.
++   */
++  props[PROP_CAN_TOGGLE] =
++    g_param_spec_boolean ("can-toggle", "", "",
++                          FALSE,
++                          G_PARAM_READABLE | G_PARAM_STATIC_STRINGS);
++
+   g_object_class_install_properties (object_class, PROP_LAST_PROP, props);
+ }
+
+diff --git a/src/wwan/phosh-wwan-lines.h b/src/wwan/phosh-wwan-lines.h
+index b2ca006b3898cf19f7eb6be9f57e1a274fa49ca6..e56658e47327d2f7bd8b4a323029a740021a2ce3 100644
+--- a/src/wwan/phosh-wwan-lines.h
++++ b/src/wwan/phosh-wwan-lines.h
+@@ -21,6 +21,10 @@ G_DECLARE_INTERFACE (PhoshWWanLines, phosh_wwan_lines, PHOSH, WWAN_LINES, PhoshW
+  * @PHOSH_WWAN_LINE_STATE_UNKNOWN: Registration not yet known
+  * @PHOSH_WWAN_LINE_STATE_MEASURED: Registered with a recent signal reading
+  * @PHOSH_WWAN_LINE_STATE_REGISTERED: Registered without a recent reading
++ * @PHOSH_WWAN_LINE_STATE_DISABLED: Cellular radio confirmed disabled
++ * @PHOSH_WWAN_LINE_STATE_ENABLING: Cellular radio is being enabled
++ * @PHOSH_WWAN_LINE_STATE_DISABLING: Cellular radio is being disabled
++ * @PHOSH_WWAN_LINE_STATE_RADIO_UNKNOWN: No reliable radio state
+  *
+  * Cached display state of one mobile line.
+  */
+@@ -31,6 +35,10 @@ typedef enum {
+   PHOSH_WWAN_LINE_STATE_UNKNOWN,
+   PHOSH_WWAN_LINE_STATE_MEASURED,
+   PHOSH_WWAN_LINE_STATE_REGISTERED,
++  PHOSH_WWAN_LINE_STATE_DISABLED,
++  PHOSH_WWAN_LINE_STATE_ENABLING,
++  PHOSH_WWAN_LINE_STATE_DISABLING,
++  PHOSH_WWAN_LINE_STATE_RADIO_UNKNOWN,
+ } PhoshWWanLineState;
+
+ /**
+diff --git a/src/wwan/phosh-wwan-mm.c b/src/wwan/phosh-wwan-mm.c
+index c59cb6a97e919c7047921fb9f7afe2ad3b1c2175..9672e884a1998f0cbc46c7b408ee44cb68ed5258 100644
+--- a/src/wwan/phosh-wwan-mm.c
++++ b/src/wwan/phosh-wwan-mm.c
+@@ -259,7 +259,7 @@ phosh_wwan_mm_update_enabled (PhoshWWanMM *self)
+
+   state = mm_modem_get_state (self->modem);
+
+-  enabled = (state > MM_MODEM_STATE_ENABLING) ? TRUE : FALSE;
++  enabled = state >= MM_MODEM_STATE_ENABLED && state <= MM_MODEM_STATE_CONNECTED;
+   g_debug ("Modem is %senabled, state: %d", enabled ? "" : "not ", state);
+   if (self->enabled != enabled) {
+     self->enabled = enabled;
+@@ -1072,6 +1072,14 @@ get_line (PhoshWWanLines *lines,
+     return PHOSH_WWAN_LINE_STATE_LOCKED;
+   case PHOSH_WWAN_MM_EXTRA_STATE_OFFLINE:
+     return PHOSH_WWAN_LINE_STATE_OFFLINE;
++  case PHOSH_WWAN_MM_EXTRA_STATE_DISABLED:
++    return PHOSH_WWAN_LINE_STATE_DISABLED;
++  case PHOSH_WWAN_MM_EXTRA_STATE_ENABLING:
++    return PHOSH_WWAN_LINE_STATE_ENABLING;
++  case PHOSH_WWAN_MM_EXTRA_STATE_DISABLING:
++    return PHOSH_WWAN_LINE_STATE_DISABLING;
++  case PHOSH_WWAN_MM_EXTRA_STATE_RADIO_UNKNOWN:
++    return PHOSH_WWAN_LINE_STATE_RADIO_UNKNOWN;
+   case PHOSH_WWAN_MM_EXTRA_STATE_UNKNOWN:
+     return PHOSH_WWAN_LINE_STATE_UNKNOWN;
+   case PHOSH_WWAN_MM_EXTRA_STATE_MEASURED:
+@@ -1329,17 +1337,28 @@ phosh_wwan_mm_get_line (PhoshWWanMM *self,
+   if (!sim || !*sim || g_str_equal (sim, "/"))
+     return PHOSH_WWAN_MM_EXTRA_STATE_ABSENT;
+
+-  modem_3gpp = mm_object_peek_modem_3gpp (object);
+-  if (modem_3gpp)
+-    *operator_name = mm_modem_3gpp_get_operator_name (modem_3gpp);
+-
+   state = mm_modem_get_state (modem);
+   lock = mm_modem_get_unlock_required (modem);
+   if (state == MM_MODEM_STATE_LOCKED ||
+       (lock != MM_MODEM_LOCK_UNKNOWN && !mm_lock_allows_service (lock)))
+     return PHOSH_WWAN_MM_EXTRA_STATE_LOCKED;
++
++  /* The radio and 3GPP interfaces report independently. A stale registration
++   * must not mask a power transition. Connecting and disconnecting mobile
++   * data, on the other hand, leave the radio on. */
++  if (state == MM_MODEM_STATE_DISABLED)
++    return PHOSH_WWAN_MM_EXTRA_STATE_DISABLED;
++  if (state == MM_MODEM_STATE_ENABLING)
++    return PHOSH_WWAN_MM_EXTRA_STATE_ENABLING;
++  if (state == MM_MODEM_STATE_DISABLING)
++    return PHOSH_WWAN_MM_EXTRA_STATE_DISABLING;
++  if (state < MM_MODEM_STATE_ENABLED || state > MM_MODEM_STATE_CONNECTED)
++    return PHOSH_WWAN_MM_EXTRA_STATE_RADIO_UNKNOWN;
++
++  modem_3gpp = mm_object_peek_modem_3gpp (object);
+   if (!modem_3gpp)
+     return PHOSH_WWAN_MM_EXTRA_STATE_UNKNOWN;
++  *operator_name = mm_modem_3gpp_get_operator_name (modem_3gpp);
+
+   /* A missing property must not be mistaken for "idle" */
+   registration = g_dbus_proxy_get_cached_property (G_DBUS_PROXY (modem_3gpp), "RegistrationState");
+@@ -1352,7 +1371,7 @@ phosh_wwan_mm_get_line (PhoshWWanMM *self,
+       reg == MM_MODEM_3GPP_REGISTRATION_STATE_DENIED)
+     return PHOSH_WWAN_MM_EXTRA_STATE_OFFLINE;
+
+-  if (state < MM_MODEM_STATE_REGISTERED || state > MM_MODEM_STATE_CONNECTED ||
++  if (state < MM_MODEM_STATE_REGISTERED ||
+       (reg != MM_MODEM_3GPP_REGISTRATION_STATE_HOME &&
+        reg != MM_MODEM_3GPP_REGISTRATION_STATE_ROAMING))
+     return PHOSH_WWAN_MM_EXTRA_STATE_UNKNOWN;
+diff --git a/src/wwan/phosh-wwan-mm.h b/src/wwan/phosh-wwan-mm.h
+index ac1787bedddc24168bcea57f5972c63b9f3d4dbd..da00e560e433bc5ceb342a985ab194270955e800 100644
+--- a/src/wwan/phosh-wwan-mm.h
++++ b/src/wwan/phosh-wwan-mm.h
+@@ -15,7 +15,7 @@ G_BEGIN_DECLS
+
+ G_DECLARE_FINAL_TYPE (PhoshWWanMM, phosh_wwan_mm, PHOSH, WWAN_MM, PhoshWWanManager)
+
+-PhoshWWanMM * phosh_wwan_mm_new                (void);
++PhoshWWanMM *phosh_wwan_mm_new (void);
+
+ /**
+  * PhoshWWanMMExtraState:
+@@ -25,6 +25,10 @@ PhoshWWanMM * phosh_wwan_mm_new                (void);
+  * @PHOSH_WWAN_MM_EXTRA_STATE_UNKNOWN: The state is not (yet) known
+  * @PHOSH_WWAN_MM_EXTRA_STATE_REGISTERED: Registered, signal measurement unavailable
+  * @PHOSH_WWAN_MM_EXTRA_STATE_MEASURED: Registered with a recent signal quality
++ * @PHOSH_WWAN_MM_EXTRA_STATE_DISABLED: Cellular radio confirmed disabled
++ * @PHOSH_WWAN_MM_EXTRA_STATE_ENABLING: Cellular radio is being enabled
++ * @PHOSH_WWAN_MM_EXTRA_STATE_DISABLING: Cellular radio is being disabled
++ * @PHOSH_WWAN_MM_EXTRA_STATE_RADIO_UNKNOWN: No reliable radio state
+  *
+  * The read-only state of a modem besides the tracked one.
+  */
+@@ -35,6 +39,10 @@ typedef enum {
+   PHOSH_WWAN_MM_EXTRA_STATE_UNKNOWN,
+   PHOSH_WWAN_MM_EXTRA_STATE_MEASURED,
+   PHOSH_WWAN_MM_EXTRA_STATE_REGISTERED,
++  PHOSH_WWAN_MM_EXTRA_STATE_DISABLED,
++  PHOSH_WWAN_MM_EXTRA_STATE_ENABLING,
++  PHOSH_WWAN_MM_EXTRA_STATE_DISABLING,
++  PHOSH_WWAN_MM_EXTRA_STATE_RADIO_UNKNOWN,
+ } PhoshWWanMMExtraState;
+
+ guint                 phosh_wwan_mm_get_n_extra_modems (PhoshWWanMM *self);
+diff --git a/tests/test-mobile-provider.c b/tests/test-mobile-provider.c
+index 81a37f5d3c499e91c822a71df97fb887cf17174e..5c80584c677994eb36b505ac7924985d546c1a84 100644
+--- a/tests/test-mobile-provider.c
++++ b/tests/test-mobile-provider.c
+@@ -5,7 +5,9 @@
+
+ #include <string.h>
+ #include <gio/gio.h>
++#include <libmm-glib.h>
+
++#include "wwan/phosh-wwan-lines.h"
+ #include "wwan/phosh-wwan-mm.h"
+ #include "wwan/phosh-wwan-ofono.h"
+
+@@ -59,6 +61,189 @@ test_get_property (gconstpointer data)
+ }
+
+
++static void
++on_acquired (GDBusConnection *bus, const char *name, gpointer data)
++{
++  gboolean *ready = data;
++
++  *ready = TRUE;
++}
++
++
++static void
++on_lines_changed (PhoshWWanLines *lines, gboolean *changed)
++{
++  *changed = TRUE;
++}
++
++
++/* Deliver one interface update at a time, including updates whose displayed
++ * state must stay the same. The subprocess timeout bounds each test. */
++static void
++deliver (PhoshWWanLines *lines, gpointer skeleton)
++{
++  gboolean changed = FALSE;
++  gulong handler;
++
++  handler = g_signal_connect (lines, "lines-changed", G_CALLBACK (on_lines_changed), &changed);
++  g_dbus_interface_skeleton_flush (G_DBUS_INTERFACE_SKELETON (skeleton));
++  while (!changed)
++    g_main_context_iteration (NULL, TRUE);
++
++  g_signal_handler_disconnect (lines, handler);
++}
++
++
++static void
++assert_line (PhoshWWanLines *lines, guint index, PhoshWWanLineState expected)
++{
++  const char *tech, *name;
++  guint quality;
++  gboolean roaming;
++  PhoshWWanLineState state;
++
++  state = phosh_wwan_lines_get_line (lines, index, &quality, &tech, &name, &roaming);
++  g_assert_cmpint (state, ==, expected);
++  g_assert_false (roaming);
++  if (state == PHOSH_WWAN_LINE_STATE_MEASURED) {
++    g_assert_cmpuint (quality, ==, 65);
++    g_assert_nonnull (tech);
++    g_assert_cmpstr (name, ==, index ? "Green" : "Blue");
++  } else {
++    g_assert_cmpuint (quality, ==, 0);
++    g_assert_null (tech);
++    if (state != PHOSH_WWAN_LINE_STATE_OFFLINE)
++      g_assert_null (name);
++  }
++}
++
++
++static void
++check_state (PhoshWWanLines    *lines,
++             guint              index,
++             MmGdbusModem      *modem,
++             MMModemState       state,
++             PhoshWWanLineState expected)
++{
++  mm_gdbus_modem_set_state (modem, state);
++  deliver (lines, modem);
++  assert_line (lines, index, expected);
++}
++
++
++static void
++test_radio_transition (void)
++{
++  g_autoptr (GDBusConnection) connection = NULL;
++  g_autoptr (GDBusObjectManagerServer) server = NULL;
++  g_autoptr (PhoshWWanLines) lines = NULL;
++  g_autoptr (GError) error = NULL;
++  MmGdbusModem *modems[2];
++  MmGdbusModem3gpp *networks[2];
++  gboolean acquired = FALSE;
++  guint owner;
++
++  if (!g_test_subprocess ()) {
++    g_test_trap_subprocess (NULL, 8 * G_TIME_SPAN_SECOND, G_TEST_SUBPROCESS_DEFAULT);
++    g_test_trap_assert_passed ();
++    return;
++  }
++
++  g_assert_nonnull (g_getenv ("DBUS_SYSTEM_BUS_ADDRESS"));
++  g_assert_cmpstr (g_getenv ("DBUS_SYSTEM_BUS_ADDRESS"), ==, g_getenv ("DBUS_SESSION_BUS_ADDRESS"));
++  connection = g_bus_get_sync (G_BUS_TYPE_SYSTEM, NULL, &error);
++  g_assert_no_error (error);
++  server = g_dbus_object_manager_server_new (MM_DBUS_PATH);
++  for (guint i = 0; i < G_N_ELEMENTS (modems); i++) {
++    g_autoptr (MmGdbusObjectSkeleton) object = NULL;
++
++    object =
++      mm_gdbus_object_skeleton_new (i ? MM_DBUS_MODEM_PREFIX "/A" : MM_DBUS_MODEM_PREFIX "/B");
++    modems[i] = mm_gdbus_modem_skeleton_new ();
++    mm_gdbus_modem_set_sim (modems[i], i ? "/Green" : "/Blue");
++    mm_gdbus_modem_set_primary_sim_slot (modems[i], i + 1);
++    mm_gdbus_modem_set_state (modems[i], MM_MODEM_STATE_REGISTERED);
++    mm_gdbus_modem_set_unlock_required (modems[i], MM_MODEM_LOCK_NONE);
++    mm_gdbus_modem_set_access_technologies (modems[i], MM_MODEM_ACCESS_TECHNOLOGY_LTE);
++    mm_gdbus_modem_set_signal_quality (modems[i], g_variant_new ("(ub)", 65u, TRUE));
++    networks[i] = mm_gdbus_modem3gpp_skeleton_new ();
++    mm_gdbus_modem3gpp_set_registration_state (networks[i], MM_MODEM_3GPP_REGISTRATION_STATE_HOME);
++    mm_gdbus_modem3gpp_set_operator_name (networks[i], i ? "Green" : "Blue");
++    mm_gdbus_object_skeleton_set_modem (object, modems[i]);
++    mm_gdbus_object_skeleton_set_modem3gpp (object, networks[i]);
++    g_dbus_object_manager_server_export (server, G_DBUS_OBJECT_SKELETON (object));
++  }
++  g_dbus_object_manager_server_set_connection (server, connection);
++  owner = g_bus_own_name_on_connection (connection, MM_DBUS_SERVICE, G_BUS_NAME_OWNER_FLAGS_NONE,
++                                        on_acquired, NULL, &acquired, NULL);
++  while (!acquired)
++    g_main_context_iteration (NULL, TRUE);
++
++  lines = PHOSH_WWAN_LINES (phosh_wwan_mm_new ());
++  while (!phosh_wwan_lines_get_n_extra (lines))
++    g_main_context_iteration (NULL, TRUE);
++
++  for (guint i = 0; i < G_N_ELEMENTS (modems); i++) {
++    MmGdbusModem *modem = modems[i];
++    MmGdbusModem3gpp *net = networks[i];
++    const char *path =
++      g_dbus_interface_skeleton_get_object_path (G_DBUS_INTERFACE_SKELETON (modem));
++
++    assert_line (lines, i, PHOSH_WWAN_LINE_STATE_MEASURED);
++    mm_gdbus_modem3gpp_set_registration_state (net, MM_MODEM_3GPP_REGISTRATION_STATE_IDLE);
++    deliver (lines, net);
++    assert_line (lines, i, PHOSH_WWAN_LINE_STATE_OFFLINE);
++
++    /* State may be invalidated while a registration value is still cached. */
++    g_dbus_connection_emit_signal (connection, NULL, path,
++                                   "org.freedesktop.DBus.Properties", "PropertiesChanged",
++                                   g_variant_new ("(sa{sv}^as)", MM_DBUS_INTERFACE_MODEM, NULL,
++                                                  (const char *[]) { "State", NULL }), &error);
++    g_assert_no_error (error);
++    deliver (lines, modem);
++    assert_line (lines, i, PHOSH_WWAN_LINE_STATE_RADIO_UNKNOWN);
++    check_state (lines, i, modem, MM_MODEM_STATE_UNKNOWN,
++                 PHOSH_WWAN_LINE_STATE_RADIO_UNKNOWN);
++    check_state (lines, i, modem, MM_MODEM_STATE_REGISTERED,
++                 PHOSH_WWAN_LINE_STATE_OFFLINE);
++
++    check_state (lines, i, modem, MM_MODEM_STATE_DISABLING,
++                 PHOSH_WWAN_LINE_STATE_DISABLING);
++    /* Late registration must not override a pending or disabled radio. */
++    mm_gdbus_modem3gpp_set_registration_state (net, MM_MODEM_3GPP_REGISTRATION_STATE_ROAMING);
++    deliver (lines, net);
++    assert_line (lines, i, PHOSH_WWAN_LINE_STATE_DISABLING);
++    check_state (lines, i, modem, MM_MODEM_STATE_DISABLED,
++                 PHOSH_WWAN_LINE_STATE_DISABLED);
++    assert_line (lines, 1 - i, PHOSH_WWAN_LINE_STATE_MEASURED);
++    check_state (lines, i, modem, MM_MODEM_STATE_LOCKED,
++                 PHOSH_WWAN_LINE_STATE_LOCKED);
++    check_state (lines, i, modem, MM_MODEM_STATE_ENABLING,
++                 PHOSH_WWAN_LINE_STATE_ENABLING);
++    mm_gdbus_modem3gpp_set_registration_state (net, MM_MODEM_3GPP_REGISTRATION_STATE_HOME);
++    deliver (lines, net);
++    assert_line (lines, i, PHOSH_WWAN_LINE_STATE_ENABLING);
++
++    /* A data connection can come and go without powering down the radio. */
++    check_state (lines, i, modem, MM_MODEM_STATE_CONNECTING,
++                 PHOSH_WWAN_LINE_STATE_MEASURED);
++    check_state (lines, i, modem, MM_MODEM_STATE_CONNECTED,
++                 PHOSH_WWAN_LINE_STATE_MEASURED);
++    check_state (lines, i, modem, MM_MODEM_STATE_DISCONNECTING,
++                 PHOSH_WWAN_LINE_STATE_MEASURED);
++    check_state (lines, i, modem, MM_MODEM_STATE_REGISTERED,
++                 PHOSH_WWAN_LINE_STATE_MEASURED);
++  }
++
++  g_bus_unown_name (owner);
++  g_dbus_object_manager_server_set_connection (server, NULL);
++  for (guint i = 0; i < G_N_ELEMENTS (modems); i++) {
++    g_object_unref (modems[i]);
++    g_object_unref (networks[i]);
++  }
++}
++
++
+ int
+ main (int argc, char **argv)
+ {
+@@ -83,6 +268,7 @@ main (int argc, char **argv)
+     }
+   }
+
++  g_test_add_func ("/phosh/mobile-provider/mm/radio-transition", test_radio_transition);
+   result = g_test_run ();
+   if (bus)
+     g_test_dbus_down (bus);
+diff --git a/tests/test-wwan-lines.c b/tests/test-wwan-lines.c
+index ffee333d69444c415cd6df9ff2b5d9b979528d60..e545f66f9b38039980c31afa0bba74478ac298be 100644
+--- a/tests/test-wwan-lines.c
++++ b/tests/test-wwan-lines.c
+@@ -39,7 +39,10 @@ signal_quality (PhoshWWan *provider)
+ static const char *
+ primary_tec (PhoshWWan *provider)
+ {
+-  return ((TestRadio *) provider)->states[0] >= PHOSH_WWAN_LINE_STATE_MEASURED ? "4G" : NULL;
++  PhoshWWanLineState state = ((TestRadio *) provider)->states[0];
++
++  return state == PHOSH_WWAN_LINE_STATE_MEASURED ||
++         state == PHOSH_WWAN_LINE_STATE_REGISTERED ? "4G" : NULL;
+ }
+
+
+@@ -277,6 +280,14 @@ test_display_state (void)
+     g_assert_cmpstr (name, ==, i ? "Green" : "Blue");
+     g_assert_cmpint (roaming, ==, i);
+
++    radio->states[i] = PHOSH_WWAN_LINE_STATE_RADIO_UNKNOWN;
++    assert_empty (lines, i, PHOSH_WWAN_LINE_STATE_RADIO_UNKNOWN);
++    radio->states[i] = PHOSH_WWAN_LINE_STATE_DISABLING;
++    assert_empty (lines, i, PHOSH_WWAN_LINE_STATE_DISABLING);
++    radio->states[i] = PHOSH_WWAN_LINE_STATE_DISABLED;
++    assert_empty (lines, i, PHOSH_WWAN_LINE_STATE_DISABLED);
++    radio->states[i] = PHOSH_WWAN_LINE_STATE_ENABLING;
++    assert_empty (lines, i, PHOSH_WWAN_LINE_STATE_ENABLING);
+     radio->states[i] = PHOSH_WWAN_LINE_STATE_LOCKED;
+     assert_empty (lines, i, PHOSH_WWAN_LINE_STATE_LOCKED);
+     radio->states[i] = PHOSH_WWAN_LINE_STATE_OFFLINE;

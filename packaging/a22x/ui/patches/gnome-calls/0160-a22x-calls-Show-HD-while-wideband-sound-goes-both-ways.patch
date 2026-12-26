@@ -1,0 +1,662 @@
+From d5c6809d7307586c1c7061eb808b3449c578d914 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 02:46:01 +0100
+Subject: [PATCH 160/163] calls: Show HD while wideband sound goes both ways
+
+The A22x service says with Call.A22xHdVoice when the sound of a call really
+is wideband in both directions. Show a small "HD" under the state of the
+call, only while the call is active. Without the property nothing is claimed.
+The call display reads an optional "hd" property, so other users of the
+library are not affected.
+---
+ plugins/provider/mm/calls-mm-call.c           |  15 ++
+ src/calls-call.c                              |  56 ++++
+ src/calls-call.h                              |   3 +
+ src/calls-ui-call-data.c                      |  32 +++
+ subprojects/libcall-ui/po/de.po               |   4 +
+ subprojects/libcall-ui/po/uk.po               |   4 +
+ subprojects/libcall-ui/src/cui-call-display.c |  11 +
+ .../libcall-ui/src/cui-call-display.ui        |  15 ++
+ subprojects/libcall-ui/src/style.css          |   7 +
+ tests/meson.build                             |  13 +
+ tests/test-call-sound.c                       | 251 ++++++++++++++++++
+ 11 files changed, 411 insertions(+)
+ create mode 100644 tests/test-call-sound.c
+
+diff --git a/plugins/provider/mm/calls-mm-call.c b/plugins/provider/mm/calls-mm-call.c
+index dd269ca..e1d9259 100644
+--- a/plugins/provider/mm/calls-mm-call.c
++++ b/plugins/provider/mm/calls-mm-call.c
+@@ -170,6 +170,16 @@ apply_yielded (CallsMMCall *self,
+ }
+ 
+ 
++/* Without the property, or with an older service, nothing is claimed. */
++static void
++apply_hd (CallsMMCall *self,
++          GVariant    *value)
++{
++  if (value && g_variant_is_of_type (value, G_VARIANT_TYPE_BOOLEAN))
++    calls_call_set_hd (CALLS_CALL (self), g_variant_get_boolean (value));
++}
++
++
+ /* What the network told about one call. Nothing here is the state of a
+  * service: that is shown in the settings, after an explicit check. */
+ static const char *
+@@ -242,11 +252,13 @@ on_call_properties (GDBusProxy         *proxy,
+   g_autoptr (GVariant) hint = g_variant_lookup_value (changed, "A22xLocalDecline", NULL);
+   g_autoptr (GVariant) forwarded = g_variant_lookup_value (changed, "A22xForwarded", NULL);
+   g_autoptr (GVariant) yielded = g_variant_lookup_value (changed, "A22xYielded", NULL);
++  g_autoptr (GVariant) hd = g_variant_lookup_value (changed, "A22xHdVoice", NULL);
+   gint32 state, reason;
+   gboolean local, held;
+ 
+   apply_forwarded (self, forwarded);
+   apply_yielded (self, yielded);
++  apply_hd (self, hd);
+ 
+   /* A VoLTE call learns of the hold from SIP, not from a CallNotice. The
+    * end of the call takes the mark away without a word. */
+@@ -556,8 +568,11 @@ constructed (GObject *object)
+    * never changes; the members are not known. */
+   g_autoptr (GVariant) conference =
+     g_dbus_proxy_get_cached_property (G_DBUS_PROXY (gdbus_call), "A22xConference");
++  g_autoptr (GVariant) hd =
++    g_dbus_proxy_get_cached_property (G_DBUS_PROXY (gdbus_call), "A22xHdVoice");
+ 
+   apply_forwarded (self, forwarded);
++  apply_hd (self, hd);
+   self->owner = g_dbus_proxy_get_name_owner (G_DBUS_PROXY (gdbus_call));
+   if (self->owner) {
+     self->bus = g_object_ref (g_dbus_proxy_get_connection (G_DBUS_PROXY (gdbus_call)));
+diff --git a/src/calls-call.c b/src/calls-call.c
+index bba09ec..cd4db91 100644
+--- a/src/calls-call.c
++++ b/src/calls-call.c
+@@ -54,6 +54,7 @@ enum {
+   PROP_STATE,
+   PROP_INCOMING_DISPOSITION,
+   PROP_FORWARDED,
++  PROP_HD,
+   PROP_PROTOCOL,
+   PROP_CALL_TYPE,
+   PROP_ENCRYPTED,
+@@ -75,6 +76,7 @@ typedef struct {
+   CallsIncomingDisposition disposition;
+   gboolean       inbound;
+   gboolean       forwarded;
++  gboolean       hd;
+   gboolean       encrypted;
+   CallsCallType  call_type;
+   gboolean       hung_up;
+@@ -181,6 +183,10 @@ calls_call_get_property (GObject    *object,
+     g_value_set_boolean (value, calls_call_get_forwarded (self));
+     break;
+ 
++  case PROP_HD:
++    g_value_set_boolean (value, calls_call_get_hd (self));
++    break;
++
+   case PROP_STATE:
+     g_value_set_enum (value, calls_call_get_state (self));
+     break;
+@@ -293,6 +299,16 @@ calls_call_class_init (CallsCallClass *klass)
+                           FALSE,
+                           G_PARAM_READABLE | G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS);
+ 
++  /**
++   * CallsCall:hd: (attributes org.gtk.Property.get=calls_call_get_hd)
++   *
++   * %TRUE while the provider reports that wideband sound goes both ways.
++   */
++  properties[PROP_HD] =
++    g_param_spec_boolean ("hd", "", "",
++                          FALSE,
++                          G_PARAM_READABLE | G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS);
++
+   /**
+    * CallsCall:state: (attributes org.gtk.Property.get=calls_call_get_state org.gtk.Property.set=calls_call_set_state)
+    *
+@@ -588,6 +604,46 @@ calls_call_mark_yielded (CallsCall *self)
+ }
+ 
+ 
++/**
++ * calls_call_get_hd: (attributes org.gtk.Method.get_property=hd)
++ * @self: a #CallsCall
++ *
++ * Returns: %TRUE while wideband sound goes both ways in the active call
++ */
++gboolean
++calls_call_get_hd (CallsCall *self)
++{
++  CallsCallPrivate *priv = calls_call_get_instance_private (self);
++
++  g_return_val_if_fail (CALLS_IS_CALL (self), FALSE);
++
++  return priv->hd && priv->state == CALLS_CALL_STATE_ACTIVE;
++}
++
++
++/**
++ * calls_call_set_hd:
++ * @self: a #CallsCall
++ * @hd: whether wideband sound goes both ways at this moment
++ *
++ * The quality can change at any time during a call.
++ */
++void
++calls_call_set_hd (CallsCall *self,
++                   gboolean   hd)
++{
++  CallsCallPrivate *priv = calls_call_get_instance_private (self);
++
++  g_return_if_fail (CALLS_IS_CALL (self));
++
++  if (priv->hd == !!hd)
++    return;
++
++  priv->hd = !!hd;
++  g_object_notify_by_pspec (G_OBJECT (self), properties[PROP_HD]);
++}
++
++
+ /**
+  * calls_call_set_state: (attributes org.gtk.Method.set_property=state org.gtk.Method.signal=state-changed)
+  * @self: a #CallsCall
+diff --git a/src/calls-call.h b/src/calls-call.h
+index 83abe3b..26fc296 100644
+--- a/src/calls-call.h
++++ b/src/calls-call.h
+@@ -103,6 +103,9 @@ gboolean       calls_call_get_forwarded          (CallsCall *self);
+ void           calls_call_mark_forwarded         (CallsCall *self);
+ gboolean       calls_call_get_yielded            (CallsCall *self);
+ void           calls_call_mark_yielded           (CallsCall *self);
++gboolean       calls_call_get_hd                 (CallsCall *self);
++void           calls_call_set_hd                 (CallsCall *self,
++                                                  gboolean   hd);
+ CallsCallState calls_call_get_state              (CallsCall *self);
+ void           calls_call_set_state              (CallsCall     *self,
+                                                   CallsCallState state);
+diff --git a/src/calls-ui-call-data.c b/src/calls-ui-call-data.c
+index fd92016..1eec30e 100644
+--- a/src/calls-ui-call-data.c
++++ b/src/calls-ui-call-data.c
+@@ -48,6 +48,7 @@ enum {
+   PROP_ACTIVE_TIME,
+   PROP_SILENCED,
+   PROP_FORWARDED,
++  PROP_HD,
+   PROP_UI_ACTIVE,
+   PROP_LAST_PROP
+ };
+@@ -695,6 +696,15 @@ on_notify_forwarded (CallsUiCallData *self)
+ }
+ 
+ 
++static void
++on_notify_hd (CallsUiCallData *self)
++{
++  g_assert (CALLS_IS_UI_CALL_DATA (self));
++
++  g_object_notify_by_pspec (G_OBJECT (self), props[PROP_HD]);
++}
++
++
+ static void
+ set_call_data (CallsUiCallData *self,
+                CallsCall       *call)
+@@ -724,6 +734,17 @@ set_call_data (CallsUiCallData *self,
+                            self,
+                            G_CONNECT_SWAPPED);
+ 
++  g_signal_connect_object (self->call,
++                           "notify::hd",
++                           G_CALLBACK (on_notify_hd),
++                           self,
++                           G_CONNECT_SWAPPED);
++  g_signal_connect_object (self->call,
++                           "notify::state",
++                           G_CALLBACK (on_notify_hd),
++                           self,
++                           G_CONNECT_SWAPPED);
++
+   on_notify_state (self);
+ 
+   self->call_type = calls_call_get_call_type (call);
+@@ -958,6 +979,10 @@ calls_ui_call_data_get_property (GObject    *object,
+     g_value_set_boolean (value, calls_ui_call_data_get_forwarded (self));
+     break;
+ 
++  case PROP_HD:
++    g_value_set_boolean (value, self->call && calls_call_get_hd (self->call));
++    break;
++
+   case PROP_UI_ACTIVE:
+     g_value_set_boolean (value, calls_ui_call_data_get_ui_active (self));
+     break;
+@@ -1064,6 +1089,13 @@ calls_ui_call_data_class_init (CallsUiCallDataClass *klass)
+                           G_PARAM_READABLE | G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS);
+   g_object_class_install_property (object_class, PROP_FORWARDED, props[PROP_FORWARDED]);
+ 
++  /* Read by the call display if it is there. */
++  props[PROP_HD] =
++    g_param_spec_boolean ("hd", "", "",
++                          FALSE,
++                          G_PARAM_READABLE | G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS);
++  g_object_class_install_property (object_class, PROP_HD, props[PROP_HD]);
++
+   g_object_class_override_property (object_class, PROP_ID, "id");
+   props[PROP_ID] = g_object_class_find_property (object_class, "id");
+ 
+diff --git a/subprojects/libcall-ui/po/de.po b/subprojects/libcall-ui/po/de.po
+index 0aef2f9..38b0605 100644
+--- a/subprojects/libcall-ui/po/de.po
++++ b/subprojects/libcall-ui/po/de.po
+@@ -185,3 +185,7 @@ msgstr "Stummschalten"
+ #: src/cui-call-display.ui
+ msgid "Stop the ringer, the call stays open"
+ msgstr "Klingelton stoppen, der Anruf bleibt offen"
++
++#: src/cui-call-display.ui
++msgid "HD voice"
++msgstr "HD-Sprachqualität"
+diff --git a/subprojects/libcall-ui/po/uk.po b/subprojects/libcall-ui/po/uk.po
+index 7aa319f..a4ec0a7 100644
+--- a/subprojects/libcall-ui/po/uk.po
++++ b/subprojects/libcall-ui/po/uk.po
+@@ -263,3 +263,7 @@ msgstr "Вимкнути звук"
+ #: src/cui-call-display.ui
+ msgid "Stop the ringer, the call stays open"
+ msgstr "Вимкнути дзвінок, виклик лишається відкритим"
++
++#: src/cui-call-display.ui
++msgid "HD voice"
++msgstr "Голос HD"
+diff --git a/subprojects/libcall-ui/src/cui-call-display.c b/subprojects/libcall-ui/src/cui-call-display.c
+index 2b91b4e..7d14379 100644
+--- a/subprojects/libcall-ui/src/cui-call-display.c
++++ b/subprojects/libcall-ui/src/cui-call-display.c
+@@ -114,6 +114,8 @@ struct _CuiCallDisplay {
+   GBinding               *dtmf_bind;
+   GBinding               *avatar_icon_bind;
+   GBinding               *encryption_bind;
++  GtkLabel               *hd;
++  GBinding               *hd_bind;
+ 
+   gboolean                needs_cam_reset; /* cam = Call Audio Mode */
+   gboolean                update_status_time;
+@@ -685,6 +687,7 @@ reset_ui (CuiCallDisplay *self)
+   gtk_label_set_label (self->primary_contact_info, "");
+   gtk_label_set_label (self->secondary_contact_info, "");
+   gtk_label_set_label (self->status, "");
++  gtk_widget_set_visible (GTK_WIDGET (self->hd), FALSE);
+   gtk_widget_set_visible (GTK_WIDGET (self->answer), true);
+   gtk_widget_set_visible (GTK_WIDGET (self->hang_up), true);
+   gtk_widget_set_visible (GTK_WIDGET (self->controls), true);
+@@ -709,6 +712,7 @@ on_call_unrefed (CuiCallDisplay *self,
+   update_hold (self);
+   self->dtmf_bind = NULL;
+   self->avatar_icon_bind = NULL;
++  self->hd_bind = NULL;
+   self->encryption_bind = NULL;
+   reset_ui (self);
+   g_object_notify_by_pspec (G_OBJECT (self), props[PROP_CALL]);
+@@ -910,6 +914,7 @@ cui_call_display_class_init (CuiCallDisplayClass *klass)
+   gtk_widget_class_bind_template_child (widget_class, CuiCallDisplay, dial_pad);
+   gtk_widget_class_bind_template_child (widget_class, CuiCallDisplay, dial_pad_revealer);
+   gtk_widget_class_bind_template_child (widget_class, CuiCallDisplay, encryption_indicator);
++  gtk_widget_class_bind_template_child (widget_class, CuiCallDisplay, hd);
+   gtk_widget_class_bind_template_child (widget_class, CuiCallDisplay, general_controls);
+   gtk_widget_class_bind_template_child (widget_class, CuiCallDisplay, gsm_controls);
+   gtk_widget_class_bind_template_child (widget_class, CuiCallDisplay, hold);
+@@ -1026,6 +1031,7 @@ cui_call_display_set_call (CuiCallDisplay *self, CuiCall *call)
+     g_clear_pointer (&self->dtmf_bind, g_binding_unbind);
+     g_clear_pointer (&self->avatar_icon_bind, g_binding_unbind);
+     g_clear_pointer (&self->encryption_bind, g_binding_unbind);
++    g_clear_pointer (&self->hd_bind, g_binding_unbind);
+   }
+ 
+   self->update_status_time = TRUE;
+@@ -1033,6 +1039,7 @@ cui_call_display_set_call (CuiCallDisplay *self, CuiCall *call)
+ 
+   self->call = call;
+   gtk_widget_set_sensitive (GTK_WIDGET (self), !!self->call);
++  gtk_widget_set_visible (GTK_WIDGET (self->hd), FALSE);
+ 
+   if (self->call == NULL) {
+     update_hold (self);
+@@ -1094,6 +1101,10 @@ cui_call_display_set_call (CuiCallDisplay *self, CuiCall *call)
+                                                   self->encryption_indicator,
+                                                   "encrypted",
+                                                   G_BINDING_SYNC_CREATE);
++  /* Not every implementation of CuiCall knows the quality of the sound. */
++  if (g_object_class_find_property (G_OBJECT_GET_CLASS (call), "hd"))
++    self->hd_bind = g_object_bind_property (call, "hd", self->hd, "visible",
++                                            G_BINDING_SYNC_CREATE);
+ 
+   g_object_notify_by_pspec (G_OBJECT (self), props[PROP_CALL]);
+ }
+diff --git a/subprojects/libcall-ui/src/cui-call-display.ui b/subprojects/libcall-ui/src/cui-call-display.ui
+index ee4efbb..308d70a 100644
+--- a/subprojects/libcall-ui/src/cui-call-display.ui
++++ b/subprojects/libcall-ui/src/cui-call-display.ui
+@@ -75,6 +75,21 @@
+                         </style>
+                       </object>
+                     </child>
++                    <child>
++                      <object class="GtkLabel" id="hd">
++                        <property name="visible">False</property>
++                        <property name="halign">center</property>
++                        <property name="label" translatable="False">HD</property>
++                        <property name="tooltip-text" translatable="yes">HD voice</property>
++                        <accessibility>
++                          <property name="label" translatable="yes">HD voice</property>
++                        </accessibility>
++                        <style>
++                          <class name="caption-heading"/>
++                          <class name="hd-voice"/>
++                        </style>
++                      </object>
++                    </child>
+                     <child>
+                       <object class="GtkButton" id="silence">
+                         <property name="focus-on-click">False</property>
+diff --git a/subprojects/libcall-ui/src/style.css b/subprojects/libcall-ui/src/style.css
+index 9d960a3..9f48c27 100644
+--- a/subprojects/libcall-ui/src/style.css
++++ b/subprojects/libcall-ui/src/style.css
+@@ -49,3 +49,10 @@ cui-call-display.accent-3 { background-color: rgba(255, 120, 0, 0.18); }
+ cui-call-display.accent-4 { background-color: rgba(224, 27, 36, 0.18); }
+ cui-call-display.accent-5 { background-color: rgba(145, 65, 172, 0.18); }
+ cui-call-display.accent-6 { background-color: rgba(152, 106, 68, 0.18); }
++
++/* A frame in the colour of the text, so it is readable in both styles. */
++cui-call-display .hd-voice {
++  border: 1px solid currentColor;
++  border-radius: 6px;
++  padding: 1px 6px;
++}
+diff --git a/tests/meson.build b/tests/meson.build
+index 1d27673..7305419 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -369,6 +369,19 @@ mm_call_test = executable(
+ )
+ test('mm-call', mm_call_test, env: test_env)
+ 
++call_sound_test = executable(
++  'call-sound',
++  'test-call-sound.c',
++  '../plugins/provider/mm/calls-mm-call.c',
++  include_directories: [
++    calls_includes,
++    include_directories('../plugins/provider/mm'),
++  ],
++  dependencies: calls_deps + mm_deps,
++  link_with: [calls_vala, libcalls],
++)
++test('call-sound', call_sound_test, env: test_env, depends: compiled)
++
+ mm_draft_test = executable(
+   'mm-draft',
+   'test-mm-draft.c',
+diff --git a/tests/test-call-sound.c b/tests/test-call-sound.c
+new file mode 100644
+index 0000000..a2a706e
+--- /dev/null
++++ b/tests/test-call-sound.c
+@@ -0,0 +1,251 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * What the mobile service says about the sound of a call, from its signal on
++ * a private bus to the widget the user sees. */
++
++#include "calls-mm-call.h"
++#include "calls-ui-call-data.h"
++
++#include <call-ui.h>
++
++#define CALL_PATH "/org/freedesktop/ModemManager1/Call/7"
++#define CALL_IFACE "org.freedesktop.ModemManager1.Call"
++
++typedef struct {
++  GDBusConnection *service;
++  GDBusConnection *client;
++} Buses;
++
++
++/* The call object of the service, an answered outgoing call. */
++static gboolean served_hd;
++
++
++static GVariant *
++call_property (GDBusConnection *bus, const char *sender, const char *path, const char *iface,
++               const char *name, GError **error, gpointer data)
++{
++  if (g_str_equal (name, "Number"))
++    return g_variant_new_string ("5555");
++  if (g_str_equal (name, "A22xHdVoice"))
++    return g_variant_new_boolean (served_hd);
++  return g_variant_new_int32 (g_str_equal (name, "State") ? MM_CALL_STATE_ACTIVE :
++                              MM_CALL_DIRECTION_OUTGOING);
++}
++
++
++static void
++serve_call (GDBusConnection *bus)
++{
++  static const GDBusInterfaceVTable vtable = { .get_property = call_property };
++  g_autoptr (GDBusNodeInfo) node = NULL;
++  g_autoptr (GError) error = NULL;
++
++  node = g_dbus_node_info_new_for_xml (
++    "<node><interface name='" CALL_IFACE "'>"
++    " <property name='Number' type='s' access='read'/>"
++    " <property name='State' type='i' access='read'/>"
++    " <property name='Direction' type='i' access='read'/>"
++    " <property name='A22xHdVoice' type='b' access='read'/>"
++    "</interface></node>", &error);
++  g_assert_no_error (error);
++  g_dbus_connection_register_object (bus, CALL_PATH, node->interfaces[0], &vtable, NULL, NULL, &error);
++  g_assert_no_error (error);
++}
++
++
++static void
++on_proxy (GObject *source, GAsyncResult *result, gpointer data)
++{
++  g_autoptr (GError) error = NULL;
++
++  *(GObject **) data = g_async_initable_new_finish (G_ASYNC_INITABLE (source), result, &error);
++  g_assert_no_error (error);
++}
++
++
++static MMCall *
++new_proxy (Buses *buses, gboolean hd)
++{
++  GObject *proxy = NULL;
++
++  served_hd = hd;
++  g_async_initable_new_async (MM_TYPE_CALL, G_PRIORITY_DEFAULT, NULL, on_proxy, &proxy,
++                              "g-connection", buses->client,
++                              "g-name", g_dbus_connection_get_unique_name (buses->service),
++                              "g-object-path", CALL_PATH,
++                              "g-interface-name", CALL_IFACE,
++                              NULL);
++  while (!proxy)
++    g_main_context_iteration (NULL, TRUE);
++  return MM_CALL (proxy);
++}
++
++
++/* A signal of the service, received like on the phone. */
++static void
++publish (Buses *buses, const char *name, GVariant *value)
++{
++  g_autoptr (GError) error = NULL;
++  GVariantBuilder fields;
++
++  g_variant_builder_init (&fields, G_VARIANT_TYPE_VARDICT);
++  g_variant_builder_add (&fields, "{sv}", name, value);
++  g_dbus_connection_emit_signal (buses->service, NULL, CALL_PATH,
++                                 "org.freedesktop.DBus.Properties", "PropertiesChanged",
++                                 g_variant_new ("(sa{sv}as)", CALL_IFACE, &fields, NULL), &error);
++  g_assert_no_error (error);
++  /* The answer to the sender says that the bus has the signal, the answer to
++   * the receiver that it came before. */
++  for (guint i = 0; i < 2; i++)
++    g_variant_unref (g_dbus_connection_call_sync (i ? buses->client : buses->service,
++                                                  "org.freedesktop.DBus", "/",
++                                                  "org.freedesktop.DBus", "GetId", NULL, NULL,
++                                                  G_DBUS_CALL_FLAGS_NONE, -1, NULL, &error));
++  while (g_main_context_iteration (NULL, FALSE));
++}
++
++
++static gboolean
++mark (CuiCallDisplay *display)
++{
++  GObject *label = gtk_widget_get_template_child (GTK_WIDGET (display), CUI_TYPE_CALL_DISPLAY, "hd");
++
++  g_assert_cmpstr (gtk_label_get_text (GTK_LABEL (label)), ==, "HD");
++  return gtk_widget_get_visible (GTK_WIDGET (label));
++}
++
++
++static void
++test_hd (gconstpointer data)
++{
++  Buses *buses = (Buses *) data;
++  g_autoptr (MMCall) proxy = new_proxy (buses, FALSE);
++  g_autoptr (MMCall) second = new_proxy (buses, TRUE);
++  g_autoptr (CallsMMCall) call = calls_mm_call_new (proxy);
++  g_autoptr (CallsMMCall) early = calls_mm_call_new (second);
++  g_autoptr (CallsUiCallData) ui = calls_ui_call_data_new (CALLS_CALL (call), "one");
++  g_autoptr (CallsUiCallData) ui_early = calls_ui_call_data_new (CALLS_CALL (early), "one");
++  CuiCallDisplay *display = g_object_ref_sink (cui_call_display_new (CUI_CALL (ui)));
++
++  g_assert_false (mark (display));
++  /* The codec alone is no promise: only the service knows both directions. */
++  publish (buses, "A22xAudioRate", g_variant_new_uint32 (16000));
++  g_assert_false (mark (display));
++  publish (buses, "A22xHdVoice", g_variant_new_boolean (TRUE));
++  g_assert_true (mark (display));
++  publish (buses, "A22xHdVoice", g_variant_new_string ("yes"));
++  g_assert_true (mark (display));
++  publish (buses, "A22xHdVoice", g_variant_new_boolean (FALSE));
++  g_assert_false (mark (display));
++  publish (buses, "A22xHdVoice", g_variant_new_boolean (TRUE));
++
++  /* A held call has no sound. The mark is not waited for. */
++  calls_call_set_state (CALLS_CALL (call), CALLS_CALL_STATE_HELD);
++  g_assert_false (mark (display));
++  calls_call_set_state (CALLS_CALL (call), CALLS_CALL_STATE_ACTIVE);
++  g_assert_true (mark (display));
++
++  /* The display moves to a call which had the mark from the start. */
++  publish (buses, "A22xHdVoice", g_variant_new_boolean (FALSE));
++  g_assert_false (mark (display));
++  cui_call_display_set_call (display, NULL);
++  g_assert_false (mark (display));
++  publish (buses, "A22xHdVoice", g_variant_new_boolean (TRUE));
++  g_assert_false (mark (display));
++  cui_call_display_set_call (display, CUI_CALL (ui_early));
++  g_assert_true (mark (display));
++  calls_call_set_state (CALLS_CALL (early), CALLS_CALL_STATE_DISCONNECTED);
++  g_assert_false (mark (display));
++
++  cui_call_display_set_call (display, NULL);
++  g_object_unref (display);
++}
++
++
++/* The audio mode of a call which is not routed by our own service. */
++static void
++relay_method (GDBusConnection *bus, const char *sender, const char *path, const char *iface,
++              const char *method, GVariant *parameters, GDBusMethodInvocation *invocation,
++              gpointer data)
++{
++  g_dbus_method_invocation_return_value (invocation, g_variant_new ("(b)", TRUE));
++}
++
++
++static void
++serve_relay (GDBusConnection *bus)
++{
++  static const GDBusInterfaceVTable vtable = { .method_call = relay_method };
++  g_autoptr (GDBusNodeInfo) node = NULL;
++  g_autoptr (GError) error = NULL;
++
++  node = g_dbus_node_info_new_for_xml (
++    "<node><interface name='org.mobian_project.CallAudio'>"
++    " <method name='SelectMode'><arg type='u'/><arg type='b' direction='out'/></method>"
++    " <method name='EnableSpeaker'><arg type='b'/><arg type='b' direction='out'/></method>"
++    " <method name='MuteMic'><arg type='b'/><arg type='b' direction='out'/></method>"
++    "</interface></node>", &error);
++  g_assert_no_error (error);
++  g_dbus_connection_register_object (bus, "/org/mobian_project/CallAudio", node->interfaces[0],
++                                     &vtable, NULL, NULL, &error);
++  g_assert_no_error (error);
++  g_variant_unref (g_dbus_connection_call_sync (bus, "org.freedesktop.DBus", "/",
++                                                "org.freedesktop.DBus", "RequestName",
++                                                g_variant_new ("(su)", "org.mobian_project.CallAudio", 0u),
++                                                NULL, G_DBUS_CALL_FLAGS_NONE, -1, NULL, &error));
++  g_assert_no_error (error);
++}
++
++
++static GDBusConnection *
++connect_to (GTestDBus *sandbox)
++{
++  g_autoptr (GError) error = NULL;
++  GDBusConnection *bus;
++
++  bus = g_dbus_connection_new_for_address_sync (g_test_dbus_get_bus_address (sandbox),
++                                                G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT |
++                                                G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION,
++                                                NULL, NULL, &error);
++  g_assert_no_error (error);
++  return bus;
++}
++
++
++int
++main (int argc, char **argv)
++{
++  g_autoptr (GTestDBus) sandbox = g_test_dbus_new (G_TEST_DBUS_NONE);
++  g_autofree char *x11 = g_strdup (g_getenv ("DISPLAY"));
++  g_autofree char *runtime = g_strdup (g_getenv ("XDG_RUNTIME_DIR"));
++  Buses buses;
++  int status;
++
++  g_test_init (&argc, &argv, NULL);
++  g_test_dbus_up (sandbox);
++  g_setenv ("DBUS_SYSTEM_BUS_ADDRESS", g_test_dbus_get_bus_address (sandbox), TRUE);
++  g_setenv ("GDK_DISABLE", "gl,vulkan", TRUE);
++  if (x11)
++    g_setenv ("DISPLAY", x11, TRUE);
++  if (runtime)
++    g_setenv ("XDG_RUNTIME_DIR", runtime, TRUE);
++  buses.service = connect_to (sandbox);
++  buses.client = connect_to (sandbox);
++  serve_call (buses.service);
++  gtk_init ();
++  cui_init (TRUE);
++  /* This thread serves the relay. Its blocking start would wait for itself. */
++  serve_relay (buses.service);
++
++  g_test_add_data_func ("/Calls/sound/hd", &buses, test_hd);
++  status = g_test_run ();
++
++  cui_uninit ();
++  g_dbus_connection_close_sync (buses.client, NULL, NULL);
++  g_dbus_connection_close_sync (buses.service, NULL, NULL);
++  g_clear_object (&buses.client);
++  g_clear_object (&buses.service);
++  g_test_dbus_down (sandbox);
++  return status;
++}

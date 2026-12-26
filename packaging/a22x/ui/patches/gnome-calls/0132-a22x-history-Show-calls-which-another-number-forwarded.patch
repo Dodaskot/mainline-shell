@@ -1,0 +1,639 @@
+From f4177c3de0a402fe16859a2f7dfbb695625e956e Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Tue, 22 Dec 2026 11:18:28 +0100
+Subject: [PATCH] history: Show calls which another number forwarded
+
+Save the report of the network with the one call it names, also when it
+arrives after the call. Keep older histories without a mark.
+---
+ po/de.po                    |   4 ++
+ po/uk.po                    |   4 ++
+ src/calls-call-record-row.c |  49 ++++++++++----
+ src/calls-call-record.c     |  23 +++++++
+ src/calls-call.c            |  56 ++++++++++++++++
+ src/calls-call.h            |   2 +
+ src/calls-record-store.c    |  36 +++++++++-
+ src/calls-ui-call-data.c    |  41 ++++++++++++
+ src/calls-ui-call-data.h    |   1 +
+ tests/test-record-store.c   | 128 ++++++++++++++++++++++++++++++++++++
+ 10 files changed, 329 insertions(+), 15 deletions(-)
+
+diff --git a/po/de.po b/po/de.po
+index 31e63be..8480630 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -568,6 +568,10 @@ msgstr "Für Telefonanrufe verwenden"
+ msgid "Automatically Connect"
+ msgstr "Automatisch verbinden"
+ 
++#: src/calls-call-record-row.c
++msgid "Forwarded"
++msgstr "Weitergeleitet"
++
+ #~ msgid "Whether to present the main window on startup"
+ #~ msgstr "Legt fest, ob beim Start das Hauptfenster angezeigt werden soll"
+ 
+diff --git a/po/uk.po b/po/uk.po
+index c14b101..80f40de 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -571,6 +571,10 @@ msgstr "Використовувати для дзвінків"
+ msgid "Automatically Connect"
+ msgstr "З'єднуватись автоматично"
+ 
++#: src/calls-call-record-row.c
++msgid "Forwarded"
++msgstr "Переадресований"
++
+ #~ msgid "Whether to present the main window on startup"
+ #~ msgstr "Чи слід відкривати головне вікно після запуску"
+ 
+diff --git a/src/calls-call-record-row.c b/src/calls-call-record-row.c
+index 43be396..1a9eb83 100644
+--- a/src/calls-call-record-row.c
++++ b/src/calls-call-record-row.c
+@@ -462,6 +462,39 @@ set_property (GObject      *object,
+ }
+ 
+ 
++/* "SIM 1 · Operator" reads "SIM 1" in the list, like a dual-SIM call
++ * log. The tooltip keeps the complete label saved with the call. A call
++ * which another number forwarded says so on the same line. */
++static void
++update_line_text (CallsCallRecordRow *self)
++{
++  g_autofree char *line_label = NULL;
++  g_autofree char *short_label = NULL;
++  g_autofree char *text = NULL;
++  const char *separator;
++  const char *line;
++  gboolean forwarded;
++
++  g_object_get (self->record,
++                "line-label", &line_label,
++                "forwarded", &forwarded,
++                NULL);
++
++  separator = line_label ? strstr (line_label, " · ") : NULL;
++  if (separator)
++    short_label = g_strndup (line_label, separator - line_label);
++  line = short_label ?: line_label ?: "";
++  if (forwarded) {
++    /* Translators: a call in the history which another number forwarded to this phone. */
++    text = *line ? g_strdup_printf ("%s · %s", line, _("Forwarded")) : g_strdup (_("Forwarded"));
++  }
++
++  gtk_label_set_text (self->line_label, text ?: line);
++  gtk_widget_set_tooltip_text (GTK_WIDGET (self->line_label), line_label);
++  gtk_widget_set_visible (GTK_WIDGET (self->line_label), *(text ?: line) != '\0');
++}
++
++
+ static void
+ apply_filter (CallsCallRecordRow *self)
+ {
+@@ -479,7 +512,6 @@ constructed (GObject *object)
+   g_autoptr (GDateTime) end = NULL;
+   g_autofree char *protocol = NULL;
+   g_autofree char *line_id = NULL;
+-  g_autofree char *line_label = NULL;
+   g_autofree char *action_name = NULL;
+   g_autofree char *target = NULL;
+ 
+@@ -491,7 +523,6 @@ constructed (GObject *object)
+                 "end", &end,
+                 "protocol", &protocol,
+                 "line-id", &line_id,
+-                "line-label", &line_label,
+                 "target", &target,
+                 NULL);
+ 
+@@ -509,17 +540,9 @@ constructed (GObject *object)
+     gtk_actionable_set_action_target (GTK_ACTIONABLE (self->button),
+                                       "(ss)", target, line_id ?: "");
+ 
+-  /* "SIM 1 · Operator" reads "SIM 1" in the list, like a dual-SIM call
+-   * log. The tooltip keeps the complete label saved with the call. */
+-  {
+-    const char *separator = line_label ? strstr (line_label, " · ") : NULL;
+-    g_autofree char *short_label = separator ? g_strndup (line_label,
+-                                                          separator - line_label) : NULL;
+-
+-    gtk_label_set_text (self->line_label, short_label ?: line_label ?: "");
+-    gtk_widget_set_tooltip_text (GTK_WIDGET (self->line_label), line_label);
+-  }
+-  gtk_widget_set_visible (GTK_WIDGET (self->line_label), !STR_IS_NULL_OR_EMPTY (line_label));
++  update_line_text (self);
++  g_signal_connect_object (self->record, "notify::forwarded",
++                           G_CALLBACK (update_line_text), self, G_CONNECT_SWAPPED);
+ 
+   setup_time (self, inbound, answered, end);
+ 
+diff --git a/src/calls-call-record.c b/src/calls-call-record.c
+index d1a26ec..27e278a 100644
+--- a/src/calls-call-record.c
++++ b/src/calls-call-record.c
+@@ -38,6 +38,7 @@ struct _CallsCallRecord {
+   char       *protocol;
+   char       *line_id;
+   char       *line_label;
++  gboolean    forwarded;
+   gboolean    complete;
+ };
+ 
+@@ -55,6 +56,7 @@ enum {
+   PROP_PROTOCOL,
+   PROP_LINE_ID,
+   PROP_LINE_LABEL,
++  PROP_FORWARDED,
+   PROP_LAST_PROP,
+ };
+ static GParamSpec *props[PROP_LAST_PROP];
+@@ -112,6 +114,10 @@ get_property (GObject    *object,
+     g_value_set_string (value, self->protocol);
+     break;
+ 
++  case PROP_FORWARDED:
++    g_value_set_boolean (value, self->forwarded);
++    break;
++
+   default:
+     G_OBJECT_WARN_INVALID_PROPERTY_ID (object, property_id, pspec);
+     break;
+@@ -181,6 +187,13 @@ set_property (GObject      *object,
+     self->protocol = g_value_dup_string (value);
+     break;
+ 
++  case PROP_FORWARDED:
++    if (self->forwarded != g_value_get_boolean (value)) {
++      self->forwarded = g_value_get_boolean (value);
++      g_object_notify_by_pspec (object, props[PROP_FORWARDED]);
++    }
++    break;
++
+   default:
+     G_OBJECT_WARN_INVALID_PROPERTY_ID (object, property_id, pspec);
+     break;
+@@ -315,6 +328,13 @@ calls_call_record_class_init (CallsCallRecordClass *klass)
+   g_object_class_install_property (object_class, PROP_LINE_LABEL, props[PROP_LINE_LABEL]);
+   gom_resource_class_set_property_new_in_version (resource_class, "line-label", 3);
+ 
++  props[PROP_FORWARDED] =
++    g_param_spec_boolean ("forwarded", "Forwarded", "Whether the network reported a forwarded call",
++                          FALSE, G_PARAM_READWRITE | G_PARAM_CONSTRUCT |
++                          G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS);
++  g_object_class_install_property (object_class, PROP_FORWARDED, props[PROP_FORWARDED]);
++  gom_resource_class_set_property_new_in_version (resource_class, "forwarded", 4);
++
+ 
+   /*
+    * NB: ANY ADDITIONS TO THIS LIST REQUIRE AN INCREASE IN
+@@ -382,6 +402,9 @@ calls_call_record_migrate (GomRepository *repository,
+                           "ALTER TABLE calls ADD COLUMN 'line-id' TEXT", error) &&
+            ensure_column (adapter, "line-label",
+                           "ALTER TABLE calls ADD COLUMN 'line-label' TEXT", error);
++  case 4:
++    return ensure_column (adapter, "forwarded",
++                          "ALTER TABLE calls ADD COLUMN forwarded INTEGER DEFAULT 0", error);
+   default:
+     g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+                  "Unsupported call history migration %u", version);
+diff --git a/src/calls-call.c b/src/calls-call.c
+index 38df703..663a97b 100644
+--- a/src/calls-call.c
++++ b/src/calls-call.c
+@@ -53,6 +53,7 @@ enum {
+   PROP_NAME,
+   PROP_STATE,
+   PROP_INCOMING_DISPOSITION,
++  PROP_FORWARDED,
+   PROP_PROTOCOL,
+   PROP_CALL_TYPE,
+   PROP_ENCRYPTED,
+@@ -73,6 +74,7 @@ typedef struct {
+   CallsCallState state;
+   CallsIncomingDisposition disposition;
+   gboolean       inbound;
++  gboolean       forwarded;
+   gboolean       encrypted;
+   CallsCallType  call_type;
+   gboolean       hung_up;
+@@ -174,6 +176,10 @@ calls_call_get_property (GObject    *object,
+     g_value_set_enum (value, calls_call_get_incoming_disposition (self));
+     break;
+ 
++  case PROP_FORWARDED:
++    g_value_set_boolean (value, calls_call_get_forwarded (self));
++    break;
++
+   case PROP_STATE:
+     g_value_set_enum (value, calls_call_get_state (self));
+     break;
+@@ -275,6 +281,17 @@ calls_call_class_init (CallsCallClass *klass)
+                        CALLS_INCOMING_DISPOSITION_DEFAULT,
+                        G_PARAM_READABLE | G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS);
+ 
++  /**
++   * CallsCall:forwarded: (attributes org.gtk.Property.get=calls_call_get_forwarded)
++   *
++   * %TRUE if the network reported that this incoming call was forwarded
++   * from another number. %FALSE only means that there was no such report.
++   */
++  properties[PROP_FORWARDED] =
++    g_param_spec_boolean ("forwarded", "", "",
++                          FALSE,
++                          G_PARAM_READABLE | G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS);
++
+   /**
+    * CallsCall:state: (attributes org.gtk.Property.get=calls_call_get_state org.gtk.Property.set=calls_call_set_state)
+    *
+@@ -495,6 +512,45 @@ calls_call_set_incoming_disposition (CallsCall               *self,
+ }
+ 
+ 
++/**
++ * calls_call_get_forwarded: (attributes org.gtk.Method.get_property=forwarded)
++ * @self: a #CallsCall
++ *
++ * Returns: %TRUE if the network reported this incoming call as forwarded
++ */
++gboolean
++calls_call_get_forwarded (CallsCall *self)
++{
++  CallsCallPrivate *priv = calls_call_get_instance_private (self);
++
++  g_return_val_if_fail (CALLS_IS_CALL (self), FALSE);
++
++  return priv->forwarded;
++}
++
++
++/**
++ * calls_call_mark_forwarded:
++ * @self: a #CallsCall
++ *
++ * Keep the network's report about this very call. It can arrive after the
++ * call itself, it is never withdrawn and it does not apply to outgoing calls.
++ */
++void
++calls_call_mark_forwarded (CallsCall *self)
++{
++  CallsCallPrivate *priv = calls_call_get_instance_private (self);
++
++  g_return_if_fail (CALLS_IS_CALL (self));
++
++  if (priv->forwarded || !priv->inbound)
++    return;
++
++  priv->forwarded = TRUE;
++  g_object_notify_by_pspec (G_OBJECT (self), properties[PROP_FORWARDED]);
++}
++
++
+ /**
+  * calls_call_set_state: (attributes org.gtk.Method.set_property=state org.gtk.Method.signal=state-changed)
+  * @self: a #CallsCall
+diff --git a/src/calls-call.h b/src/calls-call.h
+index 50131bd..4a797d2 100644
+--- a/src/calls-call.h
++++ b/src/calls-call.h
+@@ -97,6 +97,8 @@ void           calls_call_set_name               (CallsCall  *self,
+ CallsIncomingDisposition calls_call_get_incoming_disposition (CallsCall *self);
+ void                     calls_call_set_incoming_disposition (CallsCall                *self,
+                                                                CallsIncomingDisposition  disposition);
++gboolean       calls_call_get_forwarded          (CallsCall *self);
++void           calls_call_mark_forwarded         (CallsCall *self);
+ CallsCallState calls_call_get_state              (CallsCall *self);
+ void           calls_call_set_state              (CallsCall     *self,
+                                                   CallsCallState state);
+diff --git a/src/calls-record-store.c b/src/calls-record-store.c
+index 1bc95dc..3ec34b0 100644
+--- a/src/calls-record-store.c
++++ b/src/calls-record-store.c
+@@ -39,7 +39,7 @@
+ 
+ 
+ #define RECORD_STORE_FILENAME "records.db"
+-#define RECORD_STORE_VERSION  3
++#define RECORD_STORE_VERSION  4
+ 
+ enum {
+   SIGNAL_DB_DONE,
+@@ -502,6 +502,7 @@ struct CallsRecordCallData {
+   CallsUiCallData  *call;
+   GDateTime        *answered;
+   GDateTime        *end;
++  gboolean          forwarded;
+ };
+ 
+ 
+@@ -533,8 +534,10 @@ apply_pending_stamps (GObject                    *source,
+     g_object_set (source, "answered", data->answered, NULL);
+   if (data->end)
+     g_object_set (source, "end", data->end, NULL);
++  if (data->forwarded)
++    g_object_set (source, "forwarded", TRUE, NULL);
+ 
+-  return data->answered != NULL || data->end != NULL;
++  return data->answered != NULL || data->end != NULL || data->forwarded;
+ }
+ 
+ 
+@@ -650,6 +653,7 @@ record_call (CallsRecordStore *self,
+                          "protocol", protocol,
+                          "line-id", line_id,
+                          "line-label", line_label,
++                         "forwarded", calls_ui_call_data_get_forwarded (call),
+                          "start", start,
+                          "answered", answered,
+                          "end", end,
+@@ -736,6 +740,29 @@ stamp_call (CallsRecordStore *self,
+ }
+ 
+ 
++/* The network's report can follow the call. A call without a record yet
++ * gets the mark when its record is created. */
++static void
++forwarded_cb (CallsRecordStore *self,
++              GParamSpec       *pspec,
++              CallsUiCallData  *call)
++{
++  CallsCallRecord *record = g_object_get_data (G_OBJECT (call), "calls-call-record");
++  struct CallsRecordCallData *pending;
++
++  if (!record || !calls_ui_call_data_get_forwarded (call))
++    return;
++
++  pending = g_object_get_data (G_OBJECT (record), "calls-writing");
++  if (pending) {
++    pending->forwarded = TRUE;
++    return;
++  }
++  g_object_set (record, "forwarded", TRUE, NULL);
++  update_record (self, record);
++}
++
++
+ static void
+ remember_opening_state (CallsUiCallData *call,
+                         CuiCallState     state)
+@@ -865,6 +892,11 @@ call_added_cb (CallsRecordStore *self,
+                            G_CALLBACK (state_changed_cb),
+                            self,
+                            G_CONNECT_SWAPPED);
++  g_signal_connect_object (call,
++                           "notify::forwarded",
++                           G_CALLBACK (forwarded_cb),
++                           self,
++                           G_CONNECT_SWAPPED);
+ }
+ 
+ 
+diff --git a/src/calls-ui-call-data.c b/src/calls-ui-call-data.c
+index 84490b3..23bdec3 100644
+--- a/src/calls-ui-call-data.c
++++ b/src/calls-ui-call-data.c
+@@ -46,6 +46,7 @@ enum {
+   PROP_AVATAR_ICON,
+   PROP_ACTIVE_TIME,
+   PROP_SILENCED,
++  PROP_FORWARDED,
+   PROP_UI_ACTIVE,
+   PROP_LAST_PROP
+ };
+@@ -684,6 +685,15 @@ on_notify_encrypted (CallsUiCallData *self)
+ }
+ 
+ 
++static void
++on_notify_forwarded (CallsUiCallData *self)
++{
++  g_assert (CALLS_IS_UI_CALL_DATA (self));
++
++  g_object_notify_by_pspec (G_OBJECT (self), props[PROP_FORWARDED]);
++}
++
++
+ static void
+ set_call_data (CallsUiCallData *self,
+                CallsCall       *call)
+@@ -707,6 +717,12 @@ set_call_data (CallsUiCallData *self,
+                            self,
+                            G_CONNECT_SWAPPED);
+ 
++  g_signal_connect_object (self->call,
++                           "notify::forwarded",
++                           G_CALLBACK (on_notify_forwarded),
++                           self,
++                           G_CONNECT_SWAPPED);
++
+   on_notify_state (self);
+ 
+   self->call_type = calls_call_get_call_type (call);
+@@ -932,6 +948,10 @@ calls_ui_call_data_get_property (GObject    *object,
+     g_value_set_boolean (value, calls_ui_call_data_get_silenced (self));
+     break;
+ 
++  case PROP_FORWARDED:
++    g_value_set_boolean (value, calls_ui_call_data_get_forwarded (self));
++    break;
++
+   case PROP_UI_ACTIVE:
+     g_value_set_boolean (value, calls_ui_call_data_get_ui_active (self));
+     break;
+@@ -1032,6 +1052,12 @@ calls_ui_call_data_class_init (CallsUiCallDataClass *klass)
+ 
+   g_object_class_install_property (object_class, PROP_UI_ACTIVE, props[PROP_UI_ACTIVE]);
+ 
++  props[PROP_FORWARDED] =
++    g_param_spec_boolean ("forwarded", "", "",
++                          FALSE,
++                          G_PARAM_READABLE | G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS);
++  g_object_class_install_property (object_class, PROP_FORWARDED, props[PROP_FORWARDED]);
++
+   g_object_class_override_property (object_class, PROP_ID, "id");
+   props[PROP_ID] = g_object_class_find_property (object_class, "id");
+ 
+@@ -1201,6 +1227,21 @@ calls_ui_call_data_dup_origin_name (CallsUiCallData *self)
+   return NULL;
+ }
+ 
++
++/**
++ * calls_ui_call_data_get_forwarded:
++ * @self: a #CallsUiCallData
++ *
++ * Returns: whether the network reported this incoming call as forwarded
++ */
++gboolean
++calls_ui_call_data_get_forwarded (CallsUiCallData *self)
++{
++  g_return_val_if_fail (CALLS_IS_UI_CALL_DATA (self), FALSE);
++
++  return self->call && calls_call_get_forwarded (self->call);
++}
++
+ /**
+  * calls_call_state_to_cui_call_state:
+  * @state: A #CallsCallState
+diff --git a/src/calls-ui-call-data.h b/src/calls-ui-call-data.h
+index 2d36259..0b55d91 100644
+--- a/src/calls-ui-call-data.h
++++ b/src/calls-ui-call-data.h
+@@ -53,6 +53,7 @@ gboolean      calls_ui_call_data_get_ui_active     (CallsUiCallData *self);
+ CallsCallType calls_ui_call_data_get_call_type     (CallsUiCallData *self);
+ const char   *calls_ui_call_data_get_origin_id     (CallsUiCallData *self);
+ char         *calls_ui_call_data_dup_origin_name   (CallsUiCallData *self);
++gboolean      calls_ui_call_data_get_forwarded     (CallsUiCallData *self);
+ 
+ CuiCallState  calls_call_state_to_cui_call_state   (CallsCallState state);
+ CuiCallType   calls_call_type_to_cui_call_type     (CallsCallType type);
+diff --git a/tests/test-record-store.c b/tests/test-record-store.c
+index 0175c6f..ec56122 100644
+--- a/tests/test-record-store.c
++++ b/tests/test-record-store.c
+@@ -428,9 +428,129 @@ test_open_failure (gconstpointer data)
+ }
+ 
+ 
++static gboolean
++record_forwarded (CallsRecordStore *store,
++                  const char       *target)
++{
++  GListModel *model = calls_record_store_get_list_model (store);
++
++  wait_for_store (store);
++  for (guint i = 0; i < g_list_model_get_n_items (model); i++) {
++    g_autoptr (CallsCallRecord) record = g_list_model_get_item (model, i);
++    g_autofree char *value = NULL;
++    gboolean forwarded;
++
++    g_object_get (record, "target", &value, "forwarded", &forwarded, NULL);
++    if (g_strcmp0 (value, target) == 0)
++      return forwarded;
++  }
++  g_assert_not_reached ();
++}
++
++
++enum { MARK_BEFORE, MARK_PENDING, MARK_SAVED, MARK_ENDED, N_MARKS };
++
++/* Two calls at once, the report names one of them. It can come before the
++ * call is recorded, during the first write, later, or after the end. */
++static void
++test_forwarded (gconstpointer data)
++{
++  guint when = GPOINTER_TO_UINT (data);
++  CallsManager *manager = calls_manager_get_default ();
++  g_autoptr (CallsRecordStore) store = calls_record_store_new ();
++  CallsMockCall *mocks[2] = { new_incoming_call (), new_incoming_call () };
++  CallsUiCallData *uis[2];
++
++  wait_for_store (store);
++  for (guint i = 0; i < 2; i++) {
++    calls_call_set_id (CALLS_CALL (mocks[i]), i ? "0001" : "0000");
++    uis[i] = calls_ui_call_data_new (CALLS_CALL (mocks[i]), i ? "mock-east" : "mock-west");
++  }
++  if (when == MARK_BEFORE)
++    calls_call_mark_forwarded (CALLS_CALL (mocks[0]));
++  for (guint i = 0; i < 2; i++)
++    g_signal_emit_by_name (manager, "ui-call-added", uis[i]);
++  if (when == MARK_PENDING) {
++    g_assert_true (calls_record_store_is_busy (store));
++    calls_call_mark_forwarded (CALLS_CALL (mocks[0]));
++  }
++  wait_for_store (store);
++  if (when == MARK_SAVED)
++    calls_call_mark_forwarded (CALLS_CALL (mocks[0]));
++  for (guint i = 0; i < 2; i++)
++    calls_call_hang_up (CALLS_CALL (mocks[i]));
++  if (when == MARK_ENDED)
++    calls_call_mark_forwarded (CALLS_CALL (mocks[0]));
++  /* A repeated report is not a second change. */
++  calls_call_mark_forwarded (CALLS_CALL (mocks[0]));
++  for (guint i = 0; i < 2; i++)
++    g_signal_emit_by_name (manager, "ui-call-removed", uis[i]);
++
++  /* The mark is on disk, not only in this list. */
++  for (guint pass = 0; pass < 2; pass++) {
++    if (!store)
++      store = calls_record_store_new ();
++    g_assert_true (record_forwarded (store, "0000"));
++    g_assert_false (record_forwarded (store, "0001"));
++    g_clear_object (&store);
++  }
++  for (guint i = 0; i < 2; i++) {
++    g_object_unref (uis[i]);
++    g_object_unref (mocks[i]);
++  }
++}
++
++
++static void
++test_forwarded_outgoing (void)
++{
++  g_autoptr (CallsMockCall) mock = g_object_new (CALLS_TYPE_MOCK_CALL, "inbound", FALSE, NULL);
++
++  calls_call_mark_forwarded (CALLS_CALL (mock));
++  g_assert_false (calls_call_get_forwarded (CALLS_CALL (mock)));
++}
++
++
++/* A history of the previous release keeps its calls, without a mark. */
++static void
++test_previous_version (void)
++{
++  static const char *const steps[] = {
++    "CREATE TABLE calls (id INTEGER PRIMARY KEY AUTOINCREMENT, target TEXT, inbound INTEGER,"
++    " start BLOB, answered BLOB, end BLOB, protocol TEXT, 'line-id' TEXT, 'line-label' TEXT)",
++    "INSERT INTO calls (target, inbound, start, protocol, 'line-label')"
++    " VALUES ('0002', 1, 1700000000, 'tel', 'SIM 2')",
++    "CREATE TABLE _gom_version (version INTEGER)",
++    "INSERT INTO _gom_version (ROWID, version) VALUES (1, 3)",
++  };
++  g_autofree char *dir = g_build_filename (g_get_user_data_dir (), "calls", NULL);
++  g_autofree char *uri = g_strdup_printf ("file:%s/records.db", dir);
++  g_autoptr (GomAdapter) fixture = gom_adapter_new ();
++  g_autoptr (CallsRecordStore) store = NULL;
++  g_autoptr (GError) error = NULL;
++
++  g_assert_true (g_str_has_prefix (dir, g_get_tmp_dir ()));
++  g_assert_cmpint (g_mkdir_with_parents (dir, 0700), ==, 0);
++  g_assert_true (gom_adapter_open_sync (fixture, uri, &error));
++  g_assert_no_error (error);
++  for (guint i = 0; i < G_N_ELEMENTS (steps); i++)
++    gom_adapter_queue_write (fixture, run_sql, (gpointer) steps[i]);
++  g_assert_true (gom_adapter_close_sync (fixture, &error));
++  g_assert_no_error (error);
++
++  for (guint pass = 0; pass < 2; pass++) {
++    store = calls_record_store_new ();
++    g_assert_false (record_forwarded (store, "0002"));
++    g_assert_cmpuint (g_list_model_get_n_items (calls_record_store_get_list_model (store)), ==, 1);
++    g_clear_object (&store);
++  }
++}
++
++
+ int
+ main (int argc, char **argv)
+ {
++  static const char *marks[N_MARKS] = { "before", "pending", "saved", "ended" };
+   static const char *names[] = { "answer", "held", "removed", "settled" };
+ 
+   crash_trace_install ();
+@@ -461,6 +581,14 @@ main (int argc, char **argv)
+     g_test_add_data_func (fail, GUINT_TO_POINTER (i | REFUSE_FIRST), test_pending_updates);
+   }
+ 
++  for (guint i = 0; i < N_MARKS; i++) {
++    g_autofree char *path = g_strdup_printf ("/Calls/record-store/forwarded-%s", marks[i]);
++
++    g_test_add_data_func (path, GUINT_TO_POINTER (i), test_forwarded);
++  }
++  g_test_add_func ("/Calls/record-store/forwarded-outgoing", test_forwarded_outgoing);
++  g_test_add_func ("/Calls/record-store/previous-version", test_previous_version);
++
+   for (guint i = 0; i < 16; i++) {
+     static const char *states[] = { "missed", "answer", "active", "held" };
+     g_autofree char *path = g_strdup_printf ("/Calls/record-store/%s-%s-%s",

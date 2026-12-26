@@ -1,0 +1,401 @@
+--- a/panels/wwan/cc-wwan-details-dialog.c
++++ b/panels/wwan/cc-wwan-details-dialog.c
+@@ -31,6 +31,7 @@
+ 
+ #include "cc-wwan-details-dialog.h"
+ #include "cc-wwan-resources.h"
++#include "cc-wwan-ims-read.h"
+ #include "cc-wwan-line-status.h"
+ 
+ /**
+@@ -54,9 +55,13 @@
+   GtkLabel     *tech_chosen;
+   GtkLabel     *tech_allowed;
+   GtkLabel     *tech_actual;
++  GtkLabel     *ims_state;
+   GtkLabel     *tech_note;
+ 
+   CcWwanDevice *device;
++  GCancellable *ims_cancel;
++  guint         ims_subscription;
++  GDBusConnection *ims_bus;
+ };
+ 
+ G_DEFINE_TYPE (CcWwanDetailsDialog, cc_wwan_details_dialog, GTK_TYPE_DIALOG)
+@@ -132,6 +137,38 @@
+ }
+ 
+ static void
++cc_wwan_details_ims_done (gboolean valid, CcWwanImsState state, gpointer data)
++{
++    CcWwanDetailsDialog *self = data;
++
++    gtk_label_set_label (self->ims_state, cc_wwan_ims_label (valid, state));
++}
++
++static void
++cc_wwan_details_read_ims (CcWwanDetailsDialog *self)
++{
++    GDBusConnection *bus = cc_wwan_device_peek_connection (self->device);
++    const char *path = cc_wwan_device_get_path (self->device);
++
++    /* A newer read replaces the older one. */
++    g_cancellable_cancel (self->ims_cancel);
++    g_clear_object (&self->ims_cancel);
++    if (!bus || !path) {
++        cc_wwan_details_ims_done (FALSE, CC_WWAN_IMS_UNKNOWN, self);
++        return;
++    }
++    self->ims_cancel = g_cancellable_new ();
++    cc_wwan_ims_read (bus, path, self->ims_cancel, cc_wwan_details_ims_done, self);
++}
++
++static void
++cc_wwan_details_ims_signal (GDBusConnection *bus, const char *sender, const char *path, const char *iface,
++                            const char *name, GVariant *params, gpointer data)
++{
++    cc_wwan_details_read_ims (data);
++}
++
++static void
+ cc_wwan_details_signal_changed_cb (CcWwanDetailsDialog *self)
+ {
+     g_autofree gchar *network_type_string = NULL;
+@@ -218,6 +255,17 @@
+ 
+     cc_wwan_details_signal_changed_cb (self);
+     cc_wwan_details_update_hardware_details (self);
++
++    /* The registration may change while the dialog is open. The signal only
++     * asks for a new checked read; it carries no data that is shown. */
++    self->ims_bus = cc_wwan_device_peek_connection (self->device);
++    if (self->ims_bus) {
++        g_object_ref (self->ims_bus);
++        self->ims_subscription = g_dbus_connection_signal_subscribe (self->ims_bus, NULL, CC_WWAN_IMS_IFACE, NULL,
++                                                                     CC_WWAN_IMS_ROOT, NULL, G_DBUS_SIGNAL_FLAGS_NONE,
++                                                                     cc_wwan_details_ims_signal, self, NULL);
++    }
++    cc_wwan_details_read_ims (self);
+ }
+ 
+ static void
+@@ -225,6 +273,12 @@
+ {
+     CcWwanDetailsDialog *self = CC_WWAN_DETAILS_DIALOG (object);
+ 
++    g_cancellable_cancel (self->ims_cancel);
++    g_clear_object (&self->ims_cancel);
++    if (self->ims_bus && self->ims_subscription)
++        g_dbus_connection_signal_unsubscribe (self->ims_bus, self->ims_subscription);
++    self->ims_subscription = 0;
++    g_clear_object (&self->ims_bus);
+     g_clear_object (&self->device);
+ 
+     G_OBJECT_CLASS (cc_wwan_details_dialog_parent_class)->dispose (object);
+@@ -265,6 +319,7 @@
+   gtk_widget_class_bind_template_child (widget_class, CcWwanDetailsDialog, tech_chosen);
+   gtk_widget_class_bind_template_child (widget_class, CcWwanDetailsDialog, tech_allowed);
+   gtk_widget_class_bind_template_child (widget_class, CcWwanDetailsDialog, tech_actual);
++  gtk_widget_class_bind_template_child (widget_class, CcWwanDetailsDialog, ims_state);
+   gtk_widget_class_bind_template_child (widget_class, CcWwanDetailsDialog, tech_note);
+ }
+ 
+--- a/panels/wwan/cc-wwan-details-dialog.ui
++++ b/panels/wwan/cc-wwan-details-dialog.ui
+@@ -222,6 +222,28 @@
+                   </object>
+                 </child>
+                 <child>
++                  <object class="GtkLabel">
++                    <property name="label" translatable="yes">IMS Registration</property>
++                    <property name="xalign">1.0</property>
++                    <style>
++                      <class name="dim-label"/>
++                    </style>
++                    <layout>
++                      <property name="column">0</property>
++                      <property name="row">3</property>
++                    </layout>
++                  </object>
++                </child>
++                <child>
++                  <object class="GtkLabel" id="ims_state">
++                    <property name="xalign">0.0</property>
++                    <layout>
++                      <property name="column">1</property>
++                      <property name="row">3</property>
++                    </layout>
++                  </object>
++                </child>
++                <child>
+                   <object class="GtkLabel" id="tech_note">
+                     <property name="visible">False</property>
+                     <property name="wrap">True</property>
+--- a/panels/wwan/cc-wwan-device.c
++++ b/panels/wwan/cc-wwan-device.c
+@@ -826,6 +826,14 @@
+     return TRUE;
+ }
+ 
++GDBusConnection *
++cc_wwan_device_peek_connection (CcWwanDevice *self)
++{
++    g_return_val_if_fail (CC_IS_WWAN_DEVICE (self), NULL);
++
++    return self->modem ? g_dbus_proxy_get_connection (G_DBUS_PROXY (self->modem)) : NULL;
++}
++
+ /* The operator the modem is registered on; NULL when it is not known. */
+ const gchar *
+ cc_wwan_device_get_operator_code (CcWwanDevice *self)
+--- a/panels/wwan/cc-wwan-device.h
++++ b/panels/wwan/cc-wwan-device.h
+@@ -110,6 +110,7 @@
+                                                   MMModemMode         *allowed,
+                                                   MMModemMode         *preferred);
+ gboolean cc_wwan_device_get_access (CcWwanDevice *self, MMModemAccessTechnology *access);
++GDBusConnection *cc_wwan_device_peek_connection (CcWwanDevice *self);
+ gboolean       cc_wwan_device_is_auto_network    (CcWwanDevice        *self);
+ CcWwanState    cc_wwan_device_get_network_state  (CcWwanDevice        *self);
+ gboolean       cc_wwan_device_get_supported_modes (CcWwanDevice       *self,
+--- /dev/null
++++ b/panels/wwan/cc-wwan-ims-read.h
+@@ -0,0 +1,121 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * Read-only query of the IMS registration of one line from the private
++ * extension org.a22x.ModemAuthority1 of the current ModemManager owner.
++ * The owner is read before and after the two calls and must be the same.
++ * Anything missing, late, malformed or from another owner is "unknown". */
++#pragma once
++
++#include <gio/gio.h>
++#include "cc-wwan-line-status.h"
++
++#define CC_WWAN_IMS_NAME "org.freedesktop.ModemManager1"
++#define CC_WWAN_IMS_ROOT "/org/freedesktop/ModemManager1"
++#define CC_WWAN_IMS_IFACE "org.a22x.ModemAuthority1"
++
++typedef void (*CcWwanImsReadFunc) (gboolean valid, CcWwanImsState state, gpointer data);
++
++typedef struct {
++    GDBusConnection *bus;
++    char *modem;
++    char *owner;
++    GVariant *lines;
++    GVariant *ims;
++    GCancellable *cancel;
++    CcWwanImsReadFunc done;
++    gpointer data;
++} CcWwanImsRead;
++
++static inline void
++cc_wwan_ims_read_finish (CcWwanImsRead *read, gboolean ok)
++{
++    CcWwanImsState state = CC_WWAN_IMS_UNKNOWN;
++    gboolean valid = ok && cc_wwan_ims_state_for (read->lines, read->ims, read->modem, &state);
++
++    if (!g_cancellable_is_cancelled (read->cancel))
++        read->done (valid, valid ? state : CC_WWAN_IMS_UNKNOWN, read->data);
++    g_clear_pointer (&read->lines, g_variant_unref);
++    g_clear_pointer (&read->ims, g_variant_unref);
++    g_clear_object (&read->bus);
++    g_clear_object (&read->cancel);
++    g_free (read->modem);
++    g_free (read->owner);
++    g_free (read);
++}
++
++static inline void
++cc_wwan_ims_owner_after (GObject *object, GAsyncResult *result, gpointer data)
++{
++    CcWwanImsRead *read = data;
++    g_autoptr(GVariant) body = g_dbus_connection_call_finish (G_DBUS_CONNECTION (object), result, NULL);
++    const char *owner = NULL;
++
++    if (body)
++        g_variant_get (body, "(&s)", &owner);
++    cc_wwan_ims_read_finish (read, owner && !g_strcmp0 (owner, read->owner));
++}
++
++static inline void
++cc_wwan_ims_registration (GObject *object, GAsyncResult *result, gpointer data)
++{
++    CcWwanImsRead *read = data;
++
++    read->ims = g_dbus_connection_call_finish (G_DBUS_CONNECTION (object), result, NULL);
++    if (!read->ims) {
++        cc_wwan_ims_read_finish (read, FALSE);
++        return;
++    }
++    g_dbus_connection_call (read->bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
++                            "GetNameOwner", g_variant_new ("(s)", CC_WWAN_IMS_NAME), G_VARIANT_TYPE ("(s)"),
++                            G_DBUS_CALL_FLAGS_NO_AUTO_START, 1000, read->cancel, cc_wwan_ims_owner_after, read);
++}
++
++static inline void
++cc_wwan_ims_lines (GObject *object, GAsyncResult *result, gpointer data)
++{
++    CcWwanImsRead *read = data;
++
++    read->lines = g_dbus_connection_call_finish (G_DBUS_CONNECTION (object), result, NULL);
++    if (!read->lines) {
++        cc_wwan_ims_read_finish (read, FALSE);
++        return;
++    }
++    g_dbus_connection_call (read->bus, read->owner, CC_WWAN_IMS_ROOT, CC_WWAN_IMS_IFACE, "GetImsRegistration", NULL,
++                            G_VARIANT_TYPE ("(ua{o(outu)})"), G_DBUS_CALL_FLAGS_NO_AUTO_START, 1000, read->cancel,
++                            cc_wwan_ims_registration, read);
++}
++
++static inline void
++cc_wwan_ims_owner_before (GObject *object, GAsyncResult *result, gpointer data)
++{
++    CcWwanImsRead *read = data;
++    g_autoptr(GVariant) body = g_dbus_connection_call_finish (G_DBUS_CONNECTION (object), result, NULL);
++    const char *owner = NULL;
++
++    if (body)
++        g_variant_get (body, "(&s)", &owner);
++    if (!owner || !*owner) {
++        cc_wwan_ims_read_finish (read, FALSE);
++        return;
++    }
++    read->owner = g_strdup (owner);
++    g_dbus_connection_call (read->bus, read->owner, CC_WWAN_IMS_ROOT, CC_WWAN_IMS_IFACE, "GetMobileLines", NULL,
++                            G_VARIANT_TYPE ("(ua{o(outu)})"), G_DBUS_CALL_FLAGS_NO_AUTO_START, 1000, read->cancel,
++                            cc_wwan_ims_lines, read);
++}
++
++/* The callback runs once, unless @cancel is cancelled first. */
++static inline void
++cc_wwan_ims_read (GDBusConnection *bus, const char *modem, GCancellable *cancel, CcWwanImsReadFunc done,
++                  gpointer data)
++{
++    CcWwanImsRead *read = g_new0 (CcWwanImsRead, 1);
++
++    read->bus = g_object_ref (bus);
++    read->modem = g_strdup (modem);
++    read->cancel = cancel ? g_object_ref (cancel) : g_cancellable_new ();
++    read->done = done;
++    read->data = data;
++    g_dbus_connection_call (bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
++                            "GetNameOwner", g_variant_new ("(s)", CC_WWAN_IMS_NAME), G_VARIANT_TYPE ("(s)"),
++                            G_DBUS_CALL_FLAGS_NO_AUTO_START, 1000, read->cancel, cc_wwan_ims_owner_before, read);
++}
+--- a/panels/wwan/cc-wwan-line-status.h
++++ b/panels/wwan/cc-wwan-line-status.h
+@@ -151,3 +151,76 @@
+     g_clear_pointer (&rows->actual, g_free);
+     g_clear_pointer (&rows->note, g_free);
+ }
++
++/* ---- IMS registration (org.a22x.ModemAuthority1.GetImsRegistration) ---- */
++
++typedef enum {
++    CC_WWAN_IMS_UNKNOWN = 0,
++    CC_WWAN_IMS_NOT_REGISTERED = 1,
++    CC_WWAN_IMS_REGISTERED = 2,
++} CcWwanImsState;
++
++/* Both replies have the shape (u a{o(outu)}). The last field is a service
++ * flag word for GetMobileLines and an IMS state here. Identity (SIM path, slot,
++ * generation) must be identical in both replies for the same modem path,
++ * otherwise the state is unknown. Duplicate keys and out-of-range values
++ * make the whole reply unusable. */
++static inline gboolean
++cc_wwan_ims_state_for (GVariant *lines, GVariant *ims, const char *modem, CcWwanImsState *state)
++{
++    const char *lines_sim, *ims_sim;
++    guint64 lines_gen, ims_gen;
++    guint version, lines_slot, ims_slot, flags, value;
++    GVariantIter iter;
++    const char *key, *sim;
++    guint64 generation;
++    guint slot, last;
++    g_autoptr(GHashTable) paths = g_hash_table_new (g_str_hash, g_str_equal);
++    g_autoptr(GVariant) dict = NULL;
++
++    *state = CC_WWAN_IMS_UNKNOWN;
++    if (!lines || !ims || !modem ||
++        !g_variant_is_of_type (lines, G_VARIANT_TYPE ("(ua{o(outu)})")) ||
++        !g_variant_is_of_type (ims, G_VARIANT_TYPE ("(ua{o(outu)})")))
++        return FALSE;
++    g_variant_get (ims, "(u@a{o(outu)})", &version, &dict);
++    if (version != 1 || g_variant_n_children (dict) > 2)
++        return FALSE;
++    g_variant_iter_init (&iter, dict);
++    while (g_variant_iter_next (&iter, "{&o(&outu)}", &key, &sim, &slot, &generation, &last)) {
++        if (g_hash_table_contains (paths, key) || last > CC_WWAN_IMS_REGISTERED)
++            return FALSE;
++        g_hash_table_add (paths, (gpointer) key);
++    }
++    {
++        g_autoptr(GVariant) lines_dict = NULL;
++
++        g_variant_get (lines, "(u@a{o(outu)})", &version, &lines_dict);
++        if (version != 1 ||
++            !g_variant_lookup (lines_dict, modem, "(&outu)", &lines_sim, &lines_slot, &lines_gen, &flags) ||
++            !g_variant_lookup (dict, modem, "(&outu)", &ims_sim, &ims_slot, &ims_gen, &value))
++            return FALSE;
++    }
++    if (g_strcmp0 (lines_sim, ims_sim) || lines_slot != ims_slot || lines_gen != ims_gen || !lines_gen)
++        return FALSE;
++    *state = value;
++    return TRUE;
++}
++
++/* IMS registration alone does not prove that voice can be placed. The
++ * caller has no fresh voice-ready evidence, so it must say so. */
++static inline const char *
++cc_wwan_ims_label (gboolean valid, CcWwanImsState state)
++{
++    if (!valid)
++        return _("Unknown");
++    switch (state) {
++    case CC_WWAN_IMS_REGISTERED:
++        return _("Registered; voice readiness is not confirmed");
++    case CC_WWAN_IMS_NOT_REGISTERED:
++        return _("Not registered");
++    case CC_WWAN_IMS_UNKNOWN:
++        return _("Unknown");
++    }
++    g_return_val_if_reached (_("Unknown"));
++}
+--- a/po/POTFILES.in
++++ b/po/POTFILES.in
+@@ -283,6 +283,7 @@
+ panels/wwan/cc-wwan-device-page.c
+ panels/wwan/cc-wwan-device-page.ui
+ panels/wwan/cc-wwan-errors-private.h
++panels/wwan/cc-wwan-ims-read.h
+ panels/wwan/cc-wwan-line-status.h
+ panels/wwan/cc-wwan-mode-dialog.ui
+ panels/wwan/cc-wwan-network-dialog.c
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -13401,6 +13401,14 @@
+ msgid "The allowed technologies could not be read."
+ msgstr "Не вдалося прочитати дозволені технології."
+ 
++#: panels/wwan/cc-wwan-line-status.h
++msgid "Registered; voice readiness is not confirmed"
++msgstr "Зареєстровано; готовність голосу не підтверджена"
++
++#: panels/wwan/cc-wwan-line-status.h
++msgid "Not registered"
++msgstr "Не зареєстровано"
++
+ #: panels/wwan/cc-wwan-apn-fit.h
+ msgid "Chosen, but it does not seem to belong to this SIM"
+ msgstr "Обрано, але цей профіль, схоже, не належить цій SIM"
+@@ -13461,6 +13469,10 @@
+ msgid "Connected As"
+ msgstr "Реально підключено"
+ 
++#: panels/wwan/cc-wwan-details-dialog.blp
++msgid "IMS Registration"
++msgstr "Реєстрація IMS"
++
+ #: panels/wwan/cc-wwan-panel.c
+ msgid "A SIM has several mobile data profiles and Settings can’t tell which one it uses. Choose the one to use in Access Points."
+ msgstr "У SIM кілька профілів мобільного інтернету, і Налаштування не можуть визначити, який із них використовується. Виберіть потрібний у «Точках доступу»."

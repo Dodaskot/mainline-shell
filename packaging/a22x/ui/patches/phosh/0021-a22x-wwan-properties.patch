@@ -1,0 +1,35 @@
+--- a/src/wwan/phosh-wwan-mm.c
++++ b/src/wwan/phosh-wwan-mm.c
+@@ -334,7 +334,7 @@
+
+   switch (property_id) {
+   case PROP_SIGNAL_QUALITY:
+-    g_value_set_uint (value, self->signal_quality);
++    g_value_set_int (value, self->signal_quality);
+     break;
+   case PROP_ACCESS_TEC:
+     g_value_set_string (value, self->access_tec);
+--- a/src/wwan/phosh-wwan-ofono.c
++++ b/src/wwan/phosh-wwan-ofono.c
+@@ -256,7 +256,7 @@
+
+   switch (property_id) {
+   case PHOSH_WWAN_OFONO_PROP_SIGNAL_QUALITY:
+-    g_value_set_uint (value, self->signal_quality);
++    g_value_set_int (value, self->signal_quality);
+     break;
+   case PHOSH_WWAN_OFONO_PROP_ACCESS_TEC:
+     g_value_set_string (value, self->access_tec);
+@@ -266,6 +266,12 @@
+     break;
+   case PHOSH_WWAN_OFONO_PROP_SIM:
+     g_value_set_boolean (value, self->sim);
++    break;
++  case PHOSH_WWAN_OFONO_PROP_PRESENT:
++    g_value_set_boolean (value, self->present);
++    break;
++  case PHOSH_WWAN_OFONO_PROP_ENABLED:
++    g_value_set_boolean (value, phosh_wwan_is_enabled (PHOSH_WWAN (self)));
+     break;
+   case PHOSH_WWAN_OFONO_PROP_OPERATOR:
+     g_value_set_string (value, self->operator);

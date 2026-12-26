@@ -1,0 +1,35 @@
+--- a/src/calls-record-store.c
++++ b/src/calls-record-store.c
+@@ -105,6 +105,21 @@
+ G_DEFINE_TYPE (CallsRecordStore, calls_record_store, G_TYPE_OBJECT);
+
+
++static int
++compare_newest_first (gconstpointer left,
++                      gconstpointer right,
++                      gpointer      user_data)
++{
++  g_autoptr (GDateTime) a = NULL;
++  g_autoptr (GDateTime) b = NULL;
++
++  /* As in load_calls(), only records with a start time are shown. */
++  g_object_get ((gpointer) left, "start", &a, NULL);
++  g_object_get ((gpointer) right, "start", &b, NULL);
++  return g_date_time_compare (b, a);
++}
++
++
+ static void
+ delete_record_cb (GomResource      *resource,
+                   GAsyncResult     *res,
+@@ -124,6 +139,10 @@
+                 NULL);
+
+   if (!ok) {
++    /* The history view removes the row as soon as deletion is requested. */
++    if (!g_list_store_find (self->list_store, resource, NULL))
++      g_list_store_insert_sorted (self->list_store, resource, compare_newest_first, NULL);
++
+     if (error) {
+       g_warning ("Error deleting call record with id %u from database %s",
+                  id, error->message);

@@ -1,0 +1,356 @@
+Description: libcall-ui: return call screen buttons to rest after a touch
+ The same stuck hover, focus or pressed state as on the PIN pad can stay on
+ the mute, speaker, hold, dial pad and hang up buttons of the call screen.
+ Reset it once a touch ended, was cancelled or taken over, and when the
+ screen is mapped. Checked toggles keep their checked state, a mouse keeps
+ its hover.
+Forwarded: no
+Last-Update: 2026-12-22
+---
+diff --git a/subprojects/libcall-ui/src/cui-call-display.c b/subprojects/libcall-ui/src/cui-call-display.c
+index a8501ed37ab53d2188ed890331273c563a8c7324..3549679dda66fb67de10b5449fd0920a6facca43 100644
+--- a/subprojects/libcall-ui/src/cui-call-display.c
++++ b/subprojects/libcall-ui/src/cui-call-display.c
+@@ -14,6 +14,7 @@
+ 
+ #include "cui-call-display.h"
+ #include "cui-encryption-indicator-priv.h"
++#include "cui-touch-rest-priv.h"
+ 
+ #include "cui-call.h"
+ 
+@@ -751,6 +752,7 @@ static void
+ cui_call_display_init (CuiCallDisplay *self)
+ {
+   gtk_widget_init_template (GTK_WIDGET (self));
++  cui_touch_rest_attach_all (GTK_WIDGET (self));
+ 
+ G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+   self->generic_audio = call_audio_is_inited ();
+diff --git a/subprojects/libcall-ui/src/cui-touch-rest-priv.h b/subprojects/libcall-ui/src/cui-touch-rest-priv.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..9ead3a38ce68d8af7c7ab43bf99647ecd1764ed7
+--- /dev/null
++++ b/subprojects/libcall-ui/src/cui-touch-rest-priv.h
+@@ -0,0 +1,134 @@
++/*
++ * SPDX-License-Identifier: LGPL-2.1-or-later
++ *
++ * A touch has no pointer to leave a button: after the finger lifts, slides
++ * off, a second finger interferes, a parent takes over the gesture or the
++ * sequence is cancelled, GTK3 can leave hover, pressed or focus on a
++ * button. Return call-screen buttons to rest once the last input was a
++ * touch and their state changes, when a touch ends, again after GTK's own
++ * crossing events and when the screen is mapped. Checked toggles keep
++ * their checked state, the mouse keeps its hover.
++ */
++
++#pragma once
++
++#include <gtk/gtk.h>
++
++G_BEGIN_DECLS
++
++#define CUI_TOUCH_REST_STATES (GTK_STATE_FLAG_PRELIGHT | GTK_STATE_FLAG_ACTIVE | \
++                               GTK_STATE_FLAG_FOCUSED)
++#define CUI_TOUCH_REST_KEY    "cui-touch-rest"
++
++static inline void
++cui_touch_rest_clear (GtkWidget *button)
++{
++  gtk_widget_unset_state_flags (button, CUI_TOUCH_REST_STATES);
++  gtk_widget_queue_draw (button);
++}
++
++
++static inline gboolean
++cui_touch_rest_idle (gpointer data)
++{
++  GtkWidget *button = GTK_WIDGET (data);
++
++  /* A finger that is still down keeps its pressed look */
++  if (!(gtk_widget_get_state_flags (button) & GTK_STATE_FLAG_ACTIVE))
++    cui_touch_rest_clear (button);
++  g_object_unref (button);
++  return G_SOURCE_REMOVE;
++}
++
++
++static inline gboolean
++cui_touch_rest_is_touch (const GdkEvent *event)
++{
++  GdkDevice *source;
++
++  if (event->type == GDK_TOUCH_BEGIN || event->type == GDK_TOUCH_UPDATE ||
++      event->type == GDK_TOUCH_END || event->type == GDK_TOUCH_CANCEL)
++    return TRUE;
++
++  /* Only pointer events carry a device we can ask */
++  if (event->type != GDK_MOTION_NOTIFY && event->type != GDK_BUTTON_PRESS &&
++      event->type != GDK_BUTTON_RELEASE && event->type != GDK_ENTER_NOTIFY &&
++      event->type != GDK_LEAVE_NOTIFY)
++    return FALSE;
++
++  source = gdk_event_get_source_device (event);
++  return source && gdk_device_get_source (source) == GDK_SOURCE_TOUCHSCREEN;
++}
++
++
++/* "event-after" is emitted for every event, handled or not */
++static inline void
++cui_touch_rest_event_after (GtkWidget *button, GdkEvent *event, gpointer unused)
++{
++  gboolean touch = cui_touch_rest_is_touch (event);
++
++  switch ((int) event->type) {
++  case GDK_MOTION_NOTIFY:
++  case GDK_ENTER_NOTIFY:
++  case GDK_BUTTON_PRESS:
++  case GDK_BUTTON_RELEASE:
++  case GDK_TOUCH_BEGIN:
++  case GDK_TOUCH_UPDATE:
++  case GDK_TOUCH_END:
++  case GDK_TOUCH_CANCEL:
++    g_object_set_data (G_OBJECT (button), CUI_TOUCH_REST_KEY, GINT_TO_POINTER (touch));
++    break;
++  default:
++    break;
++  }
++
++  if (event->type == GDK_TOUCH_END || event->type == GDK_TOUCH_CANCEL ||
++      event->type == GDK_GRAB_BROKEN || (event->type == GDK_BUTTON_RELEASE && touch)) {
++    cui_touch_rest_clear (button);
++    g_idle_add (cui_touch_rest_idle, g_object_ref (button));
++  }
++}
++
++
++/* Also when the button never saw the end of the sequence */
++static inline void
++cui_touch_rest_state_flags_changed (GtkWidget *button, GtkStateFlags old, gpointer unused)
++{
++  GtkStateFlags flags = gtk_widget_get_state_flags (button);
++  g_autoptr (GdkEvent) current = gtk_get_current_event ();
++
++  if (current && cui_touch_rest_is_touch (current))
++    g_object_set_data (G_OBJECT (button), CUI_TOUCH_REST_KEY, GINT_TO_POINTER (TRUE));
++
++  if (!g_object_get_data (G_OBJECT (button), CUI_TOUCH_REST_KEY))
++    return;
++
++  if ((flags & (GTK_STATE_FLAG_PRELIGHT | GTK_STATE_FLAG_FOCUSED)) ||
++      ((old & GTK_STATE_FLAG_ACTIVE) && !(flags & GTK_STATE_FLAG_ACTIVE)))
++    g_idle_add (cui_touch_rest_idle, g_object_ref (button));
++}
++
++
++static inline void
++cui_touch_rest_map (GtkWidget *button)
++{
++  cui_touch_rest_clear (button);
++}
++
++
++/* Attach to every button below @widget (once per button) */
++static inline void
++cui_touch_rest_attach_all (GtkWidget *widget)
++{
++  if (GTK_IS_BUTTON (widget) && !g_object_get_data (G_OBJECT (widget), "cui-touch-rest-on")) {
++    g_object_set_data (G_OBJECT (widget), "cui-touch-rest-on", GINT_TO_POINTER (1));
++    g_signal_connect (widget, "event-after", G_CALLBACK (cui_touch_rest_event_after), NULL);
++    g_signal_connect (widget, "state-flags-changed",
++                      G_CALLBACK (cui_touch_rest_state_flags_changed), NULL);
++    g_signal_connect (widget, "map", G_CALLBACK (cui_touch_rest_map), NULL);
++  }
++  if (GTK_IS_CONTAINER (widget))
++    gtk_container_foreach (GTK_CONTAINER (widget), (GtkCallback) cui_touch_rest_attach_all, NULL);
++}
++
++G_END_DECLS
+diff --git a/tests/meson.build b/tests/meson.build
+index 7103f722aa5498ad37a4d65f7a5552d4f21df79d..06b21b297a2532f5403b8b3a10cd306be108b6ad 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -318,6 +318,21 @@ test(
+   suite: ['unit'],
+ )
+ 
++t = executable(
++  'test-touch-rest',
++  'test-touch-rest.c',
++  c_args: test_cflags,
++  pie: true,
++  include_directories: include_directories('../subprojects/libcall-ui/src'),
++  dependencies: [gtk_dep],
++)
++test(
++  'touch-rest',
++  t,
++  env: test_env_unit,
++  suite: ['unit'],
++)
++
+ t = executable(
+   'test-proximity-gate',
+   'test-proximity-gate.c',
+diff --git a/tests/test-touch-rest.c b/tests/test-touch-rest.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..c76208dea10515d5f82c7cccc42ec3b1d0be982e
+--- /dev/null
++++ b/tests/test-touch-rest.c
+@@ -0,0 +1,155 @@
++/*
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * Call-screen buttons return to rest after a touch ends; checked toggles
++ * stay checked; a mouse keeps its hover.
++ */
++
++#include "cui-touch-rest-priv.h"
++
++#define TRANSIENT CUI_TOUCH_REST_STATES
++
++static void
++settle (void)
++{
++  while (g_main_context_iteration (NULL, FALSE))
++    ;
++}
++
++
++static void
++send (GtkWidget *btn, GdkEventType type)
++{
++  GdkEvent *event = gdk_event_new (type);
++
++  event->any.window = g_object_ref (gtk_widget_get_window (btn));
++  event->any.send_event = TRUE;
++  gdk_event_set_device (event, gdk_seat_get_pointer (gdk_display_get_default_seat (gdk_display_get_default ())));
++  gdk_event_set_source_device (event, gdk_seat_get_pointer (gdk_display_get_default_seat (gdk_display_get_default ())));
++  g_signal_emit_by_name (btn, "event-after", event);
++  gdk_event_free (event);
++}
++
++
++static GtkWidget *
++make_screen (GtkWidget **window, GtkWidget **plain, GtkWidget **toggle)
++{
++  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
++  GtkWidget *inner = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
++
++  *plain = gtk_button_new_with_label ("hang up");
++  *toggle = gtk_toggle_button_new_with_label ("mute");
++  gtk_container_add (GTK_CONTAINER (inner), *toggle);
++  gtk_container_add (GTK_CONTAINER (box), *plain);
++  gtk_container_add (GTK_CONTAINER (box), inner);
++  *window = gtk_offscreen_window_new ();
++  gtk_container_add (GTK_CONTAINER (*window), box);
++  /* nested buttons are found too, attaching twice does not stack handlers */
++  cui_touch_rest_attach_all (box);
++  cui_touch_rest_attach_all (box);
++  gtk_widget_show_all (*window);
++  settle ();
++  return box;
++}
++
++
++static void
++check_end (GdkEventType end)
++{
++  GtkWidget *window, *plain, *toggle;
++
++  make_screen (&window, &plain, &toggle);
++  gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (toggle), TRUE);
++  gtk_widget_set_state_flags (plain, TRANSIENT, FALSE);
++  gtk_widget_set_state_flags (toggle, TRANSIENT, FALSE);
++  send (plain, end);
++  send (toggle, end);
++  settle ();
++  g_assert_cmpint (gtk_widget_get_state_flags (plain) & TRANSIENT, ==, 0);
++  g_assert_cmpint (gtk_widget_get_state_flags (toggle) & TRANSIENT, ==, 0);
++  g_assert_true (gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (toggle)));
++  g_assert_true (gtk_widget_get_state_flags (toggle) & GTK_STATE_FLAG_CHECKED);
++  gtk_widget_destroy (window);
++}
++
++
++static void
++test_touch_end (void)
++{
++  check_end (GDK_TOUCH_END);
++}
++
++
++static void
++test_touch_cancel (void)
++{
++  check_end (GDK_TOUCH_CANCEL);
++}
++
++
++static void
++test_grab_broken (void)
++{
++  check_end (GDK_GRAB_BROKEN);
++}
++
++
++static void
++test_remap (void)
++{
++  GtkWidget *window, *plain, *toggle, *box = make_screen (&window, &plain, &toggle);
++
++  gtk_widget_set_state_flags (plain, TRANSIENT, FALSE);
++  gtk_widget_hide (box);
++  gtk_widget_show (box);
++  settle ();
++  g_assert_cmpint (gtk_widget_get_state_flags (plain) & TRANSIENT, ==, 0);
++  gtk_widget_destroy (window);
++}
++
++
++static void
++test_sequence_taken_over (void)
++{
++  GtkWidget *window, *plain, *toggle;
++
++  make_screen (&window, &plain, &toggle);
++  send (plain, GDK_TOUCH_BEGIN);
++  gtk_widget_set_state_flags (plain, GTK_STATE_FLAG_PRELIGHT | GTK_STATE_FLAG_ACTIVE, FALSE);
++  settle ();
++  g_assert_true (gtk_widget_get_state_flags (plain) & GTK_STATE_FLAG_ACTIVE);
++  gtk_widget_unset_state_flags (plain, GTK_STATE_FLAG_ACTIVE);
++  settle ();
++  g_assert_cmpint (gtk_widget_get_state_flags (plain) & TRANSIENT, ==, 0);
++  gtk_widget_destroy (window);
++}
++
++
++static void
++test_pointer_keeps_hover (void)
++{
++  GtkWidget *window, *plain, *toggle;
++
++  make_screen (&window, &plain, &toggle);
++  gtk_widget_set_state_flags (plain, GTK_STATE_FLAG_PRELIGHT, FALSE);
++  send (plain, GDK_MOTION_NOTIFY);
++  gtk_widget_set_state_flags (plain, GTK_STATE_FLAG_PRELIGHT, FALSE);
++  settle ();
++  g_assert_true (gtk_widget_get_state_flags (plain) & GTK_STATE_FLAG_PRELIGHT);
++  gtk_widget_destroy (window);
++}
++
++
++int
++main (int argc, char *argv[])
++{
++  gtk_test_init (&argc, &argv, NULL);
++
++  g_test_add_func ("/phosh/touch-rest/touch-end", test_touch_end);
++  g_test_add_func ("/phosh/touch-rest/touch-cancel", test_touch_cancel);
++  g_test_add_func ("/phosh/touch-rest/grab-broken", test_grab_broken);
++  g_test_add_func ("/phosh/touch-rest/remap", test_remap);
++  g_test_add_func ("/phosh/touch-rest/sequence-taken-over", test_sequence_taken_over);
++  g_test_add_func ("/phosh/touch-rest/pointer-keeps-hover", test_pointer_keeps_hover);
++  return g_test_run ();
++}

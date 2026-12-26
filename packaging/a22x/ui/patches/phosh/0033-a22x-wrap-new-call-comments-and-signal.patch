@@ -1,0 +1,56 @@
+Description: Wrap the two new call comments and keep the signal subscription short
+Forwarded: no
+Last-Update: 2026-12-21
+---
+diff --git a/src/call.c b/src/call.c
+index 4732bc86fb763ccf79aba1b4bf4af6a560902e6b..2f6df142c0e5720e8ec39041feda12f0a016a15f 100644
+--- a/src/call.c
++++ b/src/call.c
+@@ -243,8 +243,10 @@ phosh_call_retire (PhoshCall *self)
+ }
+
+
+-/* Only the service can assess WAITING and its live peer. Never infer
+- * them from similar labels or from the number of registered lines. */
++/*
++ * Only the service can assess WAITING and its live peer. Never infer
++ * them from similar labels or from the number of registered lines.
++ */
+ static void
+ update_hints (PhoshCall *self, gboolean notify)
+ {
+diff --git a/src/calls-manager.c b/src/calls-manager.c
+index faf75ddcf29cffcdd6229eba9727118625e51c90..9c597436510484125afe4b202f065605ab8ac7ee 100644
+--- a/src/calls-manager.c
++++ b/src/calls-manager.c
+@@ -68,8 +68,10 @@ G_DEFINE_TYPE_WITH_CODE (PhoshCallsManager, phosh_calls_manager, PHOSH_TYPE_MANA
+                          G_IMPLEMENT_INTERFACE (G_TYPE_LIST_MODEL,
+                                                 phosh_calls_manager_list_model_iface_init))
+
+-/* Select a screen, never a modem. Prefer the latest incoming call, then
+- * the surviving conversation. ObjectManager enumeration is unordered. */
++/*
++ * Select a screen, never a modem. Prefer the latest incoming call, then
++ * the surviving conversation. ObjectManager enumeration is unordered.
++ */
+ static void
+ update_active_call (PhoshCallsManager *self)
+ {
+diff --git a/src/wwan/phosh-wwan-mm.c b/src/wwan/phosh-wwan-mm.c
+index 1bf922d3afa511f502dff40abcb0fca833304072..c59cb6a97e919c7047921fb9f7afe2ad3b1c2175 100644
+--- a/src/wwan/phosh-wwan-mm.c
++++ b/src/wwan/phosh-wwan-mm.c
+@@ -429,10 +429,8 @@ modem_sync_3gpp (PhoshWWanMM *self, MMObject *object)
+     g_signal_handlers_disconnect_by_data (self->modem_3gpp, self);
+   g_set_object (&self->modem_3gpp, current);
+   if (current)
+-    g_signal_connect (current,
+-                      "g-properties-changed",
+-                      G_CALLBACK (on_3gpp_props_changed),
+-                      self);
++    g_signal_connect (current, "g-properties-changed",
++                      G_CALLBACK (on_3gpp_props_changed), self);
+   phosh_wwan_mm_update_operator (self);
+ }
+
+--

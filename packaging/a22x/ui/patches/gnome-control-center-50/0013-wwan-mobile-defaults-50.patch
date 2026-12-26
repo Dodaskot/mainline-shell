@@ -1,0 +1,723 @@
+Description: Choose verified voice and SMS defaults in the SIM manager
+ Validate both physical slots with the current MM owner and recheck
+ the complete selection before saving. Keep mobile data independent.
+Forwarded: no
+Last-Update: 2026-12-20
+---
+diff --git a/panels/wwan/mobile-line-authority.h b/panels/wwan/mobile-line-authority.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..a633cfc20cb11897a2e7c7a98df93c3e9b342428
+--- /dev/null
++++ b/panels/wwan/mobile-line-authority.h
+@@ -0,0 +1,317 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#pragma once
++
++#include <gio/gio.h>
++#include <string.h>
++
++/* Read-only companion to the standard MM objects. The saved value can
++ * match only this bus instance, owner and authority epoch. Tray labels,
++ * equipment, subscriber and contact details never enter this key. */
++#define LINE_MM_NAME "org.freedesktop.ModemManager1"
++#define LINE_MM_ROOT "/org/freedesktop/ModemManager1"
++#define LINE_AUTH_IFACE "org.a22x.ModemAuthority1"
++#define LINE_DEFAULT_VOICE "voice-default"
++#define LINE_DEFAULT_SMS "sms-default"
++#define LINE_ASK "ask"
++
++enum { LINE_EPOCH = 0, LINE_VOICE = 1, LINE_SMS = 2 };
++
++static inline gboolean
++line_defaults_supported (GSettings *settings)
++{
++  g_autoptr (GSettingsSchema) schema = NULL;
++
++  if (!settings)
++    return FALSE;
++  g_object_get (settings, "settings-schema", &schema, NULL);
++  return schema && g_settings_schema_has_key (schema, LINE_DEFAULT_VOICE) &&
++         g_settings_schema_has_key (schema, LINE_DEFAULT_SMS);
++}
++
++typedef struct {
++  GDBusConnection *bus;
++  GDBusProxy *modem;
++  char *owner;
++  GWeakRef target;
++  void (*notify) (GObject *);
++  GVariant *lines;
++  GCancellable *cancel;
++  guint changed, owner_changed;
++  guint64 revision;
++  gboolean closed, pending;
++} LineAuthority;
++
++typedef struct {
++  LineAuthority *authority;
++  guint64 revision;
++  GVariant *lines;
++  void (*checked) (gboolean current, gpointer data);
++  gpointer data;
++} LineRequest;
++
++static inline gboolean
++line_path_valid (const char *path, const char *prefix)
++{
++  return g_str_has_prefix (path, prefix) && path[strlen (prefix)] &&
++         !strchr (path + strlen (prefix), '/');
++}
++
++/* Validate the whole mapping, including duplicate dictionary entries.
++ * Object-path suffixes are opaque. They never imply a slot number. */
++static inline GVariant *
++line_snapshot (GVariant *body)
++{
++  g_autoptr (GVariant) lines = NULL;
++  const char *modem, *sim, *first_modem = NULL, *first_sim = NULL;
++  guint64 generation, epochs[2] = {0, 0};
++  guint version, slot, flags;
++  GVariantIter iter;
++
++  if (!body || !g_variant_is_of_type (body, G_VARIANT_TYPE ("(ua{o(outu)})")))
++    return NULL;
++  g_variant_get (body, "(u@a{o(outu)})", &version, &lines);
++  if (version != 1 || g_variant_n_children (lines) > 2)
++    return NULL;
++  g_variant_iter_init (&iter, lines);
++  while (g_variant_iter_next (&iter, "{&o(&outu)}", &modem, &sim, &slot, &generation, &flags)) {
++    if (!line_path_valid (modem, LINE_MM_ROOT "/Modem/") ||
++        !line_path_valid (sim, LINE_MM_ROOT "/SIM/") ||
++        !g_strcmp0 (first_modem, modem) || !g_strcmp0 (first_sim, sim) ||
++        slot < 1 || slot > 2 || epochs[slot - 1] || !generation ||
++        (flags & ~(LINE_VOICE | LINE_SMS)))
++      return NULL;
++    first_modem = modem;
++    first_sim = sim;
++    epochs[slot - 1] = generation;
++  }
++  return g_steal_pointer (&lines);
++}
++
++static inline gboolean
++line_authority_live (LineAuthority *auth, GDBusProxy *modem)
++{
++  g_autofree char *owner = NULL;
++
++  if (!auth || auth->closed || !modem || g_dbus_connection_is_closed (auth->bus) ||
++      g_dbus_proxy_get_connection (modem) != auth->bus)
++    return FALSE;
++  owner = g_dbus_proxy_get_name_owner (modem);
++  return !g_strcmp0 (owner, auth->owner);
++}
++
++static inline char *
++line_authority_key (LineAuthority *auth, GDBusProxy *modem, guint service)
++{
++  g_autoptr (GVariant) primary = NULL;
++  g_autoptr (GVariant) slots = NULL;
++  g_autoptr (GVariant) sim_path = NULL;
++  g_autofree char *input = NULL;
++  g_autofree char *digest = NULL;
++  const char *path, *sim, *active, *other, *guid;
++  guint64 generation;
++  guint slot, flags;
++
++  if (!line_authority_live (auth, modem) || !auth->lines)
++    return NULL;
++  path = g_dbus_proxy_get_object_path (modem);
++  guid = g_dbus_connection_get_guid (auth->bus);
++  if (!guid || !g_dbus_is_guid (guid) ||
++      !g_variant_lookup (auth->lines, path, "(&outu)", &sim, &slot, &generation, &flags) ||
++      (service && !(flags & service)))
++    return NULL;
++  primary = g_dbus_proxy_get_cached_property (modem, "PrimarySimSlot");
++  slots = g_dbus_proxy_get_cached_property (modem, "SimSlots");
++  sim_path = g_dbus_proxy_get_cached_property (modem, "Sim");
++  if (!primary || !g_variant_is_of_type (primary, G_VARIANT_TYPE_UINT32) ||
++      g_variant_get_uint32 (primary) != slot ||
++      !slots || !g_variant_is_of_type (slots, G_VARIANT_TYPE ("ao")) ||
++      g_variant_n_children (slots) != 2 ||
++      !sim_path || !g_variant_is_of_type (sim_path, G_VARIANT_TYPE_OBJECT_PATH) ||
++      g_strcmp0 (g_variant_get_string (sim_path, NULL), sim))
++    return NULL;
++  g_variant_get_child (slots, slot - 1, "&o", &active);
++  g_variant_get_child (slots, 2 - slot, "&o", &other);
++  if (g_strcmp0 (active, sim) || !g_strcmp0 (other, sim))
++    return NULL;
++  /* The authenticated server GUID changes when the bus restarts, even
++   * if the new daemon issues an identical unique name to a new owner. */
++  input = g_strdup_printf ("mobile-line-v1|%s|%s|%s|%s|%u|%" G_GUINT64_FORMAT "|%u",
++                           guid, auth->owner, path, sim, slot, generation, service);
++  digest = g_compute_checksum_for_string (G_CHECKSUM_SHA256, input, -1);
++  return g_strconcat ("v1:", digest, NULL);
++}
++
++static inline void
++line_authority_destroy (gpointer data)
++{
++  LineAuthority *auth = data;
++
++  g_clear_pointer (&auth->lines, g_variant_unref);
++  g_weak_ref_clear (&auth->target);
++  g_object_unref (auth->cancel);
++  g_object_unref (auth->bus);
++  g_object_unref (auth->modem);
++  g_free (auth->owner);
++}
++
++static inline void
++line_authority_release (gpointer data)
++{
++  g_rc_box_release_full (data, line_authority_destroy);
++}
++
++static inline void
++line_authority_close (LineAuthority *auth)
++{
++  if (auth->closed)
++    return;
++  auth->closed = TRUE;
++  auth->revision++;
++  g_cancellable_cancel (auth->cancel);
++  g_dbus_connection_signal_unsubscribe (auth->bus, auth->changed);
++  g_dbus_connection_signal_unsubscribe (auth->bus, auth->owner_changed);
++  g_clear_pointer (&auth->lines, g_variant_unref);
++}
++
++static inline void
++line_authority_free (gpointer data)
++{
++  line_authority_close (data);
++  line_authority_release (data);
++}
++
++static inline void line_authority_read (LineAuthority *auth,
++                                        void (*checked) (gboolean, gpointer),
++                                        gpointer data);
++
++static inline void
++line_authority_done (LineRequest *read, gboolean valid)
++{
++  LineAuthority *auth = read->authority;
++  g_autoptr (GObject) target = g_weak_ref_get (&auth->target);
++  gboolean current = target && line_authority_live (auth, auth->modem) &&
++                     read->revision == auth->revision;
++  gboolean changed = FALSE;
++
++  if (!read->checked)
++    auth->pending = FALSE;
++  if (current) {
++    changed = valid ? !auth->lines || !g_variant_equal (auth->lines, read->lines) : !!auth->lines;
++    g_clear_pointer (&auth->lines, g_variant_unref);
++    if (valid)
++      auth->lines = g_steal_pointer (&read->lines);
++    if (changed || !read->checked)
++      auth->notify (target);
++  } else if (!read->checked && target && !auth->closed && read->revision != auth->revision) {
++    /* Coalesce a burst of Changed signals into one follow-up read. */
++    line_authority_read (auth, NULL, NULL);
++  }
++  if (read->checked)
++    read->checked (current && valid && !auth->closed && read->revision == auth->revision, read->data);
++  g_clear_pointer (&read->lines, g_variant_unref);
++  line_authority_release (auth);
++  g_free (read);
++}
++
++static inline void
++line_owner_reply (GObject *object, GAsyncResult *result, gpointer data)
++{
++  LineRequest *read = data;
++  g_autoptr (GVariant) body = g_dbus_connection_call_finish (G_DBUS_CONNECTION (object), result, NULL);
++  const char *owner = NULL;
++
++  if (body)
++    g_variant_get (body, "(&s)", &owner);
++  line_authority_done (read, !g_strcmp0 (owner, read->authority->owner));
++}
++
++static inline void
++line_snapshot_reply (GObject *object, GAsyncResult *result, gpointer data)
++{
++  LineRequest *read = data;
++  LineAuthority *auth = read->authority;
++  g_autoptr (GDBusMessage) reply =
++    g_dbus_connection_send_message_with_reply_finish (G_DBUS_CONNECTION (object), result, NULL);
++
++  if (reply && !auth->closed && read->revision == auth->revision &&
++      g_dbus_message_get_message_type (reply) == G_DBUS_MESSAGE_TYPE_METHOD_RETURN &&
++      !g_strcmp0 (g_dbus_message_get_sender (reply), auth->owner))
++    read->lines = line_snapshot (g_dbus_message_get_body (reply));
++  if (!read->lines) {
++    line_authority_done (read, FALSE);
++    return;
++  }
++  g_dbus_connection_call (auth->bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
++                          "org.freedesktop.DBus", "GetNameOwner", g_variant_new ("(s)", LINE_MM_NAME),
++                          G_VARIANT_TYPE ("(s)"), G_DBUS_CALL_FLAGS_NO_AUTO_START,
++                          1000, auth->cancel, line_owner_reply, read);
++}
++
++static inline void
++line_authority_read (LineAuthority *auth, void (*checked) (gboolean, gpointer), gpointer data)
++{
++  g_autoptr (GDBusMessage) request = NULL;
++  LineRequest *read;
++
++  if (!auth || !line_authority_live (auth, auth->modem) || auth->pending) {
++    if (checked)
++      checked (FALSE, data);
++    return;
++  }
++  read = g_new0 (LineRequest, 1);
++  read->authority = g_rc_box_acquire (auth);
++  read->revision = auth->revision;
++  read->checked = checked;
++  read->data = data;
++  if (!checked)
++    auth->pending = TRUE;
++  request = g_dbus_message_new_method_call (auth->owner, LINE_MM_ROOT, LINE_AUTH_IFACE, "GetMobileLines");
++  g_dbus_message_set_flags (request, G_DBUS_MESSAGE_FLAGS_NO_AUTO_START);
++  g_dbus_connection_send_message_with_reply (auth->bus, request, G_DBUS_SEND_MESSAGE_FLAGS_NONE,
++                                              1000, NULL, auth->cancel, line_snapshot_reply, read);
++}
++
++static inline void
++line_authority_event (GDBusConnection *bus, const char *sender, const char *path,
++                      const char *interface, const char *member, GVariant *args, gpointer data)
++{
++  LineAuthority *auth = data;
++  g_autoptr (GObject) target = g_weak_ref_get (&auth->target);
++
++  if (!target || auth->closed)
++    return;
++  if (!g_strcmp0 (member, "NameOwnerChanged")) {
++    line_authority_close (auth);
++  } else {
++    auth->revision++;
++    g_clear_pointer (&auth->lines, g_variant_unref);
++    line_authority_read (auth, NULL, NULL);
++  }
++  auth->notify (target);
++}
++
++static inline LineAuthority *
++line_authority_new (GObject *target, GDBusProxy *modem, void (*notify) (GObject *))
++{
++  g_autofree char *owner = g_dbus_proxy_get_name_owner (modem);
++  LineAuthority *auth;
++
++  if (!owner || !g_dbus_is_unique_name (owner))
++    return NULL;
++  auth = g_rc_box_new0 (LineAuthority);
++  auth->owner = g_steal_pointer (&owner);
++  auth->modem = g_object_ref (modem);
++  auth->bus = g_object_ref (g_dbus_proxy_get_connection (modem));
++  auth->notify = notify;
++  auth->cancel = g_cancellable_new ();
++  g_weak_ref_init (&auth->target, target);
++  auth->owner_changed = g_dbus_connection_signal_subscribe (auth->bus,
++    "org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged",
++    "/org/freedesktop/DBus", LINE_MM_NAME, G_DBUS_SIGNAL_FLAGS_NONE, line_authority_event,
++    g_rc_box_acquire (auth), line_authority_release);
++  auth->changed = g_dbus_connection_signal_subscribe (auth->bus, auth->owner,
++    LINE_AUTH_IFACE, "Changed", LINE_MM_ROOT, NULL, G_DBUS_SIGNAL_FLAGS_NONE,
++    line_authority_event, g_rc_box_acquire (auth), line_authority_release);
++  line_authority_read (auth, NULL, NULL);
++  return auth;
++}
+diff --git a/panels/wwan/cc-wwan-line-style.inc b/panels/wwan/cc-wwan-line-style.inc
+index 69abf665c9c12fd785b1923999ee0afd8ce721bb..beab412a4d39b2dfecd43e29d394abb7644b5382 100644
+--- a/panels/wwan/cc-wwan-line-style.inc
++++ b/panels/wwan/cc-wwan-line-style.inc
+@@ -1,11 +1,18 @@
+ /* SPDX-License-Identifier: GPL-3.0-or-later */
+ /* Personalisation is local to this desktop. No modem or NM writes. */
++#include "mobile-line-authority.h"
++
+ typedef struct {
+   AdwEntryRow *names[2];
+   AdwComboRow *colors[2];
+   AdwAlertDialog *dialog;
+   GtkWidget *hint;
+   CcWwanDevice *lines[2];
++  LineAuthority *auth;
++  GDBusProxy *modems[2];
++  AdwComboRow *defaults[2];
++  char *epochs[2], *keys[2][3], *original[2];
++  gboolean changed[2], updating, expired, closing, style_dirty;
+   gboolean dirty;
+ } LineEditor;
+
+@@ -13,8 +20,15 @@ static void
+ line_editor_free (gpointer data)
+ {
+   LineEditor *edit = data;
+-  for (guint i = 0; i < 2; i++)
++  g_clear_pointer (&edit->auth, line_authority_free);
++  for (guint i = 0; i < 2; i++) {
+     g_clear_object (&edit->lines[i]);
++    g_clear_object (&edit->modems[i]);
++    g_free (edit->epochs[i]);
++    g_free (edit->original[i]);
++    for (guint j = 0; j < 3; j++)
++      g_free (edit->keys[i][j]);
++  }
+   g_free (edit);
+ }
+
+@@ -118,7 +132,186 @@ line_editor_changed (LineEditor *edit)
+   }
+   edit->dirty = TRUE;
+   gtk_widget_set_visible (edit->hint, !valid);
+-  adw_alert_dialog_set_response_enabled (edit->dialog, "save", valid);
++  adw_alert_dialog_set_response_enabled (edit->dialog, "save", valid && !edit->expired);
++}
++
++static void
++line_style_changed (LineEditor *edit)
++{
++  edit->style_dirty = TRUE;
++  line_editor_changed (edit);
++}
++
++static const char * const default_keys[] = { LINE_DEFAULT_VOICE, LINE_DEFAULT_SMS };
++static const guint default_services[] = { LINE_VOICE, LINE_SMS };
++
++static void
++line_default_changed (AdwComboRow *row, GParamSpec *pspec, LineEditor *edit)
++{
++  if (edit->updating || edit->expired)
++    return;
++  edit->changed[row == edit->defaults[1]] = TRUE;
++  line_editor_changed (edit);
++}
++
++static gboolean
++line_defaults_current (LineEditor *edit)
++{
++  for (guint slot = 0; slot < 2; slot++) {
++    g_autofree char *epoch =
++      line_authority_key (edit->auth, edit->modems[slot], LINE_EPOCH);
++    if (!epoch || g_strcmp0 (epoch, edit->epochs[slot]))
++      return FALSE;
++  }
++  return TRUE;
++}
++
++static void
++line_defaults_sync (GObject *object)
++{
++  LineEditor *edit = g_object_get_data (object, "line-editor");
++  g_autoptr (GSettings) settings = a22x_line_styles ();
++  gboolean available;
++
++  if (!edit || !edit->auth || edit->closing || edit->expired || !settings)
++    return;
++  if (!edit->epochs[0]) {
++    g_autofree char *first = line_authority_key (edit->auth, edit->modems[0], LINE_EPOCH);
++    g_autofree char *second = line_authority_key (edit->auth, edit->modems[1], LINE_EPOCH);
++    if (first && second) {
++      edit->epochs[0] = g_steal_pointer (&first);
++      edit->epochs[1] = g_steal_pointer (&second);
++    }
++  }
++  available = line_defaults_current (edit);
++  if (!available && edit->epochs[0] && !edit->auth->pending)
++    edit->expired = TRUE;
++  edit->updating = TRUE;
++  for (guint i = 0; i < 2; i++) {
++    g_autoptr (GtkStringList) labels = gtk_string_list_new (NULL);
++    const char *wanted = edit->original[i];
++    g_autofree char *chosen = NULL;
++    guint selected = 0, n = 1;
++
++    if (edit->changed[i]) {
++      guint index = adw_combo_row_get_selected (edit->defaults[i]);
++      chosen = index < 3 ? g_strdup (edit->keys[i][index]) : NULL;
++      wanted = chosen;
++    }
++    gtk_widget_set_sensitive (GTK_WIDGET (edit->defaults[i]), FALSE);
++    if (edit->auth->pending)
++      continue;
++    gtk_string_list_append (labels, _("Ask every time"));
++    for (guint index = 1; index <= 2; index++)
++      g_clear_pointer (&edit->keys[i][index], g_free);
++    for (guint slot = 0; available && slot < 2; slot++) {
++      g_autofree char *key = line_authority_key (edit->auth, edit->modems[slot],
++                                                 default_services[i]);
++      g_autofree char *name = g_strdup_printf (_("SIM %u"), slot + 1);
++      g_autofree char *label = a22x_style_label (settings, slot + 1, name, NULL);
++      if (!key)
++        continue;
++      gtk_string_list_append (labels, label);
++      if (!g_strcmp0 (wanted, key))
++        selected = n;
++      edit->keys[i][n++] = g_steal_pointer (&key);
++    }
++    if (edit->changed[i] && !selected && g_strcmp0 (wanted, LINE_ASK))
++      edit->expired = TRUE;
++    adw_combo_row_set_model (edit->defaults[i], G_LIST_MODEL (labels));
++    adw_combo_row_set_selected (edit->defaults[i], selected);
++    gtk_widget_set_sensitive (GTK_WIDGET (edit->defaults[i]), n > 1 && !edit->expired);
++  }
++  edit->updating = FALSE;
++  if (edit->expired) {
++    adw_alert_dialog_set_response_enabled (edit->dialog, "save", FALSE);
++    adw_alert_dialog_set_body (edit->dialog, _("The SIM cards changed. Reopen this dialog."));
++  }
++}
++
++static void
++line_defaults_build (CcWwanPanel *self, LineEditor *edit, GtkWidget *box)
++{
++  const char *titles[] = { _("Default SIM for calls"), _("Default SIM for SMS") };
++  const char *ask[] = { _("Ask every time"), NULL };
++  g_autoptr (GtkStringList) options = gtk_string_list_new (ask);
++  GtkWidget *list;
++
++  if (!line_defaults_supported (self->line_styles))
++    return;
++  for (guint i = 0; i < 2; i++) {
++    g_autoptr (GDBusObject) object = g_dbus_object_manager_get_object (
++      G_DBUS_OBJECT_MANAGER (self->mm_manager), cc_wwan_device_get_path (edit->lines[i]));
++    if (!MM_IS_OBJECT (object) || !mm_object_peek_modem (MM_OBJECT (object)))
++      return;
++    edit->modems[i] = G_DBUS_PROXY (mm_object_get_modem (MM_OBJECT (object)));
++  }
++  list = gtk_list_box_new ();
++  gtk_list_box_set_selection_mode (GTK_LIST_BOX (list), GTK_SELECTION_NONE);
++  gtk_widget_add_css_class (list, "boxed-list");
++  gtk_box_append (GTK_BOX (box), list);
++  for (guint i = 0; i < 2; i++) {
++    edit->original[i] = g_settings_get_string (self->line_styles, default_keys[i]);
++    edit->keys[i][0] = g_strdup (LINE_ASK);
++    edit->defaults[i] = ADW_COMBO_ROW (adw_combo_row_new ());
++    adw_combo_row_set_use_subtitle (edit->defaults[i], TRUE);
++    adw_preferences_row_set_title (ADW_PREFERENCES_ROW (edit->defaults[i]), titles[i]);
++    adw_combo_row_set_model (edit->defaults[i], G_LIST_MODEL (options));
++    gtk_widget_set_sensitive (GTK_WIDGET (edit->defaults[i]), FALSE);
++    gtk_list_box_append (GTK_LIST_BOX (list), GTK_WIDGET (edit->defaults[i]));
++    g_signal_connect (edit->defaults[i], "notify::selected", G_CALLBACK (line_default_changed), edit);
++  }
++  adw_alert_dialog_set_body (edit->dialog,
++    _("Names and colours belong to slots. Choose defaults again after a SIM or modem change."));
++  edit->auth = line_authority_new (G_OBJECT (edit->dialog), edit->modems[0], line_defaults_sync);
++}
++
++/* Delay the entire transaction until the captured pair and the selected
++ * services have been checked again. A closed panel never saves anything. */
++typedef struct {
++  AdwAlertDialog *dialog;
++  CcWwanPanel *panel;
++  GSettings *settings;
++} LineSave;
++
++static void
++line_defaults_save (gboolean current, gpointer data)
++{
++  LineSave *save = data;
++  CcWwanPanel *self = save->panel;
++  LineEditor *edit = g_object_get_data (G_OBJECT (save->dialog), "line-editor");
++
++  current = current && edit && gtk_widget_get_root (GTK_WIDGET (self)) &&
++            !edit->expired && line_pair (self, edit, FALSE) && line_defaults_current (edit);
++  for (guint i = 0; current && i < 2; i++) {
++    g_autofree char *original = NULL;
++    g_autofree char *wanted = NULL;
++    gboolean match;
++
++    if (!edit->changed[i])
++      continue;
++    original = g_settings_get_string (self->line_styles, default_keys[i]);
++    wanted = g_settings_get_string (save->settings, default_keys[i]);
++    match = !g_strcmp0 (wanted, LINE_ASK);
++    for (guint slot = 0; !match && slot < 2; slot++) {
++      g_autofree char *key = line_authority_key (edit->auth, edit->modems[slot],
++                                                 default_services[i]);
++      match = !g_strcmp0 (wanted, key);
++    }
++    current = match && !g_strcmp0 (original, edit->original[i]);
++  }
++  if (current)
++    g_settings_apply (save->settings);
++  else {
++    g_settings_revert (save->settings);
++    if (gtk_widget_get_root (GTK_WIDGET (self)))
++      adw_toast_overlay_add_toast (self->toast_overlay,
++                                   adw_toast_new (_("Could not save SIM preferences")));
++  }
++  g_object_unref (save->settings);
++  g_object_unref (save->dialog);
++  g_object_unref (save->panel);
++  g_free (save);
+ }
+
+ static void
+@@ -127,13 +320,16 @@ line_editor_response (AdwAlertDialog *dialog, const char *response, CcWwanPanel
+   LineEditor *edit = g_object_get_data (G_OBJECT (dialog), "line-editor");
+   g_autoptr (GSettings) settings = NULL;
+
+-  if (g_strcmp0 (response, "save") || !edit->dirty || !line_pair (self, edit, FALSE))
++  if (edit->closing)
++    return;
++  edit->closing = TRUE;
++  if (g_strcmp0 (response, "save") || edit->expired || !edit->dirty || !line_pair (self, edit, FALSE))
+     return;
+   settings = a22x_line_styles ();
+   if (!settings)
+     return;
+   g_settings_delay (settings);
+-  for (guint i = 0; i < 2; i++) {
++  for (guint i = 0; edit->style_dirty && i < 2; i++) {
+     g_autofree char *name = g_strdup (gtk_editable_get_text (GTK_EDITABLE (edit->names[i])));
+     guint color = adw_combo_row_get_selected (edit->colors[i]);
+     if (!a22x_line_name_valid (name) || color > 6 ||
+@@ -145,7 +341,28 @@ line_editor_response (AdwAlertDialog *dialog, const char *response, CcWwanPanel
+       return;
+     }
+   }
+-  g_settings_apply (settings);
++  if (edit->epochs[0] || edit->changed[0] || edit->changed[1]) {
++    LineSave *save;
++
++    for (guint i = 0; i < 2; i++) {
++      guint index;
++      if (!edit->changed[i])
++        continue;
++      index = adw_combo_row_get_selected (edit->defaults[i]);
++      if (index >= 3 || !edit->keys[i][index] ||
++          !g_settings_set_string (settings, default_keys[i], edit->keys[i][index])) {
++        g_settings_revert (settings);
++        return;
++      }
++    }
++    save = g_new0 (LineSave, 1);
++    save->dialog = g_object_ref (dialog);
++    save->panel = g_object_ref (self);
++    save->settings = g_steal_pointer (&settings);
++    line_authority_read (edit->auth, line_defaults_save, save);
++  } else {
++    g_settings_apply (settings);
++  }
+ }
+
+ static void
+@@ -189,14 +406,15 @@ line_editor_show (CcWwanPanel *self)
+     gtk_list_box_append (GTK_LIST_BOX (list), GTK_WIDGET (edit->colors[i]));
+     gtk_box_append (GTK_BOX (box), list);
+   }
++  line_defaults_build (self, edit, box);
+   edit->hint = gtk_label_new (_("Use up to 24 plain text characters without <, > or &."));
+   gtk_label_set_wrap (GTK_LABEL (edit->hint), TRUE);
+   gtk_widget_add_css_class (edit->hint, "error");
+   gtk_widget_set_visible (edit->hint, FALSE);
+   gtk_box_append (GTK_BOX (box), edit->hint);
+   for (guint i = 0; i < 2; i++) {
+-    g_signal_connect_swapped (edit->names[i], "changed", G_CALLBACK (line_editor_changed), edit);
+-    g_signal_connect_swapped (edit->colors[i], "notify::selected", G_CALLBACK (line_editor_changed), edit);
++    g_signal_connect_swapped (edit->names[i], "changed", G_CALLBACK (line_style_changed), edit);
++    g_signal_connect_swapped (edit->colors[i], "notify::selected", G_CALLBACK (line_style_changed), edit);
+   }
+   adw_alert_dialog_set_extra_child (dialog, box);
+   g_signal_connect_object (dialog, "response", G_CALLBACK (line_editor_response), self, 0);
+@@ -228,7 +446,8 @@ line_styles_init (CcWwanPanel *self)
+   gtk_widget_set_visible (self->line_manager, FALSE);
+   row = adw_action_row_new ();
+   adw_preferences_row_set_title (ADW_PREFERENCES_ROW (row), _("SIM cards"));
+-  adw_action_row_set_subtitle (ADW_ACTION_ROW (row), _("Names and colours"));
++  adw_action_row_set_subtitle (ADW_ACTION_ROW (row), line_defaults_supported (self->line_styles) ?
++                               _("Names, colours and defaults") : _("Names and colours"));
+   gtk_list_box_row_set_activatable (GTK_LIST_BOX_ROW (row), TRUE);
+   adw_action_row_add_suffix (ADW_ACTION_ROW (row), gtk_image_new_from_icon_name ("go-next-symbolic"));
+   gtk_list_box_append (GTK_LIST_BOX (self->line_manager), row);
+diff --git a/panels/wwan/cc-wwan-panel.c b/panels/wwan/cc-wwan-panel.c
+index 535029040dfef4809f1adf513faecdd41893b5c7..6184a18bd3df035271732e35f535a418a69314b4 100644
+--- a/panels/wwan/cc-wwan-panel.c
++++ b/panels/wwan/cc-wwan-panel.c
+@@ -54,6 +54,7 @@ struct _CcWwanPanel
+   GtkListBox       *data_sim_select_listbox;
+   GSettings *line_styles;
+   GtkWidget *line_manager;
++  guint relabel_id;
+   GtkStack         *devices_stack;
+   GtkStackSwitcher *devices_switcher;
+   GtkSwitch        *enable_switch;
+@@ -676,6 +677,27 @@ relabel_devices (CcWwanPanel *self)
+     }
+ }
+
++/* The object manager may still hold its lock while publishing a new
++ * 3GPP interface and the resulting operator notification. Reading the
++ * slot map recursively from that notification deadlocks the main loop.
++ * Recompute labels once, from the final cache state, on the next idle. */
++static void
++relabel_devices_idle (gpointer data)
++{
++  CcWwanPanel *self = data;
++
++  self->relabel_id = 0;
++  if (self->devices && self->mm_manager)
++    relabel_devices (self);
++}
++
++static void
++queue_relabel (CcWwanPanel *self)
++{
++  if (!self->relabel_id)
++    self->relabel_id = g_idle_add_once (relabel_devices_idle, self);
++}
++
+ static void
+ wwan_panel_device_added_cb (CcWwanPanel *self, GDBusObject *object)
+ {
+@@ -701,7 +723,7 @@ wwan_panel_device_added_cb (CcWwanPanel *self, GDBusObject *object)
+                            self, G_CONNECT_SWAPPED);
+   g_signal_connect_object (device, "notify::has-data", G_CALLBACK (cc_wwan_panel_update_data_connections),
+                            self, G_CONNECT_SWAPPED);
+-  g_signal_connect_object (device, "notify::operator-name", G_CALLBACK (relabel_devices),
++  g_signal_connect_object (device, "notify::operator-name", G_CALLBACK (queue_relabel),
+                            self, G_CONNECT_SWAPPED);
+   refresh_devices (self);
+   handle_argv (self);
+@@ -866,6 +888,7 @@ cc_wwan_panel_dispose (GObject *object)
+   if (self->cancellable)
+     g_cancellable_cancel (self->cancellable);
+
++  g_clear_handle_id (&self->relabel_id, g_source_remove);
+   g_clear_object (&self->line_styles);
+   self->line_manager = NULL;
+   g_clear_object (&self->devices);
+diff --git a/po/uk.po b/po/uk.po
+index 93d45184fd59efca092c2fa39bf7d5a404055958..660ad1f05b783d30b53e70fec6e1a291f4f5502d 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -12238,3 +12238,27 @@ msgstr "Введіть до 24 символів без знаків <, > і &."
+ #: panels/wwan/cc-wwan-line-style.inc
+ msgid "Names and colours"
+ msgstr "Назви й кольори"
++
++#: panels/wwan/cc-wwan-line-style.inc
++msgid "Names, colours and defaults"
++msgstr "Назви, кольори й типові SIM"
++
++#: panels/wwan/cc-wwan-line-style.inc
++msgid "Ask every time"
++msgstr "Питати щоразу"
++
++#: panels/wwan/cc-wwan-line-style.inc
++msgid "Default SIM for calls"
++msgstr "Типова SIM для дзвінків"
++
++#: panels/wwan/cc-wwan-line-style.inc
++msgid "Default SIM for SMS"
++msgstr "Типова SIM для SMS"
++
++#: panels/wwan/cc-wwan-line-style.inc
++msgid "The SIM cards changed. Reopen this dialog."
++msgstr "SIM-картки змінилися. Відкрийте це вікно ще раз."
++
++#: panels/wwan/cc-wwan-line-style.inc
++msgid "Names and colours belong to slots. Choose defaults again after a SIM or modem change."
++msgstr "Назви й кольори належать слотам. Після зміни SIM-картки або модема виберіть типові SIM ще раз."

@@ -1,0 +1,476 @@
+diff --git a/tests/meson.build b/tests/meson.build
+index dea27d7f97ea41c2908ce83076989971ba29dcbc..d0164d5d01e56b4c83f4f9d85eb559889ce4fb34 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -234,6 +234,22 @@ foreach test : tests_searchd
+   )
+ endforeach
+
++t = executable(
++  'test-wwan-info',
++  ['test-wwan-info.c', 'testlib-wwan.c'],
++  c_args: test_cflags,
++  pie: true,
++  link_args: test_link_args,
++  dependencies: [testlib_dep, test_stubs_dep, phosh_static_lib_dep],
++)
++test(
++  'wwan-info',
++  t,
++  env: test_env_unit,
++  depends: [compiled_schemas],
++  suite: ['unit'],
++)
++
+ t = executable(
+   'test-wwan-lines',
+   'test-wwan-lines.c',
+diff --git a/tests/test-wwan-info.c b/tests/test-wwan-info.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..97373d26a281879cef4321c297efe4121749829e
+--- /dev/null
++++ b/tests/test-wwan-info.c
+@@ -0,0 +1,163 @@
++/*
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#include "plugin-shell.h"
++#include "testlib-wwan.h"
++#include "wwan-info.h"
++
++typedef struct {
++  PhoshTestWWanState first;
++  PhoshTestWWanState second;
++  const char        *name;
++  const char        *icon_suffix;
++  const char        *labels;
++} Step;
++
++
++/* Use the unit test shell, binding the real provider only for this test. */
++PhoshWWan *
++phosh_shell_get_wwan (PhoshShell *shell)
++{
++  return g_object_get_data (G_OBJECT (shell), "test-wwan");
++}
++
++
++static void
++collect_labels (GtkWidget *widget, gpointer data)
++{
++  GString *labels = data;
++
++  if (!gtk_widget_get_mapped (widget))
++    return;
++  if (GTK_IS_LABEL (widget)) {
++    if (labels->len)
++      g_string_append_c (labels, '|');
++    g_string_append (labels, gtk_label_get_text (GTK_LABEL (widget)));
++  } else if (GTK_IS_CONTAINER (widget)) {
++    gtk_container_foreach (GTK_CONTAINER (widget), collect_labels, labels);
++  }
++}
++
++
++static void
++test_steps (gconstpointer data)
++{
++  const Step *steps = data;
++  g_autoptr (PhoshTestWWan) radio = NULL;
++  g_autofree char *fallback = NULL;
++  PhoshShell *shell;
++  GtkWidget *window, *widget;
++  PhoshStatusIcon *icon;
++
++  if (!g_test_subprocess ()) {
++    g_test_trap_subprocess (NULL, 10 * G_TIME_SPAN_SECOND, G_TEST_SUBPROCESS_DEFAULT);
++    g_test_trap_assert_passed ();
++    return;
++  }
++
++  gtk_init (NULL, NULL);
++  radio = phosh_test_wwan_new ();
++  shell = phosh_shell_get_default ();
++  g_object_set_data (G_OBJECT (shell), "test-wwan", phosh_test_wwan_get_provider (radio));
++  window = gtk_window_new (GTK_WINDOW_TOPLEVEL);
++  widget = phosh_wwan_info_new ();
++  icon = PHOSH_STATUS_ICON (widget);
++  phosh_wwan_info_set_show_detail (PHOSH_WWAN_INFO (widget), TRUE);
++  gtk_container_add (GTK_CONTAINER (window), widget);
++  gtk_widget_show (widget);
++  gtk_widget_show (window);
++  g_assert_true (gtk_widget_get_mapped (widget));
++  fallback = g_strdup (phosh_status_icon_get_info (icon));
++  g_assert_nonnull (fallback);
++
++  for (const Step *step = steps; step->icon_suffix; step++) {
++    g_autoptr (GString) labels = g_string_new (NULL);
++    g_autofree char *name = NULL;
++    gboolean present;
++
++    phosh_test_wwan_set (radio, step->first, step->second);
++    g_object_get (widget, "present", &present, NULL);
++    g_assert_cmpint (present, ==, step->first != PHOSH_TEST_WWAN_NONE ||
++                     step->second != PHOSH_TEST_WWAN_NONE);
++    g_assert_cmpstr (phosh_status_icon_get_info (icon), ==, step->name ?: fallback);
++    name = phosh_status_icon_get_icon_name (icon);
++    g_assert_nonnull (name);
++    g_assert_true (g_str_has_suffix (name, step->icon_suffix));
++    collect_labels (phosh_status_icon_get_extra_widget (icon), labels);
++    g_assert_cmpstr (labels->str, ==, step->labels);
++  }
++
++  /* Late object changes must no longer invoke the destroyed widget. */
++  g_object_ref (widget);
++  gtk_widget_destroy (window);
++  g_assert_finalize_object (widget);
++  phosh_test_wwan_set (radio, PHOSH_TEST_WWAN_NONE, PHOSH_TEST_WWAN_NONE);
++  g_object_set_data (G_OBJECT (shell), "test-wwan", NULL);
++}
++
++
++int
++main (int argc, char **argv)
++{
++  static const Step replacement[] = {
++    { PHOSH_TEST_WWAN_NONE, PHOSH_TEST_WWAN_NONE, NULL, "cellular-disabled-symbolic", "" },
++    { PHOSH_TEST_WWAN_HOME, PHOSH_TEST_WWAN_NONE, "Maple", "signal-good-symbolic", "4G" },
++    { PHOSH_TEST_WWAN_HOME, PHOSH_TEST_WWAN_ROAMING, "Maple", "signal-good-symbolic", "4G|R 4G" },
++    { PHOSH_TEST_WWAN_NONE, PHOSH_TEST_WWAN_ROAMING, "Birch", "signal-good-symbolic", "R 4G" },
++    { PHOSH_TEST_WWAN_REPLACEMENT, PHOSH_TEST_WWAN_ROAMING,
++      "Aspen", "signal-good-symbolic", "4G|R 4G" },
++    { PHOSH_TEST_WWAN_NONE, PHOSH_TEST_WWAN_NONE, NULL, "cellular-disabled-symbolic", "" },
++    { PHOSH_TEST_WWAN_NONE, PHOSH_TEST_WWAN_REPLACEMENT, "Willow", "signal-good-symbolic", "4G" },
++    { 0 },
++  };
++  static const Step cards[] = {
++    { PHOSH_TEST_WWAN_NO_SIM, PHOSH_TEST_WWAN_NONE, NULL, "sim-missing-symbolic", "" },
++    { PHOSH_TEST_WWAN_NO_SIM, PHOSH_TEST_WWAN_NO_SIM, NULL, "sim-missing-symbolic", "" },
++    { PHOSH_TEST_WWAN_HOME, PHOSH_TEST_WWAN_NO_SIM, "Maple", "signal-good-symbolic", "4G" },
++    { PHOSH_TEST_WWAN_NO_SIM, PHOSH_TEST_WWAN_ROAMING, "Birch", "signal-good-symbolic", "R 4G" },
++    { PHOSH_TEST_WWAN_LOCKED, PHOSH_TEST_WWAN_ROAMING, NULL, "sim-locked-symbolic", "R 4G" },
++    { PHOSH_TEST_WWAN_LOCKED, PHOSH_TEST_WWAN_NONE, NULL, "sim-locked-symbolic", "" },
++    { PHOSH_TEST_WWAN_NO_SIM, PHOSH_TEST_WWAN_LOCKED, NULL, "sim-locked-symbolic", "" },
++    { 0 },
++  };
++  static const Step reception[] = {
++    { PHOSH_TEST_WWAN_ROAMING, PHOSH_TEST_WWAN_ROAMING,
++      "Maple", "signal-good-symbolic", "R 4G|R 4G" },
++    { PHOSH_TEST_WWAN_ROAMING, PHOSH_TEST_WWAN_HOME, "Maple", "signal-good-symbolic", "R 4G|4G" },
++    { PHOSH_TEST_WWAN_NO_SIGNAL, PHOSH_TEST_WWAN_HOME, "Maple", "signal-none-symbolic", "4G|4G" },
++    { PHOSH_TEST_WWAN_FULL_SIGNAL, PHOSH_TEST_WWAN_HOME,
++      "Maple", "signal-excellent-symbolic", "4G|4G" },
++    { PHOSH_TEST_WWAN_INVALID_SIGNAL, PHOSH_TEST_WWAN_HOME,
++      "Maple", "cellular-symbolic", "4G|4G" },
++    { PHOSH_TEST_WWAN_HOME, PHOSH_TEST_WWAN_HOME, "Maple", "signal-good-symbolic", "4G|4G" },
++    { PHOSH_TEST_WWAN_STALE_SIGNAL, PHOSH_TEST_WWAN_HOME, "Maple", "cellular-symbolic", "4G|4G" },
++    { PHOSH_TEST_WWAN_HOME, PHOSH_TEST_WWAN_HOME, "Maple", "signal-good-symbolic", "4G|4G" },
++    { PHOSH_TEST_WWAN_OFFLINE, PHOSH_TEST_WWAN_HOME, NULL, "cellular-offline-symbolic", "×|4G" },
++    { PHOSH_TEST_WWAN_NONE, PHOSH_TEST_WWAN_OFFLINE, NULL, "cellular-offline-symbolic", "×" },
++    { 0 },
++  };
++  g_autofree char *display = g_strdup (g_getenv ("DISPLAY"));
++  g_autoptr (GTestDBus) bus = NULL;
++  int result;
++
++  g_test_init (&argc, &argv, NULL);
++  if (!g_test_subprocess ()) {
++    bus = g_test_dbus_new (G_TEST_DBUS_NONE);
++    g_test_dbus_up (bus);
++    g_setenv ("DBUS_SYSTEM_BUS_ADDRESS", g_test_dbus_get_bus_address (bus), TRUE);
++    /* GTestDBus clears DISPLAY. Only the child initializes GTK. */
++    if (display)
++      g_setenv ("DISPLAY", display, TRUE);
++  }
++
++  g_test_add_data_func ("/phosh/wwan-info/replacement", replacement, test_steps);
++  g_test_add_data_func ("/phosh/wwan-info/cards", cards, test_steps);
++  g_test_add_data_func ("/phosh/wwan-info/reception", reception, test_steps);
++  result = g_test_run ();
++  if (bus)
++    g_test_dbus_down (bus);
++
++  return result;
++}
+diff --git a/tests/testlib-wwan.c b/tests/testlib-wwan.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..f809c740d2bede1e9f40d70977c8735b121d9204
+--- /dev/null
++++ b/tests/testlib-wwan.c
+@@ -0,0 +1,228 @@
++/*
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#include <libmm-glib.h>
++
++#include "testlib-wwan.h"
++#include "wwan/phosh-wwan-lines.h"
++#include "wwan/phosh-wwan-mm.h"
++
++struct _PhoshTestWWan {
++  GDBusObjectManagerServer *server;
++  PhoshWWan *provider;
++  guint owner;
++  gboolean acquired;
++  PhoshTestWWanState        slots[2];
++};
++
++
++static void
++on_acquired (GDBusConnection *bus, const char *name, gpointer data)
++{
++  PhoshTestWWan *self = data;
++
++  self->acquired = TRUE;
++}
++
++
++PhoshTestWWan *
++phosh_test_wwan_new (void)
++{
++  g_autoptr (GDBusConnection) connection = NULL;
++  g_autoptr (GError) error = NULL;
++  PhoshTestWWan *self;
++
++  g_assert_true (g_test_subprocess ());
++  g_assert_nonnull (g_getenv ("DBUS_SESSION_BUS_ADDRESS"));
++  g_assert_cmpstr (g_getenv ("DBUS_SYSTEM_BUS_ADDRESS"), ==, g_getenv ("DBUS_SESSION_BUS_ADDRESS"));
++  connection = g_bus_get_sync (G_BUS_TYPE_SYSTEM, NULL, &error);
++  g_assert_no_error (error);
++
++  self = g_new0 (PhoshTestWWan, 1);
++  self->server = g_dbus_object_manager_server_new (MM_DBUS_PATH);
++  g_dbus_object_manager_server_set_connection (self->server, connection);
++  self->owner = g_bus_own_name_on_connection (connection, MM_DBUS_SERVICE,
++                                              G_BUS_NAME_OWNER_FLAGS_DO_NOT_QUEUE,
++                                              on_acquired, NULL, self, NULL);
++  while (!self->acquired)
++    g_main_context_iteration (NULL, TRUE);
++
++  self->provider = PHOSH_WWAN (phosh_wwan_mm_new ());
++  return self;
++}
++
++
++void
++phosh_test_wwan_free (PhoshTestWWan *self)
++{
++  g_clear_object (&self->provider);
++  g_bus_unown_name (self->owner);
++  g_dbus_object_manager_server_set_connection (self->server, NULL);
++  g_clear_object (&self->server);
++  g_free (self);
++}
++
++
++PhoshWWan *
++phosh_test_wwan_get_provider (PhoshTestWWan *self)
++{
++  return self->provider;
++}
++
++
++/* Wait for the actual MM client to observe the new topology, not for a
++ * particular icon or a fixed delay. Removal must arrive before path reuse. */
++static void
++wait_for_modems (PhoshTestWWan *self)
++{
++  PhoshWWanLines *lines = PHOSH_WWAN_LINES (self->provider);
++  guint count = !!self->slots[0] + !!self->slots[1];
++
++  while (phosh_wwan_is_present (self->provider) != (count != 0) ||
++         phosh_wwan_lines_get_n_extra (lines) != (count == 2))
++    g_main_context_iteration (NULL, TRUE);
++}
++
++
++static gboolean
++is_home (PhoshTestWWanState state)
++{
++  return state == PHOSH_TEST_WWAN_HOME ||
++         state == PHOSH_TEST_WWAN_NO_SIGNAL ||
++         state == PHOSH_TEST_WWAN_FULL_SIGNAL ||
++         state == PHOSH_TEST_WWAN_INVALID_SIGNAL ||
++         state == PHOSH_TEST_WWAN_STALE_SIGNAL;
++}
++
++
++static void
++on_changed (PhoshWWanLines *lines, gboolean *changed)
++{
++  *changed = TRUE;
++}
++
++
++static void
++update_signal (PhoshTestWWan *self, const char *path, guint quality, gboolean recent)
++{
++  g_autoptr (GDBusObject) object = NULL;
++  gboolean changed = FALSE;
++  MmGdbusModem *modem;
++  gulong handler;
++
++  object = g_dbus_object_manager_get_object (G_DBUS_OBJECT_MANAGER (self->server), path);
++  modem = mm_gdbus_object_peek_modem (MM_GDBUS_OBJECT (object));
++  handler = g_signal_connect (self->provider, "lines-changed", G_CALLBACK (on_changed), &changed);
++  mm_gdbus_modem_set_signal_quality (modem, g_variant_new ("(ub)", quality, recent));
++  g_dbus_interface_skeleton_flush (G_DBUS_INTERFACE_SKELETON (modem));
++  while (!changed)
++    g_main_context_iteration (NULL, TRUE);
++
++  g_signal_handler_disconnect (self->provider, handler);
++}
++
++
++static void
++set_slot (PhoshTestWWan *self, guint index, PhoshTestWWanState state)
++{
++  /* Deliberately sort the paths in the opposite order to the slots. */
++  const char *path = index ? MM_DBUS_MODEM_PREFIX "/East" : MM_DBUS_MODEM_PREFIX "/West";
++  const char *sim = index ? MM_DBUS_SIM_PREFIX "/Blue" : MM_DBUS_SIM_PREFIX "/Green";
++  const char *name = index ? "Birch" : "Maple";
++  g_autoptr (MmGdbusObjectSkeleton) object = NULL;
++  MmGdbusModem3gpp *network;
++  MmGdbusModem *modem;
++  MMModem3gppRegistrationState reg = MM_MODEM_3GPP_REGISTRATION_STATE_HOME;
++  MMModemState radio = MM_MODEM_STATE_REGISTERED;
++  guint quality = 70;
++  gboolean recent = state != PHOSH_TEST_WWAN_STALE_SIGNAL;
++
++  if (self->slots[index] == state)
++    return;
++
++  switch (state) {
++  case PHOSH_TEST_WWAN_NONE:
++    break;
++  case PHOSH_TEST_WWAN_NO_SIM:
++    sim = "/";
++    break;
++  case PHOSH_TEST_WWAN_ROAMING:
++    reg = MM_MODEM_3GPP_REGISTRATION_STATE_ROAMING;
++    break;
++  case PHOSH_TEST_WWAN_OFFLINE:
++    radio = MM_MODEM_STATE_SEARCHING;
++    reg = MM_MODEM_3GPP_REGISTRATION_STATE_SEARCHING;
++    name = "";
++    break;
++  case PHOSH_TEST_WWAN_LOCKED:
++    /* Leave stale registration fields to catch a leak of the old label. */
++    radio = MM_MODEM_STATE_LOCKED;
++    break;
++  case PHOSH_TEST_WWAN_REPLACEMENT:
++    sim = index ? MM_DBUS_SIM_PREFIX "/Amber" : MM_DBUS_SIM_PREFIX "/Red";
++    name = index ? "Willow" : "Aspen";
++    break;
++  case PHOSH_TEST_WWAN_NO_SIGNAL:
++    quality = 0;
++    break;
++  case PHOSH_TEST_WWAN_FULL_SIGNAL:
++    quality = 100;
++    break;
++  case PHOSH_TEST_WWAN_INVALID_SIGNAL:
++    quality = 101;
++    break;
++  case PHOSH_TEST_WWAN_HOME:
++  case PHOSH_TEST_WWAN_STALE_SIGNAL:
++    break;
++  default:
++    g_assert_not_reached ();
++  }
++
++  if (is_home (self->slots[index]) && is_home (state)) {
++    update_signal (self, path, quality, recent);
++    self->slots[index] = state;
++    return;
++  }
++
++  if (self->slots[index] != PHOSH_TEST_WWAN_NONE) {
++    gboolean removed = g_dbus_object_manager_server_unexport (self->server, path);
++
++    g_assert_true (removed);
++    self->slots[index] = PHOSH_TEST_WWAN_NONE;
++    wait_for_modems (self);
++  }
++
++  if (state == PHOSH_TEST_WWAN_NONE)
++    return;
++
++  object = mm_gdbus_object_skeleton_new (path);
++  modem = mm_gdbus_modem_skeleton_new ();
++  mm_gdbus_modem_set_sim (modem, sim);
++  mm_gdbus_modem_set_primary_sim_slot (modem, index + 1);
++  mm_gdbus_modem_set_state (modem, radio);
++  mm_gdbus_modem_set_unlock_required (modem, MM_MODEM_LOCK_NONE);
++  mm_gdbus_modem_set_access_technologies (modem, MM_MODEM_ACCESS_TECHNOLOGY_LTE);
++  mm_gdbus_modem_set_signal_quality (modem, g_variant_new ("(ub)", quality, recent));
++  mm_gdbus_object_skeleton_set_modem (object, modem);
++  g_object_unref (modem);
++
++  network = mm_gdbus_modem3gpp_skeleton_new ();
++  mm_gdbus_modem3gpp_set_registration_state (network, reg);
++  mm_gdbus_modem3gpp_set_operator_name (network, name);
++  mm_gdbus_object_skeleton_set_modem3gpp (object, network);
++  g_object_unref (network);
++
++  g_dbus_object_manager_server_export (self->server, G_DBUS_OBJECT_SKELETON (object));
++  self->slots[index] = state;
++  wait_for_modems (self);
++}
++
++
++void
++phosh_test_wwan_set (PhoshTestWWan *self, PhoshTestWWanState first, PhoshTestWWanState second)
++{
++  set_slot (self, 0, first);
++  set_slot (self, 1, second);
++}
+diff --git a/tests/testlib-wwan.h b/tests/testlib-wwan.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..38ebe580df2cf6c3fbf900a2df4fc92566a4d68b
+--- /dev/null
++++ b/tests/testlib-wwan.h
+@@ -0,0 +1,40 @@
++/*
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#pragma once
++
++#include "wwan/phosh-wwan-iface.h"
++
++G_BEGIN_DECLS
++
++typedef struct _PhoshTestWWan PhoshTestWWan;
++
++typedef enum {
++  PHOSH_TEST_WWAN_NONE,
++  PHOSH_TEST_WWAN_NO_SIM,
++  PHOSH_TEST_WWAN_HOME,
++  PHOSH_TEST_WWAN_ROAMING,
++  PHOSH_TEST_WWAN_NO_SIGNAL,
++  PHOSH_TEST_WWAN_FULL_SIGNAL,
++  PHOSH_TEST_WWAN_INVALID_SIGNAL,
++  PHOSH_TEST_WWAN_STALE_SIGNAL,
++  PHOSH_TEST_WWAN_OFFLINE,
++  PHOSH_TEST_WWAN_LOCKED,
++  PHOSH_TEST_WWAN_REPLACEMENT,
++} PhoshTestWWanState;
++
++/* Use in a bounded test subprocess on a private GTestDBus. The provider
++ * is borrowed. Signal readings change in place. Other changes
++ * replace the modem object at its old path. */
++PhoshTestWWan *phosh_test_wwan_new          (void);
++void           phosh_test_wwan_free         (PhoshTestWWan *self);
++PhoshWWan *    phosh_test_wwan_get_provider (PhoshTestWWan *self);
++void           phosh_test_wwan_set          (PhoshTestWWan     *self,
++                                             PhoshTestWWanState first,
++                                             PhoshTestWWanState second);
++
++G_DEFINE_AUTOPTR_CLEANUP_FUNC (PhoshTestWWan, phosh_test_wwan_free)
++
++G_END_DECLS

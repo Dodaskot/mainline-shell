@@ -1,0 +1,66 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 10:52:08 +0100
+Subject: [PATCH] mm: await the answer to a request to hold a call
+
+The button "Hold" had no effect. The request was sent without a callback, so
+GDBus marked it as one that needs no answer, and the mobile service drops
+such requests. Await the answer and log a refusal. The time limit is the
+usual one, because the network may need longer than three seconds.
+---
+ plugins/provider/mm/calls-mm-origin.c | 20 ++++++++++++++++++--
+ tests/test-mm-join.c                  |  3 +++
+ 2 files changed, 21 insertions(+), 2 deletions(-)
+
+diff --git a/plugins/provider/mm/calls-mm-origin.c b/plugins/provider/mm/calls-mm-origin.c
+index a206c46..ac81aa4 100644
+--- a/plugins/provider/mm/calls-mm-origin.c
++++ b/plugins/provider/mm/calls-mm-origin.c
+@@ -791,7 +791,23 @@ call_state_changed_cb (CallsCall     *call,
+ }
+ 
+ 
+-/* Request a hold on a specific call, never a generic swap which could
++static void
++held_cb (GObject      *object,
++         GAsyncResult *result,
++         gpointer      unused)
++{
++  g_autoptr (GError) error = NULL;
++  g_autoptr (GVariant) reply = g_dbus_proxy_call_finish (G_DBUS_PROXY (object), result, &error);
++
++  if (!reply)
++    g_warning ("Could not hold or resume the call: %s", error->message);
++}
++
++
++/* The service ignores a request for which nobody awaits the answer, and
++ * without a callback GDBus marks it as such.
++ *
++ * Request a hold on a specific call, never a generic swap which could
+  * unintentionally accept a waiting call while the UI was being redrawn. */
+ static void
+ hold_requested_cb (GSimpleAction *action,
+@@ -800,7 +816,7 @@ hold_requested_cb (GSimpleAction *action,
+ {
+   g_dbus_proxy_call (G_DBUS_PROXY (call), "A22xSetHeld",
+                      g_variant_new ("(b)", g_variant_get_boolean (parameter)),
+-                     G_DBUS_CALL_FLAGS_NO_AUTO_START, 3000, NULL, NULL, NULL);
++                     G_DBUS_CALL_FLAGS_NO_AUTO_START, -1, NULL, held_cb, NULL);
+ }
+ 
+ 
+diff --git a/tests/test-mm-join.c b/tests/test-mm-join.c
+index 71d313c..ac52837 100644
+--- a/tests/test-mm-join.c
++++ b/tests/test-mm-join.c
+@@ -92,6 +92,9 @@ on_method (GDBusConnection       *bus,
+ {
+   Fixture *f = user_data;
+ 
++  /* the service drops such a request without a word */
++  g_assert_false (g_dbus_message_get_flags (g_dbus_method_invocation_get_message (invocation)) &
++                  G_DBUS_MESSAGE_FLAGS_NO_REPLY_EXPECTED);
+   if (g_str_equal (method, "A22xSetHeld")) {
+     gboolean held;
+ 

@@ -1,0 +1,303 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 10:36:06 +0100
+Subject: [PATCH] call-display: hold, resume and swap a call on the lock screen
+
+The button "Hold" of the lock screen's call page did nothing and was never
+sensitive. Calls now publishes the action "hold" next to the audio controls
+of a call: whether it is held, the words for the button, and whether the
+network allows it. The button follows it. On a held call everything else stays
+insensitive except the end of the call, so the call can be resumed without
+unlocking the phone. An older Calls has no such action; the button stays as
+it was.
+---
+ subprojects/libcall-ui/src/cui-call-display.c | 103 +++++++++++++++---
+ .../libcall-ui/src/cui-call-display.ui        |   2 +-
+ .../libcall-ui/tests/test-audio-route.c       |  80 ++++++++++++++
+ 3 files changed, 170 insertions(+), 15 deletions(-)
+
+diff --git a/subprojects/libcall-ui/src/cui-call-display.c b/subprojects/libcall-ui/src/cui-call-display.c
+index 3549679..003d7f6 100644
+--- a/subprojects/libcall-ui/src/cui-call-display.c
++++ b/subprojects/libcall-ui/src/cui-call-display.c
+@@ -72,6 +72,8 @@ struct _CuiCallDisplay {
+   GCancellable           *cancel;
+   GtkRevealer            *dial_pad_revealer;
+   GtkToggleButton        *dial_pad;
++  GtkToggleButton        *hold;
++  GtkLabel               *hold_label;
+   GtkEntry               *keypad_entry;
+ 
+   GBinding               *dtmf_bind;
+@@ -127,13 +129,6 @@ on_hang_up_clicked (CuiCallDisplay *self)
+ }
+ 
+ 
+-static void
+-hold_toggled_cb (GtkToggleButton *togglebutton,
+-                 CuiCallDisplay  *self)
+-{
+-}
+-
+-
+ /* Keep the unlocked and locked screens on the same confirmed state. The
+  * group belongs to one call and can appear after the display was shown. */
+ static GVariant *
+@@ -158,11 +153,42 @@ get_audio_state (CuiCallDisplay     *self,
+       !value || !g_variant_is_of_type (value, expected))
+     return NULL;
+ 
+-  *enabled = sensitive && state == CUI_CALL_STATE_ACTIVE;
++  /* A held call has no sound, but it can be resumed. */
++  *enabled = sensitive && (state == CUI_CALL_STATE_ACTIVE ||
++                           (state == CUI_CALL_STATE_HELD && g_str_equal (name, "hold")));
+   return g_steal_pointer (&value);
+ }
+ 
+ 
++/* Calls decides whether the call can be held, resumed or swapped with the
++ * other one, and words it. Without its word there is nothing to press. */
++static void
++sync_hold (CuiCallDisplay *self, const char *removed)
++{
++  g_autoptr (GVariant) hold = NULL;
++  const char *label = "", *hint = "";
++  gboolean held = FALSE, enabled = FALSE;
++
++  if (self->audio_actions)
++    hold = get_audio_state (self, "hold", removed, G_VARIANT_TYPE ("(bss)"), &enabled);
++  if (hold)
++    g_variant_get (hold, "(b&s&s)", &held, &label, &hint);
++  if (IS_NULL_OR_EMPTY (label) || strlen (label) > 160 || strlen (hint) > 512) {
++    label = _("Hold");
++    hint = "";
++    held = enabled = FALSE;
++  }
++
++  self->audio_syncing = TRUE;
++  gtk_toggle_button_set_active (self->hold, held);
++  gtk_widget_set_sensitive (GTK_WIDGET (self->hold), enabled);
++  gtk_label_set_text (self->hold_label, label);
++  gtk_widget_set_tooltip_text (GTK_WIDGET (self->hold), *hint ? hint : NULL);
++  atk_object_set_name (gtk_widget_get_accessible (GTK_WIDGET (self->hold)), *hint ? hint : label);
++  self->audio_syncing = FALSE;
++}
++
++
+ static void
+ sync_audio (CuiCallDisplay *self, const char *removed)
+ {
+@@ -185,6 +211,8 @@ sync_audio (CuiCallDisplay *self, const char *removed)
+       g_variant_get (route, "(bbb&s&s)", &available, &requested, &active, &label, &hint);
+   }
+ 
++  sync_hold (self, removed);
++
+   if (!available || (active && !requested) ||
+       IS_NULL_OR_EMPTY (label) || IS_NULL_OR_EMPTY (hint) ||
+       strlen (label) > 160 || strlen (hint) > 512) {
+@@ -307,6 +335,23 @@ managed_audio (CuiCallDisplay  *self,
+ }
+ 
+ 
++static void
++hold_toggled_cb (GtkToggleButton *togglebutton,
++                 CuiCallDisplay  *self)
++{
++  gboolean wanted = gtk_toggle_button_get_active (togglebutton);
++
++  if (self->audio_syncing || !self->call)
++    return;
++
++  /* Show the state of the call until the network has confirmed the new one. */
++  sync_audio (self, NULL);
++  if (self->audio_actions && gtk_widget_is_sensitive (GTK_WIDGET (togglebutton)) &&
++      wanted != gtk_toggle_button_get_active (togglebutton))
++    g_action_group_activate_action (self->audio_actions, "hold", g_variant_new_boolean (wanted));
++}
++
++
+ static void
+ mute_toggled_cb (GtkToggleButton *togglebutton,
+                  CuiCallDisplay  *self)
+@@ -368,6 +413,28 @@ set_pretty_time (CuiCallDisplay *self)
+ }
+ 
+ 
++/* Tones go to the other party, who does not hear a held call. */
++static gboolean
++can_dial_tones (GBinding *binding, const GValue *from, GValue *to, gpointer data)
++{
++  CuiCallDisplay *self = CUI_CALL_DISPLAY (data);
++
++  g_value_set_boolean (to, g_value_get_boolean (from) &&
++                       !(self->audio_actions && self->call &&
++                         cui_call_get_state (self->call) == CUI_CALL_STATE_HELD));
++  return TRUE;
++}
++
++
++static void
++update_dial_pad (CuiCallDisplay *self)
++{
++  gtk_widget_set_sensitive (GTK_WIDGET (self->dial_pad),
++                            cui_call_get_can_dtmf (self->call) &&
++                            cui_call_get_state (self->call) != CUI_CALL_STATE_HELD);
++}
++
++
+ static void
+ on_call_state_changed (CuiCallDisplay *self,
+                        GParamSpec     *psepc,
+@@ -430,7 +497,11 @@ on_call_state_changed (CuiCallDisplay *self,
+     /* Calls owns the mobile audio session across waiting and held legs.
+      * Opening a lock-screen row must not switch or release that route. */
+     if (self->audio_actions || g_object_get_data (G_OBJECT (call), "phosh-calls-own-audio")) {
+-      gtk_widget_set_sensitive (GTK_WIDGET (self->controls), state != CUI_CALL_STATE_HELD);
++      /* Only the button that resumes the call stays usable on a held one. */
++      gtk_widget_set_sensitive (GTK_WIDGET (self->controls),
++                                self->audio_actions || state != CUI_CALL_STATE_HELD);
++      update_dial_pad (self);
++      sync_audio (self, NULL);
+       break;
+     }
+     gtk_widget_set_sensitive (GTK_WIDGET (self->controls), TRUE);
+@@ -725,6 +796,8 @@ cui_call_display_class_init (CuiCallDisplayClass *klass)
+   gtk_widget_class_bind_template_child (widget_class, CuiCallDisplay, general_controls);
+   gtk_widget_class_bind_template_child (widget_class, CuiCallDisplay, gsm_controls);
+   gtk_widget_class_bind_template_child (widget_class, CuiCallDisplay, hang_up);
++  gtk_widget_class_bind_template_child (widget_class, CuiCallDisplay, hold);
++  gtk_widget_class_bind_template_child (widget_class, CuiCallDisplay, hold_label);
+   gtk_widget_class_bind_template_child (widget_class, CuiCallDisplay, keypad_entry);
+   gtk_widget_class_bind_template_child (widget_class, CuiCallDisplay, mute);
+   gtk_widget_class_bind_template_child (widget_class, CuiCallDisplay, primary_contact_info);
+@@ -854,11 +927,13 @@ cui_call_display_set_call (CuiCallDisplay *self, CuiCall *call)
+                            self,
+                            G_CONNECT_SWAPPED);
+ 
+-  self->dtmf_bind = g_object_bind_property (call,
+-                                            "can-dtmf",
+-                                            self->dial_pad,
+-                                            "sensitive",
+-                                            G_BINDING_SYNC_CREATE);
++  self->dtmf_bind = g_object_bind_property_full (call,
++                                                 "can-dtmf",
++                                                 self->dial_pad,
++                                                 "sensitive",
++                                                 G_BINDING_SYNC_CREATE,
++                                                 can_dial_tones, NULL,
++                                                 self, NULL);
+ 
+   self->avatar_icon_bind = g_object_bind_property (call,
+                                                    "avatar-icon",
+diff --git a/subprojects/libcall-ui/src/cui-call-display.ui b/subprojects/libcall-ui/src/cui-call-display.ui
+index bb57b6b..b7a537e 100644
+--- a/subprojects/libcall-ui/src/cui-call-display.ui
++++ b/subprojects/libcall-ui/src/cui-call-display.ui
+@@ -253,7 +253,7 @@
+                   </packing>
+                 </child>
+                 <child>
+-                  <object class="GtkLabel">
++                  <object class="GtkLabel" id="hold_label">
+                     <property name="visible">True</property>
+                     <property name="valign">start</property>
+                     <property name="vexpand">True</property>
+diff --git a/subprojects/libcall-ui/tests/test-audio-route.c b/subprojects/libcall-ui/tests/test-audio-route.c
+index 9e6a2f1..b70575e 100644
+--- a/subprojects/libcall-ui/tests/test-audio-route.c
++++ b/subprojects/libcall-ui/tests/test-audio-route.c
+@@ -251,6 +251,85 @@ test_two_lines (void)
+ }
+ 
+ 
++static void
++check_hold (CuiCallDisplay *display, const char *label, gboolean held, gboolean enabled)
++{
++  GtkWidget *button = child (display, "hold");
++
++  g_assert_cmpstr (gtk_label_get_text (GTK_LABEL (child (display, "hold_label"))), ==, label);
++  g_assert_cmpint (gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (button)), ==, held);
++  g_assert_cmpint (gtk_widget_is_sensitive (button), ==, enabled);
++}
++
++
++/* The button holds, resumes or swaps as Calls says, and shows only a state
++ * that the network has confirmed. */
++static void
++test_hold (void)
++{
++  g_autoptr (CuiCallDisplay) display = new_display ();
++  g_autoptr (GSimpleActionGroup) actions = g_simple_action_group_new ();
++  g_autoptr (CuiDummyCall) call = new_call (actions);
++  g_autoptr (CuiDummyCall) generic = new_call (NULL);
++  GtkButton *button = GTK_BUTTON (child (display, "hold"));
++  GSimpleAction *hold;
++  Requests requests = { 0 };
++
++  /* an older Calls has no such action */
++  add_action (actions, "mute", g_variant_new_boolean (FALSE));
++  cui_call_display_set_call (display, CUI_CALL (call));
++  check_hold (display, "Hold", FALSE, FALSE);
++
++  /* permission comes some time after the answer */
++  hold = add_action (actions, "hold", g_variant_new ("(bss)", FALSE, "Hold", "Hold"));
++  g_signal_connect (hold, "activate", G_CALLBACK (on_requested), &requests);
++  g_simple_action_set_enabled (hold, FALSE);
++  check_hold (display, "Hold", FALSE, FALSE);
++  g_simple_action_set_enabled (hold, TRUE);
++  check_hold (display, "Hold", FALSE, TRUE);
++
++  gtk_button_clicked (button);
++  g_assert_cmpuint (requests.count, ==, 1);
++  g_assert_true (requests.wanted);
++  check_hold (display, "Hold", FALSE, TRUE);
++
++  /* held: nothing but the way back and the end of the call */
++  cui_dummy_call_set_state (call, CUI_CALL_STATE_HELD);
++  g_simple_action_set_state (hold, g_variant_new ("(bss)", TRUE, "Resume", "Resume"));
++  check_hold (display, "Resume", TRUE, TRUE);
++  g_assert_false (gtk_widget_is_sensitive (child (display, "mute")));
++  g_assert_false (gtk_widget_is_sensitive (child (display, "dial_pad")));
++  g_assert_true (gtk_widget_is_sensitive (child (display, "hang_up")));
++  gtk_button_clicked (button);
++  g_assert_cmpuint (requests.count, ==, 2);
++  g_assert_false (requests.wanted);
++  check_hold (display, "Resume", TRUE, TRUE);
++
++  /* back, with a second call on hold */
++  cui_dummy_call_set_state (call, CUI_CALL_STATE_ACTIVE);
++  g_simple_action_set_state (hold, g_variant_new ("(bss)", FALSE, "Swap", "Switch calls"));
++  check_hold (display, "Swap", FALSE, TRUE);
++  g_assert_true (gtk_widget_is_sensitive (child (display, "mute")));
++  g_assert_true (gtk_widget_is_sensitive (child (display, "dial_pad")));
++
++  /* a page that opens with a held call */
++  cui_dummy_call_set_state (call, CUI_CALL_STATE_HELD);
++  g_simple_action_set_state (hold, g_variant_new ("(bss)", TRUE, "Resume", "Resume"));
++  cui_call_display_set_call (display, NULL);
++  cui_call_display_set_call (display, CUI_CALL (call));
++  check_hold (display, "Resume", TRUE, TRUE);
++  g_assert_false (gtk_widget_is_sensitive (child (display, "dial_pad")));
++
++  /* the call ends, another kind of call follows */
++  cui_dummy_call_set_state (call, CUI_CALL_STATE_DISCONNECTED);
++  check_hold (display, "Hold", FALSE, FALSE);
++  cui_call_display_set_call (display, CUI_CALL (generic));
++  check_hold (display, "Hold", FALSE, FALSE);
++  g_assert_cmpuint (requests.count, ==, 2);
++  gtk_widget_destroy (GTK_WIDGET (display));
++}
++
++
+ static void
+ test_visible_route (void)
+ {
+@@ -303,6 +382,7 @@ main (int argc, char **argv)
+   g_test_add_func ("/phosh/call-audio/outage", test_outage);
+   g_test_add_func ("/phosh/call-audio/owner-loss", test_owner_loss);
+   g_test_add_func ("/phosh/call-audio/two-lines", test_two_lines);
++  g_test_add_func ("/phosh/call-audio/hold", test_hold);
+   g_test_add_func ("/phosh/call-audio/visible", test_visible_route);
+   result = g_test_run ();
+   cui_uninit ();

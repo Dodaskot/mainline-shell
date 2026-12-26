@@ -1,0 +1,85 @@
+--- a/tests/test-record-store.c
++++ b/tests/test-record-store.c
+@@ -272,6 +272,66 @@
+ }
+
+
++typedef enum {
++  OPEN_MISSED,
++  OPEN_ANSWER,
++  OPEN_ACTIVE,
++  OPEN_HELD,
++  OPEN_KIND_MASK = 3,
++  OPEN_READY_AT_ADD = 4,
++  OPEN_READY_AT_END = 8,
++} Opening;
++
++
++static void
++observe_ready (CallsRecordStore *store, gboolean success, guint *counter)
++{
++  g_assert_true (success);
++  ++*counter;
++}
++
++
++static void
++test_opening (gconstpointer data)
++{
++  guint scenario = GPOINTER_TO_UINT (data);
++  guint kind = scenario & OPEN_KIND_MASK;
++  CallsManager *manager = calls_manager_get_default ();
++  g_autoptr (CallsMockCall) mock = new_incoming_call ();
++  CallsCall *call = CALLS_CALL (mock);
++  g_autoptr (CallsUiCallData) ui = NULL;
++  g_autoptr (CallsRecordStore) store = NULL;
++  guint count = 0;
++
++  if (kind == OPEN_ACTIVE)
++    calls_call_set_state (call, CALLS_CALL_STATE_ACTIVE);
++  else if (kind == OPEN_HELD)
++    calls_call_set_state (call, CALLS_CALL_STATE_HELD);
++  ui = calls_ui_call_data_new (call, "mock-west");
++  store = calls_record_store_new ();
++  g_signal_connect (store, "db-done", G_CALLBACK (observe_ready), &count);
++  g_assert_true (calls_record_store_is_busy (store));
++  if (scenario & OPEN_READY_AT_ADD)
++    wait_for_store (store);
++  g_assert_cmpuint (count, ==, !!(scenario & OPEN_READY_AT_ADD));
++  g_signal_emit_by_name (manager, "ui-call-added", ui);
++  if (kind == OPEN_ANSWER)
++    calls_call_answer (call);
++  if (scenario & OPEN_READY_AT_END)
++    wait_for_store (store);
++  g_assert_cmpuint (count, ==, !!(scenario & (OPEN_READY_AT_ADD | OPEN_READY_AT_END)));
++  calls_call_hang_up (call);
++  g_signal_emit_by_name (manager, "ui-call-removed", ui);
++  g_clear_object (&ui);
++  g_clear_object (&mock);
++  assert_latest_record (store, 1, kind != OPEN_MISSED);
++  g_assert_cmpuint (count, ==, 1);
++  g_clear_object (&store);
++  store = calls_record_store_new ();
++  assert_latest_record (store, 1, kind != OPEN_MISSED);
++}
++
++
+ int
+ main (int argc, char **argv)
+ {
+@@ -303,5 +363,15 @@
+     g_test_add_data_func (fail, GUINT_TO_POINTER (i | REFUSE_FIRST), test_pending_updates);
+   }
+
++  for (guint i = 0; i < 16; i++) {
++    static const char *states[] = { "missed", "answer", "active", "held" };
++    g_autofree char *path = g_strdup_printf ("/Calls/record-store/%s-%s-%s",
++                                             i & OPEN_READY_AT_ADD ? "ready" : "opening",
++                                             states[i & OPEN_KIND_MASK],
++                                             i & OPEN_READY_AT_END ? "drained" : "pending");
++
++    g_test_add_data_func (path, GUINT_TO_POINTER (i), test_opening);
++  }
++
+   return g_test_run ();
+ }

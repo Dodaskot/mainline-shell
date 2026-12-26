@@ -1,0 +1,90 @@
+diff --git a/src/notifications/voicemail.c b/src/notifications/voicemail.c
+index d3921e9b5d0d41f149e32dddefd67df3f2b5e1c2..a83d7482f7cbe1061895c761adf327c7231c7a0c 100644
+--- a/src/notifications/voicemail.c
++++ b/src/notifications/voicemail.c
+@@ -427,6 +427,10 @@ on_modems_changed (PhoshVoicemail *self)
+       same &= g_ptr_array_find (self->modems, g_ptr_array_index (current, i), NULL);
+ 
+     if (same) {
++      /* get_line() takes a display index. Keep it aligned with the
++       * corresponding proxy even when just the display order changed. */
++      g_ptr_array_unref (self->modems);
++      self->modems = g_steal_pointer (&current);
+       refresh (self, FALSE);
+       return;
+     }
+diff --git a/tests/test-voicemail.c b/tests/test-voicemail.c
+index 4e973e75458418304e48c0fd857ffb53a0a8d83f..31b9818d16dd1bb39674ee14b21bdeb23163eef3 100644
+--- a/tests/test-voicemail.c
++++ b/tests/test-voicemail.c
+@@ -498,6 +498,62 @@ test_epochs (void)
+ }
+ 
+ 
++static void
++test_reorder (void)
++{
++  Fixture f = { .counts = { WAITING, WAITING } };
++  g_autoptr (GDBusObject) first = NULL, second = NULL;
++  g_autoptr (GDBusInterface) one = NULL, two = NULL;
++  g_autoptr (GPtrArray) before = NULL, after = NULL;
++  gint64 deadline;
++
++  if (!in_child ())
++    return;
++
++  setup (&f);
++  add_modem (&f, 0);
++  add_modem (&f, 1);
++  expect (&f, "", "");
++  before = phosh_wwan_mm_dup_line_modems (provider);
++  g_assert_cmpuint (before->len, ==, 2);
++
++  first = g_dbus_object_manager_get_object (G_DBUS_OBJECT_MANAGER (f.server), paths[0]);
++  second = g_dbus_object_manager_get_object (G_DBUS_OBJECT_MANAGER (f.server), paths[1]);
++  one = g_dbus_object_get_interface (first, MM_DBUS_INTERFACE_MODEM);
++  two = g_dbus_object_get_interface (second, MM_DBUS_INTERFACE_MODEM);
++  mm_gdbus_modem_set_state (MM_GDBUS_MODEM (two), MM_MODEM_STATE_LOCKED);
++  expect (&f, "", NULL);
++
++  /* Losing PrimarySimSlot sorts that modem last. The other modem, now
++   * displayed first, is still locked and must not inherit its state. */
++  mm_gdbus_modem_set_primary_sim_slot (MM_GDBUS_MODEM (one), 0);
++  deadline = g_get_monotonic_time () + 2 * G_TIME_SPAN_SECOND;
++  do {
++    drain (10);
++    g_clear_pointer (&after, g_ptr_array_unref);
++    after = phosh_wwan_mm_dup_line_modems (provider);
++    g_assert_cmpuint (after->len, ==, 2);
++    if (g_ptr_array_index (after, 0) == g_ptr_array_index (before, 1))
++      break;
++  } while (g_get_monotonic_time () < deadline);
++
++  g_assert_true (g_ptr_array_index (after, 0) == g_ptr_array_index (before, 1));
++  g_assert_true (g_ptr_array_index (after, 1) == g_ptr_array_index (before, 0));
++  update (&f, "VoicemailChanged");
++  g_assert_cmpuint (f.alerts[1], ==, 1);
++  expect (&f, NULL, NULL);
++
++  mm_gdbus_modem_set_primary_sim_slot (MM_GDBUS_MODEM (one), 1);
++  update (&f, "Changed");
++  expect (&f, "", NULL);
++  g_assert_cmpuint (f.alerts[1], ==, 1);
++  mm_gdbus_modem_set_state (MM_GDBUS_MODEM (two), MM_MODEM_STATE_REGISTERED);
++  expect (&f, "", "");
++  g_assert_cmpuint (f.alerts[1], ==, 2);
++  teardown (&f);
++}
++
++
+ static void
+ test_inconsistent (void)
+ {
+@@ -749,6 +805,7 @@ main (int argc, char **argv)
+ 
+   g_test_add_func ("/phosh/voicemail/indications", test_indications);
+   g_test_add_func ("/phosh/voicemail/epochs", test_epochs);
++  g_test_add_func ("/phosh/voicemail/reorder", test_reorder);
+   g_test_add_func ("/phosh/voicemail/inconsistent", test_inconsistent);
+   g_test_add_func ("/phosh/voicemail/pending", test_pending);
+   g_test_add_func ("/phosh/voicemail/restart", test_restart);

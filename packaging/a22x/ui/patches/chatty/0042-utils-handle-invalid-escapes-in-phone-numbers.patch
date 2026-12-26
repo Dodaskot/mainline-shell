@@ -1,0 +1,31 @@
+Description: Handle phone numbers that cannot be unescaped
+Forwarded: no
+Last-Update: 2026-12-22
+---
+diff --git a/src/chatty-utils.c b/src/chatty-utils.c
+index a819d49..395b28d 100644
+--- a/src/chatty-utils.c
++++ b/src/chatty-utils.c
+@@ -458,6 +458,8 @@ chatty_utils_check_phonenumber (const char *phone_number,
+     return NULL;
+ 
+   raw = g_uri_unescape_string (phone_number, NULL);
++  if (!raw)
++    return NULL;
+ 
+   if (g_str_has_prefix (raw, "sms:"))
+     stripped = raw + strlen ("sms:");
+diff --git a/tests/utils.c b/tests/utils.c
+index cbcac64..1639f51 100644
+--- a/tests/utils.c
++++ b/tests/utils.c
+@@ -82,6 +82,9 @@ const char *phone[][3] = {
+   {"sms://911", "US", "911"},
+   {"BT-123", "IN", NULL},
+   {"123-BT", "IN", NULL},
++  /* Not a number and not a valid escape sequence either */
++  {"100%", "US", NULL},
++  {"50%OFF", "US", NULL},
+ };
+ 
+ static void

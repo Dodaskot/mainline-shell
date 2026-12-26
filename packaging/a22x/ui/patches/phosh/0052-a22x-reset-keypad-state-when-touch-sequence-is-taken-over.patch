@@ -1,0 +1,207 @@
+Description: keypad: also reset when the touch sequence is taken over
+ Follow-up to resetting keypad buttons after a touch. A parent widget
+ (lock screen carousel) can take over the gesture so that the button never
+ receives the end of the touch. Listen to event-after, which is emitted for
+ every event whether handled or not, remember that the last input was a
+ touch and clear hover, focus and pressed state when the button state
+ changes. A finger that is still down keeps its pressed look.
+Forwarded: no
+Last-Update: 2026-12-22
+---
+diff --git a/src/keypad.c b/src/keypad.c
+index a7a62ec685515bfd9f0575893573dc7956eae359..0d8813d119ee8f4b638e5699cb9b6d15f94f2f83 100644
+--- a/src/keypad.c
++++ b/src/keypad.c
+@@ -77,6 +77,7 @@ symbol_clicked (PhoshKeypad *self, char symbol)
+ 
+ #define TRANSIENT_STATES (GTK_STATE_FLAG_PRELIGHT | GTK_STATE_FLAG_ACTIVE | GTK_STATE_FLAG_FOCUSED | \
+                           GTK_STATE_FLAG_SELECTED)
++#define TOUCH_KEY "phosh-keypad-touch"
+ 
+ static void
+ clear_button_state (GtkWidget *btn)
+@@ -91,38 +92,88 @@ on_clear_button_idle (gpointer data)
+ {
+   GtkWidget *btn = GTK_WIDGET (data);
+ 
+-  clear_button_state (btn);
++  /* A finger that is still down keeps its pressed look */
++  if (!(gtk_widget_get_state_flags (btn) & GTK_STATE_FLAG_ACTIVE))
++    clear_button_state (btn);
+   g_object_unref (btn);
+   return G_SOURCE_REMOVE;
+ }
+ 
+ 
++static gboolean
++is_touch_event (const GdkEvent *event)
++{
++  GdkDevice *source;
++
++  if (event->type == GDK_TOUCH_BEGIN || event->type == GDK_TOUCH_UPDATE ||
++      event->type == GDK_TOUCH_END || event->type == GDK_TOUCH_CANCEL)
++    return TRUE;
++
++  /* Only pointer events carry a device we can ask */
++  if (event->type != GDK_MOTION_NOTIFY && event->type != GDK_BUTTON_PRESS &&
++      event->type != GDK_BUTTON_RELEASE && event->type != GDK_ENTER_NOTIFY &&
++      event->type != GDK_LEAVE_NOTIFY)
++    return FALSE;
++
++  source = gdk_event_get_source_device (event);
++  return source && gdk_device_get_source (source) == GDK_SOURCE_TOUCHSCREEN;
++}
++
++
+ /*
+- * A touch has no pointer to leave the button: when the finger lifts, slides
+- * off, a second finger interferes or the sequence is cancelled, GTK can leave
+- * hover/pressed/focus on a button. A dark ring then marks the buttons that
+- * were pressed. After a touch sequence ends return the button to rest, now
+- * and once more after GTK's own crossing events. The mouse is not affected.
++ * A touch has no pointer to leave the button: after the finger lifts, slides
++ * off, a second finger interferes, a parent takes over the gesture or the
++ * sequence is cancelled, GTK can leave hover, pressed or focus on a button.
++ * A dark ring then marks the buttons that were pressed. Remember that the
++ * last input came from a touch and return the button to rest whenever its
++ * state changes, and once more after GTK's own crossing events. The mouse
++ * keeps its hover.
+  */
+-static gboolean
++static void
+ on_button_event_after (GtkWidget *btn, GdkEvent *event, gpointer unused)
+ {
+-  GdkDevice *source;
+-  gboolean touch = FALSE;
++  gboolean touch = is_touch_event (event);
++
++  /* event-after is emitted for every event, handled or not */
++  switch ((int) event->type) {
++  case GDK_MOTION_NOTIFY:
++  case GDK_ENTER_NOTIFY:
++  case GDK_BUTTON_PRESS:
++  case GDK_BUTTON_RELEASE:
++  case GDK_TOUCH_BEGIN:
++  case GDK_TOUCH_UPDATE:
++  case GDK_TOUCH_END:
++  case GDK_TOUCH_CANCEL:
++    g_object_set_data (G_OBJECT (btn), TOUCH_KEY, GINT_TO_POINTER (touch));
++    break;
++  default:
++    break;
++  }
+ 
+   if (event->type == GDK_TOUCH_END || event->type == GDK_TOUCH_CANCEL ||
+-      event->type == GDK_GRAB_BROKEN) {
+-    touch = TRUE;
+-  } else if (event->type == GDK_BUTTON_RELEASE) {
+-    source = gdk_event_get_source_device (event);
+-    touch = source && gdk_device_get_source (source) == GDK_SOURCE_TOUCHSCREEN;
++      event->type == GDK_GRAB_BROKEN || (event->type == GDK_BUTTON_RELEASE && touch)) {
++    clear_button_state (btn);
++    g_idle_add (on_clear_button_idle, g_object_ref (btn));
+   }
+-  if (!touch)
+-    return GDK_EVENT_PROPAGATE;
++}
++
++
++/* Also when the button never saw the end of the sequence */
++static void
++on_button_state_flags_changed (GtkWidget *btn, GtkStateFlags old, gpointer unused)
++{
++  GtkStateFlags flags = gtk_widget_get_state_flags (btn);
++  g_autoptr (GdkEvent) current = gtk_get_current_event ();
++
++  if (current && is_touch_event (current))
++    g_object_set_data (G_OBJECT (btn), TOUCH_KEY, GINT_TO_POINTER (TRUE));
++
++  if (!g_object_get_data (G_OBJECT (btn), TOUCH_KEY))
++    return;
+ 
+-  clear_button_state (btn);
+-  g_idle_add (on_clear_button_idle, g_object_ref (btn));
+-  return GDK_EVENT_PROPAGATE;
++  if (flags & (GTK_STATE_FLAG_PRELIGHT | GTK_STATE_FLAG_FOCUSED) ||
++      (old & GTK_STATE_FLAG_ACTIVE && !(flags & GTK_STATE_FLAG_ACTIVE)))
++    g_idle_add (on_clear_button_idle, g_object_ref (btn));
+ }
+ 
+ 
+@@ -356,7 +407,9 @@ phosh_keypad_init (PhoshKeypad *self)
+     /* We hold an extra reference since we remove buttons when reordering
+        them and so we don't need to bother then */
+     g_object_ref (self->buttons[i]);
+-    g_signal_connect_after (self->buttons[i], "event", G_CALLBACK (on_button_event_after), NULL);
++    g_signal_connect (self->buttons[i], "event-after", G_CALLBACK (on_button_event_after), NULL);
++    g_signal_connect (self->buttons[i], "state-flags-changed",
++                      G_CALLBACK (on_button_state_flags_changed), NULL);
+   }
+   g_signal_connect (self, "map", G_CALLBACK (on_keypad_map), NULL);
+   distribute_buttons (self, self->shuffle);
+diff --git a/tests/test-keypad-states.c b/tests/test-keypad-states.c
+index c1e77aedd877e029c0900e7fd4bf26f2b34cbb57..958a69a07ce265114aff2016a123d1383fbfd988 100644
+--- a/tests/test-keypad-states.c
++++ b/tests/test-keypad-states.c
+@@ -31,7 +31,10 @@ send (GtkWidget *btn, GdkEventType type)
+ 
+   event->any.window = g_object_ref (gtk_widget_get_window (btn));
+   event->any.send_event = TRUE;
+-  gtk_widget_event (btn, event);
++  gdk_event_set_device (event, gdk_seat_get_pointer (gdk_display_get_default_seat (gdk_display_get_default ())));
++  gdk_event_set_source_device (event, gdk_seat_get_pointer (gdk_display_get_default_seat (gdk_display_get_default ())));
++  /* "event-after" is what the keypad listens to: emitted for every event */
++  g_signal_emit_by_name (btn, "event-after", event);
+   gdk_event_free (event);
+ }
+ 
+@@ -122,6 +125,33 @@ test_remap (void)
+ }
+ 
+ 
++/* The sequence is taken over by a parent (carousel): the button sees a
++ * touch begin, but never an end. Pressed state going away is enough. */
++static void
++test_sequence_taken_over (void)
++{
++  GtkWidget *window, *keypad = make_keypad (&window);
++  GList *buttons = buttons_of (keypad);
++  GtkWidget *btn = buttons->data;
++
++  send (btn, GDK_TOUCH_BEGIN);
++  gtk_widget_set_state_flags (btn, GTK_STATE_FLAG_PRELIGHT | GTK_STATE_FLAG_ACTIVE, FALSE);
++  settle ();
++  /* still pressed: keep the pressed look */
++  g_assert_true (gtk_widget_get_state_flags (btn) & GTK_STATE_FLAG_ACTIVE);
++  /* the gesture was taken: GTK drops "active" only */
++  gtk_widget_unset_state_flags (btn, GTK_STATE_FLAG_ACTIVE);
++  settle ();
++  g_assert_cmpint (gtk_widget_get_state_flags (btn) & TRANSIENT, ==, 0);
++  /* hover set later by a crossing event of the touch is removed as well */
++  gtk_widget_set_state_flags (btn, GTK_STATE_FLAG_PRELIGHT, FALSE);
++  settle ();
++  g_assert_cmpint (gtk_widget_get_state_flags (btn) & TRANSIENT, ==, 0);
++  g_list_free (buttons);
++  gtk_widget_destroy (window);
++}
++
++
+ /* A pointer keeps its hover: only touch ends clear it */
+ static void
+ test_pointer_keeps_hover (void)
+@@ -132,6 +162,7 @@ test_pointer_keeps_hover (void)
+ 
+   gtk_widget_set_state_flags (btn, GTK_STATE_FLAG_PRELIGHT, FALSE);
+   send (btn, GDK_MOTION_NOTIFY);
++  gtk_widget_set_state_flags (btn, GTK_STATE_FLAG_PRELIGHT, FALSE);
+   settle ();
+   g_assert_true (gtk_widget_get_state_flags (btn) & GTK_STATE_FLAG_PRELIGHT);
+   g_list_free (buttons);
+@@ -148,6 +179,7 @@ main (int argc, char *argv[])
+   g_test_add_func ("/phosh/keypad-states/touch-cancel", test_touch_cancel);
+   g_test_add_func ("/phosh/keypad-states/grab-broken", test_grab_broken);
+   g_test_add_func ("/phosh/keypad-states/remap", test_remap);
++  g_test_add_func ("/phosh/keypad-states/sequence-taken-over", test_sequence_taken_over);
+   g_test_add_func ("/phosh/keypad-states/pointer-keeps-hover", test_pointer_keeps_hover);
+   return g_test_run ();
+ }

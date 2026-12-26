@@ -1,0 +1,72 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 10:51:16 +0100
+Subject: [PATCH] mm: Take the country of a SIM from its home operator
+
+A service may keep the IMSI to itself. Then no country was known, and a
+caller shown as +49... did not find a contact saved as 0... The home operator
+of the card tells the country as well. It can become known some time after
+the card.
+
+Group: 2
+---
+ plugins/provider/mm/calls-mm-origin.c | 32 ++++++++++++++++++++-------
+ 1 file changed, 24 insertions(+), 8 deletions(-)
+
+diff --git a/plugins/provider/mm/calls-mm-origin.c b/plugins/provider/mm/calls-mm-origin.c
+index 2e1ed01..4078e25 100644
+--- a/plugins/provider/mm/calls-mm-origin.c
++++ b/plugins/provider/mm/calls-mm-origin.c
+@@ -1608,6 +1608,26 @@ static void sim_changed (CallsMMOrigin *self,
+                          const char   **invalidated);
+ 
+ 
++/* Numbers without a country code belong to the country of the card. A service
++ * may keep the subscriber number to itself; the home operator tells the
++ * country as well. */
++static void
++update_country (CallsMMOrigin *self)
++{
++  const char *code = get_country_iso_for_mcc (mm_sim_get_imsi (self->sim));
++
++  if (!code)
++    code = get_country_iso_for_mcc (mm_sim_get_operator_identifier (self->sim));
++  if (!code || !g_strcmp0 (self->country_code, code))
++    return;
++
++  g_debug ("Setting the country code to `%s'", code);
++  g_free (self->country_code);
++  self->country_code = g_strdup (code);
++  g_object_notify_by_pspec (G_OBJECT (self), props[PROP_COUNTRY_CODE]);
++}
++
++
+ static void
+ get_sim_ready_cb (MMModem      *modem,
+                   GAsyncResult *res,
+@@ -1615,7 +1635,6 @@ get_sim_ready_cb (MMModem      *modem,
+ {
+   g_autoptr (GError) err = NULL;
+   g_autoptr (CallsMMOrigin) self = NULL;
+-  const char *code;
+ 
+   g_assert (CALLS_IS_MM_ORIGIN (user_data));
+   self = CALLS_MM_ORIGIN (user_data);
+@@ -1631,13 +1650,10 @@ get_sim_ready_cb (MMModem      *modem,
+   /* Refresh the preference when an initially anonymous line gains a SIM. */
+   g_object_notify (G_OBJECT (self), "name");
+ 
+-  code = get_country_iso_for_mcc (mm_sim_get_imsi (self->sim));
+-  if (code && g_strcmp0 (self->country_code, code)) {
+-    g_debug ("Setting the country code to `%s'", code);
+-
+-    self->country_code = g_strdup (code);
+-    g_object_notify_by_pspec (G_OBJECT (self), props[PROP_COUNTRY_CODE]);
+-  }
++  /* The operator of the card can become known later. */
++  g_signal_connect_object (self->sim, "notify::operator-identifier",
++                           G_CALLBACK (update_country), self, G_CONNECT_SWAPPED);
++  update_country (self);
+ 
+   g_strfreev (self->emergency_numbers);
+   self->emergency_numbers = mm_sim_dup_emergency_numbers (self->sim);

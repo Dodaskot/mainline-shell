@@ -1,0 +1,327 @@
+From fe53423d7d231901b135612370622f8358569e92 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Thu, 24 Dec 2026 22:30:00 +0100
+Subject: [PATCH] a22x: tests: wait for what the bus brings
+
+Some tests looked 60 or 100 ms after a signal whether the answer had come, which
+an emulator does not always manage. They wait for the condition now, up to ten
+seconds, and check it as before. A pause stays where nothing may happen.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ tests/test-feedback-manager.c     | 19 ++++++++++-
+ tests/test-lockscreen.c           | 16 ++++++++--
+ tests/test-mobile-data-notifier.c | 26 +++++++++++----
+ tests/test-wifi-calling.c         | 53 +++++++++++++++++++++++--------
+ 4 files changed, 90 insertions(+), 24 deletions(-)
+
+diff --git a/tests/test-feedback-manager.c b/tests/test-feedback-manager.c
+index 5741552..44dacf3 100644
+--- a/tests/test-feedback-manager.c
++++ b/tests/test-feedback-manager.c
+@@ -178,13 +178,30 @@ user (Fixture *f, const char *profile)
+ }
+ 
+ 
++static gboolean
++has (Fixture *f, const char *profile)
++{
++  g_autoptr (GMutexLocker) locker = g_mutex_locker_new (&f->lock);
++
++  return g_str_equal (f->profile, profile) &&
++         !g_strcmp0 (phosh_feedback_manager_get_profile (f->manager), profile);
++}
++
++
++/* The time for a change which must not come is over here. One which is only late,
++ * most of all in an emulator, still may. */
+ static void
+ check (Fixture *f, const char *profile)
+ {
+-  g_autoptr (GMutexLocker) locker = g_mutex_locker_new (&f->lock);
++  gint64 deadline = g_get_monotonic_time () + 10 * G_TIME_SPAN_SECOND;
++
++  while (!has (f, profile) && g_get_monotonic_time () < deadline)
++    drain (5);
+ 
++  g_mutex_lock (&f->lock);
+   g_assert_cmpstr (f->profile, ==, profile);
+   g_assert_cmpstr (phosh_feedback_manager_get_profile (f->manager), ==, profile);
++  g_mutex_unlock (&f->lock);
+ }
+ 
+ 
+diff --git a/tests/test-lockscreen.c b/tests/test-lockscreen.c
+index c8d4c1a..9a02650 100644
+--- a/tests/test-lockscreen.c
++++ b/tests/test-lockscreen.c
+@@ -216,6 +216,15 @@ look_for_button (Fixture *fixture, gpointer data)
+ }
+ 
+ 
++static void
++look_for_place (Fixture *fixture, gpointer data)
++{
++  GtkWidget *button = find (GTK_TYPE_BUTTON, "Emergency Call", 0);
++
++  *(gboolean *) data = button && gtk_widget_get_allocated_height (button) >= 40;
++}
++
++
+ /* The page with the passcode still fits, and the button is no small target. */
+ static void
+ check_place (Fixture *fixture, gpointer data)
+@@ -288,7 +297,7 @@ test_phosh_lockscreen_emergency (Fixture *fixture, gconstpointer unused)
+   g_autoptr (GMainLoop) loop = g_main_loop_new (context, FALSE);
+   g_autoptr (GSettings) settings = g_settings_new ("mobi.phosh.shell.emergency-calls");
+   g_autofree char *id = NULL;
+-  gboolean there = TRUE;
++  gboolean there = TRUE, placed = FALSE;
+ 
+   g_settings_set_boolean (settings, "enabled", TRUE);
+   g_assert_nonnull (g_async_queue_timeout_pop (fixture->base.queue, POP_TIMEOUT));
+@@ -315,7 +324,10 @@ test_phosh_lockscreen_emergency (Fixture *fixture, gconstpointer unused)
+   g_signal_connect (calls->skel, "handle-call-emergency-contact", G_CALLBACK (on_call), called);
+   phosh_test_emergency_calls_mock_export (calls);
+   wait_for_button (fixture, TRUE);
+-  g_usleep (300000);
++  for (guint i = 0; i < 100 && !placed; i++) {
++    g_usleep (50000);
++    in_shell (fixture, look_for_place, &placed);
++  }
+   in_shell (fixture, check_place, NULL);
+ 
+   in_shell (fixture, click_button, NULL);
+diff --git a/tests/test-mobile-data-notifier.c b/tests/test-mobile-data-notifier.c
+index 5314d3d..876ca27 100644
+--- a/tests/test-mobile-data-notifier.c
++++ b/tests/test-mobile-data-notifier.c
+@@ -79,7 +79,7 @@ typedef struct {
+   PhoshMobileDataNotifier *notifier;
+   GPtrArray               *shown;
+   GString                 *calls;
+-  guint                    offered, owner;
++  guint                    offered, owner, reads;
+ } Fixture;
+ 
+ 
+@@ -95,6 +95,16 @@ drain (guint milliseconds)
+ }
+ 
+ 
++/* What comes over the bus takes its time, most of all in an emulator. */
++#define WAIT_FOR(condition) \
++  G_STMT_START { \
++    gint64 deadline_ = g_get_monotonic_time () + 10 * G_TIME_SPAN_SECOND; \
++    while (!(condition) && g_get_monotonic_time () < deadline_) \
++      drain (5); \
++    g_assert_true (condition); \
++  } G_STMT_END
++
++
+ static void
+ on_method (GDBusConnection *bus, const char *sender, const char *path, const char *interface,
+            const char *method, GVariant *args, GDBusMethodInvocation *call, gpointer data)
+@@ -111,6 +121,7 @@ static GVariant *
+ on_property (GDBusConnection *bus, const char *sender, const char *path, const char *interface,
+              const char *name, GError **error, gpointer data)
+ {
++  ((Fixture *) data)->reads++;
+   return g_variant_new_uint32 (((Fixture *) data)->offered);
+ }
+ 
+@@ -181,10 +192,12 @@ static void
+ offer (Fixture *f, guint slot)
+ {
+   g_autoptr (GError) err = NULL;
++  guint reads = f->reads;
+ 
+   f->offered = slot;
+   g_dbus_connection_emit_signal (f->service, NULL, PATH, IFACE, "Changed", NULL, &err);
+   g_assert_no_error (err);
++  WAIT_FOR (f->reads > reads);
+   drain (100);
+ }
+ 
+@@ -192,6 +205,7 @@ offer (Fixture *f, guint slot)
+ static PhoshNotification *
+ last (Fixture *f, guint count)
+ {
++  WAIT_FOR (f->shown->len >= count);
+   g_assert_cmpuint (f->shown->len, ==, count);
+   return g_ptr_array_index (f->shown, count - 1);
+ }
+@@ -238,11 +252,11 @@ test_offer (Fixture *f, gconstpointer unused)
+   g_assert_cmpstr (f->calls->str, ==, "");
+   locked = FALSE;
+   press (noti, "data.use");
+-  g_assert_cmpstr (f->calls->str, ==, "UseForCall(2, true);");
++  WAIT_FOR (g_str_equal (f->calls->str, "UseForCall(2, true);"));
+ 
+   /* The call is over: the question goes, and a late press does nothing. */
+   offer (f, 0);
+-  g_assert_false (listed (f, noti));
++  WAIT_FOR (!listed (f, noti));
+   press (noti, "data.use");
+   g_assert_cmpstr (f->calls->str, ==, "UseForCall(2, true);");
+ 
+@@ -250,8 +264,7 @@ test_offer (Fixture *f, gconstpointer unused)
+   g_string_truncate (f->calls, 0);
+   offer (f, 1);
+   phosh_notification_close (last (f, 2), PHOSH_NOTIFICATION_REASON_DISMISSED);
+-  drain (100);
+-  g_assert_cmpstr (f->calls->str, ==, "UseForCall(1, false);");
++  WAIT_FOR (g_str_equal (f->calls->str, "UseForCall(1, false);"));
+   offer (f, 0);
+ 
+   /* With Wi-Fi there is nothing to pay for. */
+@@ -265,8 +278,7 @@ test_offer (Fixture *f, gconstpointer unused)
+   offer (f, 2);
+   noti = last (f, 3);
+   g_bus_unown_name (f->owner);
+-  drain (100);
+-  g_assert_false (listed (f, noti));
++  WAIT_FOR (!listed (f, noti));
+   f->owner = g_bus_own_name_on_connection (f->service, NAME, G_BUS_NAME_OWNER_FLAGS_NONE,
+                                            NULL, NULL, NULL, NULL);
+ }
+diff --git a/tests/test-wifi-calling.c b/tests/test-wifi-calling.c
+index fb69567..0541498 100644
+--- a/tests/test-wifi-calling.c
++++ b/tests/test-wifi-calling.c
+@@ -249,10 +249,20 @@ drain (guint milliseconds)
+ }
+ 
+ 
++/* What comes over the bus takes its time, most of all in an emulator. */
++#define WAIT_FOR(condition) \
++  G_STMT_START { \
++    gint64 deadline_ = g_get_monotonic_time () + 10 * G_TIME_SPAN_SECOND; \
++    while (!(condition) && g_get_monotonic_time () < deadline_) \
++      drain (5); \
++    g_assert_true (condition); \
++  } G_STMT_END
++
++
+ static void
+ expect (GtkWidget *widget, const char *wanted)
+ {
+-  gint64 deadline = g_get_monotonic_time () + 3 * G_TIME_SPAN_SECOND;
++  gint64 deadline = g_get_monotonic_time () + 10 * G_TIME_SPAN_SECOND;
+   g_autofree char *text = screen (widget);
+ 
+   while (g_strcmp0 (text, wanted) && g_get_monotonic_time () < deadline) {
+@@ -362,12 +372,30 @@ in_child (void)
+ }
+ 
+ 
++static gboolean
++shows (GtkWidget *widget, const char *word)
++{
++  g_autofree char *text = screen (widget);
++
++  return strstr (text, word) != NULL;
++}
++
++
++/* The words on the page do not tell it. */
++static gboolean
++can_talk (guint i)
++{
++  GPtrArray *lines = phosh_wifi_calling_get_lines (phosh_wwan_mm_get_wifi_calling (provider));
++
++  return i < lines->len && ((PhoshWifiCallingLine *) g_ptr_array_index (lines, i))->voice;
++}
++
++
+ static void
+ test_badge (void)
+ {
+   Fixture f = { .lines = { { 7, "proven", TRUE }, { 9, "off" } } };
+   Line *one = &f.lines[0], *two = &f.lines[1];
+-  g_autofree char *text = NULL;
+ 
+   if (!in_child ())
+     return;
+@@ -416,7 +444,7 @@ test_badge (void)
+   /* A change during a read is not lost behind an old answer. */
+   f.delay = TRUE;
+   tell (&f);
+-  g_assert_nonnull (f.held);
++  WAIT_FOR (f.held);
+   f.delay = FALSE;
+   one->registered = FALSE;
+   tell (&f);
+@@ -436,9 +464,7 @@ test_badge (void)
+   tell (&f);
+   expect (f.info, "4G|[Blue, Wi-Fi calling]|5G|");
+   g_bus_unown_name (f.owner);
+-  drain (50);
+-  text = screen (f.info);
+-  g_assert_null (strstr (text, "Wi-Fi"));
++  WAIT_FOR (!shows (f.info, "Wi-Fi"));
+   f.owner = g_bus_own_name_on_connection (f.bus, MM_DBUS_SERVICE, G_BUS_NAME_OWNER_FLAGS_NONE,
+                                           on_acquired, NULL, &f, NULL);
+   teardown (&f);
+@@ -468,7 +494,7 @@ tap (Fixture *f, guint i)
+ static void
+ wait_sets (Fixture *f, guint wanted)
+ {
+-  gint64 deadline = g_get_monotonic_time () + 3 * G_TIME_SPAN_SECOND;
++  gint64 deadline = g_get_monotonic_time () + 10 * G_TIME_SPAN_SECOND;
+ 
+   while (f->sets < wanted && g_get_monotonic_time () < deadline)
+     drain (5);
+@@ -547,6 +573,7 @@ test_tile (void)
+   /* With voice one tap is enough, for this card only. */
+   one->voice = two->voice = TRUE;
+   tell (&f);
++  WAIT_FOR (can_talk (1));
+   tap (&f, 1);
+   wait_sets (&f, 2);
+   g_assert_true (two->allowed && !one->allowed);
+@@ -611,6 +638,7 @@ test_tile (void)
+   expect (content (&f), "SIM 1|SIM not read yet|locked off|SIM 2|Uses the mobile network now|on|");
+   one->state = "off";
+   tell (&f);
++  expect (content (&f), "SIM 1|Off|off|SIM 2|Uses the mobile network now|on|");
+ 
+   /* Another card came, and the tap was for the old one. */
+   one->epoch = 8;
+@@ -619,7 +647,7 @@ test_tile (void)
+   g_assert_false (one->allowed);
+   expect (content (&f), "The change was not accepted.|SIM 1|Off|off|SIM 2|Uses the mobile network now|on|");
+   tap (&f, 0);
+-  g_assert_true (one->allowed);
++  WAIT_FOR (one->allowed);
+   expect (content (&f), "SIM 1|Uses the mobile network now|on|SIM 2|Uses the mobile network now|on|");
+ 
+   /* Locked: no names, no choice and no Settings. */
+@@ -693,8 +721,7 @@ test_flight (void)
+   f.flight = TRUE;
+   setup (&f);
+   lines = PHOSH_WWAN_LINES (provider);
+-  drain (60);
+-  g_assert_true (phosh_wwan_lines_get_flight (lines));
++  WAIT_FOR (phosh_wwan_lines_get_flight (lines));
+   /* One plane for both lines, and one badge as long as one of them can call. */
+   expect (f.info, "");
+   name = phosh_status_icon_get_icon_name (PHOSH_STATUS_ICON (f.info));
+@@ -716,15 +743,13 @@ test_flight (void)
+     f.flight = !f.flight;
+     g_dbus_connection_emit_signal (f.bus, NULL, MM_DBUS_PATH, AUTHORITY,
+                                    i / 2 ? "Changed" : "LineStatusChanged", NULL, NULL);
+-    drain (60);
+-    g_assert_cmpint (phosh_wwan_lines_get_flight (lines), ==, f.flight);
++    WAIT_FOR (phosh_wwan_lines_get_flight (lines) == f.flight);
+     expect (f.info, f.flight ? "[Airplane Mode, Wi-Fi calling]|" : "4G|[Blue, Wi-Fi calling]|5G|[Green, Wi-Fi calling]|");
+   }
+   /* Nothing is left of a service which has gone. */
+   g_assert_true (f.flight);
+   g_bus_unown_name (f.owner);
+-  drain (100);
+-  g_assert_false (phosh_wwan_lines_get_flight (lines));
++  WAIT_FOR (!phosh_wwan_lines_get_flight (lines));
+   f.owner = g_bus_own_name_on_connection (f.bus, MM_DBUS_SERVICE, G_BUS_NAME_OWNER_FLAGS_NONE,
+                                           NULL, NULL, NULL, NULL);
+   drain (60);

@@ -1,0 +1,116 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Dodaskot <86083703+Dodaskot@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 00:36:18 +0100
+Subject: [PATCH] a22x: nothing moves while the code of a SIM card is entered
+
+The words about two different PINs take the place of the tries, and the window
+keeps its height, so the keypad stays under the finger. The cursor stays at the
+end: a touch on the dots put it between them, and erasing left digits behind.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/sim-unlock-prompt.c | 34 ++++++++++++++++++++++++++++------
+ 1 file changed, 28 insertions(+), 6 deletions(-)
+
+diff --git a/src/sim-unlock-prompt.c b/src/sim-unlock-prompt.c
+index 77f2ca4..2fc761a 100644
+--- a/src/sim-unlock-prompt.c
++++ b/src/sim-unlock-prompt.c
+@@ -49,6 +49,7 @@ struct _PhoshSimUnlockPrompt {
+   gboolean      sure;     /* the question before one of the last PUKs is open */
+   gboolean      doubt;    /* the last PUK may have counted as a try */
+   guint         fit_id;   /* the text needs another height */
++  int           fit_width;
+   guint         look_id;  /* the question is too new to be answered */
+   GCancellable *cancel;
+ 
+@@ -99,11 +100,15 @@ is_ready (PhoshSimUnlockPrompt *self)
+ static int
+ page_height (PhoshSimUnlockPrompt *self)
+ {
+-  int width = gtk_widget_get_allocated_width (self->page), height;
++  int width = gtk_widget_get_allocated_width (self->page), height, now;
+ 
+   if (width <= 1)
+     return -1;
+   gtk_widget_get_preferred_height_for_width (self->page, width, NULL, &height);
++  /* The keypad does not move under the finger because a text has come or gone. */
++  gtk_widget_get_size_request (self->sheet, NULL, &now);
++  if (width == self->fit_width && gtk_widget_get_visible (self->box_codes))
++    height = MAX (height, now);
+   return height;
+ }
+ 
+@@ -115,6 +120,7 @@ on_fit (gpointer data)
+ 
+   self->fit_id = 0;
+   gtk_widget_set_size_request (self->sheet, -1, page_height (self));
++  self->fit_width = gtk_widget_get_allocated_width (self->page);
+   return G_SOURCE_REMOVE;
+ }
+ 
+@@ -138,13 +144,15 @@ update (PhoshSimUnlockPrompt *self)
+   gboolean busy = is_busy (self);
+   gboolean dead = !busy && (self->result == SIM_PIN_DEAD || sim_pin_dead (self->modem));
+   gboolean asks = !dead && !self->sure;
++  gboolean differ;
+   const char *repeat = gtk_entry_get_text (self->repeat);
+   const char *words = sim_pin_words (dead ? SIM_PIN_DEAD : self->result, self->lock);
+   g_autofree char *hint = asks ? sim_pin_hint (self->lock, tries) : NULL;
+   g_autofree char *title = NULL;
+ 
+-  if (!*words && wants_new (self) && *repeat &&
+-      !g_str_has_prefix (gtk_entry_get_text (self->next), repeat))
++  differ = !*words && wants_new (self) && *repeat &&
++           !g_str_has_prefix (gtk_entry_get_text (self->next), repeat);
++  if (differ)
+     words = _("The new PINs are not the same");
+   if (self->sure)
+     words = sim_pin_sure (tries, self->doubt) ?: "";
+@@ -160,12 +168,13 @@ update (PhoshSimUnlockPrompt *self)
+     title = g_strdup_printf (_("%s: Enter the PIN"), self->name);
+   phosh_system_modal_dialog_set_title (PHOSH_SYSTEM_MODAL_DIALOG (self), title);
+ 
+-  /* The words about the last PIN say it as well. */
+-  gtk_widget_set_visible (GTK_WIDGET (self->lead), asks && wants_new (self) && !*words);
++  /* Also with an error, or the entries would move with the first digit after it. */
++  gtk_widget_set_visible (GTK_WIDGET (self->lead), asks && wants_new (self));
+   gtk_label_set_label (self->error, words);
+   gtk_widget_set_visible (GTK_WIDGET (self->error), *words && !busy);
+   gtk_label_set_label (self->hint, hint ?: "");
+-  gtk_widget_set_visible (GTK_WIDGET (self->hint), hint != NULL);
++  /* Nothing moves while the new PIN is entered: one text takes the place of the other. */
++  gtk_widget_set_visible (GTK_WIDGET (self->hint), hint != NULL && !(differ && asks));
+ 
+   gtk_widget_set_visible (self->box_codes, asks);
+   gtk_widget_set_visible (self->keypad, asks);
+@@ -378,6 +387,18 @@ on_insert_text (GtkEditable *entry, const char *text, int length, int *position,
+ }
+ 
+ 
++/* A touch on the dots would put the cursor between digits which nobody can read. */
++static void
++on_cursor (GtkEditable *entry)
++{
++  int end = gtk_entry_get_text_length (GTK_ENTRY (entry));
++
++  if (!gtk_editable_get_selection_bounds (entry, NULL, NULL) &&
++      gtk_editable_get_position (entry) != end)
++    gtk_editable_set_position (entry, end);
++}
++
++
+ /* The keypad types where the focus is. */
+ static void
+ on_focus (PhoshSimUnlockPrompt *self, GParamSpec *pspec, GtkWidget *entry)
+@@ -505,6 +526,7 @@ phosh_sim_unlock_prompt_init (PhoshSimUnlockPrompt *self)
+     g_signal_connect (entries[i], "insert-text", G_CALLBACK (on_insert_text), NULL);
+     g_signal_connect_object (entries[i], "changed", G_CALLBACK (on_changed), self, G_CONNECT_SWAPPED);
+     g_signal_connect_object (entries[i], "activate", G_CALLBACK (on_activate), self, G_CONNECT_SWAPPED);
++    g_signal_connect (entries[i], "notify::cursor-position", G_CALLBACK (on_cursor), NULL);
+     g_signal_connect_object (entries[i], "notify::is-focus", G_CALLBACK (on_focus), self,
+                              G_CONNECT_SWAPPED);
+   }
+-- 
+2.56.1
+

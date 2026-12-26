@@ -1,0 +1,85 @@
+From 8eb3b5617cc2ed43b818a2af9632d89bbec581dd Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Tue, 22 Dec 2026 10:47:52 +0100
+Subject: [PATCH] calls: tint the call screen with the colour of the SIM
+
+An origin can publish its colour (1 to 6); the call window passes it to
+CuiCallDisplay:accent. The mobile line origin publishes the colour the
+user chose for the slot.
+---
+ plugins/provider/mm/calls-mm-origin.c |  6 +++++-
+ src/calls-call-window.c               |  3 +++
+ src/calls-ui-call-data.c              | 18 ++++++++++++++++++
+ src/calls-ui-call-data.h              |  1 +
+ 4 files changed, 27 insertions(+), 1 deletion(-)
+
+diff --git a/plugins/provider/mm/calls-mm-origin.c b/plugins/provider/mm/calls-mm-origin.c
+index dcf40af..1fa3959 100644
+--- a/plugins/provider/mm/calls-mm-origin.c
++++ b/plugins/provider/mm/calls-mm-origin.c
+@@ -1375,8 +1375,12 @@ compose_base_name (CallsMMOrigin *self,
+     /* Translators: a SIM card slot number */
+     g_string_append_printf (label, _("SIM %u"), slot);
+ 
+-  if (self->line_styles && mapped > 0)
++  if (self->line_styles && mapped > 0) {
++    /* The core tints the call screen with this colour (1 to 6, 0 for none). */
++    g_object_set_data (G_OBJECT (self), "calls-line-accent",
++                       GUINT_TO_POINTER (a22x_slot_color (self->line_styles, slot)));
+     return a22x_style_label (self->line_styles, slot, label->str, operator_name);
++  }
+ 
+   if (operator_name) {
+     if (label->len > 0)
+diff --git a/src/calls-call-window.c b/src/calls-call-window.c
+index c593115..5478912 100644
+--- a/src/calls-call-window.c
++++ b/src/calls-call-window.c
+@@ -316,6 +316,9 @@ add_call_to_window (CallsCallWindow *self,
+                                  display, "compact-layout", G_BINDING_SYNC_CREATE,
+                                  use_compact_layout, NULL, NULL, NULL);
+   }
++  /* Calls on different SIMs look different, like on a dual-SIM phone. */
++  if (g_object_class_find_property (G_OBJECT_GET_CLASS (display), "accent"))
++    g_object_set (display, "accent", calls_ui_call_data_get_accent (ui_call_data), NULL);
+   item = calls_call_selector_item_new (display);
+   /* Two calls can present the same number or hide it. Widgets identify the
+    * pages, and set_focus selects the right page by object identity. */
+diff --git a/src/calls-ui-call-data.c b/src/calls-ui-call-data.c
+index 92aaead..84490b3 100644
+--- a/src/calls-ui-call-data.c
++++ b/src/calls-ui-call-data.c
+@@ -1246,3 +1246,21 @@ calls_call_type_to_cui_call_type(CallsCallType type)
+     return CUI_CALL_STATE_UNKNOWN;
+   }
+ }
++
++
++/**
++ * calls_ui_call_data_get_accent:
++ * @self: a #CallsUiCallData
++ *
++ * Returns: The accent colour (1 to 6) the origin of the call asks for, 0 for none.
++ */
++guint
++calls_ui_call_data_get_accent (CallsUiCallData *self)
++{
++  CallsOrigin *origin;
++
++  g_return_val_if_fail (CALLS_IS_UI_CALL_DATA (self), 0);
++
++  origin = calls_manager_get_origin_by_id (calls_manager_get_default (), self->origin_id);
++  return origin ? GPOINTER_TO_UINT (g_object_get_data (G_OBJECT (origin), "calls-line-accent")) : 0;
++}
+diff --git a/src/calls-ui-call-data.h b/src/calls-ui-call-data.h
+index 8ebbfc6..2d36259 100644
+--- a/src/calls-ui-call-data.h
++++ b/src/calls-ui-call-data.h
+@@ -48,6 +48,7 @@ gboolean      calls_ui_call_data_can_release       (CallsUiCallData *self);
+ gboolean      calls_ui_call_data_can_answer        (CallsUiCallData *self);
+ void          calls_ui_call_data_silence_ring      (CallsUiCallData *self);
+ gboolean      calls_ui_call_data_get_silenced      (CallsUiCallData *self);
++guint         calls_ui_call_data_get_accent        (CallsUiCallData *self);
+ gboolean      calls_ui_call_data_get_ui_active     (CallsUiCallData *self);
+ CallsCallType calls_ui_call_data_get_call_type     (CallsUiCallData *self);
+ const char   *calls_ui_call_data_get_origin_id     (CallsUiCallData *self);

@@ -1,0 +1,60 @@
+# Only the bluez5 plugin of PipeWire, with calls through ModemManager, next to
+# the unchanged packages of the system. pkgver is the release it belongs to:
+# after an update of PipeWire the wrapper uses the system plugin.
+pkgname=a22x-pipewire-bluez5
+pkgver=1.6.12
+pkgrel=4
+pkgdesc="Call buttons of Bluetooth headsets for ModemManager phones"
+arch=(aarch64 x86_64)
+url="https://pipewire.org"
+license=(MIT)
+depends=(pipewire-audio wireplumber bluez-libs dbus glib2 libusb liblc3)
+options=(!strip !debug)  # the checksum below is of the final file
+makedepends=(meson pkgconf libmm-glib python glib2-devel)
+source=("pipewire-$pkgver.tar.gz::https://codeload.github.com/PipeWire/pipewire/tar.gz/refs/tags/$pkgver"
+        0001-bluez5-calls-of-all-modems-and-redial.patch
+        0002-bluez5-announce-profiles-again.patch
+        a22x-wireplumber a22x-bluez5.service.conf 60-a22x-hfp.conf 60-a22x-ring.conf meson-args.sh)
+sha256sums=('73dd5d5c7e67993d33de0930df5189bd5cb8883d8e3c81ab7866b1370f029eb3'
+            '982c9aaa246045411e1a94def9a71f4a30b37c505afbb5730a25dc0f1de290f8'
+            '59ccfeac2d1ef36a938deaf403f32d2450e30d9c1b912236aedb68c241e56005'
+            '9aa7ab4c501cccdf6f5c1153172d6fa18717f724abfc529ea0357aadad1fddd0'
+            '4ff871da665c38e45ea4d432d7a14a2432d64a83bdaddad6a215ec5507be8e36'
+            '8124c8160fba4d26dd1eb59ce84023640f81f84b6653643a2bc7585820a432a8'
+            '9135b4440326018021f69afc0ed2b04c5b4d16d52006ec14cdaf8d82a1756414'
+            '78056ffff58d64ea01b941ecfa8492d361e82e06248eb85aff9c1ca673b963e6')
+
+prepare() {
+  patch -d "pipewire-$pkgver" -Np1 -i ../0001-bluez5-calls-of-all-modems-and-redial.patch
+  patch -d "pipewire-$pkgver" -Np1 -i ../0002-bluez5-announce-profiles-again.patch
+}
+
+build() {
+  # Everything else stays off, so nothing but this plugin is configured.
+  meson setup build "pipewire-$pkgver" --prefix=/usr --libdir=lib --buildtype=release \
+    $(sh meson-args.sh "pipewire-$pkgver/meson_options.txt")
+  ninja -C build spa/plugins/bluez5/libspa-bluez5.so
+}
+
+package() {
+  local own=/usr/lib/a22x/spa-0.2
+  install -Dm755 build/spa/plugins/bluez5/libspa-bluez5.so -t "$pkgdir$own/bluez5"
+  strip --strip-unneeded "$pkgdir$own/bluez5/libspa-bluez5.so"
+  # The name of the library PipeWire $pkgver installs, as the wrapper reads it.
+  meson introspect build --targets | python -c '
+import json, re, sys
+for t in json.load(sys.stdin):
+    for f in t["filename"]:
+        m = re.search(r"/libpipewire-0\.3\.so\.(\d+\.\d+\.\d+)$", f)
+        if m: print(m.group(1))' > "$pkgdir$own/soversion"
+  test -s "$pkgdir$own/soversion"
+  (cd "$pkgdir$own" && sha256sum bluez5/libspa-bluez5.so > SHA256SUMS)
+  for f in a22x-wireplumber a22x-bluez5.service.conf; do
+    sed -e "s#@OWN@#$own#; s#@SPA@#/usr/lib/spa-0.2#; s#@LIBEXEC@#/usr/lib/a22x#; s#@LIB@#/usr/lib#" "$f" > "$f.out"
+  done
+  install -Dm755 a22x-wireplumber.out "$pkgdir/usr/lib/a22x/a22x-wireplumber"
+  install -Dm644 a22x-bluez5.service.conf.out "$pkgdir/usr/lib/systemd/user/wireplumber.service.d/a22x-bluez5.conf"
+  install -Dm644 60-a22x-hfp.conf -t "$pkgdir/usr/share/wireplumber/wireplumber.conf.d"
+  install -Dm644 60-a22x-ring.conf -t "$pkgdir/usr/share/pipewire/pipewire-pulse.conf.d"
+  install -Dm644 "pipewire-$pkgver/COPYING" -t "$pkgdir/usr/share/licenses/$pkgname"
+}

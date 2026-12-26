@@ -1,0 +1,114 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 05:46:08 +0100
+Subject: [PATCH] notifier: wait for the number of an outgoing call
+
+The modem service can tell the number after the call itself. The reminder
+of a missed call then went on although the user had called back. The number
+is now looked at when it becomes known.
+---
+ src/calls-notifier.c    | 33 ++++++++++++++++++++++-----------
+ tests/test-e2e-notify.c | 25 ++++++++++++-------------
+ 2 files changed, 34 insertions(+), 24 deletions(-)
+
+diff --git a/src/calls-notifier.c b/src/calls-notifier.c
+index 9efbb85..b710df8 100644
+--- a/src/calls-notifier.c
++++ b/src/calls-notifier.c
+@@ -218,28 +218,39 @@ state_changed_cb (CallsNotifier *self,
+ }
+ 
+ 
++/* The number of an outgoing call can come after the call itself. */
++static void
++on_number_known (CallsNotifier *self, GParamSpec *pspec, CallsCall *call)
++{
++  const char *number = calls_call_get_id (call);
++
++  if (STR_IS_NULL_OR_EMPTY (number))
++    return;
++
++  /* Calling the number back ends the reminders for it. */
++  if (self->reminder && !calls_call_get_inbound (call))
++    calls_callback_reminder_resolve_number (self->reminder, number);
++}
++
++
+ static void
+ call_added_cb (CallsNotifier *self, CuiCall *call)
+ {
++  g_autoptr (CallsCall) source = NULL;
++
++  g_object_get (call, "call", &source, NULL);
++
+   /* There is no transition left to wait for. Notify only if the provider
+    * knows the outcome, never about a remnant of an older call. */
+   if (cui_call_get_state (call) == CUI_CALL_STATE_DISCONNECTED) {
+-    g_autoptr (CallsCall) source = NULL;
+-
+-    g_object_get (call, "call", &source, NULL);
+     if (calls_call_get_incoming_disposition (source) == CALLS_INCOMING_DISPOSITION_MISSED)
+       notify (self, call);
+     return;
+   }
+ 
+-  /* Calling the number back ends the reminders for it. */
+-  if (self->reminder) {
+-    g_autoptr (CallsCall) outgoing = NULL;
+-
+-    g_object_get (call, "call", &outgoing, NULL);
+-    if (outgoing && !calls_call_get_inbound (outgoing))
+-      calls_callback_reminder_resolve_number (self->reminder, cui_call_get_id (call));
+-  }
++  on_number_known (self, NULL, source);
++  g_signal_connect_object (source, "notify::id", G_CALLBACK (on_number_known),
++                           self, G_CONNECT_SWAPPED);
+ 
+   g_list_store_append (self->unanswered, call);
+ 
+diff --git a/tests/test-e2e-notify.c b/tests/test-e2e-notify.c
+index cbc8a05..de281b9 100644
+--- a/tests/test-e2e-notify.c
++++ b/tests/test-e2e-notify.c
+@@ -262,6 +262,7 @@ check_reminder (void)
+   Shown *missed, *reminder;
+   guint seen, n_missed;
+   g_autoptr (GList) calls = NULL;
++  g_autoptr (CallsMMCall) late = NULL;
+ 
+   g_settings_set_uint (settings, "missed-call-reminder-minutes", 1);
+   /* the SIM colour is 3, the contact has its own: the call screen takes 5 */
+@@ -293,22 +294,20 @@ check_reminder (void)
+   reminder = find_shown ("Reminder: missed call", n_missed);
+   g_assert_cmpuint (reminder->id, ==, missed->id);
+ 
+-  /* "Call back" dials the number: no more reminders */
++  /* The user calls the number in another way. The modem service tells the
++   * number after the call: no more reminders. */
+   n_missed = server.shown->len;
+-  press (reminder, "Call back");
+-  WAIT_UNTIL (({ g_autoptr (GList) l = calls_manager_get_calls (calls_manager_get_default ());
+-                 gboolean out = FALSE;
+-
+-                 for (GList *i = l; i; i = i->next) {
+-                   g_autoptr (CallsCall) c = NULL;
+-
+-                   g_object_get (i->data, "call", &c, NULL);
+-                   out |= !calls_call_get_inbound (c) &&
+-                          g_str_has_suffix (calls_call_get_id (c), "0987654321");
+-                 }
+-                 out; }), 15);
++  late = modem_call ("");
++  g_signal_emit_by_name (first_origin (), "call-added", late);
++  calls_call_set_id (CALLS_CALL (late), "0987654321");
++  calls_call_set_state (CALLS_CALL (late), CALLS_CALL_STATE_DISCONNECTED);
++  g_signal_emit_by_name (first_origin (), "call-removed", late, "");
+   e2e_pump (70);
+   g_assert_null (find_shown ("Reminder: missed call", n_missed));
++
++  /* the button of the notification still calls the number */
++  press (reminder, "Call back");
++  WAIT_UNTIL (e2e_calls_to ("0987654321") == 1, 15);
+   e2e_hang_up_all ();
+   g_settings_reset (settings, "missed-call-reminder-minutes");
+   g_settings_reset (settings, "contact-call-colours");

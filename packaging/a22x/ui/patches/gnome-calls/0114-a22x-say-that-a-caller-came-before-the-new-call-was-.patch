@@ -1,0 +1,207 @@
+From 10480fd2b75cc821521350bb20aa4bc53b33451c Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Tue, 22 Dec 2026 11:31:18 +0100
+Subject: [PATCH] a22x: say that a caller came before the new call was started
+
+The service ends an unstarted draft when somebody calls. If that happened
+before the answer to CreateCall was read, Calls stopped without a word, or
+showed the draft as a finished call.
+
+Delete the draft, tell the user once and dial nothing. Leave an ended
+draft of our own out of the calls while its answer is still on the way.
+---
+ plugins/provider/mm/calls-mm-origin.c | 27 ++++++++++-
+ tests/test-mm-draft.c                 | 65 +++++++++++++++++++++------
+ 2 files changed, 77 insertions(+), 15 deletions(-)
+
+diff --git a/plugins/provider/mm/calls-mm-origin.c b/plugins/provider/mm/calls-mm-origin.c
+index 5526cfd..dcf40af 100644
+--- a/plugins/provider/mm/calls-mm-origin.c
++++ b/plugins/provider/mm/calls-mm-origin.c
+@@ -505,8 +505,24 @@ dial_cb (MMModemVoice  *voice,
+   }
+   owner = g_dbus_proxy_get_name_owner (G_DBUS_PROXY (call));
+   if (g_strcmp0 (owner, self->owner) != 0 ||
+-      mm_call_get_direction (call) != MM_CALL_DIRECTION_OUTGOING ||
+-      mm_call_get_state (call) != MM_CALL_STATE_UNKNOWN)
++      mm_call_get_direction (call) != MM_CALL_DIRECTION_OUTGOING)
++    return;
++
++  /* A caller can come first. The service ends our draft then, before it was
++   * started here. This is no call for the history, but it needs an answer. */
++  if (self->a22x_audio && mm_call_get_state (call) == MM_CALL_STATE_TERMINATED &&
++      mm_call_get_state_reason (call) == MM_CALL_STATE_REASON_ERROR) {
++    const char *path = mm_call_get_path (call);
++
++    if (same_subscription (self) && !g_hash_table_contains (self->calls, path)) {
++      g_hash_table_remove (self->pending_calls, path);
++      g_hash_table_remove (self->drafts, path);
++      delete_call (self, path);
++    }
++    CALLS_EMIT_MESSAGE (self, _("The call could not be started"), GTK_MESSAGE_ERROR);
++    return;
++  }
++  if (mm_call_get_state (call) != MM_CALL_STATE_UNKNOWN)
+     return;
+ 
+   /* The new call itself makes the service announce its lines again. Reading
+@@ -997,6 +1013,13 @@ observe_call (CallsMMOrigin *self,
+     return;
+   }
+ 
++  /* Our draft ended before anybody saw it, see dial_cb. */
++  if (self->creating && self->a22x_audio &&
++      mm_call_get_direction (proxy) == MM_CALL_DIRECTION_OUTGOING &&
++      mm_call_get_state (proxy) == MM_CALL_STATE_TERMINATED &&
++      mm_call_get_state_reason (proxy) == MM_CALL_STATE_REASON_ERROR)
++    return;
++
+   add_call (self, proxy);
+ }
+ 
+diff --git a/tests/test-mm-draft.c b/tests/test-mm-draft.c
+index b087863..887a155 100644
+--- a/tests/test-mm-draft.c
++++ b/tests/test-mm-draft.c
+@@ -28,6 +28,7 @@ typedef struct {
+   guint      visible;
+   gboolean   refreshing;
+   gboolean   refused;
++  gboolean   overtaken;
+   guint      created;
+   guint      errors;
+   GDBusMethodInvocation *lines;
+@@ -118,6 +119,10 @@ on_property (GDBusConnection *bus,
+     else
+       f->other_reads++;
+   }
++  /* A caller ended the draft before anybody could read it. */
++  if (f->overtaken && g_str_equal (path, OWN_PATH))
++    return g_variant_new_int32 (g_str_equal (key, "State") ? (int) MM_CALL_STATE_TERMINATED :
++                                (int) MM_CALL_STATE_REASON_ERROR);
+   return g_variant_new_int32 (0);
+ }
+ 
+@@ -175,6 +180,25 @@ on_lines (GDBusConnection       *bus,
+ }
+ 
+ 
++/* The draft of this client ends before its Start: no Start follows, the
++ * draft is deleted, the user is told once, and nothing is dialed again. */
++static void
++expect_overtaken (Fixture *f, CallsOrigin *origin, gboolean *expired)
++{
++  while (!*expired && (!f->deleted || !f->errors || !f->other_reads))
++    g_main_context_iteration (NULL, TRUE);
++  for (guint i = 0; i < 50; i++) {
++    g_usleep (1000);
++    while (g_main_context_iteration (NULL, FALSE))
++      ;
++  }
++  g_assert_cmpuint (f->created, ==, 1);
++  g_assert_cmpuint (f->started, ==, 0);
++  g_assert_cmpuint (f->deleted, ==, 1);
++  g_assert_cmpuint (f->errors, ==, 1);
++}
++
++
+ static void
+ on_visible (CallsOrigin *origin, CallsCall *call, Fixture *f)
+ {
+@@ -220,7 +244,8 @@ static void
+ run_failed_draft (GDBusConnection *bus,
+                   guint            slot,
+                   gboolean         refreshing,
+-                  gboolean         refused)
++                  gboolean         refused,
++                  gboolean         overtaken)
+ {
+   g_autoptr (GDBusObjectManagerServer) server = g_dbus_object_manager_server_new (MM_DBUS_PATH);
+   g_autoptr (MmGdbusObjectSkeleton) object = mm_gdbus_object_skeleton_new (MODEM_PATH);
+@@ -235,7 +260,8 @@ run_failed_draft (GDBusConnection *bus,
+   const GDBusInterfaceVTable handlers = { .method_call = on_start, .get_property = on_property };
+   const GDBusInterfaceVTable map = { .method_call = on_lines };
+   g_autoptr (GDBusNodeInfo) map_node = NULL;
+-  Fixture f = { .refreshing = refreshing, .refused = refused };
++  Fixture f = { .refreshing = refreshing, .refused = refused,
++                .overtaken = overtaken };
+   gpointer alive = NULL;
+   gboolean expired = FALSE;
+   guint deadline, own, other, lines;
+@@ -302,6 +328,10 @@ run_failed_draft (GDBusConnection *bus,
+   if (refused)
+     g_test_expect_message ("CallsMMOrigin", G_LOG_LEVEL_WARNING, "*Error starting a call*");
+   calls_origin_dial (CALLS_ORIGIN (origin), "fixture");
++  if (overtaken) {
++    expect_overtaken (&f, CALLS_ORIGIN (origin), &expired);
++    goto retire;
++  }
+   /* CreateCall and CallAdded resolve two proxies for the local path. */
+   while (!expired && (!f.started || f.own_reads < 2 || !f.other_reads))
+     g_main_context_iteration (NULL, TRUE);
+@@ -330,6 +360,10 @@ run_failed_draft (GDBusConnection *bus,
+     g_assert_cmpuint (f.created, ==, 2);
+   }
+ 
++ retire:
++  if (f.lines)
++    g_dbus_method_invocation_return_dbus_error (g_steal_pointer (&f.lines),
++                                                "org.example.Unknown", "no map");
+   /* Wait for DeleteCall's asynchronous completion and its reference. */
+   alive = origin;
+   g_object_add_weak_pointer (G_OBJECT (origin), &alive);
+@@ -340,7 +374,7 @@ run_failed_draft (GDBusConnection *bus,
+   g_assert_null (alive);
+   g_assert_false (expired);
+   g_source_remove (deadline);
+-  g_assert_cmpuint (f.started, ==, 1);
++  g_assert_cmpuint (f.started, ==, !overtaken);
+   g_assert_cmpuint (f.deleted, ==, 1);
+   g_assert_cmpuint (f.visible, ==, 0);
+   g_dbus_connection_unregister_object (bus, lines);
+@@ -357,6 +391,7 @@ typedef struct {
+   guint            slot;
+   gboolean         refreshing;
+   gboolean         refused;
++  gboolean         overtaken;
+   GDBusConnection *bus;
+ } Case;
+ 
+@@ -366,7 +401,7 @@ test_draft (gconstpointer data)
+ {
+   const Case *c = data;
+ 
+-  run_failed_draft (c->bus, c->slot, c->refreshing, c->refused);
++  run_failed_draft (c->bus, c->slot, c->refreshing, c->refused, c->overtaken);
+ }
+ 
+ 
+@@ -376,15 +411,19 @@ main (int argc, char **argv)
+   g_autoptr (GTestDBus) sandbox = NULL;
+   g_autoptr (GDBusConnection) bus = NULL;
+   g_autoptr (GError) error = NULL;
+-  Case cases[] = {
+-    { "/mm/failed-outgoing-draft/sim1", 1, FALSE, FALSE },
+-    { "/mm/failed-outgoing-draft/sim2", 2, FALSE, FALSE },
+-    { "/mm/draft-while-the-lines-are-read/sim1", 1, TRUE, FALSE },
+-    { "/mm/draft-while-the-lines-are-read/sim2", 2, TRUE, FALSE },
+-    { "/mm/refused-start-is-shown-once/sim1", 1, FALSE, TRUE },
+-    { "/mm/refused-start-is-shown-once/sim2", 2, FALSE, TRUE },
+-    { "/mm/refused-start-while-the-lines-are-read/sim1", 1, TRUE, TRUE },
+-    { "/mm/refused-start-while-the-lines-are-read/sim2", 2, TRUE, TRUE },
++  Case cases[] = { /* path, SIM, lines being read, Start refused, caller first */
++    { "/mm/failed-outgoing-draft/sim1", 1, FALSE, FALSE, FALSE },
++    { "/mm/failed-outgoing-draft/sim2", 2, FALSE, FALSE, FALSE },
++    { "/mm/draft-while-the-lines-are-read/sim1", 1, TRUE, FALSE, FALSE },
++    { "/mm/draft-while-the-lines-are-read/sim2", 2, TRUE, FALSE, FALSE },
++    { "/mm/refused-start-is-shown-once/sim1", 1, FALSE, TRUE, FALSE },
++    { "/mm/refused-start-is-shown-once/sim2", 2, FALSE, TRUE, FALSE },
++    { "/mm/refused-start-while-the-lines-are-read/sim1", 1, TRUE, TRUE, FALSE },
++    { "/mm/refused-start-while-the-lines-are-read/sim2", 2, TRUE, TRUE, FALSE },
++    { "/mm/caller-before-the-start/sim1", 1, FALSE, FALSE, TRUE },
++    { "/mm/caller-before-the-start/sim2", 2, FALSE, FALSE, TRUE },
++    { "/mm/caller-while-the-lines-are-read/sim1", 1, TRUE, FALSE, TRUE },
++    { "/mm/caller-while-the-lines-are-read/sim2", 2, TRUE, FALSE, TRUE },
+   };
+   int result;
+ 

@@ -1,0 +1,42 @@
+# Maintainer: Dan Johansen <strit@archlinux.org>
+# Contributor: Jelle van der Waa <jelle@archlinux.org>
+
+pkgname=libgmobile
+pkgver=0.7.5
+pkgrel=1
+pkgdesc='Functions useful in mobile related, glib based projects'
+arch=(x86_64)
+url='https://gitlab.gnome.org/World/Phosh/gmobile'
+license=('LGPL-2.1-or-later AND GPL-3.0-or-later')
+depends=(
+  libgcc
+  glib2
+  glibc
+  json-glib
+)
+makedepends=(
+  gi-docgen
+  git
+  gobject-introspection
+  meson
+  python-docutils
+  vala
+)
+source=("git+https://gitlab.gnome.org/World/Phosh/gmobile.git?signed#tag=v$pkgver")
+b2sums=('dc4426d36f9f4e98add6b0d7982c4984185d7ae3bac6531bdeb96d14eebd29745f77b904e0e8418517b3c2511ac658c76ceb1cc9487cc65e3dca33ff9194b589')
+validpgpkeys=(0DB3932762F78E592F6522AFBB5A2C77584122D3) # Guido Günther <guido@xcpu.ch>
+
+build() {
+  arch-meson gmobile build \
+    -D gtk_doc=true \
+    -D man=true
+  meson compile -C build
+}
+
+check() {
+  meson test -C build --print-errorlogs
+}
+
+package() {
+  meson install -C build --destdir "$pkgdir"
+}

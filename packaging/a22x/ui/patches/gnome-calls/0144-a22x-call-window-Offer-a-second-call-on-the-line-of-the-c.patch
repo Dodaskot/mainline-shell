@@ -1,0 +1,833 @@
+From 7157fdea86cd0c9751a9d8c3e885bc000bbcc99c Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Tue, 22 Dec 2026 07:04:49 +0100
+Subject: [PATCH] call-window: Offer a second call on the line of the
+ conversation
+
+---
+ plugins/provider/mm/calls-mm-origin.c |  16 ++
+ src/calls-application.c               |  20 ++
+ src/calls-call-window.c               |  35 ++++
+ src/calls-main-window.c               |  11 +
+ src/calls-main-window.h               |   4 +
+ src/calls-new-call-box.c              |  45 +++++
+ src/calls-new-call-box.h              |   3 +
+ src/calls-ui-call-data.c              |   5 +
+ src/ui/call-window.ui                 |  11 +
+ tests/meson.build                     |  32 +++
+ tests/test-mm-add-call.c              | 277 ++++++++++++++++++++++++++
+ tests/test-second-dial.c              |  97 +++++++++
+ 12 files changed, 556 insertions(+)
+ create mode 100644 tests/test-mm-add-call.c
+ create mode 100644 tests/test-second-dial.c
+
+diff --git a/plugins/provider/mm/calls-mm-origin.c b/plugins/provider/mm/calls-mm-origin.c
+index de48889..dbeb8fe 100644
+--- a/plugins/provider/mm/calls-mm-origin.c
++++ b/plugins/provider/mm/calls-mm-origin.c
+@@ -652,6 +652,7 @@ retire_leg (CallsMMOrigin *self, CallsCall *call)
+   GSimpleAction *alert = g_object_get_data (G_OBJECT (call), "calls-a22x-alert");
+   GSimpleAction *leg = g_object_get_data (G_OBJECT (call), "calls-a22x-leg");
+   GSimpleAction *hold = g_object_get_data (G_OBJECT (call), "calls-set-held");
++  GSimpleAction *add = g_object_get_data (G_OBJECT (call), "calls-add-call");
+   MMCall *proxy = g_object_get_data (G_OBJECT (call), "calls-a22x-proxy");
+ 
+   if (!leg)
+@@ -664,6 +665,8 @@ retire_leg (CallsMMOrigin *self, CallsCall *call)
+   }
+   if (hold)
+     g_simple_action_set_enabled (hold, FALSE);
++  if (add)
++    g_simple_action_set_enabled (add, FALSE);
+   g_simple_action_set_state (leg, g_variant_new_string ("gone"));
+   calls_call_set_state (call, CALLS_CALL_STATE_DISCONNECTED);
+   if (alert)
+@@ -805,6 +808,7 @@ refresh_legs (CallsMMOrigin *self)
+   gsize count = 0;
+   gboolean current;
+   g_autoptr (GVariant) management = NULL;
++  g_autoptr (GVariant) room = NULL;
+ 
+   if (!self->a22x_audio || self->retired || !self->voice)
+     return;
+@@ -815,12 +819,14 @@ refresh_legs (CallsMMOrigin *self)
+     paths = g_variant_get_objv (roster, &count);
+   management = g_dbus_proxy_get_cached_property (G_DBUS_PROXY (self->voice),
+                                                  "A22xCallManagement");
++  room = g_dbus_proxy_get_cached_property (G_DBUS_PROXY (self->voice), "A22xCanAddCall");
+ 
+   g_hash_table_iter_init (&iter, self->calls);
+   while (g_hash_table_iter_next (&iter, NULL, &value)) {
+     CallsCall *call = value;
+     GSimpleAction *leg = g_object_get_data (G_OBJECT (call), "calls-a22x-leg");
+     GSimpleAction *hold = g_object_get_data (G_OBJECT (call), "calls-set-held");
++    GSimpleAction *add = g_object_get_data (G_OBJECT (call), "calls-add-call");
+     MMCall *proxy = g_object_get_data (G_OBJECT (call), "calls-a22x-proxy");
+     g_autoptr (GVariant) allowed =
+       g_dbus_proxy_get_cached_property (G_DBUS_PROXY (proxy), "A22xCanAcceptWaiting");
+@@ -869,6 +875,11 @@ refresh_legs (CallsMMOrigin *self)
+                                                                     G_VARIANT_TYPE_BOOLEAN) &&
+                                    g_variant_get_boolean (enabled));
+     }
++    if (add)
++      g_simple_action_set_enabled (add, managed && count == 1 &&
++                                   (g_str_equal (state, "active") || g_str_equal (state, "held")) &&
++                                   room && g_variant_is_of_type (room, G_VARIANT_TYPE_BOOLEAN) &&
++                                   g_variant_get_boolean (room));
+     g_simple_action_set_state (leg, g_variant_new_string (state));
+     alert_refresh (self, call);
+   }
+@@ -906,6 +917,11 @@ add_call (CallsMMOrigin *self,
+     g_signal_connect_object (action, "activate",
+                              G_CALLBACK (hold_requested_cb), mm_call, 0);
+     g_object_set_data_full (G_OBJECT (call), "calls-set-held", action, g_object_unref);
++
++    /* A capability only. Dialing goes through the origin like any call. */
++    action = g_simple_action_new ("add-call", NULL);
++    g_simple_action_set_enabled (action, FALSE);
++    g_object_set_data_full (G_OBJECT (call), "calls-add-call", action, g_object_unref);
+   }
+ 
+   g_signal_connect (call, "notify::state",
+diff --git a/src/calls-application.c b/src/calls-application.c
+index 8e87cf5..e9e9734 100644
+--- a/src/calls-application.c
++++ b/src/calls-application.c
+@@ -411,6 +411,25 @@ dial_choose_action (GSimpleAction *action,
+ }
+ 
+ 
++/* The dial pad for one more call on the line of the current conversation. */
++static void
++add_call_action (GSimpleAction *action,
++                 GVariant      *parameter,
++                 gpointer       user_data)
++{
++  CallsApplication *self = CALLS_APPLICATION (user_data);
++  CallsOrigin *origin =
++    calls_manager_get_origin_by_id (calls_manager_get_default (),
++                                    g_variant_get_string (parameter, NULL));
++
++  if (!origin)
++    return;
++
++  start_proper (self);
++  calls_main_window_add_call (self->main_window, origin);
++}
++
++
+ static void
+ copy_number (GSimpleAction *action,
+              GVariant      *parameter,
+@@ -463,6 +482,7 @@ static const GActionEntry actions[] =
+   { "set-default-plugins", set_default_plugins_action, NULL },
+   { "dial", dial_action, "s" },
+   { "dial-choose", dial_choose_action, "s" },
++  { "add-call", add_call_action, "s" },
+   { "copy-number", copy_number, "s" },
+   { "post-dial-confirm", post_dial_confirm_action, "s" },
+   /* TODO About dialog { "about", show_about, NULL}, */
+diff --git a/src/calls-call-window.c b/src/calls-call-window.c
+index 5478912..eab751a 100644
+--- a/src/calls-call-window.c
++++ b/src/calls-call-window.c
+@@ -53,6 +53,7 @@ struct _CallsCallWindow {
+   GtkButton              *show_calls;
+   GtkButton        *other_call;
+   GtkButton        *reply_sms;
++  GtkButton        *second_call;
+   CallsOrigin      *reply_origin;
+   gulong            reply_changed;
+   GtkStack               *call_stack;
+@@ -175,6 +176,33 @@ reply_sms_clicked (CallsCallWindow *self)
+ }
+ 
+ 
++/* The service confirms room for one more call on the line of the shown
++ * conversation. Without that confirmation there is no button. */
++static CallsUiCallData *
++second_call_target (CallsCallWindow *self)
++{
++  GtkWidget *page = gtk_stack_get_visible_child (self->call_stack);
++  CuiCall *call = page ? cui_call_display_get_call (CUI_CALL_DISPLAY (page)) : NULL;
++  GAction *add = call ? g_object_get_data (G_OBJECT (call), "calls-add-call") : NULL;
++
++  if (!add || !g_action_get_enabled (add) || !CALLS_IS_UI_CALL_DATA (call))
++    return NULL;
++  return CALLS_UI_CALL_DATA (call);
++}
++
++
++static void
++second_call_clicked (CallsCallWindow *self)
++{
++  CallsUiCallData *call = second_call_target (self);
++
++  if (call)
++    g_action_group_activate_action (G_ACTION_GROUP (gtk_window_get_application (GTK_WINDOW (self))),
++                                    "add-call",
++                                    g_variant_new_string (calls_ui_call_data_get_origin_id (call)));
++}
++
++
+ static void
+ update_shortcut (CallsCallWindow *self)
+ {
+@@ -222,6 +250,7 @@ update_shortcut (CallsCallWindow *self)
+     }
+     gtk_widget_set_visible (GTK_WIDGET (self->reply_sms), reply_target (self) != NULL);
+   }
++  gtk_widget_set_visible (GTK_WIDGET (self->second_call), second_call_target (self) != NULL);
+   gtk_widget_set_visible (GTK_WIDGET (self->other_call), label != NULL);
+   if (label) {
+     GtkWidget *text;
+@@ -327,6 +356,10 @@ add_call_to_window (CallsCallWindow *self,
+   g_list_store_append (self->calls, item);
+   g_signal_connect_object (call, "notify::state", G_CALLBACK (on_display_state),
+                            self, G_CONNECT_SWAPPED);
++  if (g_object_get_data (G_OBJECT (call), "calls-add-call"))
++    g_signal_connect_object (g_object_get_data (G_OBJECT (call), "calls-add-call"),
++                             "notify::enabled", G_CALLBACK (update_shortcut),
++                             self, G_CONNECT_SWAPPED);
+ 
+   update_visibility (self);
+   if (!g_object_get_data (G_OBJECT (call), "calls-a22x-context") ||
+@@ -522,6 +555,8 @@ calls_call_window_class_init (CallsCallWindowClass *klass)
+   gtk_widget_class_bind_template_callback (widget_class, show_other_call);
+   gtk_widget_class_bind_template_child (widget_class, CallsCallWindow, reply_sms);
+   gtk_widget_class_bind_template_callback (widget_class, reply_sms_clicked);
++  gtk_widget_class_bind_template_child (widget_class, CallsCallWindow, second_call);
++  gtk_widget_class_bind_template_callback (widget_class, second_call_clicked);
+   gtk_widget_class_bind_template_child (widget_class, CallsCallWindow, call_stack);
+   gtk_widget_class_bind_template_child (widget_class, CallsCallWindow, call_size);
+   gtk_widget_class_bind_template_child (widget_class, CallsCallWindow, call_selector);
+diff --git a/src/calls-main-window.c b/src/calls-main-window.c
+index 8c55e57..b33f2ad 100644
+--- a/src/calls-main-window.c
++++ b/src/calls-main-window.c
+@@ -599,6 +599,17 @@ calls_main_window_dial_choose (CallsMainWindow *self,
+     calls_new_call_box_choose_and_dial (self->new_call, target);
+ }
+ 
++void
++calls_main_window_add_call (CallsMainWindow *self,
++                            CallsOrigin     *origin)
++{
++  g_return_if_fail (CALLS_IS_MAIN_WINDOW (self));
++
++  calls_new_call_box_add_to (self->new_call, origin);
++  adw_view_stack_set_visible_child_name (self->main_stack, "dial-pad");
++  gtk_window_present (GTK_WINDOW (self));
++}
++
+ void
+ calls_main_window_show_accounts_overview (CallsMainWindow *self)
+ {
+diff --git a/src/calls-main-window.h b/src/calls-main-window.h
+index 3f2aa93..b31b4be 100644
+--- a/src/calls-main-window.h
++++ b/src/calls-main-window.h
+@@ -27,6 +27,8 @@
+ 
+ #include <adwaita.h>
+ 
++#include "calls-origin.h"
++
+ G_BEGIN_DECLS
+ 
+ #define CALLS_TYPE_MAIN_WINDOW (calls_main_window_get_type ())
+@@ -43,6 +45,8 @@ void             calls_main_window_dial_contact (CallsMainWindow *self,
+                                                 gboolean         choose);
+ void             calls_main_window_dial_choose (CallsMainWindow *self,
+                                                const char      *target);
++void             calls_main_window_add_call (CallsMainWindow *self,
++                                            CallsOrigin     *origin);
+ void             calls_main_window_show_accounts_overview   (CallsMainWindow *self);
+ 
+ G_END_DECLS
+diff --git a/src/calls-new-call-box.c b/src/calls-new-call-box.c
+index 6095a89..784ffd9 100644
+--- a/src/calls-new-call-box.c
++++ b/src/calls-new-call-box.c
+@@ -73,6 +73,7 @@ struct _CallsNewCallBox {
+   GPtrArray          *choices;
+   CallsOrigin        *selected;
+   CallsOrigin        *session_default;
++  CallsOrigin        *adding;
+   gboolean            rebuilding;
+   gboolean            explicit_choice;
+   gboolean            needs_choice;
+@@ -662,6 +663,7 @@ calls_new_call_box_dispose (GObject *object)
+   g_clear_object (&self->show_line_action);
+   g_clear_object (&self->line_actions);
+   g_clear_object (&self->selected);
++  g_clear_object (&self->adding);
+   g_clear_object (&self->session_default);
+ 
+   g_clear_pointer (&child, gtk_widget_unparent);
+@@ -778,6 +780,21 @@ origin_can_dial (CallsOrigin *origin,
+ }
+ 
+ 
++static gboolean
++origin_can_add (CallsOrigin *origin)
++{
++  g_autoptr (GList) calls = calls_origin_get_calls (origin);
++
++  for (GList *it = calls; it; it = it->next) {
++    GAction *add = g_object_get_data (it->data, "calls-add-call");
++
++    if (add && g_action_get_enabled (add))
++      return TRUE;
++  }
++  return FALSE;
++}
++
++
+ /* An open dialog represents one set of choices. Retire a stale response
+  * without replacing it or re-enabling it on a later registration. */
+ static void
+@@ -1111,6 +1128,15 @@ calls_new_call_box_dial (CallsNewCallBox *self,
+     target = number;
+   }
+ 
++  /* A number for the current conversation belongs to its line, whatever the
++   * default is. The offer lapses with the capability of that call. */
++  origin = g_steal_pointer (&self->adding);
++  if (origin && origin_can_add (origin) && origin_can_dial (origin, target)) {
++    dial_verified_origin (self, origin, target, NULL, VOICE_CONFIRM);
++    return;
++  }
++  g_clear_object (&origin);
++
+   origin = get_origin (self, target);
+   if (!origin) {
+     choose_line (self, target, NULL);
+@@ -1121,6 +1147,25 @@ calls_new_call_box_dial (CallsNewCallBox *self,
+ }
+ 
+ 
++/**
++ * calls_new_call_box_add_to:
++ * @self: the dial pad
++ * @origin: the line of the current conversation
++ *
++ * Use @origin for the next number, while the service still confirms room for
++ * another call next to the conversation.
++ */
++void
++calls_new_call_box_add_to (CallsNewCallBox *self,
++                           CallsOrigin     *origin)
++{
++  g_return_if_fail (CALLS_IS_NEW_CALL_BOX (self));
++  g_return_if_fail (CALLS_IS_ORIGIN (origin));
++
++  g_set_object (&self->adding, origin);
++}
++
++
+ /**
+  * calls_new_call_box_choose_and_dial:
+  * @self: the dial pad that presents the line chooser
+diff --git a/src/calls-new-call-box.h b/src/calls-new-call-box.h
+index 4b29406..0e350d3 100644
+--- a/src/calls-new-call-box.h
++++ b/src/calls-new-call-box.h
+@@ -26,6 +26,7 @@
+ 
+ #include <adwaita.h>
+ #include <gtk/gtk.h>
++#include "calls-origin.h"
+ #include "calls-ussd.h"
+ 
+ G_BEGIN_DECLS
+@@ -53,6 +54,8 @@ void          calls_new_call_box_dial_contact (CallsNewCallBox *self,
+                                                gboolean         choose);
+ void          calls_new_call_box_choose_and_dial (CallsNewCallBox *self,
+                                                   const char      *target);
++void          calls_new_call_box_add_to           (CallsNewCallBox *self,
++                                                    CallsOrigin     *origin);
+ GMenuModel *  calls_new_call_box_get_line_menu    (CallsNewCallBox *self);
+ GActionGroup *calls_new_call_box_get_line_actions (CallsNewCallBox *self);
+ 
+diff --git a/src/calls-ui-call-data.c b/src/calls-ui-call-data.c
+index 23bdec3..f0a3461 100644
+--- a/src/calls-ui-call-data.c
++++ b/src/calls-ui-call-data.c
+@@ -809,6 +809,7 @@ calls_ui_call_data_constructed (GObject *object)
+ {
+   CallsUiCallData *self = CALLS_UI_CALL_DATA (object);
+   GAction *hold;
++  GAction *add;
+   GAction *alert;
+   GVariant *audio;
+ 
+@@ -818,6 +819,10 @@ calls_ui_call_data_constructed (GObject *object)
+   if (hold)
+     g_object_set_data_full (object, "calls-set-held", g_object_ref (hold), g_object_unref);
+ 
++  add = g_object_get_data (G_OBJECT (self->call), "calls-add-call");
++  if (add)
++    g_object_set_data_full (object, "calls-add-call", g_object_ref (add), g_object_unref);
++
+   audio = g_object_get_data (G_OBJECT (self->call), "calls-a22x-audio");
+   if (audio && g_variant_is_of_type (audio, G_VARIANT_TYPE ("(soo)"))) {
+     g_object_set_data_full (object, "calls-a22x-audio",
+diff --git a/src/ui/call-window.ui b/src/ui/call-window.ui
+index c494047..9892b81 100644
+--- a/src/ui/call-window.ui
++++ b/src/ui/call-window.ui
+@@ -87,6 +87,17 @@
+                     </style>
+                   </object>
+                 </property>
++                <child type="end">
++                  <object class="GtkButton" id="second_call">
++                    <property name="visible">False</property>
++                    <property name="icon-name">list-add-symbolic</property>
++                    <property name="tooltip-text" translatable="yes">Add call</property>
++                    <signal name="clicked" handler="second_call_clicked" swapped="yes"/>
++                    <style>
++                      <class name="flat"/>
++                    </style>
++                  </object>
++                </child>
+                 <child type="end">
+                   <object class="GtkButton" id="reply_sms">
+                     <property name="visible">False</property>
+diff --git a/tests/meson.build b/tests/meson.build
+index f622e60..69bc5e8 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -163,6 +163,24 @@ test(
+   depends: [mobile_navigation, compiled],
+ )
+ 
++second_dial = executable(
++  'second-dial',
++  'test-second-dial.c',
++  calls_resources,
++  c_args: ['-DFOR_TESTING'],
++  link_args: test_link_args,
++  pie: true,
++  link_with: [calls_vala, libcalls],
++  dependencies: calls_deps,
++  include_directories: [calls_includes],
++)
++test(
++  'second-dial',
++  second_dial,
++  env: test_env,
++  depends: [second_dial, calls_plugins, plugins_test_depends, compiled],
++)
++
+ history_search = executable(
+   'history-search',
+   'test-history-search.c',
+@@ -263,6 +281,20 @@ missed_call_test = executable(
+ )
+ test('missed-call', missed_call_test, env: test_env, depends: compiled)
+ 
++mm_add_call_test = executable(
++  'mm-add-call',
++  'test-mm-add-call.c',
++  '../plugins/provider/mm/calls-mm-call.c',
++  '../plugins/provider/mm/calls-mm-origin.c',
++  include_directories: [
++    calls_includes,
++    include_directories('../plugins/provider/mm'),
++  ],
++  dependencies: calls_deps + mm_deps,
++  link_with: [calls_vala, libcalls],
++)
++test('mm-add-call', mm_add_call_test, env: test_env)
++
+ foreach t : tests
+   test_name = t[0]
+   test_sources = t[1]
+diff --git a/tests/test-mm-add-call.c b/tests/test-mm-add-call.c
+new file mode 100644
+index 0000000..d0920e3
+--- /dev/null
++++ b/tests/test-mm-add-call.c
+@@ -0,0 +1,277 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++/* One more call on the line of a conversation: offered only while the modem
++ * service confirms room for it, and sent through that line's own origin. */
++#include "calls-mm-origin.h"
++#include "calls-origin.h"
++
++#define MODEM_PATH MM_DBUS_PATH "/Modem/1"
++#define SIM_PATH MM_DBUS_PATH "/SIM/1"
++#define FIRST_PATH MM_DBUS_PATH "/Call/First"
++#define SECOND_PATH MM_DBUS_PATH "/Call/Second"
++
++static const char xml[] =
++  "<node>"
++  " <interface name='" MM_DBUS_INTERFACE_CALL "'>"
++  "  <property name='State' type='i' access='read'/>"
++  "  <property name='StateReason' type='i' access='read'/>"
++  "  <property name='Direction' type='i' access='read'/>"
++  "  <property name='Number' type='s' access='read'/>"
++  " </interface>"
++  "</node>";
++
++typedef struct {
++  MMManager *manager;
++  CallsCall *call;
++  guint      created;
++  gboolean   expired;
++} Fixture;
++
++
++static void
++on_manager (GObject *object, GAsyncResult *result, gpointer user_data)
++{
++  Fixture *f = user_data;
++  g_autoptr (GError) error = NULL;
++
++  f->manager = mm_manager_new_finish (result, &error);
++  g_assert_no_error (error);
++}
++
++
++static gboolean
++on_create (MmGdbusModemVoice     *voice,
++           GDBusMethodInvocation *invocation,
++           GVariant              *properties,
++           Fixture               *f)
++{
++  f->created++;
++  g_dbus_method_invocation_return_dbus_error (invocation, "org.example.Refused", "fixture");
++  return TRUE;
++}
++
++
++static GVariant *
++on_property (GDBusConnection *bus,
++             const char      *sender,
++             const char      *path,
++             const char      *interface,
++             const char      *key,
++             GError         **error,
++             gpointer         user_data)
++{
++  if (g_str_equal (key, "Number"))
++    return g_variant_new_string ("");
++  if (g_str_equal (key, "Direction"))
++    return g_variant_new_int32 (MM_CALL_DIRECTION_OUTGOING);
++  if (g_str_equal (key, "State"))
++    return g_variant_new_int32 (g_str_equal (path, FIRST_PATH) ? MM_CALL_STATE_ACTIVE :
++                                MM_CALL_STATE_DIALING);
++  return g_variant_new_int32 (0);
++}
++
++
++static void
++on_visible (CallsOrigin *origin, CallsCall *call, Fixture *f)
++{
++  if (!f->call)
++    f->call = g_object_ref (call);
++}
++
++
++static void
++tell (GDBusConnection *bus,
++      const char      *path,
++      const char      *interface,
++      const char      *key,
++      GVariant        *value)
++{
++  GVariantBuilder values = G_VARIANT_BUILDER_INIT (G_VARIANT_TYPE_VARDICT);
++  g_autoptr (GError) error = NULL;
++
++  g_variant_builder_add (&values, "{sv}", key, value);
++  g_dbus_connection_emit_signal (bus, NULL, path, "org.freedesktop.DBus.Properties",
++                                 "PropertiesChanged",
++                                 g_variant_new ("(sa{sv}as)", interface, &values, NULL), &error);
++  g_assert_no_error (error);
++}
++
++
++static void
++tell_room (GDBusConnection *bus, gboolean room)
++{
++  tell (bus, MODEM_PATH, MM_DBUS_INTERFACE_MODEM_VOICE, "A22xCanAddCall",
++        g_variant_new_boolean (room));
++}
++
++
++static gboolean
++expire (gpointer data)
++{
++  Fixture *f = data;
++
++  f->expired = TRUE;
++  return G_SOURCE_REMOVE;
++}
++
++
++static gboolean
++offered (Fixture *f)
++{
++  GAction *add = g_object_get_data (G_OBJECT (f->call), "calls-add-call");
++
++  return add && g_action_get_enabled (add);
++}
++
++
++static gboolean
++managed (MMModemVoice *voice)
++{
++  g_autoptr (GVariant) seen =
++    g_dbus_proxy_get_cached_property (G_DBUS_PROXY (voice), "A22xCallManagement");
++
++  return seen != NULL;
++}
++
++
++#define WAIT_FOR(condition) \
++        G_STMT_START { \
++          while (!f.expired && !(condition)) \
++          g_main_context_iteration (NULL, TRUE); \
++          g_assert_false (f.expired); \
++        } G_STMT_END
++
++
++static void
++test_add_call (gconstpointer data)
++{
++  GDBusConnection *bus = (GDBusConnection *) data;
++  g_autoptr (GDBusObjectManagerServer) server = g_dbus_object_manager_server_new (MM_DBUS_PATH);
++  g_autoptr (MmGdbusObjectSkeleton) object = mm_gdbus_object_skeleton_new (MODEM_PATH);
++  g_autoptr (GDBusInterfaceSkeleton) sim = G_DBUS_INTERFACE_SKELETON (mm_gdbus_sim_skeleton_new ());
++  g_autoptr (GDBusNodeInfo) node = NULL;
++  g_autoptr (GDBusObject) proxy = NULL;
++  g_autoptr (MMModemVoice) client = NULL;
++  g_autoptr (CallsMMOrigin) origin = NULL;
++  g_autoptr (GVariant) reply = NULL;
++  g_autoptr (GError) error = NULL;
++  MmGdbusModem *modem = mm_gdbus_modem_skeleton_new ();
++  MmGdbusModemVoice *voice = mm_gdbus_modem_voice_skeleton_new ();
++  const GDBusInterfaceVTable handlers = { .get_property = on_property };
++  const char *none[] = { NULL };
++  const char *one[] = { FIRST_PATH, NULL };
++  const char *two[] = { FIRST_PATH, SECOND_PATH, NULL };
++  Fixture f = { 0 };
++  guint deadline, first, second;
++
++  reply = g_dbus_connection_call_sync (bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
++                                       "org.freedesktop.DBus", "RequestName",
++                                       g_variant_new ("(su)", MM_DBUS_SERVICE, 0u),
++                                       G_VARIANT_TYPE ("(u)"), 0, 3000, NULL, &error);
++  g_assert_no_error (error);
++  mm_gdbus_modem_set_plugin (modem, "a22x");
++  mm_gdbus_modem_set_model (modem, "Fixture");
++  mm_gdbus_modem_set_state (modem, MM_MODEM_STATE_REGISTERED);
++  mm_gdbus_modem_set_unlock_required (modem, MM_MODEM_LOCK_NONE);
++  mm_gdbus_modem_set_sim (modem, SIM_PATH);
++#if MM_CHECK_VERSION (1, 16, 0)
++  {
++    const char *slots[] = { SIM_PATH, NULL };
++
++    mm_gdbus_modem_set_sim_slots (modem, slots);
++    mm_gdbus_modem_set_primary_sim_slot (modem, 1);
++  }
++#endif
++  if (g_object_class_find_property (G_OBJECT_GET_CLASS (sim), "active"))
++    g_object_set (sim, "active", TRUE, NULL);
++  g_dbus_interface_skeleton_export (sim, bus, SIM_PATH, &error);
++  g_assert_no_error (error);
++  mm_gdbus_modem_voice_set_calls (voice, none);
++  g_signal_connect (voice, "handle-create-call", G_CALLBACK (on_create), &f);
++  mm_gdbus_object_skeleton_set_modem (object, modem);
++  mm_gdbus_object_skeleton_set_modem_voice (object, voice);
++  g_dbus_object_manager_server_export (server, G_DBUS_OBJECT_SKELETON (object));
++  g_dbus_object_manager_server_set_connection (server, bus);
++  node = g_dbus_node_info_new_for_xml (xml, &error);
++  g_assert_no_error (error);
++  first = g_dbus_connection_register_object (bus, FIRST_PATH, node->interfaces[0],
++                                             &handlers, &f, NULL, &error);
++  g_assert_no_error (error);
++  second = g_dbus_connection_register_object (bus, SECOND_PATH, node->interfaces[0],
++                                              &handlers, &f, NULL, &error);
++  g_assert_no_error (error);
++
++  deadline = g_timeout_add_seconds (10, expire, &f);
++  mm_manager_new (bus, G_DBUS_OBJECT_MANAGER_CLIENT_FLAGS_DO_NOT_AUTO_START, NULL, on_manager, &f);
++  WAIT_FOR (f.manager);
++  proxy = g_dbus_object_manager_get_object (G_DBUS_OBJECT_MANAGER (f.manager), MODEM_PATH);
++  g_assert_nonnull (proxy);
++  client = mm_object_get_modem_voice (MM_OBJECT (proxy));
++  tell (bus, MODEM_PATH, MM_DBUS_INTERFACE_MODEM_VOICE, "A22xCallManagement",
++        g_variant_new_boolean (TRUE));
++  WAIT_FOR (managed (client));
++  origin = calls_mm_origin_new (MM_OBJECT (proxy), "fixture");
++  g_signal_connect (origin, "call-added", G_CALLBACK (on_visible), &f);
++  WAIT_FOR (calls_origin_is_available (CALLS_ORIGIN (origin)));
++  mm_gdbus_modem_voice_set_calls (voice, one);
++  g_dbus_interface_skeleton_flush (G_DBUS_INTERFACE_SKELETON (voice));
++  mm_gdbus_modem_voice_emit_call_added (voice, FIRST_PATH);
++  WAIT_FOR (f.call && calls_call_get_state (f.call) == CALLS_CALL_STATE_ACTIVE);
++
++  /* An older service without the property offers nothing. */
++  g_assert_false (offered (&f));
++  tell_room (bus, TRUE);
++  WAIT_FOR (offered (&f));
++  calls_origin_dial (CALLS_ORIGIN (origin), "5");
++  WAIT_FOR (f.created == 1);
++
++  /* The offer ends with its confirmation, and with a second call even if the
++   * old confirmation is still cached. */
++  tell_room (bus, FALSE);
++  WAIT_FOR (!offered (&f));
++  tell_room (bus, TRUE);
++  WAIT_FOR (offered (&f));
++  mm_gdbus_modem_voice_set_calls (voice, two);
++  WAIT_FOR (!offered (&f));
++  mm_gdbus_modem_voice_set_calls (voice, one);
++  WAIT_FOR (offered (&f));
++  mm_gdbus_modem_voice_emit_call_deleted (voice, FIRST_PATH);
++  WAIT_FOR (!offered (&f));
++  g_assert_cmpuint (f.created, ==, 1);
++
++  g_source_remove (deadline);
++  calls_mm_origin_retire (origin);
++  g_clear_object (&f.call);
++  g_dbus_connection_unregister_object (bus, second);
++  g_dbus_connection_unregister_object (bus, first);
++  g_dbus_interface_skeleton_unexport (sim);
++  g_dbus_object_manager_server_set_connection (server, NULL);
++  g_object_unref (voice);
++  g_object_unref (modem);
++  g_object_unref (f.manager);
++}
++
++
++int
++main (int argc, char **argv)
++{
++  g_autoptr (GTestDBus) sandbox = NULL;
++  g_autoptr (GDBusConnection) bus = NULL;
++  g_autoptr (GError) error = NULL;
++  int result;
++
++  g_test_init (&argc, &argv, NULL);
++  sandbox = g_test_dbus_new (G_TEST_DBUS_NONE);
++  g_test_dbus_up (sandbox);
++  bus = g_dbus_connection_new_for_address_sync (g_test_dbus_get_bus_address (sandbox),
++                                                G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT |
++                                                G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION,
++                                                NULL, NULL, &error);
++  g_assert_no_error (error);
++  g_test_add_data_func ("/mm/add-call", bus, test_add_call);
++  result = g_test_run ();
++  g_dbus_connection_close_sync (bus, NULL, &error);
++  g_assert_no_error (error);
++  g_clear_object (&bus);
++  g_test_dbus_down (sandbox);
++  return result;
++}
+diff --git a/tests/test-second-dial.c b/tests/test-second-dial.c
+new file mode 100644
+index 0000000..68cbf6b
+--- /dev/null
++++ b/tests/test-second-dial.c
+@@ -0,0 +1,97 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++/* The dial pad for one more call: the number goes to the line of the
++ * conversation, and pause characters never become part of that number. */
++#include "calls-application.h"
++#include "calls-manager.h"
++#include "calls-new-call-box.h"
++#include "calls-plugin-manager.h"
++#include "calls-post-dial.h"
++
++#include <adwaita.h>
++#include <call-ui.h>
++
++
++static CallsCall *
++find_call (CallsOrigin *origin, const char *number)
++{
++  g_autoptr (GList) calls = calls_origin_get_calls (origin);
++
++  for (GList *it = calls; it; it = it->next)
++    if (g_strcmp0 (calls_call_get_id (it->data), number) == 0)
++      return it->data;
++  return NULL;
++}
++
++
++static void
++test_second_dial (void)
++{
++  static const struct {
++    const char *typed;
++    const char *number;
++    const char *rest;
++  } cases[] = {
++    { "+4930001", "+4930001", NULL },
++    { "+4930002,12", "+4930002", ",12" },
++    { "+4930003;34", "+4930003", ";34" },
++    { "+4930004,,1;2", "+4930004", ",,1;2" },
++  };
++  CallsPluginManager *plugins = calls_plugin_manager_get_default ();
++  CallsManager *manager = calls_manager_get_default ();
++  g_autoptr (CallsApplication) app = calls_application_new ();
++  g_autoptr (CallsOrigin) origin = NULL;
++  g_autoptr (CallsNewCallBox) box = NULL;
++  g_autoptr (GSimpleAction) add = g_simple_action_new ("add-call", NULL);
++  g_autoptr (GError) error = NULL;
++  CallsCall *first;
++
++  /* The dial pad listens to its application. No window is needed. */
++  g_application_set_default (G_APPLICATION (app));
++  g_assert_true (calls_plugin_manager_load_plugin (plugins, "dummy", &error));
++  g_assert_no_error (error);
++  origin = g_list_model_get_item (calls_manager_get_origins (manager), 0);
++  g_assert_true (CALLS_IS_ORIGIN (origin));
++  box = g_object_ref_sink (calls_new_call_box_new ());
++
++  calls_origin_dial (origin, "+4930000");
++  first = find_call (origin, "+4930000");
++  g_assert_nonnull (first);
++  g_object_set_data_full (G_OBJECT (first), "calls-add-call", g_object_ref (add), g_object_unref);
++
++  for (guint i = 0; i < G_N_ELEMENTS (cases); i++) {
++    CallsPostDial *pending;
++    CallsCall *second;
++
++    g_test_message ("%s", cases[i].typed);
++    calls_new_call_box_add_to (box, origin);
++    calls_new_call_box_dial (box, cases[i].typed);
++    g_assert_null (find_call (origin, cases[i].rest ? cases[i].typed : "unused"));
++    second = find_call (origin, cases[i].number);
++    g_assert_nonnull (second);
++    pending = g_object_get_data (G_OBJECT (second), "calls-post-dial");
++    if (cases[i].rest)
++      g_assert_cmpstr (calls_post_dial_get_remaining (pending), ==, cases[i].rest);
++    else
++      g_assert_null (pending);
++  }
++
++  /* It was never registered: nothing may ask it for a bus on the way out. */
++  g_application_set_default (NULL);
++  g_assert_true (calls_plugin_manager_unload_plugin (plugins, "dummy", &error));
++  g_assert_no_error (error);
++}
++
++
++int
++main (int argc, char **argv)
++{
++  int result;
++
++  gtk_test_init (&argc, &argv, NULL);
++  adw_init ();
++  cui_init (TRUE);
++  g_test_add_func ("/Calls/second-dial", test_second_dial);
++  result = g_test_run ();
++  cui_uninit ();
++  return result;
++}

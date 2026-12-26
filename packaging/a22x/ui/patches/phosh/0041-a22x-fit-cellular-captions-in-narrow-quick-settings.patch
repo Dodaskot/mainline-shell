@@ -1,0 +1,130 @@
+diff --git a/src/quick-settings.c b/src/quick-settings.c
+index 267ec878aff941e2acca5e076cec8d8da6f85ad7..d02796777281279d8e7891fb2c2aae9c37ca8e34 100644
+--- a/src/quick-settings.c
++++ b/src/quick-settings.c
+@@ -86,6 +86,9 @@ phosh_quick_settings_setup_wwan (PhoshQuickSetting *setting)
+   GtkWidget *label = gtk_label_new (_("Cellular Settings"));
+   const char *target = phosh_quick_setting_get_long_press_action_target (setting);
+
++  gtk_style_context_add_class (gtk_widget_get_style_context (GTK_WIDGET (setting)), "cellular");
++  gtk_style_context_add_class (gtk_widget_get_style_context (primary), "cellular-radio");
++
+   /* Translators: The main button switches the cellular radio, not just data. */
+   atk_object_set_name (gtk_widget_get_accessible (primary), _("Toggle Cellular Radio"));
+   /* Translators: The arrow on the cellular quick setting expands a status page. */
+diff --git a/src/stylesheet/common.css b/src/stylesheet/common.css
+index 370c3bfc683e8836e024c76448e2eddd6d7ab189..516f27d147b66f1ab0efc004312f4e685c871214 100644
+--- a/src/stylesheet/common.css
++++ b/src/stylesheet/common.css
+@@ -160,6 +160,17 @@ phosh-quick-setting button {
+   padding: 8px 12px;
+ }
+
++/* Keep the grid's 150px column threshold even with compact padding. */
++phosh-quick-setting.cellular {
++  min-width: 150px;
++}
++
++/* Make room for the second icon without shrinking the details button. */
++phosh-quick-setting button.cellular-radio {
++  padding-left: 5px;
++  padding-right: 5px;
++}
++
+ phosh-brightness-settings scale {
+   padding-right: 4px;
+ }
+diff --git a/src/wwan-info.c b/src/wwan-info.c
+index c80f13db37df2396ce45c713fd667f81971964ce..19bf781cc2a27ebe036c886ce2c83ee42eab025b 100644
+--- a/src/wwan-info.c
++++ b/src/wwan-info.c
+@@ -430,7 +430,6 @@ update_data_status (PhoshWWanInfo      *self,
+
+   if (!self->data_icon && icon) {
+     self->data_icon = gtk_image_new ();
+-    gtk_widget_set_margin_start (self->data_icon, 4);
+     gtk_box_pack_start (GTK_BOX (self->details), self->data_icon, FALSE, FALSE, 0);
+   }
+   if (self->data_icon) {
+diff --git a/tests/test-wwan-lines.c b/tests/test-wwan-lines.c
+index be4ecd8dd54517535eb171670b0c1f4e8cb8195d..00cb4195610b91765dbbf6dbfe23a7f33a621039 100644
+--- a/tests/test-wwan-lines.c
++++ b/tests/test-wwan-lines.c
+@@ -570,6 +570,32 @@ count_notify (GObject *object, GParamSpec *pspec, guint *counter)
+ }
+
+
++static void
++check_tile_width (PhoshQuickSetting *tile)
++{
++  GtkWidget *primary = phosh_quick_setting_get_primary_button (tile);
++  GtkWidget *arrow = phosh_quick_setting_get_arrow_button (tile);
++  GtkWidget *box = gtk_bin_get_child (GTK_BIN (primary));
++  g_autoptr (GList) children = gtk_container_get_children (GTK_CONTAINER (box));
++  GtkWidget *label = g_list_last (children)->data;
++  GtkAllocation allocation = { .width = (320 - 6) / 2, .height = 40 };
++  int natural;
++
++  gtk_widget_get_preferred_width (GTK_WIDGET (tile), NULL, &natural);
++  g_assert_cmpint (natural, >=, 150);
++
++  /* Reserve 62px for translated captions even with both icons. */
++  phosh_status_icon_set_info (phosh_quick_setting_get_status_icon (tile),
++                              "A long cellular network label");
++  gtk_widget_size_allocate (GTK_WIDGET (tile), &allocation);
++  g_assert_cmpint (gtk_widget_get_allocated_width (label), >=, 62);
++  g_assert_cmpint (gtk_widget_get_allocated_width (primary), >=, 116);
++  g_assert_cmpint (gtk_widget_get_allocated_width (arrow), >=, 40);
++  g_assert_cmpint (gtk_widget_get_allocated_height (primary), >=, 40);
++  g_assert_cmpint (gtk_widget_get_allocated_height (arrow), >=, 40);
++}
++
++
+ static void
+ test_data_tile (void)
+ {
+@@ -577,6 +603,7 @@ test_data_tile (void)
+   TestRadio *fixture = (TestRadio *) radio;
+   g_autoptr (GSimpleActionGroup) actions = g_simple_action_group_new ();
+   g_autoptr (GSimpleAction) launch = g_simple_action_new ("launch-panel", G_VARIANT_TYPE ("(sav)"));
++  g_autoptr (GtkCssProvider) css = NULL;
+   GtkWidget *window, *primary, *arrow, *box, *info, *footer;
+   PhoshQuickSetting *tile;
+   PhoshStatusPage *page;
+@@ -585,6 +612,11 @@ test_data_tile (void)
+   guint notifications = 0;
+
+   gtk_init (NULL, NULL);
++  css = gtk_css_provider_new ();
++  gtk_css_provider_load_from_resource (css, "/mobi/phosh/stylesheet/adwaita-dark.css");
++  gtk_style_context_add_provider_for_screen (gdk_screen_get_default (),
++                                             GTK_STYLE_PROVIDER (css),
++                                             GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+   g_object_set (gtk_settings_get_default (), "gtk-enable-animations", FALSE, NULL);
+   provider = (TestData *) radio;
+   device_known = device_active = FALSE;
+@@ -598,6 +630,7 @@ test_data_tile (void)
+   gtk_widget_insert_action_group (window, "panel", G_ACTION_GROUP (actions));
+
+   info = phosh_wwan_info_new ();
++  phosh_status_icon_set_pixel_size (PHOSH_STATUS_ICON (info), 16);
+   tile = g_object_new (PHOSH_TYPE_QUICK_SETTING, "status-icon", info,
+                        "long-press-action-name", "panel.launch-panel",
+                        "long-press-action-target", "('wwan', [<''>])", NULL);
+@@ -655,6 +688,7 @@ test_data_tile (void)
+   device_active = TRUE;
+   g_signal_emit_by_name (radio, "active-device-changed", TRUE);
+   assert_status (tile, "Mobile data connected", connected);
++  check_tile_width (tile);
+   fixture->states[0] = PHOSH_WWAN_LINE_STATE_OFFLINE;
+   assert_status (tile, "Mobile data status unknown", NULL);
+
+@@ -721,6 +755,8 @@ test_data_tile (void)
+   g_assert_true (gtk_widget_is_sensitive (primary));
+   g_assert_true (gtk_widget_get_visible (arrow));
+   gtk_widget_destroy (window);
++  gtk_style_context_remove_provider_for_screen (gdk_screen_get_default (),
++                                                GTK_STYLE_PROVIDER (css));
+   g_signal_emit_by_name (radio, "lines-changed");
+   g_signal_emit_by_name (radio, "active-device-changed", FALSE);
+   provider = NULL;

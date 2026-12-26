@@ -1,0 +1,26 @@
+From 9116438f55b22cc8ce09a223a8d9223dcabeb0a3 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 01:40:01 +0100
+Subject: [PATCH 3/4] tests: Wait for the deletion of an SMS instead of a fixed
+ time
+
+---
+ tests/mm-alert.c | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/tests/mm-alert.c b/tests/mm-alert.c
+index a6748a0..dfdced1 100644
+--- a/tests/mm-alert.c
++++ b/tests/mm-alert.c
+@@ -489,7 +489,10 @@ test_alerts (gconstpointer data)
+         lines[0].stall_snapshot = FALSE;
+         reply_snapshot (lines, lines[0].snapshot);
+       }
+-      settle (250);
++      /* The second decision, the history write and the deletion cross two
++       * buses and a database thread: wait for them, do not guess a time. */
++      for (guint i = 0; i < 100 && lines[0].deletions < 1; i++)
++        settle (100);
+       g_assert_cmpuint (lines[0].decisions, ==, 2);
+       g_assert_cmpuint (lines[0].deletions, ==, 1);
+       if (swapped)

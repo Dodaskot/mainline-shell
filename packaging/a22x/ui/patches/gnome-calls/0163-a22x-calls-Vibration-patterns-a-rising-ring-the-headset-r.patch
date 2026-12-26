@@ -1,0 +1,2134 @@
+From 2fb41d84e7c3686e0374072b4dbc76ac842e7f73 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 02:46:01 +0100
+Subject: [PATCH 163/163] calls: Vibration patterns, a rising ring, the headset
+ ring and key feedback
+
+feedbackd has one vibration for an incoming call, tied to its sound. Offer
+patterns, a ring that vibrates first and then becomes louder, and a ring in a
+Bluetooth headset, and only there, while the phone itself is silent. Keys get
+a tone and a pulse, which can be switched off separately. Neither changes what
+is sent to the network. All choices are in one new dialog.
+---
+ data/org.gnome.Calls.gschema.xml         |  29 ++
+ po/POTFILES.in                           |   2 +
+ po/de.po                                 |  88 ++++
+ po/uk.po                                 |  88 ++++
+ src/calls-application.c                  |  12 +
+ src/calls-key-feedback.c                 |  65 +++
+ src/calls-key-feedback.h                 |  10 +
+ src/calls-new-call-box.c                 |  11 +
+ src/calls-ring-extra.c                   | 496 +++++++++++++++++++++
+ src/calls-ring-extra.h                   |  45 ++
+ src/calls-ringer.c                       |  67 ++-
+ src/calls-sound-settings.c               | 151 +++++++
+ src/calls-sound-settings.h               |  11 +
+ src/calls-ui-call-data.c                 |   2 +
+ src/meson.build                          |   4 +
+ src/ui/main-window.ui                    |   4 +
+ src/ui/new-call-box.ui                   |   1 +
+ subprojects/libcall-ui/src/cui-dialpad.c |  15 +
+ subprojects/libcall-ui/src/cui-keypad.c  |  17 +
+ tests/meson.build                        |  15 +
+ tests/mock/lfb/libfeedback.c             |   7 +
+ tests/mock/lfb/libfeedback.h             |   1 +
+ tests/test-e2e-look.c                    |   4 +
+ tests/test-ring-extra.c                  | 537 +++++++++++++++++++++++
+ 24 files changed, 1678 insertions(+), 4 deletions(-)
+ create mode 100644 src/calls-key-feedback.c
+ create mode 100644 src/calls-key-feedback.h
+ create mode 100644 src/calls-ring-extra.c
+ create mode 100644 src/calls-ring-extra.h
+ create mode 100644 src/calls-sound-settings.c
+ create mode 100644 src/calls-sound-settings.h
+ create mode 100644 tests/test-ring-extra.c
+
+diff --git a/data/org.gnome.Calls.gschema.xml b/data/org.gnome.Calls.gschema.xml
+index 7e29993..45ea35a 100644
+--- a/data/org.gnome.Calls.gschema.xml
++++ b/data/org.gnome.Calls.gschema.xml
+@@ -68,6 +68,35 @@
+       <description>Repeat a quiet tone every ten seconds while the other side holds the call.</description>
+     </key>
+ 
++    <key name="ring-vibration" type="s">
++      <default>'default'</default>
++      <summary>Vibration pattern of an incoming call</summary>
++      <description>The name of a pattern: default, long, short, heartbeat, waltz or none. An unknown name is the default pattern.</description>
++    </key>
++
++    <key name="ring-rising" type="b">
++      <default>false</default>
++      <summary>Vibrate first, then ring louder</summary>
++      <description>An incoming call vibrates for five seconds, then the ring sound rises from silence. It has no effect without a vibration.</description>
++    </key>
++
++    <key name="ring-headset-when-silent" type="b">
++      <default>true</default>
++      <summary>Ring in the headset while the phone is silent</summary>
++      <description>Play the ring sound in a connected Bluetooth headset, and only there, when the profile of the phone allows no sound.</description>
++    </key>
++
++    <key name="keypad-sound" type="b">
++      <default>true</default>
++      <summary>Tones of the keys on this phone</summary>
++      <description>It does not change the tones which are sent in a call.</description>
++    </key>
++
++    <key name="keypad-vibration" type="b">
++      <default>true</default>
++      <summary>Short vibration for each key</summary>
++    </key>
++
+     <key name="country-code" type="s">
+       <default>''</default>
+       <summary>The country code as reported by the modem</summary>
+diff --git a/po/POTFILES.in b/po/POTFILES.in
+index 9121a86..755ad65 100644
+--- a/po/POTFILES.in
++++ b/po/POTFILES.in
+@@ -20,6 +20,8 @@ src/calls-emergency-dial.c
+ src/calls-main-window.c
+ src/calls-notifier.c
+ src/calls-speed-dial.c
++src/calls-ring-extra.c
++src/calls-sound-settings.c
+ src/calls-speed-dial-ui.c
+ src/calls-sms-reply.c
+ src/ui/account-overview.ui
+diff --git a/po/de.po b/po/de.po
+index f01f560..8e6391c 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -1217,3 +1217,91 @@ msgstr "Häufige Kontakte"
+ #: src/ui/main-window.ui
+ msgid "Show _Frequent Contacts"
+ msgstr "_Häufige Kontakte anzeigen"
++
++#: src/calls-ring-extra.c
++msgid "Standard"
++msgstr "Standard"
++
++#: src/calls-ring-extra.c
++msgid "Long"
++msgstr "Lang"
++
++#: src/calls-ring-extra.c
++msgid "Short"
++msgstr "Kurz"
++
++#: src/calls-ring-extra.c
++msgid "Heartbeat"
++msgstr "Herzschlag"
++
++#: src/calls-ring-extra.c
++msgid "Waltz"
++msgstr "Walzer"
++
++#: src/calls-ring-extra.c
++msgid "No vibration"
++msgstr "Keine Vibration"
++
++#: src/calls-sound-settings.c
++msgid "Incoming Calls"
++msgstr "Eingehende Anrufe"
++
++#: src/calls-sound-settings.c
++msgid "Vibration"
++msgstr "Vibration"
++
++#: src/calls-sound-settings.c
++msgid "Vibrate First, Then Ring Louder"
++msgstr "Erst vibrieren, dann lauter klingeln"
++
++#: src/calls-sound-settings.c
++msgid "The ring starts quietly after five seconds"
++msgstr "Der Klingelton beginnt leise nach fünf Sekunden"
++
++#: src/calls-sound-settings.c
++msgid "Ring in the Bluetooth Headset"
++msgstr "Im Bluetooth-Headset klingeln"
++
++#: src/calls-sound-settings.c
++msgid "Also when the phone itself is silent"
++msgstr "Auch wenn das Telefon selbst stumm ist"
++
++#: src/calls-sound-settings.c
++msgid "During Calls"
++msgstr "Während des Anrufs"
++
++#: src/calls-sound-settings.c
++msgid "Tone When the Other Phone Rings"
++msgstr "Ton, wenn es bei der Gegenseite klingelt"
++
++#: src/calls-sound-settings.c
++msgid "Tone at the End of a Call"
++msgstr "Ton am Ende eines Anrufs"
++
++#: src/calls-sound-settings.c
++msgid "Tone While the Other Party Holds the Call"
++msgstr "Ton, solange die Gegenseite den Anruf hält"
++
++#: src/calls-sound-settings.c
++msgid "Keypad"
++msgstr "Tastenfeld"
++
++#: src/calls-sound-settings.c
++msgid "Key Tones"
++msgstr "Tastentöne"
++
++#: src/calls-sound-settings.c
++msgid "The other party always gets the tones"
++msgstr "Die Gegenseite erhält die Töne immer"
++
++#: src/calls-sound-settings.c
++msgid "Key Vibration"
++msgstr "Tastenvibration"
++
++#: src/calls-sound-settings.c
++msgid "Sounds and Vibration"
++msgstr "Töne und Vibration"
++
++#: src/ui/main-window.ui
++msgid "_Sounds and Vibration"
++msgstr "_Töne und Vibration"
+diff --git a/po/uk.po b/po/uk.po
+index d003c78..ca7b581 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -1290,3 +1290,91 @@ msgstr "Часті контакти"
+ #: src/ui/main-window.ui
+ msgid "Show _Frequent Contacts"
+ msgstr "Показувати _часті контакти"
++
++#: src/calls-ring-extra.c
++msgid "Standard"
++msgstr "Стандартна"
++
++#: src/calls-ring-extra.c
++msgid "Long"
++msgstr "Довга"
++
++#: src/calls-ring-extra.c
++msgid "Short"
++msgstr "Коротка"
++
++#: src/calls-ring-extra.c
++msgid "Heartbeat"
++msgstr "Серцебиття"
++
++#: src/calls-ring-extra.c
++msgid "Waltz"
++msgstr "Вальс"
++
++#: src/calls-ring-extra.c
++msgid "No vibration"
++msgstr "Без вібрації"
++
++#: src/calls-sound-settings.c
++msgid "Incoming Calls"
++msgstr "Вхідні дзвінки"
++
++#: src/calls-sound-settings.c
++msgid "Vibration"
++msgstr "Вібрація"
++
++#: src/calls-sound-settings.c
++msgid "Vibrate First, Then Ring Louder"
++msgstr "Спершу вібрація, потім гучніше"
++
++#: src/calls-sound-settings.c
++msgid "The ring starts quietly after five seconds"
++msgstr "Мелодія тихо починається за п’ять секунд"
++
++#: src/calls-sound-settings.c
++msgid "Ring in the Bluetooth Headset"
++msgstr "Дзвінок у гарнітурі Bluetooth"
++
++#: src/calls-sound-settings.c
++msgid "Also when the phone itself is silent"
++msgstr "Також коли сам телефон беззвучний"
++
++#: src/calls-sound-settings.c
++msgid "During Calls"
++msgstr "Під час розмови"
++
++#: src/calls-sound-settings.c
++msgid "Tone When the Other Phone Rings"
++msgstr "Сигнал, коли в іншого пішов дзвінок"
++
++#: src/calls-sound-settings.c
++msgid "Tone at the End of a Call"
++msgstr "Сигнал після завершення розмови"
++
++#: src/calls-sound-settings.c
++msgid "Tone While the Other Party Holds the Call"
++msgstr "Сигнал, поки співрозмовник утримує дзвінок"
++
++#: src/calls-sound-settings.c
++msgid "Keypad"
++msgstr "Клавіші"
++
++#: src/calls-sound-settings.c
++msgid "Key Tones"
++msgstr "Звук клавіш"
++
++#: src/calls-sound-settings.c
++msgid "The other party always gets the tones"
++msgstr "Співрозмовник отримує тони завжди"
++
++#: src/calls-sound-settings.c
++msgid "Key Vibration"
++msgstr "Вібрація клавіш"
++
++#: src/calls-sound-settings.c
++msgid "Sounds and Vibration"
++msgstr "Звуки й вібрація"
++
++#: src/ui/main-window.ui
++msgid "_Sounds and Vibration"
++msgstr "_Звуки й вібрація"
+diff --git a/src/calls-application.c b/src/calls-application.c
+index 62027e6..806b5cb 100644
+--- a/src/calls-application.c
++++ b/src/calls-application.c
+@@ -45,6 +45,7 @@
+ #include "calls-record-store.h"
+ #include "calls-call-cues.h"
+ #include "calls-ringer.h"
++#include "calls-sound-settings.h"
+ #include "version.h"
+ 
+ #include <adwaita.h>
+@@ -488,6 +489,16 @@ call_keys_action (GSimpleAction *action,
+ }
+ 
+ 
++static void
++show_sounds (GSimpleAction *action,
++             GVariant      *parameter,
++             gpointer       user_data)
++{
++  calls_sound_settings_present (
++    GTK_WIDGET (gtk_application_get_active_window (GTK_APPLICATION (user_data))));
++}
++
++
+ static void
+ post_dial_confirm_action (GSimpleAction *action,
+                           GVariant      *parameter,
+@@ -521,6 +532,7 @@ static const GActionEntry actions[] =
+   { "post-dial-confirm", post_dial_confirm_action, "s" },
+   /* TODO About dialog { "about", show_about, NULL}, */
+   { "accounts", show_accounts, NULL },
++  { "sounds", show_sounds, NULL },
+ };
+ 
+ 
+diff --git a/src/calls-key-feedback.c b/src/calls-key-feedback.c
+new file mode 100644
+index 0000000..596f94d
+--- /dev/null
++++ b/src/calls-key-feedback.c
+@@ -0,0 +1,65 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * The tone and the pulse of a key on this phone. Neither has anything to do
++ * with the tone which a call sends to the network: that one is sent once per
++ * key, whatever is chosen here. feedbackd applies the profile of the phone. */
++#define G_LOG_DOMAIN "CallsKeyFeedback"
++
++#include "calls-config.h"
++
++#include "calls-call-cues.h"
++#include "calls-key-feedback.h"
++
++#include <gio/gio.h>
++#include <string.h>
++
++
++static char *
++key_sound (char key)
++{
++  g_autofree char *name = NULL;
++
++  if (key == '*')
++    name = g_strdup ("key-star");
++  else if (key == '#')
++    name = g_strdup ("key-hash");
++  else
++    name = g_strdup_printf ("key-%c", g_ascii_tolower (key));
++  return calls_call_cues_dup_sound (name);
++}
++
++
++/**
++ * calls_key_feedback:
++ * @key: the accepted key, one of 0-9, A-D, * and #
++ *
++ * Call it once for each accepted press. The two settings are read each time,
++ * so a change applies to the next key.
++ */
++void
++calls_key_feedback (char key)
++{
++  g_autoptr (GSettings) settings = NULL;
++
++  if (!key || !strchr ("0123456789ABCDabcd*#", key) || !lfb_is_initted ())
++    return;
++
++  settings = g_settings_new ("org.gnome.Calls");
++  if (g_settings_get_boolean (settings, "keypad-sound")) {
++    g_autofree char *path = key_sound (key);
++
++    if (path) {
++      g_autoptr (LfbEvent) sound = lfb_event_new ("x-gnome-calls-key");
++
++      lfb_event_set_sound_file (sound, path);
++      calls_call_cues_fire (sound);
++    }
++  }
++  if (g_settings_get_boolean (settings, "keypad-vibration")) {
++    /* The quiet profile of the theme has only the pulse for this event. */
++    g_autoptr (LfbEvent) pulse = lfb_event_new ("button-pressed");
++
++    lfb_event_set_feedback_profile (pulse, "quiet");
++    calls_call_cues_fire (pulse);
++  }
++}
+diff --git a/src/calls-key-feedback.h b/src/calls-key-feedback.h
+new file mode 100644
+index 0000000..75cf63b
+--- /dev/null
++++ b/src/calls-key-feedback.h
+@@ -0,0 +1,10 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#pragma once
++
++#include <glib.h>
++
++G_BEGIN_DECLS
++
++void calls_key_feedback (char key);
++
++G_END_DECLS
+diff --git a/src/calls-new-call-box.c b/src/calls-new-call-box.c
+index bbd4947..74b4e97 100644
+--- a/src/calls-new-call-box.c
++++ b/src/calls-new-call-box.c
+@@ -28,6 +28,7 @@
+ #include "calls-call-cues.h"
+ #include "calls-emergency-call-types.h"
+ #include "calls-emergency-dial.h"
++#include "calls-key-feedback.h"
+ #include "calls-main-window.h"
+ #include "calls-manager.h"
+ #include "calls-message-source.h"
+@@ -442,6 +443,15 @@ dialpad_dialed_cb (CuiDialpad      *dialpad,
+ }
+ 
+ 
++static void
++dialpad_key_clicked_cb (CallsNewCallBox *self,
++                        guint            key,
++                        CuiDialpad      *dialpad)
++{
++  calls_key_feedback ((char) key);
++}
++
++
+ /* Long press on a digit dials its speed dial entry while nothing is typed.
+  * With a number in progress it never starts a call: it offers to store that
+  * number for the digit. */
+@@ -706,6 +716,7 @@ calls_new_call_box_class_init (CallsNewCallBoxClass *klass)
+   gtk_widget_class_bind_template_child (widget_class, CallsNewCallBox, result);
+   gtk_widget_class_bind_template_callback (widget_class, dialpad_dialed_cb);
+   gtk_widget_class_bind_template_callback (widget_class, dialpad_digit_long_pressed_cb);
++  gtk_widget_class_bind_template_callback (widget_class, dialpad_key_clicked_cb);
+   gtk_widget_class_bind_template_callback (widget_class, dial_result_clicked_cb);
+   gtk_widget_class_bind_template_callback (widget_class, notify_selected_index_cb);
+   gtk_widget_class_bind_template_callback (widget_class, voice_default_changed_cb);
+diff --git a/src/calls-ring-extra.c b/src/calls-ring-extra.c
+new file mode 100644
+index 0000000..ecea045
+--- /dev/null
++++ b/src/calls-ring-extra.c
+@@ -0,0 +1,496 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * What feedbackd cannot do for the ring of a call: a vibration pattern the
++ * user chose, a sound which becomes louder after the vibration, and a sound
++ * in the headset while the phone itself stays silent. */
++#define G_LOG_DOMAIN "CallsRingExtra"
++
++#include "calls-config.h"
++
++#include "calls-ring-extra.h"
++
++#include <gio/gio.h>
++#include <glib/gi18n.h>
++#include <gst/gst.h>
++
++#define LIBFEEDBACK_USE_UNSTABLE_API
++#include <libfeedback.h>
++
++/* As the ramping ringer of Android: vibrate, then five seconds of rising. */
++#define RAMP_DELAY_MS 5000
++#define RAMP_RISE_MS  5000
++#define RAMP_STEP_MS  100
++
++static const CallsVibration vibrations[] = {
++  { "default", N_("Standard"), { 0 } },
++  { "long", N_("Long"), { 1.0, 1500, 0, 1000 } },
++  { "short", N_("Short"), { 1.0, 250, 0, 750 } },
++  { "heartbeat", N_("Heartbeat"), { 0.6, 120, 0, 100, 1.0, 200, 0, 900 } },
++  { "waltz", N_("Waltz"), { 1.0, 400, 0, 150, 0.5, 150, 0, 150, 0.5, 150, 0, 700 } },
++  { "none", N_("No vibration"), { 0 } },
++};
++
++struct _CallsRingExtra {
++  GObject               parent_instance;
++
++  GSettings            *settings;
++  const CallsVibration *vibration;
++  guint                 vibration_timer;
++
++  char                 *uri;
++  GstElement           *player;
++  guint                 bus_watch;
++  guint                 ramp_timer;
++  guint                 ramp_step;
++
++  GstDeviceMonitor     *monitor;
++  guint                 monitor_watch;
++  char                 *device_name;   /* the headset that plays now */
++};
++
++G_DEFINE_TYPE (CallsRingExtra, calls_ring_extra, G_TYPE_OBJECT)
++
++
++/**
++ * calls_vibration_get:
++ * @index: position in the list for the user
++ *
++ * Returns: (nullable): the pattern, or %NULL past the end
++ */
++const CallsVibration *
++calls_vibration_get (guint index)
++{
++  return index < G_N_ELEMENTS (vibrations) ? &vibrations[index] : NULL;
++}
++
++
++const CallsVibration *
++calls_vibration_find (const char *name)
++{
++  for (guint i = 0; i < G_N_ELEMENTS (vibrations); i++) {
++    if (g_strcmp0 (vibrations[i].name, name) == 0)
++      return &vibrations[i];
++  }
++  /* A value of a newer version. */
++  return &vibrations[0];
++}
++
++
++/* Whether the phone moves at all. Without that nothing can come after it. */
++gboolean
++calls_vibration_pulses (const CallsVibration *vibration)
++{
++  return g_strcmp0 (vibration->name, "none") != 0;
++}
++
++
++static void
++vibrate (const CallsVibration *vibration)
++{
++  GDBusProxy *proxy = lfb_is_initted () ? G_DBUS_PROXY (lfb_get_proxy ()) : NULL;
++  GVariantBuilder pattern;
++
++  if (!proxy)
++    return;
++
++  g_variant_builder_init (&pattern, G_VARIANT_TYPE ("a(du)"));
++  for (guint i = 0; vibration && i + 1 < G_N_ELEMENTS (vibration->steps); i += 2) {
++    if (vibration->steps[i + 1] > 0)
++      g_variant_builder_add (&pattern, "(du)", vibration->steps[i],
++                             (guint32) vibration->steps[i + 1]);
++  }
++  /* Without a motor the interface is not there. The ring does not need it. */
++  g_dbus_connection_call (g_dbus_proxy_get_connection (proxy), "org.sigxcpu.Feedback",
++                          "/org/sigxcpu/Feedback", "org.sigxcpu.Feedback.Haptic", "Vibrate",
++                          g_variant_new ("(s@a(du))", APP_ID, g_variant_builder_end (&pattern)),
++                          G_VARIANT_TYPE ("(b)"), G_DBUS_CALL_FLAGS_NONE, 1000, NULL, NULL, NULL);
++}
++
++
++static guint
++vibration_length (const CallsVibration *vibration)
++{
++  double length = 0;
++
++  for (guint i = 1; i < G_N_ELEMENTS (vibration->steps); i += 2)
++    length += vibration->steps[i];
++  return (guint) length;
++}
++
++
++/* The pattern once, for a choice in the settings. */
++void
++calls_vibration_play (const CallsVibration *vibration)
++{
++  static const CallsVibration standard = { NULL, NULL, { 0.5, 1000 } };
++
++  if (calls_vibration_pulses (vibration))
++    vibrate (vibration_length (vibration) ? vibration : &standard);
++}
++
++
++void
++calls_vibration_stop (void)
++{
++  vibrate (NULL);
++}
++
++
++static gboolean
++on_vibration (gpointer data)
++{
++  CallsRingExtra *self = data;
++
++  vibrate (self->vibration);
++  return G_SOURCE_CONTINUE;
++}
++
++
++static void
++start_vibration (CallsRingExtra       *self,
++                 const CallsVibration *vibration)
++{
++  static const CallsVibration standard = { NULL, NULL, { 0.5, 1000, 0, 1000 } };
++
++  if (!calls_vibration_pulses (vibration))
++    return;
++  self->vibration = vibration_length (vibration) ? vibration : &standard;
++  vibrate (self->vibration);
++  self->vibration_timer = g_timeout_add (vibration_length (self->vibration), on_vibration, self);
++}
++
++
++static void
++stop_player (CallsRingExtra *self)
++{
++  g_clear_handle_id (&self->ramp_timer, g_source_remove);
++  g_clear_handle_id (&self->bus_watch, g_source_remove);
++  if (self->player)
++    gst_element_set_state (self->player, GST_STATE_NULL);
++  g_clear_object (&self->player);
++  g_clear_pointer (&self->device_name, g_free);
++}
++
++
++static gboolean
++on_player_message (GstBus     *bus,
++                   GstMessage *message,
++                   gpointer    data)
++{
++  CallsRingExtra *self = data;
++
++  if (GST_MESSAGE_TYPE (message) == GST_MESSAGE_EOS) {
++    gst_element_seek_simple (self->player, GST_FORMAT_TIME,
++                             GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_KEY_UNIT, 0);
++  } else if (GST_MESSAGE_TYPE (message) == GST_MESSAGE_ERROR) {
++    g_autoptr (GError) error = NULL;
++
++    gst_message_parse_error (message, &error, NULL);
++    g_warning ("Ring sound: %s", error->message);
++    self->bus_watch = 0;
++    stop_player (self);
++    return G_SOURCE_REMOVE;
++  }
++  return G_SOURCE_CONTINUE;
++}
++
++
++static gboolean
++start_player (CallsRingExtra *self,
++              GstElement     *sink,
++              double          volume)
++{
++  g_autoptr (GstBus) bus = NULL;
++
++  stop_player (self);
++  self->player = gst_element_factory_make ("playbin", NULL);
++  if (!self->player) {
++    g_warning ("No player for the ring sound");
++    if (sink)
++      gst_object_unref (gst_object_ref_sink (sink));
++    return FALSE;
++  }
++  gst_object_ref_sink (self->player);
++  g_object_set (self->player, "uri", self->uri, "volume", volume, NULL);
++  if (sink)
++    g_object_set (self->player, "audio-sink", sink, NULL);
++  bus = gst_element_get_bus (self->player);
++  self->bus_watch = gst_bus_add_watch (bus, on_player_message, self);
++  gst_element_set_state (self->player, GST_STATE_PLAYING);
++  return TRUE;
++}
++
++
++static gboolean
++on_ramp (gpointer data)
++{
++  CallsRingExtra *self = data;
++  double part = MIN (1.0, (double) ++self->ramp_step * RAMP_STEP_MS / RAMP_RISE_MS);
++
++  /* Loudness is heard on a cubic scale. */
++  g_object_set (self->player, "volume", part * part * part, NULL);
++  if (part < 1.0)
++    return G_SOURCE_CONTINUE;
++  self->ramp_timer = 0;
++  return G_SOURCE_REMOVE;
++}
++
++
++static gboolean
++on_ramp_begins (gpointer data)
++{
++  CallsRingExtra *self = data;
++
++  self->ramp_timer = 0;
++  self->ramp_step = 0;
++  if (start_player (self, NULL, 0.0))
++    self->ramp_timer = g_timeout_add (RAMP_STEP_MS, on_ramp, self);
++  return G_SOURCE_REMOVE;
++}
++
++
++/* Only a Bluetooth device which says that it is worn on the ears. The speaker
++ * of the phone, a loudspeaker or a car must never ring in silence. The wired
++ * jack shares its output with the speaker of the phone, so it does not count. */
++static gboolean
++is_headset (GstDevice *device)
++{
++  static const char * const keys[] = {
++    "device.form_factor", "device.form-factor", "api.bluez5.icon",
++    "device.icon_name", "device.icon-name",
++  };
++  g_autoptr (GstStructure) props = gst_device_get_properties (device);
++
++  if (!props || g_strcmp0 (gst_structure_get_string (props, "device.api"), "bluez5") != 0)
++    return FALSE;
++  for (guint i = 0; i < G_N_ELEMENTS (keys); i++) {
++    const char *kind = gst_structure_get_string (props, keys[i]);
++
++    if (kind)
++      return g_str_has_suffix (kind, "headset") || g_str_has_suffix (kind, "headphone") ||
++             g_str_has_suffix (kind, "headphones");
++  }
++  return FALSE;
++}
++
++
++static void
++play_in_headset (CallsRingExtra *self)
++{
++  GList *devices = gst_device_monitor_get_devices (self->monitor);
++
++  for (GList *it = devices; it && !self->player; it = it->next) {
++    if (is_headset (it->data)) {
++      GstElement *sink = gst_device_create_element (it->data, NULL);
++
++      if (sink && start_player (self, sink, 1.0))
++        self->device_name = gst_object_get_name (GST_OBJECT (it->data));
++    }
++  }
++  g_list_free_full (devices, gst_object_unref);
++}
++
++
++static gboolean
++on_device (GstBus     *bus,
++           GstMessage *message,
++           gpointer    data)
++{
++  CallsRingExtra *self = data;
++  GstDevice *device = NULL;
++
++  if (GST_MESSAGE_TYPE (message) == GST_MESSAGE_DEVICE_ADDED) {
++    if (!self->player)
++      play_in_headset (self);
++  } else if (GST_MESSAGE_TYPE (message) == GST_MESSAGE_DEVICE_REMOVED) {
++    gst_message_parse_device_removed (message, &device);
++    if (device) {
++      g_autofree char *name = gst_object_get_name (GST_OBJECT (device));
++
++      /* Without its device the sound must not move to the speaker. */
++      if (g_strcmp0 (name, self->device_name) == 0) {
++        stop_player (self);
++        play_in_headset (self);
++      }
++      gst_object_unref (device);
++    }
++  }
++  return G_SOURCE_CONTINUE;
++}
++
++
++static void
++watch_headsets (CallsRingExtra *self)
++{
++  g_autoptr (GstBus) bus = NULL;
++
++  self->monitor = gst_device_monitor_new ();
++  gst_device_monitor_add_filter (self->monitor, "Audio/Sink", NULL);
++  bus = gst_device_monitor_get_bus (self->monitor);
++  self->monitor_watch = gst_bus_add_watch (bus, on_device, self);
++  if (gst_device_monitor_start (self->monitor))
++    play_in_headset (self);
++}
++
++
++/* The default ring as a file, from the sound theme of the desktop. */
++static char *
++theme_ring (void)
++{
++  static const char * const names[] = { "oga", "ogg", "wav" };
++  GSettingsSchemaSource *source = g_settings_schema_source_get_default ();
++  g_autoptr (GSettingsSchema) schema =
++    source ? g_settings_schema_source_lookup (source, "org.gnome.desktop.sound", TRUE) : NULL;
++  g_autofree char *theme = NULL;
++  const char *themes[] = { NULL, "freedesktop" };
++  const char * const *dirs = g_get_system_data_dirs ();
++
++  if (schema) {
++    g_autoptr (GSettings) sound = g_settings_new ("org.gnome.desktop.sound");
++
++    theme = g_settings_get_string (sound, "theme-name");
++  }
++  themes[0] = theme;
++  for (guint t = 0; t < G_N_ELEMENTS (themes); t++) {
++    for (guint d = 0; themes[t] && *themes[t] && dirs[d]; d++) {
++      for (guint n = 0; n < G_N_ELEMENTS (names); n++) {
++        g_autofree char *file = g_strdup_printf ("phone-incoming-call.%s", names[n]);
++        g_autofree char *path = g_build_filename (dirs[d], "sounds", themes[t], "stereo", file, NULL);
++
++        if (g_file_test (path, G_FILE_TEST_IS_REGULAR))
++          return g_steal_pointer (&path);
++      }
++    }
++  }
++  return NULL;
++}
++
++
++/**
++ * calls_ring_extra_start:
++ * @self: the extras
++ * @profile: the profile of the phone: full, quiet or silent
++ * @sound: (nullable): the ring sound of the SIM card, or %NULL for the default
++ * @silent_line: the user wants no sound for this SIM card
++ * @vibrate: the user wants a vibration for this SIM card
++ * @file: (out) (nullable) (transfer full): the sound for feedbackd
++ *
++ * Returns: what is left for feedbackd to do
++ */
++CallsRingPlan
++calls_ring_extra_start (CallsRingExtra *self,
++                        const char     *profile,
++                        const char     *sound,
++                        gboolean        silent_line,
++                        gboolean        vibrate_line,
++                        char          **file)
++{
++  g_autofree char *name = NULL;
++  g_autofree char *path = NULL;
++  const CallsVibration *vibration;
++  gboolean full, ramp, own;
++
++  g_return_val_if_fail (CALLS_IS_RING_EXTRA (self), CALLS_RING_PLAN_THEME);
++
++  calls_ring_extra_stop (self);
++  *file = NULL;
++  name = g_settings_get_string (self->settings, "ring-vibration");
++  vibration = calls_vibration_find (name);
++  own = g_strcmp0 (vibration->name, "default") != 0;
++  path = sound ? g_strdup (sound) : theme_ring ();
++  g_clear_pointer (&self->uri, g_free);
++  if (path)
++    self->uri = g_filename_to_uri (path, NULL, NULL);
++  full = g_strcmp0 (profile, "full") == 0;
++
++  if (!full && !silent_line && self->uri && gst_is_initialized () &&
++      g_settings_get_boolean (self->settings, "ring-headset-when-silent"))
++    watch_headsets (self);
++
++  if (g_strcmp0 (profile, "silent") == 0)
++    return CALLS_RING_PLAN_THEME;  /* a light, at most */
++
++  ramp = full && !silent_line && vibrate_line && calls_vibration_pulses (vibration) &&
++         self->uri && gst_is_initialized () &&
++         g_settings_get_boolean (self->settings, "ring-rising");
++  if (!own && !ramp)
++    return CALLS_RING_PLAN_THEME;
++  /* The theme couples the sound with its vibration. Without a file for the
++   * sound alone the theme keeps both, so a call is never without a ring. */
++  if (full && !silent_line && !self->uri)
++    return CALLS_RING_PLAN_THEME;
++
++  if (vibrate_line)
++    start_vibration (self, vibration);
++  if (ramp) {
++    self->ramp_timer = g_timeout_add (RAMP_DELAY_MS, on_ramp_begins, self);
++    return CALLS_RING_PLAN_NONE;
++  }
++  if (!full || silent_line)
++    return CALLS_RING_PLAN_NONE;
++  *file = g_steal_pointer (&path);
++  return CALLS_RING_PLAN_SOUND;
++}
++
++
++/**
++ * calls_ring_extra_stop:
++ * @self: the extras
++ *
++ * No sound, no vibration and no timer is left afterwards.
++ */
++void
++calls_ring_extra_stop (CallsRingExtra *self)
++{
++  g_return_if_fail (CALLS_IS_RING_EXTRA (self));
++
++  if (self->monitor) {
++    g_clear_handle_id (&self->monitor_watch, g_source_remove);
++    gst_device_monitor_stop (self->monitor);
++    g_clear_object (&self->monitor);
++  }
++  stop_player (self);
++  if (self->vibration_timer) {
++    g_clear_handle_id (&self->vibration_timer, g_source_remove);
++    calls_vibration_stop ();
++  }
++  self->vibration = NULL;
++}
++
++
++static void
++calls_ring_extra_dispose (GObject *object)
++{
++  CallsRingExtra *self = CALLS_RING_EXTRA (object);
++
++  calls_ring_extra_stop (self);
++  g_clear_pointer (&self->uri, g_free);
++  g_clear_object (&self->settings);
++
++  G_OBJECT_CLASS (calls_ring_extra_parent_class)->dispose (object);
++}
++
++
++static void
++calls_ring_extra_class_init (CallsRingExtraClass *klass)
++{
++  G_OBJECT_CLASS (klass)->dispose = calls_ring_extra_dispose;
++}
++
++
++static void
++calls_ring_extra_init (CallsRingExtra *self)
++{
++  g_autoptr (GError) error = NULL;
++
++  self->settings = g_settings_new ("org.gnome.Calls");
++  if (!gst_is_initialized () && !gst_init_check (NULL, NULL, &error))
++    g_warning ("No sound framework: %s", error->message);
++}
++
++
++CallsRingExtra *
++calls_ring_extra_new (void)
++{
++  return g_object_new (CALLS_TYPE_RING_EXTRA, NULL);
++}
+diff --git a/src/calls-ring-extra.h b/src/calls-ring-extra.h
+new file mode 100644
+index 0000000..64a6bb6
+--- /dev/null
++++ b/src/calls-ring-extra.h
+@@ -0,0 +1,45 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#pragma once
++
++#include <glib-object.h>
++
++G_BEGIN_DECLS
++
++typedef struct {
++  const char *name;            /* the value of the setting */
++  const char *label;           /* translatable */
++  double      steps[12];       /* pairs of strength and milliseconds, 0 ms ends */
++} CallsVibration;
++
++const CallsVibration *calls_vibration_get      (guint index);
++const CallsVibration *calls_vibration_find     (const char *name);
++gboolean              calls_vibration_pulses   (const CallsVibration *vibration);
++void                  calls_vibration_play     (const CallsVibration *vibration);
++void                  calls_vibration_stop     (void);
++
++#define CALLS_TYPE_RING_EXTRA (calls_ring_extra_get_type ())
++
++G_DECLARE_FINAL_TYPE (CallsRingExtra, calls_ring_extra, CALLS, RING_EXTRA, GObject)
++
++/**
++ * CallsRingPlan:
++ * @CALLS_RING_PLAN_THEME: feedbackd rings and vibrates as its theme says
++ * @CALLS_RING_PLAN_SOUND: feedbackd plays only the sound file
++ * @CALLS_RING_PLAN_NONE: feedbackd has nothing to do
++ */
++typedef enum {
++  CALLS_RING_PLAN_THEME,
++  CALLS_RING_PLAN_SOUND,
++  CALLS_RING_PLAN_NONE,
++} CallsRingPlan;
++
++CallsRingExtra *calls_ring_extra_new   (void);
++CallsRingPlan   calls_ring_extra_start (CallsRingExtra *self,
++                                        const char     *profile,
++                                        const char     *sound,
++                                        gboolean        silent_line,
++                                        gboolean        vibrate,
++                                        char          **file);
++void            calls_ring_extra_stop  (CallsRingExtra *self);
++
++G_END_DECLS
+diff --git a/src/calls-ringer.c b/src/calls-ringer.c
+index ca7a9ae..17093da 100644
+--- a/src/calls-ringer.c
++++ b/src/calls-ringer.c
+@@ -27,6 +27,7 @@
+ 
+ #include "calls-line-ring.h"
+ #include "calls-manager.h"
++#include "calls-ring-extra.h"
+ #include "calls-ringer.h"
+ #include "calls-ui-call-data.h"
+ 
+@@ -53,6 +54,9 @@ struct _CallsRinger {
+   GList         *calls;
+   LfbEvent      *ringing_event;
+   LfbEvent      *ringing_soft_event;
++  LfbEvent      *sound_event;       /* a sound without the vibration of the theme */
++  LfbEvent      *current_event;     /* of the ring, NULL if feedbackd has none */
++  CallsRingExtra *extra;
+   GSettings     *line_ring;
+   GSettings     *preferences;
+   CallsRingerLineKeyFunc key_func;
+@@ -142,7 +146,7 @@ on_event_triggered (LfbEvent     *event,
+   }
+ 
+ 
+-  if (event == self->ringing_event)
++  if (event != self->ringing_soft_event)
+     state = CALLS_RING_STATE_RINGING;
+   else
+     state = CALLS_RING_STATE_RINGING_SOFT;
+@@ -243,9 +247,24 @@ default_line_key (CallsRinger *self, CallsUiCallData *call)
+ }
+ 
+ 
++static char *
++phone_profile (void)
++{
++  GDBusProxy *proxy = G_DBUS_PROXY (lfb_get_proxy ());
++  g_autoptr (GVariant) value = proxy ? g_dbus_proxy_get_cached_property (proxy, "Profile") : NULL;
++
++  if (value && g_variant_is_of_type (value, G_VARIANT_TYPE_STRING))
++    return g_variant_dup_string (value, NULL);
++  return g_strdup ("full");
++}
++
++
+ static void
+ apply_line_ring (CallsRinger *self)
+ {
++  g_autofree char *profile = phone_profile ();
++  g_autofree char *file = NULL;
++
+   CallsLineRing ring;
+   CallsUiCallData *call = ringing_call (self);
+   g_autofree char *key = NULL;
+@@ -256,6 +275,20 @@ apply_line_ring (CallsRinger *self)
+   calls_line_ring_resolve (self->line_ring, key, &ring);
+   lfb_event_set_sound_file (self->ringing_event, ring.file);
+   lfb_event_set_feedback_profile (self->ringing_event, calls_line_ring_profile (&ring));
++  switch (calls_ring_extra_start (self->extra, profile, ring.file,
++                                  ring.kind == CALLS_LINE_RING_NONE, ring.vibrate, &file)) {
++  case CALLS_RING_PLAN_SOUND:
++    lfb_event_set_sound_file (self->sound_event, file);
++    self->current_event = self->sound_event;
++    break;
++  case CALLS_RING_PLAN_NONE:
++    self->current_event = NULL;
++    break;
++  case CALLS_RING_PLAN_THEME:
++  default:
++    self->current_event = self->ringing_event;
++    break;
++  }
+   calls_line_ring_clear (&ring);
+ }
+ 
+@@ -287,7 +320,7 @@ get_event_for_state (CallsRinger   *self,
+ {
+   switch (state) {
+   case CALLS_RING_STATE_RINGING:
+-    return self->ringing_event;
++    return self->current_event;
+   case CALLS_RING_STATE_RINGING_SOFT:
+     return self->ringing_soft_event;
+   default:
+@@ -311,9 +344,13 @@ target_state_step (CallsRinger *self)
+   self->cancel = g_cancellable_new ();
+ 
+   if (self->state == CALLS_RING_STATE_INACTIVE) {
+-    event = get_event_for_state (self, self->target_state);
+-    if (event == self->ringing_event)
++    if (self->target_state == CALLS_RING_STATE_RINGING)
+       apply_line_ring (self);
++    event = get_event_for_state (self, self->target_state);
++    if (!event) {
++      set_ring_state (self, self->target_state);
++      return;
++    }
+ 
+     lfb_event_trigger_feedback_async (event,
+                                       self->cancel,
+@@ -328,6 +365,10 @@ target_state_step (CallsRinger *self)
+       self->freeze_state_notify = TRUE;
+ 
+     event = get_event_for_state (self, self->state);
++    if (!event) {
++      set_ring_state (self, CALLS_RING_STATE_INACTIVE);
++      return;
++    }
+ 
+     lfb_event_end_feedback_async (event,
+                                   self->cancel,
+@@ -425,6 +466,9 @@ update_ring (CallsRinger *self)
+   else
+     target_state = CALLS_RING_STATE_INACTIVE;
+ 
++  /* feedbackd can end its part long before the call stops ringing. */
++  if (target_state != CALLS_RING_STATE_RINGING)
++    calls_ring_extra_stop (self->extra);
+   set_target_state (self, target_state);
+ }
+ 
+@@ -468,6 +512,7 @@ calls_ringer_init (CallsRinger *self)
+   self->line_ring = calls_line_ring_settings ();
+   if (self->line_ring)
+     self->preferences = g_settings_new ("org.gnome.Calls");
++  self->extra = calls_ring_extra_new ();
+   if (lfb_init (APP_ID, &err)) {
+     self->ringing_event = lfb_event_new ("phone-incoming-call");
+     /* Let feedbackd do the loop */
+@@ -477,6 +522,15 @@ calls_ringer_init (CallsRinger *self)
+                       G_CALLBACK (on_feedback_ended),
+                       self);
+ 
++    self->current_event = self->ringing_event;
++    /* An event the theme does not know has nothing but its sound file. */
++    self->sound_event = lfb_event_new ("x-gnome-calls-ring");
++    lfb_event_set_timeout (self->sound_event, 0);
++    g_signal_connect (self->sound_event,
++                      "feedback-ended",
++                      G_CALLBACK (on_feedback_ended),
++                      self);
++
+     /* FIXME change event once it's available in feedbackd,
+      * see https://source.puri.sm/Librem5/feedbackd/-/issues/37
+      */
+@@ -548,6 +602,10 @@ dispose (GObject *object)
+   g_cancellable_cancel (self->cancel);
+   g_clear_object (&self->cancel);
+ 
++  if (self->extra)
++    calls_ring_extra_stop (self->extra);
++  g_clear_object (&self->extra);
++
+   G_OBJECT_CLASS (calls_ringer_parent_class)->dispose (object);
+ }
+ 
+@@ -562,6 +620,7 @@ finalize (GObject *object)
+ 
+   g_clear_object (&self->ringing_event);
+   g_clear_object (&self->ringing_soft_event);
++  g_clear_object (&self->sound_event);
+   g_clear_object (&self->line_ring);
+   g_clear_object (&self->preferences);
+ 
+diff --git a/src/calls-sound-settings.c b/src/calls-sound-settings.c
+new file mode 100644
+index 0000000..d85536a
+--- /dev/null
++++ b/src/calls-sound-settings.c
+@@ -0,0 +1,151 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * The sounds and vibrations of calls and keys. The sound of each SIM card is
++ * in the system settings. */
++#define G_LOG_DOMAIN "CallsSoundSettings"
++
++#include "calls-config.h"
++
++#include "calls-ring-extra.h"
++#include "calls-sound-settings.h"
++
++#include <adwaita.h>
++#include <glib/gi18n.h>
++
++
++static GtkWidget *
++add_switch (GtkWidget  *group,
++            GSettings  *settings,
++            const char *key,
++            const char *title,
++            const char *subtitle)
++{
++  GtkWidget *row = adw_switch_row_new ();
++
++  adw_preferences_row_set_title (ADW_PREFERENCES_ROW (row), title);
++  if (subtitle)
++    adw_action_row_set_subtitle (ADW_ACTION_ROW (row), subtitle);
++  gtk_widget_set_name (row, key);
++  g_settings_bind (settings, key, row, "active", G_SETTINGS_BIND_DEFAULT);
++  adw_preferences_group_add (ADW_PREFERENCES_GROUP (group), row);
++  return row;
++}
++
++
++static GtkWidget *
++add_group (GtkWidget  *page,
++           const char *title)
++{
++  GtkWidget *group = adw_preferences_group_new ();
++
++  adw_preferences_group_set_title (ADW_PREFERENCES_GROUP (group), title);
++  adw_preferences_page_add (ADW_PREFERENCES_PAGE (page), ADW_PREFERENCES_GROUP (group));
++  return group;
++}
++
++
++/* The rising ring follows the vibration. Without one it has no meaning. The
++ * stored choice stays and acts again with the next pattern. */
++static void
++update_rising (GtkWidget *rising)
++{
++  GSettings *settings = g_object_get_data (G_OBJECT (rising), "settings");
++  g_autofree char *name = g_settings_get_string (settings, "ring-vibration");
++
++  gtk_widget_set_sensitive (rising, calls_vibration_pulses (calls_vibration_find (name)));
++}
++
++
++static void
++on_pattern_chosen (AdwComboRow *row,
++                   GParamSpec  *pspec,
++                   GSettings   *settings)
++{
++  const CallsVibration *vibration = calls_vibration_get (adw_combo_row_get_selected (row));
++  g_autofree char *old = g_settings_get_string (settings, "ring-vibration");
++
++  if (!vibration || g_strcmp0 (old, vibration->name) == 0)
++    return;
++  g_settings_set_string (settings, "ring-vibration", vibration->name);
++  calls_vibration_stop ();
++  calls_vibration_play (vibration);
++}
++
++
++static void
++on_rising_changed (GtkWidget  *row,
++                   GParamSpec *pspec,
++                   GSettings  *settings)
++{
++  g_autofree char *name = g_settings_get_string (settings, "ring-vibration");
++
++  /* The page is not mapped while it is filled: only the person's own choice
++   * gives a sample. */
++  if (gtk_widget_get_mapped (row) && adw_switch_row_get_active (ADW_SWITCH_ROW (row)))
++    calls_vibration_play (calls_vibration_find (name));
++}
++
++
++/**
++ * calls_sound_settings_new:
++ *
++ * Returns: (transfer floating): the page with all choices
++ */
++GtkWidget *
++calls_sound_settings_new (void)
++{
++  g_autoptr (GSettings) settings = g_settings_new ("org.gnome.Calls");
++  g_autoptr (GtkStringList) names = gtk_string_list_new (NULL);
++  g_autofree char *current = g_settings_get_string (settings, "ring-vibration");
++  const CallsVibration *vibration;
++  GtkWidget *page = adw_preferences_page_new ();
++  GtkWidget *group, *pattern, *rising;
++  guint selected = 0;
++
++  group = add_group (page, _("Incoming Calls"));
++  for (guint i = 0; (vibration = calls_vibration_get (i)); i++) {
++    gtk_string_list_append (names, _(vibration->label));
++    if (g_strcmp0 (current, vibration->name) == 0)
++      selected = i;
++  }
++  pattern = adw_combo_row_new ();
++  gtk_widget_set_name (pattern, "ring-vibration");
++  adw_preferences_row_set_title (ADW_PREFERENCES_ROW (pattern), _("Vibration"));
++  adw_combo_row_set_model (ADW_COMBO_ROW (pattern), G_LIST_MODEL (names));
++  adw_combo_row_set_selected (ADW_COMBO_ROW (pattern), selected);
++  g_signal_connect_object (pattern, "notify::selected", G_CALLBACK (on_pattern_chosen), settings, 0);
++  adw_preferences_group_add (ADW_PREFERENCES_GROUP (group), pattern);
++
++  rising = add_switch (group, settings, "ring-rising", _("Vibrate First, Then Ring Louder"),
++                       _("The ring starts quietly after five seconds"));
++  g_object_set_data_full (G_OBJECT (rising), "settings", g_object_ref (settings), g_object_unref);
++  g_signal_connect_object (settings, "changed::ring-vibration", G_CALLBACK (update_rising),
++                           rising, G_CONNECT_SWAPPED);
++  g_signal_connect_object (rising, "notify::active", G_CALLBACK (on_rising_changed), settings, 0);
++  update_rising (rising);
++  add_switch (group, settings, "ring-headset-when-silent", _("Ring in the Bluetooth Headset"),
++              _("Also when the phone itself is silent"));
++
++  group = add_group (page, _("During Calls"));
++  add_switch (group, settings, "call-connect-tone", _("Tone When the Other Phone Rings"), NULL);
++  add_switch (group, settings, "call-end-tone", _("Tone at the End of a Call"), NULL);
++  add_switch (group, settings, "call-hold-tone", _("Tone While the Other Party Holds the Call"), NULL);
++
++  group = add_group (page, _("Keypad"));
++  add_switch (group, settings, "keypad-sound", _("Key Tones"),
++              _("The other party always gets the tones"));
++  add_switch (group, settings, "keypad-vibration", _("Key Vibration"), NULL);
++  return page;
++}
++
++
++void
++calls_sound_settings_present (GtkWidget *parent)
++{
++  AdwDialog *dialog = adw_preferences_dialog_new ();
++
++  adw_dialog_set_title (dialog, _("Sounds and Vibration"));
++  adw_preferences_dialog_add (ADW_PREFERENCES_DIALOG (dialog),
++                              ADW_PREFERENCES_PAGE (calls_sound_settings_new ()));
++  adw_dialog_present (dialog, parent);
++}
+diff --git a/src/calls-sound-settings.h b/src/calls-sound-settings.h
+new file mode 100644
+index 0000000..cae6cdb
+--- /dev/null
++++ b/src/calls-sound-settings.h
+@@ -0,0 +1,11 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#pragma once
++
++#include <gtk/gtk.h>
++
++G_BEGIN_DECLS
++
++GtkWidget *calls_sound_settings_new     (void);
++void       calls_sound_settings_present (GtkWidget *parent);
++
++G_END_DECLS
+diff --git a/src/calls-ui-call-data.c b/src/calls-ui-call-data.c
+index 3482290..23388f7 100644
+--- a/src/calls-ui-call-data.c
++++ b/src/calls-ui-call-data.c
+@@ -22,6 +22,7 @@
+  *
+  */
+ 
++#include "calls-key-feedback.h"
+ #include "calls-ui-call-data.h"
+ #include "calls-call-accent.h"
+ #include "calls-contacts-provider.h"
+@@ -564,6 +565,7 @@ calls_ui_call_data_send_dtmf (CuiCall    *call_data,
+   g_return_if_fail (CALLS_IS_UI_CALL_DATA (self));
+   g_return_if_fail (!!self->call);
+ 
++  calls_key_feedback (*dtmf);
+   calls_call_send_dtmf_tone (self->call, *dtmf);
+ }
+ 
+diff --git a/src/meson.build b/src/meson.build
+index ec45bc9..522cfdd 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -35,6 +35,7 @@ calls_deps = [
+   dependency('gobject-2.0', version: '>= 2.74'),
+   dependency('gom-1.0'),
+   dependency('gsound'),
++  dependency('gstreamer-1.0', version: '>=1.20'),
+   dependency('gtk4', version: '>= @0@'.format(gtk_version)),
+   dependency('libadwaita-1', version: '>= 1.6'),
+   dependency('libcallaudio-0.1'),
+@@ -127,12 +128,15 @@ calls_sources = files(
+   'calls-provider.c',
+   'calls-record-store.c',
+   'calls-line-ring.c',
++  'calls-key-feedback.c',
++  'calls-ring-extra.c',
+   'calls-ring-rule.c',
+   'calls-ringer.c',
+   'calls-secret-store.c',
+   'calls-service-providers.c',
+   'calls-settings.c',
+   'calls-sms-reply.c',
++  'calls-sound-settings.c',
+   'calls-speed-dial.c',
+   'calls-speed-dial-ui.c',
+   'calls-ui-call-data.c',
+diff --git a/src/ui/main-window.ui b/src/ui/main-window.ui
+index 37461d0..51058e4 100644
+--- a/src/ui/main-window.ui
++++ b/src/ui/main-window.ui
+@@ -162,6 +162,10 @@
+         <attribute name="label" translatable="yes">_VoIP Accounts</attribute>
+         <attribute name="action">app.accounts</attribute>
+       </item>
++      <item>
++        <attribute name="label" translatable="yes">_Sounds and Vibration</attribute>
++        <attribute name="action">app.sounds</attribute>
++      </item>
+     </section>
+     <section>
+       <item>
+diff --git a/src/ui/new-call-box.ui b/src/ui/new-call-box.ui
+index 45478a0..7418335 100644
+--- a/src/ui/new-call-box.ui
++++ b/src/ui/new-call-box.ui
+@@ -73,6 +73,7 @@
+                         <property name="long-press-digits">True</property>
+                         <signal name="dialed" handler="dialpad_dialed_cb"/>
+                         <signal name="digit-long-pressed" handler="dialpad_digit_long_pressed_cb" swapped="yes"/>
++                        <signal name="key-clicked" handler="dialpad_key_clicked_cb" swapped="yes"/>
+                       </object>
+                     </child>
+                     <child>
+diff --git a/subprojects/libcall-ui/src/cui-dialpad.c b/subprojects/libcall-ui/src/cui-dialpad.c
+index 2a93da4..208387c 100644
+--- a/subprojects/libcall-ui/src/cui-dialpad.c
++++ b/subprojects/libcall-ui/src/cui-dialpad.c
+@@ -40,6 +40,7 @@ static GParamSpec *props[PROP_LAST_PROP];
+ enum {
+   DIALED = 0,
+   DIGIT_LONG_PRESSED,
++  KEY_CLICKED,
+   LAST_SIGNAL,
+ };
+ static guint signals[LAST_SIGNAL];
+@@ -203,6 +204,11 @@ cui_dialpad_class_init (CuiDialpadClass *klass)
+    * @self: the dialpad
+    * @digit: the digit character '1' to '9'
+    */
++  signals[KEY_CLICKED] =
++    g_signal_new ("key-clicked", G_TYPE_FROM_CLASS (klass),
++                  G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
++                  G_TYPE_NONE, 1, G_TYPE_UINT);
++
+   signals[DIGIT_LONG_PRESSED] =
+     g_signal_new ("digit-long-pressed", G_TYPE_FROM_CLASS (klass),
+                   G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
+@@ -223,6 +229,13 @@ cui_dialpad_class_init (CuiDialpadClass *klass)
+ }
+ 
+ 
++static void
++forward_key_clicked (CuiDialpad *self, guint key)
++{
++  g_signal_emit (self, signals[KEY_CLICKED], 0, key);
++}
++
++
+ static void
+ forward_digit_long_pressed (CuiDialpad *self, guint digit)
+ {
+@@ -237,6 +250,8 @@ cui_dialpad_init (CuiDialpad *self)
+   g_signal_connect_swapped (gesture, "pressed", G_CALLBACK (long_press_backspace_cb), self);
+ 
+   gtk_widget_init_template (GTK_WIDGET (self));
++  g_signal_connect_swapped (self->keypad, "key-clicked",
++                            G_CALLBACK (forward_key_clicked), self);
+   g_signal_connect_swapped (self->keypad, "digit-long-pressed",
+                             G_CALLBACK (forward_digit_long_pressed), self);
+ 
+diff --git a/subprojects/libcall-ui/src/cui-keypad.c b/subprojects/libcall-ui/src/cui-keypad.c
+index 8242c5d..e4936d4 100644
+--- a/subprojects/libcall-ui/src/cui-keypad.c
++++ b/subprojects/libcall-ui/src/cui-keypad.c
+@@ -42,6 +42,7 @@ static GParamSpec *props[PROP_LAST_PROP];
+ 
+ enum {
+   SIGNAL_DIGIT_LONG_PRESSED,
++  SIGNAL_KEY_CLICKED,
+   N_SIGNALS
+ };
+ static guint signals[N_SIGNALS];
+@@ -97,6 +98,7 @@ button_clicked_cb (CuiKeypad       *self,
+   gchar digit = cui_keypad_button_get_digit (btn);
+ 
+   symbol_clicked (self, digit);
++  g_signal_emit (self, signals[SIGNAL_KEY_CLICKED], 0, (guint) digit);
+   g_debug ("Button with number %c was pressed", digit);
+ }
+ 
+@@ -105,6 +107,7 @@ static void
+ asterisk_button_clicked_cb (CuiKeypad *self)
+ {
+   symbol_clicked (self, '*');
++  g_signal_emit (self, signals[SIGNAL_KEY_CLICKED], 0, (guint) '*');
+   g_debug ("Button with * was pressed");
+ }
+ 
+@@ -113,6 +116,7 @@ static void
+ hash_button_clicked_cb (CuiKeypad *self)
+ {
+   symbol_clicked (self, '#');
++  g_signal_emit (self, signals[SIGNAL_KEY_CLICKED], 0, (guint) '#');
+   g_debug ("Button with # was pressed");
+ }
+ 
+@@ -475,6 +479,19 @@ cui_keypad_class_init (CuiKeypadClass *klass)
+    * @self: the keypad
+    * @digit: the digit character, '1' to '9'
+    */
++  /**
++   * CuiKeypad::key-clicked:
++   * @self: the keypad
++   * @key: the key as a character
++   *
++   * One accepted press of a key of the keypad, also when it is held for a
++   * while. Text typed or pasted into the entry does not emit it.
++   */
++  signals[SIGNAL_KEY_CLICKED] =
++    g_signal_new ("key-clicked", G_TYPE_FROM_CLASS (klass),
++                  G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
++                  G_TYPE_NONE, 1, G_TYPE_UINT);
++
+   signals[SIGNAL_DIGIT_LONG_PRESSED] =
+     g_signal_new ("digit-long-pressed", G_TYPE_FROM_CLASS (klass),
+                   G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
+diff --git a/tests/meson.build b/tests/meson.build
+index 6ba084a..406996a 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -110,6 +110,21 @@ test(
+   timeout: 180,
+ )
+ 
++ring_extra = executable(
++  'ring-extra',
++  ['test-ring-extra.c', 'mock-call.c'],
++  include_directories: [calls_includes],
++  dependencies: calls_deps + [dependency('gstreamer-base-1.0')],
++  link_with: [calls_vala, libcalls],
++)
++test(
++  'ring-extra',
++  ring_extra,
++  env: test_env + ['CALLS_SOUNDS_DIR=@0@/data/sounds'.format(meson.project_build_root())],
++  depends: [call_sounds, compiled],
++  timeout: 300,
++)
++
+ tests = [
+   ['contacts', ['test-contacts.c']],
+   ['contact-action', ['test-contact-action.c']],
+diff --git a/tests/mock/lfb/libfeedback.c b/tests/mock/lfb/libfeedback.c
+index 371282d..3d4b321 100644
+--- a/tests/mock/lfb/libfeedback.c
++++ b/tests/mock/lfb/libfeedback.c
+@@ -22,6 +22,13 @@ lfb_uninit (void)
+   _initted = FALSE;
+ }
+ 
++/* Without a daemon there is no profile and no motor. */
++gpointer
++lfb_get_proxy (void)
++{
++  return NULL;
++}
++
+ gboolean
+ lfb_is_initted (void)
+ {
+diff --git a/tests/mock/lfb/libfeedback.h b/tests/mock/lfb/libfeedback.h
+index 498e036..dc1202f 100644
+--- a/tests/mock/lfb/libfeedback.h
++++ b/tests/mock/lfb/libfeedback.h
+@@ -15,5 +15,6 @@ G_BEGIN_DECLS
+ gboolean    lfb_init (const gchar *app_id, GError **error);
+ void        lfb_uninit (void);
+ gboolean    lfb_is_initted (void);
++gpointer    lfb_get_proxy (void);
+ 
+ G_END_DECLS
+diff --git a/tests/test-e2e-look.c b/tests/test-e2e-look.c
+index 377c3de..52bdc2b 100644
+--- a/tests/test-e2e-look.c
++++ b/tests/test-e2e-look.c
+@@ -169,6 +169,10 @@ scenario (GApplication *app)
+   look ("call-keys");
+   close_dialog (window);
+ 
++  g_action_group_activate_action (G_ACTION_GROUP (app), "sounds", NULL);
++  look ("sounds");
++  close_dialog (window);
++
+   {
+     /* the texts really are in this language */
+     gboolean english = g_str_equal (language, "en");
+diff --git a/tests/test-ring-extra.c b/tests/test-ring-extra.c
+new file mode 100644
+index 0000000..b086a76
+--- /dev/null
++++ b/tests/test-ring-extra.c
+@@ -0,0 +1,537 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * An incoming call from the ringer to the requests feedbackd receives and to
++ * the sound that reaches a headset. The headset is a GStreamer device made
++ * here, the ringer, the player and libfeedback are the real ones. */
++
++#include "calls-call-cues.h"
++#include "calls-key-feedback.h"
++#include "calls-line-ring.h"
++#include "calls-manager.h"
++#include "calls-ring-extra.h"
++#include "calls-ringer.h"
++#include "calls-sound-settings.h"
++#include "calls-ui-call-data.h"
++#include "fake-feedbackd.h"
++#include "mock-call.h"
++
++#include <adwaita.h>
++#include <gst/base/gstbasesink.h>
++#include <gst/gst.h>
++
++#define WAIT 200
++
++static FakeFeedbackd fbd;
++
++/* A sound device with chosen properties, whose sink counts the buffers. */
++typedef struct { GstDevice parent; } FakeDevice;
++typedef struct { GstDeviceClass parent; } FakeDeviceClass;
++GType fake_device_get_type (void);
++G_DEFINE_TYPE (FakeDevice, fake_device, GST_TYPE_DEVICE)
++
++typedef struct { GstDeviceProvider parent; } FakeProvider;
++typedef struct { GstDeviceProviderClass parent; } FakeProviderClass;
++GType fake_provider_get_type (void);
++G_DEFINE_TYPE (FakeProvider, fake_provider, GST_TYPE_DEVICE_PROVIDER)
++
++static gint heard;
++static GstDeviceProvider *provider;
++
++
++static void
++on_buffer (GstElement *sink, GstBuffer *buffer, GstPad *pad, gpointer unused)
++{
++  g_atomic_int_inc (&heard);
++}
++
++
++static GstElement *
++fake_device_create (GstDevice *device, const char *name)
++{
++  GstElement *sink = gst_element_factory_make ("fakesink", name);
++
++  g_object_set (sink, "sync", TRUE, "signal-handoffs", TRUE, NULL);
++  g_signal_connect (sink, "handoff", G_CALLBACK (on_buffer), NULL);
++  return sink;
++}
++
++
++static void
++fake_device_class_init (FakeDeviceClass *klass)
++{
++  GST_DEVICE_CLASS (klass)->create_element = fake_device_create;
++}
++
++
++static void
++fake_device_init (FakeDevice *self)
++{
++}
++
++
++static gboolean
++fake_provider_start (GstDeviceProvider *self)
++{
++  provider = self;
++  return TRUE;
++}
++
++
++static void
++fake_provider_stop (GstDeviceProvider *self)
++{
++}
++
++
++static void
++fake_provider_class_init (FakeProviderClass *klass)
++{
++  GST_DEVICE_PROVIDER_CLASS (klass)->start = fake_provider_start;
++  GST_DEVICE_PROVIDER_CLASS (klass)->stop = fake_provider_stop;
++  gst_device_provider_class_set_static_metadata (GST_DEVICE_PROVIDER_CLASS (klass), "Fixture",
++                                                 "Sink/Audio", "Fixture", "Tests");
++}
++
++
++static void
++fake_provider_init (FakeProvider *self)
++{
++}
++
++
++static GstDevice *
++plug (const char *api, const char *factor)
++{
++  GstStructure *props = gst_structure_new ("fixture", "device.api", G_TYPE_STRING, api, NULL);
++  g_autoptr (GstCaps) caps = gst_caps_new_empty_simple ("audio/x-raw");
++  GstDevice *device;
++
++  if (factor)
++    gst_structure_set (props, "device.form_factor", G_TYPE_STRING, factor, NULL);
++  device = g_object_new (fake_device_get_type (), "display-name", factor ?: "speaker",
++                         "device-class", "Audio/Sink", "caps", caps, "properties", props, NULL);
++  gst_structure_free (props);
++  g_object_ref_sink (device);
++  gst_device_provider_device_add (provider, device);
++  return device;
++}
++
++
++static void
++unplug (GstDevice *device)
++{
++  gst_device_provider_device_remove (provider, device);
++  g_object_unref (device);
++}
++
++
++/* The output of the phone itself, which the player finds by its rank. */
++typedef struct { GstBaseSink parent; } Ear;
++typedef struct { GstBaseSinkClass parent; } EarClass;
++GType ear_get_type (void);
++G_DEFINE_TYPE (Ear, ear, GST_TYPE_BASE_SINK)
++
++static gint loudest;
++
++
++static GstFlowReturn
++ear_render (GstBaseSink *sink, GstBuffer *buffer)
++{
++  GstMapInfo map;
++
++  gst_buffer_map (buffer, &map, GST_MAP_READ);
++  for (gsize i = 0; i + 1 < map.size; i += 2) {
++    int level = ABS ((int) (gint16) GST_READ_UINT16_LE (map.data + i));
++
++    if (level > g_atomic_int_get (&loudest))
++      g_atomic_int_set (&loudest, level);
++  }
++  gst_buffer_unmap (buffer, &map);
++  return GST_FLOW_OK;
++}
++
++
++static void
++ear_class_init (EarClass *klass)
++{
++  static GstStaticPadTemplate pad = GST_STATIC_PAD_TEMPLATE ("sink", GST_PAD_SINK, GST_PAD_ALWAYS,
++                                                             GST_STATIC_CAPS ("audio/x-raw,format=S16LE,"
++                                                                              "layout=interleaved"));
++
++  gst_element_class_add_static_pad_template (GST_ELEMENT_CLASS (klass), &pad);
++  gst_element_class_set_static_metadata (GST_ELEMENT_CLASS (klass), "Ear", "Sink/Audio", "Fixture",
++                                         "Tests");
++  GST_BASE_SINK_CLASS (klass)->render = ear_render;
++}
++
++
++static void
++ear_init (Ear *self)
++{
++}
++
++
++static int
++loudest_in (guint ms)
++{
++  g_atomic_int_set (&loudest, 0);
++  fake_wait (ms);
++  return g_atomic_int_get (&loudest);
++}
++
++
++typedef struct {
++  GSettings       *settings;
++  CallsRinger     *ringer;
++  CallsCall       *call;
++  CallsUiCallData *ui;
++} Fixture;
++
++
++static void
++setup (Fixture *f, gconstpointer unused)
++{
++  f->settings = g_settings_new ("org.gnome.Calls");
++  f->ringer = calls_ringer_new ();
++  fake_set_profile (&fbd, "full");
++  fake_expect (&fbd, 50, "");
++}
++
++
++static void
++ring (Fixture *f)
++{
++  f->call = g_object_new (CALLS_TYPE_MOCK_CALL, "inbound", TRUE, "id", "1",
++                          "call-type", CALLS_CALL_TYPE_CELLULAR, NULL);
++  f->ui = calls_ui_call_data_new (f->call, "one");
++  g_signal_emit_by_name (calls_manager_get_default (), "ui-call-added", f->ui, NULL);
++}
++
++
++static void
++hang_up (Fixture *f)
++{
++  calls_call_set_state (f->call, CALLS_CALL_STATE_DISCONNECTED);
++  g_signal_emit_by_name (calls_manager_get_default (), "ui-call-removed", f->ui, NULL);
++  g_clear_object (&f->ui);
++  g_clear_object (&f->call);
++}
++
++
++static void
++teardown (Fixture *f, gconstpointer unused)
++{
++  const char *keys[] = { "ring-vibration", "ring-rising", "ring-headset-when-silent" };
++
++  for (guint i = 0; i < G_N_ELEMENTS (keys); i++)
++    g_settings_reset (f->settings, keys[i]);
++  g_clear_object (&f->ringer);
++  g_clear_object (&f->settings);
++  fake_expect (&fbd, WAIT, "");
++}
++
++
++static void
++test_pattern (Fixture *f, gconstpointer unused)
++{
++  /* The standard is the whole event of the theme, as before. */
++  ring (f);
++  fake_expect (&fbd, WAIT, "phone-incoming-call:- ");
++  hang_up (f);
++  fake_expect (&fbd, WAIT, "end ");
++
++  /* Four steps of the heartbeat, again after its 1320 ms, and only a sound
++   * from feedbackd. The end takes the running vibration away. */
++  g_settings_set_string (f->settings, "ring-vibration", "heartbeat");
++  ring (f);
++  fake_expect (&fbd, WAIT, "vibrate4 x-gnome-calls-ring:phone-incoming-call.oga ");
++  g_assert_cmpint (calls_ringer_get_state (f->ringer), ==, CALLS_RING_STATE_RINGING);
++  fake_expect (&fbd, 1320, "vibrate4 ");
++  hang_up (f);
++  fake_expect (&fbd, WAIT, "vibrate0 end ");
++  fake_expect (&fbd, 1500, "");
++
++  g_settings_set_string (f->settings, "ring-vibration", "none");
++  ring (f);
++  fake_expect (&fbd, WAIT, "x-gnome-calls-ring:phone-incoming-call.oga ");
++  hang_up (f);
++  fake_expect (&fbd, WAIT, "end ");
++}
++
++
++static void
++test_silence_button (Fixture *f, gconstpointer unused)
++{
++  g_settings_set_string (f->settings, "ring-vibration", "short");
++  ring (f);
++  fake_expect (&fbd, WAIT, "vibrate2 x-gnome-calls-ring:phone-incoming-call.oga ");
++  calls_ui_call_data_silence_ring (f->ui);
++  fake_expect (&fbd, WAIT, "vibrate0 end ");
++  fake_expect (&fbd, 1100, "");
++  hang_up (f);
++}
++
++
++/* The quiet profile vibrates with the chosen pattern, the silent one is dark
++ * and still. */
++static void
++test_profiles (Fixture *f, gconstpointer unused)
++{
++  g_settings_set_string (f->settings, "ring-vibration", "long");
++  fake_set_profile (&fbd, "quiet");
++  fake_expect (&fbd, 50, "");
++  ring (f);
++  fake_expect (&fbd, WAIT, "vibrate2 ");
++  hang_up (f);
++  fake_expect (&fbd, WAIT, "vibrate0 ");
++
++  fake_set_profile (&fbd, "silent");
++  fake_expect (&fbd, 50, "");
++  ring (f);
++  fake_expect (&fbd, WAIT, "phone-incoming-call:- ");
++  hang_up (f);
++  fake_expect (&fbd, WAIT, "end ");
++  g_assert_cmpint (g_atomic_int_get (&heard), ==, 0);
++}
++
++
++static void
++test_headset (Fixture *f, gconstpointer unused)
++{
++  GstDevice *speaker, *tv, *buds;
++
++  fake_set_profile (&fbd, "silent");
++  fake_expect (&fbd, 50, "");
++  g_atomic_int_set (&heard, 0);
++  ring (f);
++  fake_expect (&fbd, WAIT, "phone-incoming-call:- ");
++  g_assert_nonnull (provider);
++  /* Neither the phone nor a loudspeaker rings. */
++  speaker = plug ("alsa", NULL);
++  tv = plug ("bluez5", "speaker");
++  fake_expect (&fbd, 400, "");
++  g_assert_cmpint (g_atomic_int_get (&heard), ==, 0);
++  /* The headset connects while the call rings. */
++  buds = plug ("bluez5", "headset");
++  fake_expect (&fbd, 800, "");
++  g_assert_cmpint (g_atomic_int_get (&heard), >, 0);
++  /* It leaves: the sound does not move anywhere else. */
++  unplug (buds);
++  fake_expect (&fbd, 200, "");
++  g_atomic_int_set (&heard, 0);
++  fake_expect (&fbd, 400, "");
++  g_assert_cmpint (g_atomic_int_get (&heard), ==, 0);
++  buds = plug ("bluez5", "headphone");
++  fake_expect (&fbd, 800, "");
++  g_assert_cmpint (g_atomic_int_get (&heard), >, 0);
++  /* Answered: silence at once. */
++  calls_call_answer (f->call);
++  fake_expect (&fbd, 200, "end ");
++  g_atomic_int_set (&heard, 0);
++  fake_expect (&fbd, 400, "");
++  g_assert_cmpint (g_atomic_int_get (&heard), ==, 0);
++  hang_up (f);
++
++  g_settings_set_boolean (f->settings, "ring-headset-when-silent", FALSE);
++  ring (f);
++  fake_expect (&fbd, 500, "phone-incoming-call:- ");
++  g_assert_cmpint (g_atomic_int_get (&heard), ==, 0);
++  hang_up (f);
++  fake_expect (&fbd, WAIT, "end ");
++  unplug (buds);
++  unplug (tv);
++  unplug (speaker);
++}
++
++
++/* First only the vibration, then a sound of this process. feedbackd is not
++ * asked for a second one. */
++static void
++test_rising (Fixture *f, gconstpointer unused)
++{
++  g_settings_set_boolean (f->settings, "ring-rising", TRUE);
++  ring (f);
++  fake_expect (&fbd, WAIT, "vibrate2 ");
++  g_assert_cmpint (calls_ringer_get_state (f->ringer), ==, CALLS_RING_STATE_RINGING);
++  hang_up (f);
++  fake_expect (&fbd, WAIT, "vibrate0 ");
++  /* The delayed sound died with its call. */
++  g_atomic_int_set (&loudest, 0);
++  fake_expect (&fbd, 5200, "");
++  g_assert_cmpint (g_atomic_int_get (&loudest), ==, 0);
++
++  /* Silence for five seconds, then louder and louder, then the full ring. */
++  ring (f);
++  g_assert_cmpint (loudest_in (4500), ==, 0);
++  {
++    int start = loudest_in (2000);
++    int full;
++
++    fake_wait (4000);
++    full = loudest_in (3000);
++    g_assert_cmpint (start, >, 0);
++    g_assert_cmpint (full, >, 2 * start);
++  }
++  hang_up (f);
++  fake_wait (200);
++  g_assert_cmpint (loudest_in (500), ==, 0);
++  g_string_truncate (fbd.log, 0);
++
++  /* Without a vibration there is nothing to come after. */
++  g_settings_set_string (f->settings, "ring-vibration", "none");
++  ring (f);
++  fake_expect (&fbd, WAIT, "x-gnome-calls-ring:phone-incoming-call.oga ");
++  hang_up (f);
++  fake_expect (&fbd, WAIT, "end ");
++}
++
++
++/* A call which writes down the tones that go to the network. */
++typedef struct { CallsCall parent; } ToneCall;
++typedef struct { CallsCallClass parent; } ToneCallClass;
++GType tone_call_get_type (void);
++G_DEFINE_TYPE (ToneCall, tone_call, CALLS_TYPE_CALL)
++
++static GString *network;
++
++
++static void
++tone_call_send (CallsCall *call, char key)
++{
++  g_string_append_c (network, key);
++}
++
++
++static void
++tone_call_class_init (ToneCallClass *klass)
++{
++  CALLS_CALL_CLASS (klass)->send_dtmf_tone = tone_call_send;
++}
++
++
++static void
++tone_call_init (ToneCall *self)
++{
++}
++
++
++static void
++test_keys (void)
++{
++  g_autoptr (GSettings) settings = g_settings_new ("org.gnome.Calls");
++  CallsCall *call = g_object_new (tone_call_get_type (), "inbound", FALSE, "id", "1", NULL);
++  g_autoptr (CallsUiCallData) ui = NULL;
++
++  network = g_string_new (NULL);
++  calls_key_feedback ('5');
++  fake_expect (&fbd, WAIT, "x-gnome-calls-key:key-5.wav button-pressed:-@quiet ");
++  calls_key_feedback ('*');
++  fake_expect (&fbd, WAIT, "x-gnome-calls-key:key-star.wav button-pressed:-@quiet ");
++  calls_key_feedback ('+');
++  fake_expect (&fbd, WAIT, "");
++  /* Each choice acts at the next key and leaves the other one alone. */
++  g_settings_set_boolean (settings, "keypad-sound", FALSE);
++  calls_call_set_state (call, CALLS_CALL_STATE_ACTIVE);
++  ui = calls_ui_call_data_new (call, "one");
++  cui_call_send_dtmf (CUI_CALL (ui), "7");
++  fake_expect (&fbd, WAIT, "button-pressed:-@quiet ");
++  g_settings_set_boolean (settings, "keypad-vibration", FALSE);
++  cui_call_send_dtmf (CUI_CALL (ui), "7");
++  fake_expect (&fbd, WAIT, "");
++  g_settings_set_boolean (settings, "keypad-sound", TRUE);
++  cui_call_send_dtmf (CUI_CALL (ui), "#");
++  fake_expect (&fbd, WAIT, "x-gnome-calls-key:key-hash.wav ");
++  /* The network got each key of the call once, whatever was heard here. */
++  g_assert_cmpstr (network->str, ==, "77#");
++  g_string_free (network, TRUE);
++  g_settings_reset (settings, "keypad-sound");
++  g_settings_reset (settings, "keypad-vibration");
++  g_object_unref (call);
++}
++
++
++static GtkWidget *
++find_row (GtkWidget *root, const char *name)
++{
++  if (g_strcmp0 (gtk_widget_get_name (root), name) == 0)
++    return root;
++  for (GtkWidget *it = gtk_widget_get_first_child (root); it; it = gtk_widget_get_next_sibling (it)) {
++    GtkWidget *found = find_row (it, name);
++
++    if (found)
++      return found;
++  }
++  return NULL;
++}
++
++
++static void
++test_settings (void)
++{
++  g_autoptr (GSettings) settings = g_settings_new ("org.gnome.Calls");
++  g_autofree char *value = NULL;
++  GtkWidget *window = gtk_window_new ();
++  GtkWidget *page = calls_sound_settings_new ();
++  GtkWidget *pattern, *rising;
++  int width;
++
++  gtk_window_set_default_size (GTK_WINDOW (window), 360, 640);
++  gtk_window_set_child (GTK_WINDOW (window), page);
++  gtk_window_present (GTK_WINDOW (window));
++  /* Opening the page gives no sample. */
++  fake_expect (&fbd, WAIT, "");
++  gtk_widget_measure (page, GTK_ORIENTATION_HORIZONTAL, -1, &width, NULL, NULL, NULL);
++  g_assert_cmpint (width, <=, 360);
++
++  pattern = find_row (page, "ring-vibration");
++  rising = find_row (page, "ring-rising");
++  adw_switch_row_set_active (ADW_SWITCH_ROW (rising), TRUE);
++  fake_expect (&fbd, WAIT, "vibrate1 ");
++  g_assert_true (g_settings_get_boolean (settings, "ring-rising"));
++  adw_combo_row_set_selected (ADW_COMBO_ROW (pattern), 3);
++  fake_expect (&fbd, WAIT, "vibrate0 vibrate4 ");
++  value = g_settings_get_string (settings, "ring-vibration");
++  g_assert_cmpstr (value, ==, "heartbeat");
++  g_assert_true (gtk_widget_get_sensitive (rising));
++  /* Without a pulse the rising ring cannot be chosen, but is remembered. */
++  adw_combo_row_set_selected (ADW_COMBO_ROW (pattern), 5);
++  fake_expect (&fbd, WAIT, "vibrate0 ");
++  g_assert_false (gtk_widget_get_sensitive (rising));
++  g_assert_true (g_settings_get_boolean (settings, "ring-rising"));
++  g_settings_reset (settings, "ring-vibration");
++  g_assert_true (gtk_widget_get_sensitive (rising));
++  adw_switch_row_set_active (ADW_SWITCH_ROW (rising), FALSE);
++  fake_expect (&fbd, WAIT, "");
++  gtk_window_destroy (GTK_WINDOW (window));
++}
++
++
++int
++main (int argc, char **argv)
++{
++  g_autoptr (GError) error = NULL;
++  int status;
++
++  g_test_init (&argc, &argv, NULL);
++  fake_feedbackd_up (&fbd);
++  gst_init (NULL, NULL);
++  gst_device_provider_register (NULL, "fixtureprovider", GST_RANK_PRIMARY, fake_provider_get_type ());
++  gst_element_register (NULL, "earsink", GST_RANK_PRIMARY + 100, ear_get_type ());
++  adw_init ();
++  lfb_init ("org.gnome.Calls", &error);
++  g_assert_no_error (error);
++
++  g_test_add_func ("/Calls/ring/keys", test_keys);
++  g_test_add_func ("/Calls/ring/settings", test_settings);
++  g_test_add ("/Calls/ring/pattern", Fixture, NULL, setup, test_pattern, teardown);
++  g_test_add ("/Calls/ring/silence-button", Fixture, NULL, setup, test_silence_button, teardown);
++  g_test_add ("/Calls/ring/profiles", Fixture, NULL, setup, test_profiles, teardown);
++  g_test_add ("/Calls/ring/headset", Fixture, NULL, setup, test_headset, teardown);
++  g_test_add ("/Calls/ring/rising", Fixture, NULL, setup, test_rising, teardown);
++  status = g_test_run ();
++
++  if (lfb_is_initted ())
++    lfb_uninit ();
++  fake_feedbackd_down (&fbd);
++  return status;
++}

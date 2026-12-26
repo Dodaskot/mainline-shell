@@ -1,0 +1,61 @@
+From: a22x <a22x@localhost>
+Subject: [PATCH] wwan: promise nothing about a refused code
+
+A card which does not accept a code may have counted a try all the same. The
+dialog said that nothing had changed, next to a smaller number of tries. The
+number tells it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+diff --git a/panels/wwan/sim-pin-text.h b/panels/wwan/sim-pin-text.h
+index 9b7cf33..2712de1 100644
+--- a/panels/wwan/sim-pin-text.h
++++ b/panels/wwan/sim-pin-text.h
+@@ -26,7 +26,7 @@ typedef enum {
+     SIM_PIN_NOT_NOW,     /* nothing was sent */
+     SIM_PIN_UNSUPPORTED, /* nothing was sent */
+     SIM_PIN_NO_ANSWER,   /* sent, and nobody knows what the card did */
+-    SIM_PIN_FAILED,      /* not accepted, and the card is as before */
++    SIM_PIN_FAILED,      /* not accepted; the count of the tries tells the rest */
+ } SimPinResult;
+ 
+ /* Tries which are left for this kind of lock, or -1 if the modem does not say.
+@@ -154,7 +154,7 @@ sim_pin_words (SimPinResult result, MMModemLock lock)
+     case SIM_PIN_NO_ANSWER:
+         return _("The SIM has not answered. It may have taken the code, so wait a moment before you try again.");
+     case SIM_PIN_FAILED:
+-        return _("The SIM has not accepted the code. Nothing has changed.");
++        return _("The SIM has not accepted the code.");
+     case SIM_PIN_DONE:
+     default:
+         return "";
+diff --git a/po/de.po b/po/de.po
+index 3aeecb9..0575819 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -1150,8 +1150,8 @@ msgstr "Das Telefon kann das mit dieser SIM nicht."
+ msgid "The SIM has not answered. It may have taken the code, so wait a moment before you try again."
+ msgstr "Die SIM hat nicht geantwortet. Vielleicht hat sie den Code angenommen, warten Sie kurz vor einem neuen Versuch."
+ 
+-msgid "The SIM has not accepted the code. Nothing has changed."
+-msgstr "Die SIM hat den Code nicht angenommen. Nichts hat sich geändert."
++msgid "The SIM has not accepted the code."
++msgstr "Die SIM hat den Code nicht angenommen."
+ 
+ #, c-format
+ msgid "%d try left"
+diff --git a/po/uk.po b/po/uk.po
+index 53e6b32..13c8547 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -1260,8 +1260,8 @@ msgstr "Телефон не вміє цього з цією SIM."
+ msgid "The SIM has not answered. It may have taken the code, so wait a moment before you try again."
+ msgstr "SIM не відповіла. Можливо, вона прийняла код, тож трохи зачекайте, перш ніж пробувати знову."
+ 
+-msgid "The SIM has not accepted the code. Nothing has changed."
+-msgstr "SIM не прийняла код. Нічого не змінилося."
++msgid "The SIM has not accepted the code."
++msgstr "SIM не прийняла код."
+ 
+ #, c-format
+ msgid "%d try left"

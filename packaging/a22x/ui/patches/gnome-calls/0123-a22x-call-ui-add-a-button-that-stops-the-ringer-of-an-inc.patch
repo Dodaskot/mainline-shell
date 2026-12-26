@@ -1,0 +1,343 @@
+From ed1ffc36c85fed4b1bf399b531f4463059bf816b Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Tue, 22 Dec 2026 10:47:52 +0100
+Subject: [PATCH] call-ui: add a button that stops the ringer of an incoming
+ call
+
+CuiCall gets an optional silence vfunc and CuiCallDisplay a pill button
+that is shown while the call is incoming. Calls implements it with the
+existing silence of the ring; the call is not declined or answered.
+---
+ src/calls-ui-call-data.c                      | 12 +++++++
+ subprojects/libcall-ui/po/de.po               |  8 +++++
+ subprojects/libcall-ui/po/uk.po               |  8 +++++
+ subprojects/libcall-ui/src/cui-call-display.c | 20 ++++++++++++
+ .../libcall-ui/src/cui-call-display.ui        | 13 ++++++++
+ subprojects/libcall-ui/src/cui-call.c         | 32 +++++++++++++++++++
+ subprojects/libcall-ui/src/cui-call.h         |  3 ++
+ subprojects/libcall-ui/tests/dummy-call.c     | 27 ++++++++++++++++
+ subprojects/libcall-ui/tests/dummy-call.h     |  2 ++
+ subprojects/libcall-ui/tests/test-display.c   | 32 +++++++++++++++++++
+ 10 files changed, 157 insertions(+)
+
+diff --git a/src/calls-ui-call-data.c b/src/calls-ui-call-data.c
+index 13651f9..92aaead 100644
+--- a/src/calls-ui-call-data.c
++++ b/src/calls-ui-call-data.c
+@@ -541,6 +541,17 @@ calls_ui_call_data_hang_up (CuiCall *call_data)
+ }
+ 
+ 
++static void
++calls_ui_call_data_silence (CuiCall *call_data)
++{
++  CallsUiCallData *self = CALLS_UI_CALL_DATA (call_data);
++
++  /* Only an incoming call has a ringer; a late tap changes nothing. */
++  if (self->state == CUI_CALL_STATE_INCOMING)
++    calls_ui_call_data_silence_ring (self);
++}
++
++
+ static void
+ calls_ui_call_data_send_dtmf (CuiCall    *call_data,
+                               const char *dtmf)
+@@ -568,6 +579,7 @@ calls_ui_call_data_cui_call_interface_init (CuiCallInterface *iface)
+   iface->accept = calls_ui_call_data_accept;
+   iface->hang_up = calls_ui_call_data_hang_up;
+   iface->send_dtmf = calls_ui_call_data_send_dtmf;
++  iface->silence = calls_ui_call_data_silence;
+ }
+ 
+ 
+diff --git a/subprojects/libcall-ui/po/de.po b/subprojects/libcall-ui/po/de.po
+index f7b5b2c..0aef2f9 100644
+--- a/subprojects/libcall-ui/po/de.po
++++ b/subprojects/libcall-ui/po/de.po
+@@ -177,3 +177,11 @@ msgstr "%s. %s. %s"
+ #: src/cui-call.c
+ msgid "%s. %s"
+ msgstr "%s. %s"
++
++#: src/cui-call-display.ui
++msgid "Silence"
++msgstr "Stummschalten"
++
++#: src/cui-call-display.ui
++msgid "Stop the ringer, the call stays open"
++msgstr "Klingelton stoppen, der Anruf bleibt offen"
+diff --git a/subprojects/libcall-ui/po/uk.po b/subprojects/libcall-ui/po/uk.po
+index bc7b4ae..7aa319f 100644
+--- a/subprojects/libcall-ui/po/uk.po
++++ b/subprojects/libcall-ui/po/uk.po
+@@ -255,3 +255,11 @@ msgstr "%s. %s. %s"
+ #: src/cui-call.c
+ msgid "%s. %s"
+ msgstr "%s. %s"
++
++#: src/cui-call-display.ui
++msgid "Silence"
++msgstr "Вимкнути звук"
++
++#: src/cui-call-display.ui
++msgid "Stop the ringer, the call stays open"
++msgstr "Вимкнути дзвінок, виклик лишається відкритим"
+diff --git a/subprojects/libcall-ui/src/cui-call-display.c b/subprojects/libcall-ui/src/cui-call-display.c
+index 4b44089..2b91b4e 100644
+--- a/subprojects/libcall-ui/src/cui-call-display.c
++++ b/subprojects/libcall-ui/src/cui-call-display.c
+@@ -90,6 +90,7 @@ struct _CuiCallDisplay {
+   GtkButton              *hang_up;
+   GtkButton              *answer;
+   GtkButton              *answer_waiting;
++  GtkButton              *silence;
+   GtkLabel               *line_context;
+   GtkLabel               *hold_label;
+   GtkBox                 *call_info;
+@@ -173,6 +174,18 @@ wait_for_state_change (CuiCallDisplay *self)
+ }
+ 
+ 
++static void
++on_silence_clicked (CuiCallDisplay *self)
++{
++  g_return_if_fail (CUI_IS_CALL_DISPLAY (self));
++
++  if (!self->call)
++    return;
++  cui_call_silence (self->call);
++  gtk_widget_set_sensitive (GTK_WIDGET (self->silence), FALSE);
++}
++
++
+ static void
+ on_answer_clicked (CuiCallDisplay *self)
+ {
+@@ -581,6 +594,11 @@ G_GNUC_END_IGNORE_DEPRECATIONS
+     g_warn_if_reached ();
+   }
+ 
++  /* The ringer can only be stopped while the call is still incoming. */
++  gtk_widget_set_visible (GTK_WIDGET (self->silence),
++                          state == CUI_CALL_STATE_INCOMING && cui_call_can_silence (call));
++  gtk_widget_set_sensitive (GTK_WIDGET (self->silence), TRUE);
++
+   announce_call (self);
+ }
+ 
+@@ -881,6 +899,7 @@ cui_call_display_class_init (CuiCallDisplayClass *klass)
+   gtk_widget_class_bind_template_child (widget_class, CuiCallDisplay, overlay);
+   gtk_widget_class_bind_template_child (widget_class, CuiCallDisplay, answer);
+   gtk_widget_class_bind_template_child (widget_class, CuiCallDisplay, answer_waiting);
++  gtk_widget_class_bind_template_child (widget_class, CuiCallDisplay, silence);
+   gtk_widget_class_bind_template_child (widget_class, CuiCallDisplay, line_context);
+   gtk_widget_class_bind_template_child (widget_class, CuiCallDisplay, hold_label);
+   gtk_widget_class_bind_template_child (widget_class, CuiCallDisplay, call_info);
+@@ -911,6 +930,7 @@ cui_call_display_class_init (CuiCallDisplayClass *klass)
+   gtk_widget_class_bind_template_callback (widget_class, insert_text_cb);
+   gtk_widget_class_bind_template_callback (widget_class, mute_toggled_cb);
+   gtk_widget_class_bind_template_callback (widget_class, on_answer_clicked);
++  gtk_widget_class_bind_template_callback (widget_class, on_silence_clicked);
+   gtk_widget_class_bind_template_callback (widget_class, on_hang_up_clicked);
+   gtk_widget_class_bind_template_callback (widget_class, speaker_toggled_cb);
+ 
+diff --git a/subprojects/libcall-ui/src/cui-call-display.ui b/subprojects/libcall-ui/src/cui-call-display.ui
+index 1596dd3..e1fab71 100644
+--- a/subprojects/libcall-ui/src/cui-call-display.ui
++++ b/subprojects/libcall-ui/src/cui-call-display.ui
+@@ -75,6 +75,19 @@
+                         </style>
+                       </object>
+                     </child>
++                    <child>
++                      <object class="GtkButton" id="silence">
++                        <property name="visible">False</property>
++                        <property name="halign">center</property>
++                        <property name="label" translatable="yes">Silence</property>
++                        <property name="icon-name">audio-volume-muted-symbolic</property>
++                        <property name="tooltip-text" translatable="yes">Stop the ringer, the call stays open</property>
++                        <signal name="clicked" handler="on_silence_clicked" swapped="yes"/>
++                        <style>
++                          <class name="pill"/>
++                        </style>
++                      </object>
++                    </child>
+                     <child>
+                       <object class="CuiEncryptionIndicator" id="encryption_indicator">
+                         <style>
+diff --git a/subprojects/libcall-ui/src/cui-call.c b/subprojects/libcall-ui/src/cui-call.c
+index ec8c232..7b2ff5f 100644
+--- a/subprojects/libcall-ui/src/cui-call.c
++++ b/subprojects/libcall-ui/src/cui-call.c
+@@ -471,3 +471,35 @@ cui_call_describe (CuiCall *call)
+   /* Translators: 1st %s is the caller, 2nd the call state */
+   return g_strdup_printf (_("%s. %s"), name, cui_call_state_to_string (state));
+ }
++
++
++/**
++ * cui_call_can_silence:
++ * @self: The call
++ *
++ * Returns: %TRUE if the implementation can stop the ringer of the call
++ * without rejecting or answering it.
++ */
++gboolean
++cui_call_can_silence (CuiCall *self)
++{
++  g_return_val_if_fail (CUI_IS_CALL (self), FALSE);
++  return CUI_CALL_GET_IFACE (self)->silence != NULL;
++}
++
++
++/**
++ * cui_call_silence:
++ * @self: The call
++ *
++ * Stop the ringer of an incoming call. The call keeps ringing on the
++ * network side and can still be answered or declined.
++ */
++void
++cui_call_silence (CuiCall *self)
++{
++  g_return_if_fail (CUI_IS_CALL (self));
++
++  if (cui_call_can_silence (self))
++    CUI_CALL_GET_IFACE (self)->silence (self);
++}
+diff --git a/subprojects/libcall-ui/src/cui-call.h b/subprojects/libcall-ui/src/cui-call.h
+index 7a3c824..16c08ed 100644
+--- a/subprojects/libcall-ui/src/cui-call.h
++++ b/subprojects/libcall-ui/src/cui-call.h
+@@ -70,6 +70,7 @@ struct _CuiCallInterface {
+   void           (*accept)                 (CuiCall *self);
+   void           (*hang_up)                (CuiCall *self);
+   void           (*send_dtmf)              (CuiCall *self, const gchar *dtmf);
++  void           (*silence)                (CuiCall *self);
+ };
+ 
+ GdkPaintable *cui_call_get_avatar_icon  (CuiCall *self);
+@@ -84,6 +85,8 @@ gdouble       cui_call_get_active_time  (CuiCall *self);
+ void          cui_call_accept           (CuiCall *self);
+ void          cui_call_hang_up          (CuiCall *self);
+ void          cui_call_send_dtmf (CuiCall *self, const gchar *dtmf);
++gboolean      cui_call_can_silence (CuiCall *self);
++void          cui_call_silence   (CuiCall *self);
+ 
+ const char   *cui_call_state_to_string  (CuiCallState state);
+ const char   *cui_call_type_to_string   (CuiCallType type);
+diff --git a/subprojects/libcall-ui/tests/dummy-call.c b/subprojects/libcall-ui/tests/dummy-call.c
+index 64a8c1c..7c3b583 100644
+--- a/subprojects/libcall-ui/tests/dummy-call.c
++++ b/subprojects/libcall-ui/tests/dummy-call.c
+@@ -33,11 +33,15 @@ struct _CuiDummyCall
+   char         *id;
+   char         *display_name;
+   CuiCallState  state;
++  guint         silence_count;
++  gboolean      can_silence;
+   CuiCallType   call_type;
+   gboolean      encrypted;
+   gboolean      can_dtmf;
+ };
+ 
++static void cui_dummy_call_silence (CuiCall *call);
++static gdouble cui_dummy_call_get_active_time (CuiCall *call);
+ static void cui_dummy_cui_call_interface_init (CuiCallInterface *iface);
+ G_DEFINE_TYPE_WITH_CODE (CuiDummyCall, cui_dummy_call, G_TYPE_OBJECT,
+                          G_IMPLEMENT_INTERFACE (CUI_TYPE_CALL,
+@@ -234,6 +238,8 @@ cui_dummy_cui_call_interface_init (CuiCallInterface *iface)
+ {
+   iface->get_id = cui_dummy_call_get_id;
+   iface->get_display_name = cui_dummy_call_get_display_name;
++  iface->silence = cui_dummy_call_silence;
++  iface->get_active_time = cui_dummy_call_get_active_time;
+   iface->get_state = cui_dummy_call_get_state;
+   iface->get_call_type = cui_dummy_call_get_call_type;
+   iface->get_encrypted = cui_dummy_call_get_encrypted;
+@@ -347,3 +353,24 @@ cui_dummy_call_set_encrypted (CuiDummyCall *self,
+ 
+   g_object_notify_by_pspec (G_OBJECT (self), props[PROP_CAN_DTMF]);
+ }
++
++
++static void
++cui_dummy_call_silence (CuiCall *call)
++{
++  CUI_DUMMY_CALL (call)->silence_count++;
++}
++
++
++guint
++cui_dummy_call_get_silence_count (CuiDummyCall *self)
++{
++  return self->silence_count;
++}
++
++
++static gdouble
++cui_dummy_call_get_active_time (CuiCall *call)
++{
++  return 125.0;
++}
+diff --git a/subprojects/libcall-ui/tests/dummy-call.h b/subprojects/libcall-ui/tests/dummy-call.h
+index b4ed114..7d30005 100644
+--- a/subprojects/libcall-ui/tests/dummy-call.h
++++ b/subprojects/libcall-ui/tests/dummy-call.h
+@@ -22,4 +22,6 @@ void              cui_dummy_call_set_state         (CuiDummyCall *self,
+ void              cui_dummy_call_set_call_type     (CuiDummyCall *self,
+                                                     CuiCallType   type);
+ 
++guint             cui_dummy_call_get_silence_count (CuiDummyCall *self);
++
+ G_END_DECLS
+diff --git a/subprojects/libcall-ui/tests/test-display.c b/subprojects/libcall-ui/tests/test-display.c
+index 35d3aa8..cc223f6 100644
+--- a/subprojects/libcall-ui/tests/test-display.c
++++ b/subprojects/libcall-ui/tests/test-display.c
+@@ -101,6 +101,37 @@ test_display_accent (void)
+ }
+ 
+ 
++static void
++test_display_silence (void)
++{
++  CuiCallDisplay *display;
++  CuiDummyCall *call = cui_dummy_call_new ();   /* starts incoming */
++  GtkWidget *button;
++
++  g_test_expect_message ("Cui", G_LOG_LEVEL_WARNING, "libcallaudio not initialized");
++  display = g_object_ref_sink (cui_call_display_new (NULL));
++  button = GTK_WIDGET (gtk_widget_get_template_child (GTK_WIDGET (display), CUI_TYPE_CALL_DISPLAY, "silence"));
++  g_assert_nonnull (button);
++  g_assert_false (gtk_widget_get_visible (button));
++
++  cui_call_display_set_call (display, CUI_CALL (call));
++  g_assert_true (gtk_widget_get_visible (button));
++
++  /* one tap stops the ringer once and the button goes quiet */
++  g_signal_emit_by_name (button, "clicked");
++  g_assert_cmpuint (cui_dummy_call_get_silence_count (call), ==, 1);
++  g_assert_false (gtk_widget_get_sensitive (button));
++
++  /* the button is only for the incoming state */
++  cui_dummy_call_set_state (call, CUI_CALL_STATE_ACTIVE);
++  g_assert_false (gtk_widget_get_visible (button));
++
++  cui_call_display_set_call (display, NULL);
++  g_object_unref (display);
++  g_object_unref (call);
++}
++
++
+ int
+ main (int   argc,
+       char *argv[])
+@@ -113,6 +144,7 @@ main (int   argc,
+ 
+   g_test_add_func ("/CallUI/display", test_display);
+   g_test_add_func ("/CallUI/display-accent", test_display_accent);
++  g_test_add_func ("/CallUI/display-silence", test_display_silence);
+ 
+   retval = g_test_run ();
+ 

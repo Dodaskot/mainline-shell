@@ -1,0 +1,102 @@
+Description: Keep full line names in the SIM confirmation dialog
+Forwarded: no
+Last-Update: 2026-12-20
+---
+diff --git a/src/chatty-message-bar.c b/src/chatty-message-bar.c
+index eaf176d3b3f5c6c2fec7286f8a81b90bf8adcceb..cc3d2e2d769293fede2f0e1537caee3c9fe8e303 100644
+--- a/src/chatty-message-bar.c
++++ b/src/chatty-message-bar.c
+@@ -523,6 +523,8 @@ message_bar_sim_chosen_cb (ChattyMessageBar *self, GtkButton *button)
+   message_bar_update_sim_button (self);
+ }
+
++#define SIM_LABEL_CHARS 16
++
+ /* Reserve space for the check mark and popover margins on narrow screens.
+  * A carrier or local alias may be a single long word. */
+ static GtkWidget *
+@@ -532,7 +534,7 @@ message_bar_sim_label (const char *text)
+
+   gtk_label_set_wrap (GTK_LABEL (label), TRUE);
+   gtk_label_set_wrap_mode (GTK_LABEL (label), PANGO_WRAP_WORD_CHAR);
+-  gtk_label_set_max_width_chars (GTK_LABEL (label), 16);
++  gtk_label_set_max_width_chars (GTK_LABEL (label), SIM_LABEL_CHARS);
+
+   return label;
+ }
+@@ -866,6 +868,25 @@ mm_choice_cb (GObject *object, GAsyncResult *result, gpointer user_data)
+   mm_submit (pending, chosen);
+ }
+
++static void
++message_bar_add_sim_response (AdwAlertDialog *dialog,
++                              const char     *key,
++                              const char     *name)
++{
++  g_auto (GStrv) parts = g_strsplit (name, "_", -1);
++  g_autofree char *label = g_strjoinv ("__", parts);
++
++  /* Adwaita ellipsizes response buttons. Keep the complete plain-text
++   * name in the wrapping body, in the same order as the responses. */
++  if (g_utf8_strlen (name, -1) > SIM_LABEL_CHARS) {
++    const char *body = adw_alert_dialog_get_body (dialog);
++    g_autofree char *details = g_strconcat (body, "\n", name, NULL);
++
++    adw_alert_dialog_set_body (dialog, details);
++  }
++  adw_alert_dialog_add_response (dialog, key, label);
++}
++
+ static void
+ mm_choose (ChattyMessageBar *self, ChattyMessage *message)
+ {
+@@ -941,10 +962,7 @@ mm_choose (ChattyMessageBar *self, ChattyMessage *message)
+     g_autofree char *key = g_strdup_printf ("%u", i);
+     ChattyMmRoute *route = g_ptr_array_index (pending->routes, i);
+
+-    g_auto (GStrv) parts = g_strsplit (chatty_mm_route_label (route), "_", -1);
+-    g_autofree char *label = g_strjoinv ("__", parts);
+-
+-    adw_alert_dialog_add_response (dialog, key, label);
++    message_bar_add_sim_response (dialog, key, chatty_mm_route_label (route));
+     if (!stale && chatty_mm_route_preferred (route)) {
+       adw_alert_dialog_set_response_appearance (dialog, key, ADW_RESPONSE_SUGGESTED);
+       adw_alert_dialog_set_default_response (dialog, key);
+diff --git a/tests/message-bar.c b/tests/message-bar.c
+index d34d486c84a67ca2c871e939f0efa68ee95c0e26..6bc49f2742aef68271d0e04613a02db57e3a1b9c 100644
+--- a/tests/message-bar.c
++++ b/tests/message-bar.c
+@@ -54,6 +54,25 @@ test_sim_choice (void)
+   g_assert_cmpint (minimum, <, 360);
+ }
+
++static void
++test_sim_dialog (void)
++{
++  g_autoptr (AdwAlertDialog) dialog = NULL;
++  const char *name = "SIM 2 · Long_Name <test> & Company";
++
++  adw_init ();
++  dialog = ADW_ALERT_DIALOG (g_object_ref_sink (
++                               adw_alert_dialog_new ("SMS", "Choose")));
++  message_bar_add_sim_response (dialog, "first", "SIM 1");
++  g_assert_cmpstr (adw_alert_dialog_get_body (dialog), ==, "Choose");
++  message_bar_add_sim_response (dialog, "second", name);
++  g_assert_false (adw_alert_dialog_get_body_use_markup (dialog));
++  g_assert_cmpstr (adw_alert_dialog_get_body (dialog), ==,
++                   "Choose\nSIM 2 · Long_Name <test> & Company");
++  g_assert_cmpstr (adw_alert_dialog_get_response_label (dialog, "second"), ==,
++                   "SIM 2 · Long__Name <test> & Company");
++}
++
+ int
+ main (int   argc,
+       char *argv[])
+@@ -62,5 +81,7 @@ main (int   argc,
+
+   g_test_add_func ("/message-bar/sim-choice", test_sim_choice);
+
++  g_test_add_func ("/message-bar/sim-dialog", test_sim_dialog);
++
+   return g_test_run ();
+ }

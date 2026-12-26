@@ -1,0 +1,862 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 02:12:23 +0100
+Subject: [PATCH] contacts: show the contacts called most often
+
+After the favourites come up to five other contacts with at least three
+calls in the last 90 days. Calls made and calls answered count, missed
+callers do not. The calls come from the history: when they are deleted there,
+the contact goes back to its place. The main menu can hide this part.
+---
+ data/org.gnome.Calls.gschema.xml |   6 ++
+ po/de.po                         |   8 ++
+ po/uk.po                         |   8 ++
+ src/calls-application.c          |   6 +-
+ src/calls-contacts-box.c         | 173 ++++++++++++++++++++++++++++++-
+ src/calls-contacts-box.h         |   4 +-
+ src/calls-frequent.c             | 128 +++++++++++++++++++++++
+ src/calls-frequent.h             |  25 +++++
+ src/calls-main-window.c          |   1 +
+ src/meson.build                  |   1 +
+ src/ui/main-window.ui            |   4 +
+ tests/meson.build                |   1 +
+ tests/test-e2e-contacts.c        | 104 ++++++++++++++++---
+ tests/test-frequent.c            |  60 +++++++++++
+ 14 files changed, 510 insertions(+), 19 deletions(-)
+ create mode 100644 src/calls-frequent.c
+ create mode 100644 src/calls-frequent.h
+ create mode 100644 tests/test-frequent.c
+
+diff --git a/data/org.gnome.Calls.gschema.xml b/data/org.gnome.Calls.gschema.xml
+index 9c83c07..d3b8301 100644
+--- a/data/org.gnome.Calls.gschema.xml
++++ b/data/org.gnome.Calls.gschema.xml
+@@ -25,6 +25,12 @@
+       <description>Maps the dial pad digits 2 to 9 to the telephone number that a long press on the digit dials. Short and emergency numbers are not accepted.</description>
+     </key>
+ 
++    <key name="show-frequent-contacts" type="b">
++      <default>true</default>
++      <summary>Show the contacts called most often</summary>
++      <description>The list of contacts begins with the favourites and, after them, the contacts with the most calls in the history of the last weeks.</description>
++    </key>
++
+     <key name="contact-call-colours" type="a{su}">
+       <default>{}</default>
+       <summary>Call screen colour of contacts</summary>
+diff --git a/po/de.po b/po/de.po
+index 0b0e8cc..f01f560 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -1209,3 +1209,11 @@ msgstr "Favoriten"
+ #: src/calls-contacts-box.c
+ msgid "Other Contacts"
+ msgstr "Weitere Kontakte"
++
++#: src/calls-contacts-box.c
++msgid "Frequent Contacts"
++msgstr "Häufige Kontakte"
++
++#: src/ui/main-window.ui
++msgid "Show _Frequent Contacts"
++msgstr "_Häufige Kontakte anzeigen"
+diff --git a/po/uk.po b/po/uk.po
+index 81bdcce..d003c78 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -1282,3 +1282,11 @@ msgstr "Обране"
+ #: src/calls-contacts-box.c
+ msgid "Other Contacts"
+ msgstr "Інші контакти"
++
++#: src/calls-contacts-box.c
++msgid "Frequent Contacts"
++msgstr "Часті контакти"
++
++#: src/ui/main-window.ui
++msgid "Show _Frequent Contacts"
++msgstr "Показувати _часті контакти"
+diff --git a/src/calls-application.c b/src/calls-application.c
+index d487fbf..0a00734 100644
+--- a/src/calls-application.c
++++ b/src/calls-application.c
+@@ -572,12 +572,16 @@ startup (GApplication *application)
+                                    application);
+ 
+   {
+-    /* app.missed-call-reminder-minutes is the radio group in the main menu */
++    /* The radio group and the check mark in the main menu */
+     g_autoptr (GSettings) preferences = g_settings_new ("org.gnome.Calls");
+     g_autoptr (GAction) reminder = g_settings_create_action (preferences,
+                                                              "missed-call-reminder-minutes");
+ 
++    g_autoptr (GAction) frequent = g_settings_create_action (preferences,
++                                                             "show-frequent-contacts");
++
+     g_action_map_add_action (G_ACTION_MAP (application), reminder);
++    g_action_map_add_action (G_ACTION_MAP (application), frequent);
+   }
+ 
+   {
+diff --git a/src/calls-contacts-box.c b/src/calls-contacts-box.c
+index d28f574..6b55e9c 100644
+--- a/src/calls-contacts-box.c
++++ b/src/calls-contacts-box.c
+@@ -26,6 +26,7 @@
+ #include "calls-contacts-provider.h"
+ #include "calls-contacts-box.h"
+ #include "calls-contacts-row.h"
++#include "calls-frequent.h"
+ 
+ #include <glib/gi18n.h>
+ 
+@@ -45,6 +46,11 @@ struct _CallsContactsBox {
+   GtkCustomSorter  *contacts_sorter;
+   FolksSimpleQuery *search_query;
+   GtkCustomFilter  *search_filter;
++
++  GSettings        *settings;
++  GListModel       *history;
++  GHashTable       *frequent;      /* FolksIndividual -> number of calls */
++  guint             frequent_id;
+ };
+ 
+ G_DEFINE_TYPE (CallsContactsBox, calls_contacts_box, ADW_TYPE_BIN);
+@@ -87,6 +93,7 @@ adjust_style (CallsContactsBox *self, GtkWidget *widget)
+ /* The parts of the list, in their order */
+ typedef enum {
+   GROUP_FAVOURITE,
++  GROUP_FREQUENT,
+   GROUP_OTHER,
+ } Group;
+ 
+@@ -98,7 +105,9 @@ get_group (CallsContactsBox *self,
+   gboolean favourite;
+ 
+   g_object_get (individual, "is-favourite", &favourite, NULL);
+-  return favourite ? GROUP_FAVOURITE : GROUP_OTHER;
++  if (favourite)
++    return GROUP_FAVOURITE;
++  return g_hash_table_contains (self->frequent, individual) ? GROUP_FREQUENT : GROUP_OTHER;
+ }
+ 
+ 
+@@ -108,6 +117,8 @@ get_group_title (Group group)
+   switch (group) {
+   case GROUP_FAVOURITE:
+     return _("Favourites");
++  case GROUP_FREQUENT:
++    return _("Frequent Contacts");
+   case GROUP_OTHER:
+   default:
+     return _("Other Contacts");
+@@ -144,12 +155,104 @@ header_cb (GtkListBoxRow    *row,
+   gtk_list_box_row_set_header (row, title);
+ }
+ 
++typedef struct {
++  FolksIndividual *individual;
++  guint            calls;
++} Candidate;
++
++
++static int
++compare_candidates (gconstpointer a, gconstpointer b)
++{
++  const Candidate *x = a, *y = b;
++
++  if (x->calls != y->calls)
++    return x->calls > y->calls ? -1 : 1;
++  return g_strcmp0 (folks_individual_get_display_name (x->individual),
++                    folks_individual_get_display_name (y->individual));
++}
++
++
++static guint
++count_calls (CallsFrequent *frequent, FolksIndividual *individual)
++{
++  g_autoptr (GeeSet) numbers = NULL;
++  g_autoptr (GeeIterator) iter = NULL;
++  guint calls = 0;
++
++  g_object_get (individual, "phone-numbers", &numbers, NULL);
++  iter = gee_iterable_iterator (GEE_ITERABLE (numbers));
++  while (gee_iterator_next (iter)) {
++    g_autoptr (FolksPhoneFieldDetails) phone = gee_iterator_get (iter);
++    g_autofree char *number = folks_phone_field_details_get_normalised (phone);
++
++    calls += calls_frequent_count (frequent, number);
++  }
++  return calls;
++}
++
++
++/* The contacts with the most calls that are no favourites. */
++static void
++find_frequent (CallsContactsBox *self)
++{
++  g_autoptr (GArray) found = g_array_new (FALSE, FALSE, sizeof (Candidate));
++  g_autoptr (GDateTime) now = g_date_time_new_now_utc ();
++  g_autoptr (CallsFrequent) frequent = NULL;
++
++  g_hash_table_remove_all (self->frequent);
++  if (!self->history || !g_settings_get_boolean (self->settings, "show-frequent-contacts"))
++    return;
++
++  frequent = calls_frequent_new (self->history, now);
++  for (guint i = 0; i < g_list_model_get_n_items (G_LIST_MODEL (self->contacts_list)); i++) {
++    g_autoptr (FolksIndividual) individual =
++      g_list_model_get_item (G_LIST_MODEL (self->contacts_list), i);
++    Candidate candidate = { individual, count_calls (frequent, individual) };
++
++    /* not yet in the table, so any group but the favourites is "other" */
++    if (candidate.calls >= CALLS_FREQUENT_CALLS && get_group (self, individual) == GROUP_OTHER)
++      g_array_append_val (found, candidate);
++  }
++  g_array_sort (found, compare_candidates);
++  for (guint i = 0; i < MIN (found->len, CALLS_FREQUENT_MAX); i++) {
++    Candidate *candidate = &g_array_index (found, Candidate, i);
++
++    g_hash_table_insert (self->frequent, g_object_ref (candidate->individual),
++                         GUINT_TO_POINTER (candidate->calls));
++  }
++}
++
++
++static gboolean
++update_groups_cb (gpointer data)
++{
++  CallsContactsBox *self = CALLS_CONTACTS_BOX (data);
++
++  self->frequent_id = 0;
++  find_frequent (self);
++  gtk_sorter_changed (GTK_SORTER (self->contacts_sorter), GTK_SORTER_CHANGE_DIFFERENT);
++  /* a contact can change its part and keep its place */
++  gtk_list_box_invalidate_headers (GTK_LIST_BOX (self->contacts_listbox));
++  return G_SOURCE_REMOVE;
++}
++
++
++/* The contacts and the history come in many small steps: look at them once. */
++static void
++queue_update_groups (CallsContactsBox *self)
++{
++  if (!self->frequent_id)
++    self->frequent_id = g_idle_add (update_groups_cb, self);
++}
++
++
+ static void
+ on_favourite_changed (CallsContactsBox *self)
+ {
+   g_assert (CALLS_IS_CONTACTS_BOX (self));
+ 
+-  gtk_sorter_changed (GTK_SORTER (self->contacts_sorter), GTK_SORTER_CHANGE_DIFFERENT);
++  queue_update_groups (self);
+ }
+ 
+ static void
+@@ -163,6 +266,12 @@ contacts_provider_added (CallsContactsBox *self,
+                            G_CALLBACK (on_favourite_changed),
+                            self,
+                            G_CONNECT_SWAPPED);
++  g_signal_connect_object (individual,
++                           "notify::phone-numbers",
++                           G_CALLBACK (queue_update_groups),
++                           self,
++                           G_CONNECT_SWAPPED);
++  queue_update_groups (self);
+ }
+ 
+ static void
+@@ -173,6 +282,8 @@ contacts_provider_removed (CallsContactsBox *self,
+   while (g_list_store_find (G_LIST_STORE (self->contacts_list), individual, &position)) {
+     g_list_store_remove(G_LIST_STORE (self->contacts_list), position);
+   }
++  g_signal_handlers_disconnect_by_data (individual, self);
++  queue_update_groups (self);
+ }
+ 
+ static gint
+@@ -186,6 +297,14 @@ contacts_sort_func (FolksIndividual  *a,
+   if (group_a != group_b)
+     return group_a < group_b ? -1 : 1;
+ 
++  if (group_a == GROUP_FREQUENT) {
++    guint calls_a = GPOINTER_TO_UINT (g_hash_table_lookup (self->frequent, a));
++    guint calls_b = GPOINTER_TO_UINT (g_hash_table_lookup (self->frequent, b));
++
++    if (calls_a != calls_b)
++      return calls_a > calls_b ? -1 : 1;
++  }
++
+   return g_strcmp0 (folks_individual_get_display_name (a), folks_individual_get_display_name (b));
+ }
+ 
+@@ -195,14 +314,36 @@ on_main_window_closed (CallsContactsBox *self)
+   gtk_editable_set_text (GTK_EDITABLE (self->search_entry), "");
+ }
+ 
++/* A call counts from its answer on, which the history notes silently. */
++static void
++calls_contacts_box_map (GtkWidget *widget)
++{
++  GTK_WIDGET_CLASS (calls_contacts_box_parent_class)->map (widget);
++  queue_update_groups (CALLS_CONTACTS_BOX (widget));
++}
++
++
+ static void
+ calls_contacts_box_dispose (GObject *object)
+ {
+   CallsContactsBox *self = CALLS_CONTACTS_BOX (object);
+ 
+-  GtkWidget *child = self->child;
++  g_clear_handle_id (&self->frequent_id, g_source_remove);
++  g_clear_object (&self->settings);
++  g_clear_object (&self->history);
+ 
+-  g_clear_pointer (&child, gtk_widget_unparent);
++  G_OBJECT_CLASS (calls_contacts_box_parent_class)->dispose (object);
++}
++
++
++static void
++calls_contacts_box_finalize (GObject *object)
++{
++  CallsContactsBox *self = CALLS_CONTACTS_BOX (object);
++
++  g_clear_pointer (&self->frequent, g_hash_table_unref);
++
++  G_OBJECT_CLASS (calls_contacts_box_parent_class)->finalize (object);
+ }
+ 
+ 
+@@ -213,6 +354,9 @@ calls_contacts_box_class_init (CallsContactsBoxClass *klass)
+   GtkWidgetClass *widget_class = GTK_WIDGET_CLASS (klass);
+ 
+   object_class->dispose = calls_contacts_box_dispose;
++  object_class->finalize = calls_contacts_box_finalize;
++
++  widget_class->map = calls_contacts_box_map;
+ 
+   gtk_widget_class_set_template_from_resource (widget_class, "/org/gnome/Calls/ui/contacts-box.ui");
+   gtk_widget_class_bind_template_child (widget_class, CallsContactsBox, child);
+@@ -240,6 +384,10 @@ calls_contacts_box_init (CallsContactsBox *self)
+   gtk_widget_init_template (GTK_WIDGET (self));
+ 
+   self->contacts_list = g_list_store_new(FOLKS_TYPE_INDIVIDUAL);
++  self->frequent = g_hash_table_new_full (NULL, NULL, g_object_unref, NULL);
++  self->settings = g_settings_new ("org.gnome.Calls");
++  g_signal_connect_object (self->settings, "changed::show-frequent-contacts",
++                           G_CALLBACK (queue_update_groups), self, G_CONNECT_SWAPPED);
+ 
+   self->contacts_sorter = gtk_custom_sorter_new ((GCompareDataFunc) contacts_sort_func, self, NULL);
+   sorted_contacts = gtk_sort_list_model_new (G_LIST_MODEL (g_object_ref (self->contacts_list)), GTK_SORTER (g_object_ref (self->contacts_sorter)));
+@@ -297,3 +445,20 @@ calls_contacts_box_new (void)
+ {
+   return g_object_new (CALLS_TYPE_CONTACTS_BOX, NULL);
+ }
++
++
++/**
++ * calls_contacts_box_set_history:
++ * @history: a list of #CallsCallRecord, for the frequent contacts
++ */
++void
++calls_contacts_box_set_history (CallsContactsBox *self, GListModel *history)
++{
++  g_return_if_fail (CALLS_IS_CONTACTS_BOX (self));
++  g_return_if_fail (!self->history && G_IS_LIST_MODEL (history));
++
++  self->history = g_object_ref (history);
++  g_signal_connect_object (history, "items-changed", G_CALLBACK (queue_update_groups),
++                           self, G_CONNECT_SWAPPED);
++  queue_update_groups (self);
++}
+diff --git a/src/calls-contacts-box.h b/src/calls-contacts-box.h
+index b2e1a98..343b97e 100644
+--- a/src/calls-contacts-box.h
++++ b/src/calls-contacts-box.h
+@@ -34,7 +34,9 @@ G_BEGIN_DECLS
+ 
+ G_DECLARE_FINAL_TYPE (CallsContactsBox, calls_contacts_box, CALLS, CONTACTS_BOX, AdwBin);
+ 
+-GtkWidget *calls_contacts_box_new (void);
++GtkWidget *calls_contacts_box_new         (void);
++void       calls_contacts_box_set_history (CallsContactsBox *self,
++                                           GListModel       *history);
+ 
+ G_END_DECLS
+ 
+diff --git a/src/calls-frequent.c b/src/calls-frequent.c
+new file mode 100644
+index 0000000..7bd3571
+--- /dev/null
++++ b/src/calls-frequent.c
+@@ -0,0 +1,128 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++
++#include "calls-frequent.h"
++#include "calls-util.h"
++
++#include <string.h>
++
++/* How often the user talked to each number lately. Calls made by the user
++ * count, and calls the user answered. Missed and refused callers do not. */
++
++typedef struct {
++  char  *number;
++  guint  calls;
++} Count;
++
++struct _CallsFrequent {
++  /* The last digits of a number, which do not depend on a country code or a
++   * trunk prefix -> GPtrArray of Count */
++  GHashTable *by_ending;
++};
++
++/* As many digits as calls_number_is_same() needs */
++#define ENDING 7
++
++
++static void
++count_free (Count *count)
++{
++  g_free (count->number);
++  g_free (count);
++}
++
++
++static char *
++ending_of (const char *number)
++{
++  g_autofree char *digits = calls_number_digits (number);
++  gsize length = strlen (digits);
++
++  return g_strdup (length > ENDING ? digits + length - ENDING : digits);
++}
++
++
++static Count *
++find_count (CallsFrequent *self, const char *number)
++{
++  g_autofree char *ending = ending_of (number);
++  GPtrArray *counts = g_hash_table_lookup (self->by_ending, ending);
++
++  for (guint i = 0; counts && i < counts->len; i++) {
++    Count *count = g_ptr_array_index (counts, i);
++
++    if (calls_number_is_same (count->number, number))
++      return count;
++  }
++  return NULL;
++}
++
++
++static void
++add_call (CallsFrequent *self, const char *number)
++{
++  Count *count = find_count (self, number);
++
++  if (!count) {
++    g_autofree char *ending = ending_of (number);
++    GPtrArray *counts;
++
++    if (!*ending)     /* a hidden number or an address */
++      return;
++    counts = g_hash_table_lookup (self->by_ending, ending);
++    if (!counts) {
++      counts = g_ptr_array_new_with_free_func ((GDestroyNotify) count_free);
++      g_hash_table_insert (self->by_ending, g_steal_pointer (&ending), counts);
++    }
++    count = g_new0 (Count, 1);
++    count->number = g_strdup (number);
++    g_ptr_array_add (counts, count);
++  }
++  count->calls++;
++}
++
++
++/**
++ * calls_frequent_new:
++ * @history: a list of #CallsCallRecord
++ * @now: the end of the time that counts
++ */
++CallsFrequent *
++calls_frequent_new (GListModel *history, GDateTime *now)
++{
++  CallsFrequent *self = g_new0 (CallsFrequent, 1);
++  g_autoptr (GDateTime) since = g_date_time_add_days (now, -CALLS_FREQUENT_DAYS);
++
++  self->by_ending = g_hash_table_new_full (g_str_hash, g_str_equal, g_free,
++                                           (GDestroyNotify) g_ptr_array_unref);
++  for (guint i = 0, n = g_list_model_get_n_items (history); i < n; i++) {
++    g_autoptr (GObject) record = g_list_model_get_item (history, i);
++    g_autoptr (GDateTime) start = NULL;
++    g_autoptr (GDateTime) answered = NULL;
++    g_autofree char *target = NULL;
++    gboolean inbound;
++
++    g_object_get (record, "start", &start, "answered", &answered, "target", &target,
++                  "inbound", &inbound, NULL);
++    if (target && start && g_date_time_compare (start, since) >= 0 && (!inbound || answered))
++      add_call (self, target);
++  }
++  return self;
++}
++
++
++void
++calls_frequent_free (CallsFrequent *self)
++{
++  g_hash_table_unref (self->by_ending);
++  g_free (self);
++}
++
++
++/** Returns: how many calls with @number count, however it is written */
++guint
++calls_frequent_count (CallsFrequent *self, const char *number)
++{
++  Count *count = number ? find_count (self, number) : NULL;
++
++  return count ? count->calls : 0;
++}
+diff --git a/src/calls-frequent.h b/src/calls-frequent.h
+new file mode 100644
+index 0000000..487b5af
+--- /dev/null
++++ b/src/calls-frequent.h
+@@ -0,0 +1,25 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++
++#pragma once
++
++#include <gio/gio.h>
++
++G_BEGIN_DECLS
++
++/* A contact is called frequently with this many calls in this many days. */
++#define CALLS_FREQUENT_CALLS 3
++#define CALLS_FREQUENT_DAYS  90
++/* The longest list of frequent contacts */
++#define CALLS_FREQUENT_MAX   5
++
++typedef struct _CallsFrequent CallsFrequent;
++
++CallsFrequent *calls_frequent_new   (GListModel *history,
++                                     GDateTime  *now);
++void           calls_frequent_free  (CallsFrequent *self);
++guint          calls_frequent_count (CallsFrequent *self,
++                                     const char    *number);
++
++G_DEFINE_AUTOPTR_CLEANUP_FUNC (CallsFrequent, calls_frequent_free)
++
++G_END_DECLS
+diff --git a/src/calls-main-window.c b/src/calls-main-window.c
+index 64c6f3b..3966ecb 100644
+--- a/src/calls-main-window.c
++++ b/src/calls-main-window.c
+@@ -427,6 +427,7 @@ constructed (GObject *object)
+ 
+   // Add contacts box
+   widget = calls_contacts_box_new ();
++  calls_contacts_box_set_history (CALLS_CONTACTS_BOX (widget), self->record_store);
+   adw_view_stack_add_titled (self->main_stack, widget,
+                              "contacts", _("Contacts"));
+   page = adw_view_stack_get_page (self->main_stack, widget);
+diff --git a/src/meson.build b/src/meson.build
+index 78209fb..7e37821 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -108,6 +108,7 @@ calls_sources = files(
+   'calls-emergency-call-types.c',
+   'calls-emergency-calls-manager.c',
+   'calls-emergency-dial.c',
++  'calls-frequent.c',
+   'calls-history-box.c',
+   'calls-in-app-notification.c',
+   'calls-log.c',
+diff --git a/src/ui/main-window.ui b/src/ui/main-window.ui
+index 14e6a6f..37461d0 100644
+--- a/src/ui/main-window.ui
++++ b/src/ui/main-window.ui
+@@ -169,6 +169,10 @@
+         <attribute name="action">app.call-keys</attribute>
+         <attribute name="hidden-when">action-missing</attribute>
+       </item>
++      <item>
++        <attribute name="label" translatable="yes">Show _Frequent Contacts</attribute>
++        <attribute name="action">app.show-frequent-contacts</attribute>
++      </item>
+       <submenu>
+         <attribute name="label" translatable="yes">_Remind About Missed Calls</attribute>
+         <item>
+diff --git a/tests/meson.build b/tests/meson.build
+index 7a46499..aba9091 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -117,6 +117,7 @@ tests = [
+   ],
+   ['call-duration', ['test-call-duration.c']],
+   ['callback-reminder', ['test-callback-reminder.c']],
++  ['frequent', ['test-frequent.c']],
+   ['post-dial', ['test-post-dial.c']],
+   ['ringer', ['mock-call.c', 'test-ringer.c'], {'extra_link_with': libfeedback, 'extra_test_deps': [compiled], 'timeout': 120}],
+   ['speed-dial', ['test-speed-dial.c']],
+diff --git a/tests/test-e2e-contacts.c b/tests/test-e2e-contacts.c
+index f671f85..4859c51 100644
+--- a/tests/test-e2e-contacts.c
++++ b/tests/test-e2e-contacts.c
+@@ -3,11 +3,15 @@
+  * Contacts in the real application, on top of a stand-in address book:
+  *  - a shortcut on the home screen calls the contact it was made for, and
+  *    asks first when the number has gone or belongs to somebody else;
+- *  - the star of a contact puts it into the favourites, also without calls.
++ *  - the star of a contact puts it into the favourites, also without calls;
++ *  - other contacts with many calls follow, until their calls are deleted from
++ *    the history or the user does not want to see this part.
+  */
+ 
+ #include "e2e-app.h"
++#include "calls-call-record-row.h"
+ #include "calls-contacts-row.h"
++#include "calls-origin.h"
+ #include "calls-speed-dial-ui.h"
+ #include "calls-speed-dial.h"
+ #include "folks-stand-in.h"
+@@ -17,14 +21,25 @@
+ 
+ #define ANNA "+4930888888"
+ #define BOB  "+4930777777"
++#define CARL "+4930666666"
+ 
+ static StandInStore *book;
+ 
+ 
++typedef struct {
++  const char *name;
++  const char *number;
++} Entry;
++
++
+ static gboolean
+-is_label (GtkWidget *w, gconstpointer text)
++is_entry (GtkWidget *w, gconstpointer data)
+ {
+-  return GTK_IS_LABEL (w) && !g_strcmp0 (gtk_label_get_text (GTK_LABEL (w)), text);
++  const Entry *entry = data;
++
++  return GTK_IS_LABEL (w) &&
++         !g_strcmp0 (g_object_get_data (G_OBJECT (w), "name"), entry->name) &&
++         !g_strcmp0 (g_object_get_data (G_OBJECT (w), "number"), entry->number);
+ }
+ 
+ 
+@@ -42,13 +57,14 @@ is_open_question (GtkWidget *w, gconstpointer unused)
+ }
+ 
+ 
+-/* The number as the list of contacts shows it. */
++/* The number of this contact in the list. */
+ static GtkWidget *
+-contact_label (const char *number)
++contact_label (const char *name, const char *number)
+ {
++  const Entry entry = { name, number };
+   GtkWidget *label = NULL;
+ 
+-  WAIT_UNTIL ((label = e2e_find (is_label, number)), 10);
++  WAIT_UNTIL ((label = e2e_find (is_entry, &entry)), 10);
+   return label;
+ }
+ 
+@@ -106,7 +122,7 @@ check_shortcut (GApplication *app)
+ 
+   stand_in_store_put (book, "a", name, ANNA);
+   stand_in_store_put (book, "b", "Bob", BOB);
+-  label = contact_label (ANNA);
++  label = contact_label (name, ANNA);
+ 
+   /* the entry in the menu of the number */
+   calls_speed_dial_ui_shortcut (label, g_object_get_data (G_OBJECT (label), "name"),
+@@ -123,7 +139,7 @@ check_shortcut (GApplication *app)
+ 
+   /* the contact gets a new number, the old one belongs to nobody */
+   stand_in_store_put (book, "a", name, "+4930999999");
+-  contact_label ("+4930999999");
++  contact_label (name, "+4930999999");
+   launch (app, path);
+   body = g_strdup_printf ("The contact “%s” no longer has the number %s.", name, ANNA);
+   expect_question (body, "_Cancel");
+@@ -132,7 +148,7 @@ check_shortcut (GApplication *app)
+ 
+   /* now it is the number of another contact */
+   stand_in_store_put (book, "b", "Bob", ANNA);
+-  contact_label (ANNA);
++  contact_label ("Bob", ANNA);
+   launch (app, path);
+   g_free (body);
+   body = g_strdup_printf ("The number %s belongs to “Bob” now, not to “%s”.", ANNA, name);
+@@ -143,8 +159,8 @@ check_shortcut (GApplication *app)
+   /* the contact is restored as it was */
+   stand_in_store_put (book, "b", "Bob", BOB);
+   stand_in_store_put (book, "a", name, ANNA);
+-  contact_label (BOB);
+-  contact_label (ANNA);
++  contact_label ("Bob", BOB);
++  contact_label (name, ANNA);
+   launch (app, path);
+   WAIT_UNTIL (e2e_calls_to (ANNA) == 1, 10);
+   e2e_hang_up_all ();
+@@ -229,7 +245,7 @@ check_favourites (void)
+ 
+   stand_in_store_put (book, "a", "Anna", ANNA);
+   stand_in_store_put (book, "b", "Bob", BOB);
+-  stand_in_store_put (book, "c", "Carl", "+4930666666");
++  stand_in_store_put (book, "c", "Carl", CARL);
+   stand_in_store_put (book, "d", "Dora", "+4930555555");
+   expect_contacts ("Anna Bob Carl Dora ");
+ 
+@@ -251,11 +267,73 @@ check_favourites (void)
+ }
+ 
+ 
++static void
++call_often (const char *number, guint times)
++{
++  g_autoptr (CallsOrigin) origin =
++    g_list_model_get_item (calls_manager_get_origins (calls_manager_get_default ()), 0);
++
++  for (guint i = 0; i < times; i++) {
++    calls_origin_dial (origin, number);
++    WAIT_UNTIL (e2e_calls_to (number) == 1, 10);
++    e2e_hang_up_all ();
++  }
++}
++
++
++static gboolean
++is_call_to (GtkWidget *w, gconstpointer number)
++{
++  g_autofree char *target = NULL;
++
++  if (!CALLS_IS_CALL_RECORD_ROW (w))
++    return FALSE;
++  g_object_get (calls_call_record_row_get_record (CALLS_CALL_RECORD_ROW (w)), "target", &target, NULL);
++  return !g_strcmp0 (target, number);
++}
++
++
++/* After check_favourites: Anna Bob Carl Dora, no favourite */
++static void
++check_frequent (GApplication *app)
++{
++  GtkWidget *row;
++
++  call_often (CARL, 3);
++  call_often (BOB, 4);
++  call_often (ANNA, 2);        /* not enough */
++  expect_contacts ("[Frequent Contacts] Bob Carl [Other Contacts] Anna Dora ");
++
++  /* a favourite is only among the favourites, whoever is called */
++  click_star ("Bob", "Add to Favourites");
++  click_star ("Dora", "Add to Favourites");
++  expect_contacts ("[Favourites] Bob Dora [Frequent Contacts] Carl [Other Contacts] Anna ");
++
++  /* the entry of the main menu */
++  g_action_group_activate_action (G_ACTION_GROUP (app), "show-frequent-contacts", NULL);
++  expect_contacts ("[Favourites] Bob Dora [Other Contacts] Anna Carl ");
++  g_action_group_activate_action (G_ACTION_GROUP (app), "show-frequent-contacts", NULL);
++  expect_contacts ("[Favourites] Bob Dora [Frequent Contacts] Carl [Other Contacts] Anna ");
++
++  /* the calls are deleted from the history */
++  while ((row = e2e_find (is_call_to, CARL))) {
++    g_signal_emit_by_name (calls_call_record_row_get_record (CALLS_CALL_RECORD_ROW (row)),
++                           "call-delete");
++    e2e_pump (0.1);
++  }
++  expect_contacts ("[Favourites] Bob Dora [Other Contacts] Anna Carl ");
++  click_star ("Bob", "Remove from Favourites");
++  click_star ("Dora", "Remove from Favourites");
++  expect_contacts ("[Frequent Contacts] Bob [Other Contacts] Anna Carl Dora ");
++}
++
++
+ static void
+ scenario (GApplication *app)
+ {
+-  check_shortcut (app);
+   check_favourites ();
++  check_frequent (app);
++  check_shortcut (app);
+ }
+ 
+ 
+diff --git a/tests/test-frequent.c b/tests/test-frequent.c
+new file mode 100644
+index 0000000..ae754a9
+--- /dev/null
++++ b/tests/test-frequent.c
+@@ -0,0 +1,60 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++
++#include "calls-call-record.h"
++#include "calls-frequent.h"
++
++#include <gtk/gtk.h>
++
++
++static void
++add (GListStore *history, GDateTime *now, int days, const char *target, gboolean inbound,
++     gboolean answered)
++{
++  g_autoptr (GDateTime) start = g_date_time_add_days (now, -days);
++  g_autoptr (GObject) record = g_object_new (CALLS_TYPE_CALL_RECORD,
++                                             "target", target,
++                                             "inbound", inbound,
++                                             "start", start,
++                                             "answered", answered ? start : NULL,
++                                             NULL);
++
++  g_list_store_append (history, record);
++}
++
++
++static void
++test_count (void)
++{
++  g_autoptr (GListStore) history = g_list_store_new (CALLS_TYPE_CALL_RECORD);
++  g_autoptr (GDateTime) now = g_date_time_new_utc (2026, 12, 23, 12, 0, 0);
++  g_autoptr (CallsFrequent) frequent = NULL;
++
++  /* three ways to write one number */
++  add (history, now, 0, "+49301234567", FALSE, FALSE);
++  add (history, now, 1, "0301234567", FALSE, TRUE);
++  add (history, now, 2, "0049301234567", TRUE, TRUE);
++  /* missed, and too long ago */
++  add (history, now, 3, "+49301234567", TRUE, FALSE);
++  add (history, now, CALLS_FREQUENT_DAYS + 1, "+49301234567", FALSE, TRUE);
++  /* another area with the same end, a short number, no number at all */
++  add (history, now, 1, "+49401234567", FALSE, TRUE);
++  add (history, now, 1, "2000", FALSE, TRUE);
++  add (history, now, 1, "", FALSE, TRUE);
++
++  frequent = calls_frequent_new (G_LIST_MODEL (history), now);
++  g_assert_cmpuint (calls_frequent_count (frequent, "+49 30 1234567"), ==, 3);
++  g_assert_cmpuint (calls_frequent_count (frequent, "+49401234567"), ==, 1);
++  g_assert_cmpuint (calls_frequent_count (frequent, "2000"), ==, 1);
++  g_assert_cmpuint (calls_frequent_count (frequent, "3012000"), ==, 0);
++  g_assert_cmpuint (calls_frequent_count (frequent, ""), ==, 0);
++  g_assert_cmpuint (calls_frequent_count (frequent, NULL), ==, 0);
++}
++
++
++int
++main (int argc, char **argv)
++{
++  g_test_init (&argc, &argv, NULL);
++  g_test_add_func ("/Calls/frequent/count", test_count);
++  return g_test_run ();
++}

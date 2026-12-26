@@ -1,0 +1,131 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 10:44:13 +0100
+Subject: [PATCH] mm: never hold or join an emergency call
+
+While somebody calls for help on a line, its call is not held or swapped, a
+second call is not offered next to it and nothing is joined, on the call
+screen and on the lock screen. The service decides about the rest. The test
+also has the permission to hold come after the answer, as the service gives
+it, and a call which the other side holds.
+---
+ plugins/provider/mm/calls-mm-origin.c | 31 +++++++++++++++++++++++----
+ tests/test-mm-add-call.c              | 25 +++++++++++++++++++++
+ 2 files changed, 52 insertions(+), 4 deletions(-)
+
+diff --git a/plugins/provider/mm/calls-mm-origin.c b/plugins/provider/mm/calls-mm-origin.c
+index 0c8b314..a206c46 100644
+--- a/plugins/provider/mm/calls-mm-origin.c
++++ b/plugins/provider/mm/calls-mm-origin.c
+@@ -928,6 +928,28 @@ waiting_leg_state (CallsMMOrigin *self,
+ }
+ 
+ 
++/* A call for help keeps the line. It is not held, swapped, joined or put
++ * next to a new call, whatever else the service would allow. */
++static gboolean
++calls_for_help (CallsMMOrigin *self)
++{
++  GHashTableIter iter;
++  gpointer value;
++
++  g_hash_table_iter_init (&iter, self->calls);
++  while (g_hash_table_iter_next (&iter, NULL, &value)) {
++    const char *number = calls_call_get_id (value);
++
++    if (calls_call_get_state (value) != CALLS_CALL_STATE_DISCONNECTED &&
++        (calls_emergency_is_number (number, NULL) ||
++         (number && self->emergency_numbers &&
++          g_strv_contains ((const char * const *) self->emergency_numbers, number))))
++      return TRUE;
++  }
++  return FALSE;
++}
++
++
+ /* Refresh on either MM signal order. Never infer waiting from the number
+  * of pages. The cached state, direction, current voice roster and owner
+  * must all agree. A22xCanHold applies only to SetHeld, not to Accept. */
+@@ -939,7 +961,7 @@ refresh_legs (CallsMMOrigin *self)
+   g_autoptr (GVariant) roster = NULL;
+   g_autofree const char **paths = NULL;
+   gsize count = 0;
+-  gboolean current;
++  gboolean current, help;
+   g_autoptr (GVariant) management = NULL;
+   g_autoptr (GVariant) room = NULL;
+ 
+@@ -953,6 +975,7 @@ refresh_legs (CallsMMOrigin *self)
+   management = g_dbus_proxy_get_cached_property (G_DBUS_PROXY (self->voice),
+                                                  "A22xCallManagement");
+   room = g_dbus_proxy_get_cached_property (G_DBUS_PROXY (self->voice), "A22xCanAddCall");
++  help = calls_for_help (self);
+ 
+   g_hash_table_iter_init (&iter, self->calls);
+   while (g_hash_table_iter_next (&iter, NULL, &value)) {
+@@ -1010,19 +1033,19 @@ refresh_legs (CallsMMOrigin *self)
+       g_autoptr (GVariant) enabled =
+         g_dbus_proxy_get_cached_property (G_DBUS_PROXY (proxy), "A22xCanHold");
+ 
+-      g_simple_action_set_enabled (hold, managed && live && !joining &&
++      g_simple_action_set_enabled (hold, managed && live && !joining && !help &&
+                                    enabled && g_variant_is_of_type (enabled,
+                                                                     G_VARIANT_TYPE_BOOLEAN) &&
+                                    g_variant_get_boolean (enabled));
+     }
+     if (add)
+-      g_simple_action_set_enabled (add, managed && count == 1 &&
++      g_simple_action_set_enabled (add, managed && count == 1 && !help &&
+                                    (g_str_equal (state, "active") || g_str_equal (state, "held")) &&
+                                    room && g_variant_is_of_type (room, G_VARIANT_TYPE_BOOLEAN) &&
+                                    g_variant_get_boolean (room));
+     if (join)
+       g_simple_action_set_enabled (join, managed && count == 2 && g_str_equal (state, "held") &&
+-                                   !joining && proxy_flag (proxy, "A22xCanJoin"));
++                                   !joining && !help && proxy_flag (proxy, "A22xCanJoin"));
+     calls_call_set_conference (call, talking && mm_call_get_multiparty (proxy));
+     calls_call_set_joining (call, joining);
+     g_simple_action_set_state (leg, g_variant_new_string (state));
+diff --git a/tests/test-mm-add-call.c b/tests/test-mm-add-call.c
+index d08d2b3..30ad226 100644
+--- a/tests/test-mm-add-call.c
++++ b/tests/test-mm-add-call.c
+@@ -123,6 +123,15 @@ offered (Fixture *f)
+ }
+ 
+ 
++static gboolean
++can_hold (Fixture *f)
++{
++  GAction *hold = g_object_get_data (G_OBJECT (f->call), "calls-set-held");
++
++  return hold && g_action_get_enabled (hold);
++}
++
++
+ static gboolean
+ managed (MMModemVoice *voice)
+ {
+@@ -234,6 +243,22 @@ test_add_call (gconstpointer data)
+   WAIT_FOR (!offered (&f));
+   mm_gdbus_modem_voice_set_calls (voice, one);
+   WAIT_FOR (offered (&f));
++
++  /* The permission to hold comes after the answer and is used at once. While
++   * the other side holds the call, it can still be held here. A call for help
++   * is never held and has no second call next to it. */
++  g_assert_false (can_hold (&f));
++  tell (bus, FIRST_PATH, MM_DBUS_INTERFACE_CALL, "A22xCanHold", g_variant_new_boolean (TRUE));
++  WAIT_FOR (can_hold (&f));
++  tell (bus, FIRST_PATH, MM_DBUS_INTERFACE_CALL, "A22xHeldByPeer", g_variant_new_boolean (TRUE));
++  tell (bus, FIRST_PATH, MM_DBUS_INTERFACE_CALL, "Number", g_variant_new_string ("+4930111111"));
++  WAIT_FOR (g_strcmp0 (calls_call_get_id (f.call), "+4930111111") == 0);
++  g_assert_true (can_hold (&f) && offered (&f));
++  tell (bus, FIRST_PATH, MM_DBUS_INTERFACE_CALL, "Number", g_variant_new_string ("112"));
++  WAIT_FOR (!can_hold (&f) && !offered (&f));
++  tell (bus, FIRST_PATH, MM_DBUS_INTERFACE_CALL, "Number", g_variant_new_string ("+4930111111"));
++  WAIT_FOR (can_hold (&f) && offered (&f));
++
+   mm_gdbus_modem_voice_emit_call_deleted (voice, FIRST_PATH);
+   WAIT_FOR (!offered (&f));
+   g_assert_cmpuint (f.created, ==, 1);

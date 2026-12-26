@@ -1,0 +1,163 @@
+--- a/panels/wwan/cc-wwan-data-preference.inc
++++ b/panels/wwan/cc-wwan-data-preference.inc
+@@ -37,12 +37,47 @@
+     g_free (entry);
+ }
+ 
++/* The preference was written. Now watch for the line to carry data, and say
++ * so when it does not within the time: the service may refuse it later. */
++static gboolean
++data_switch_watch_tick (gpointer data)
++{
++    CcWwanPanel *self = data;
++    CcWwanData *line = self->switch_watch_device ? cc_wwan_device_get_data (self->switch_watch_device) : NULL;
++    CcWwanSwitchWatch step = line ? cc_wwan_switch_watch_step (++self->switch_watch_ticks, cc_wwan_data_get_enabled (line),
++                                                               cc_wwan_data_is_connected (line))
++                                  : CC_WWAN_SWITCH_SKIP;
++
++    if (step == CC_WWAN_SWITCH_WAIT)
++        return G_SOURCE_CONTINUE;
++    if (step == CC_WWAN_SWITCH_FAILED)
++        adw_toast_overlay_add_toast (self->toast_overlay, adw_toast_new (cc_wwan_switch_failed_text ()));
++    self->switch_watch_id = 0;
++    g_clear_object (&self->switch_watch_device);
++    return G_SOURCE_REMOVE;
++}
++
++static void
++data_switch_watch_start (CcWwanPanel *self, CcWwanDevice *device)
++{
++    g_clear_handle_id (&self->switch_watch_id, g_source_remove);
++    g_set_object (&self->switch_watch_device, device);
++    self->switch_watch_ticks = 0;
++    self->switch_watch_id = g_timeout_add_seconds (1, data_switch_watch_tick, self);
++}
++
+ static void
+ data_change_finish (DataChange *change, gboolean confirmed)
+ {
+     g_autoptr(CcWwanPanel) self = g_weak_ref_get (&change->panel);
+ 
+     if (self && self->devices) {
++        if (confirmed && change->entries->len) {
++            DataEntry *first = g_ptr_array_index (change->entries, 0);
++
++            if (first->preferred)
++                data_switch_watch_start (self, first->device);
++        }
+         self->changing_data = FALSE;
+         gtk_widget_set_sensitive (GTK_WIDGET (self->data_list_row), TRUE);
+         cc_wwan_panel_update_data_connections (self);
+--- a/panels/wwan/cc-wwan-data.c
++++ b/panels/wwan/cc-wwan-data.c
+@@ -1514,6 +1514,15 @@
+     return cc_wwan_apn_fit (nm_setting_gsm_get_sim_id (gsm), nm_setting_gsm_get_sim_operator_id (gsm),
+                             apn_database_country (self, nm_setting_gsm_get_apn (gsm)), self->sim_id,
+                             self->operator_code);
++}
++
++/* The line really carries a data session now, as NetworkManager reports it. */
++gboolean
++cc_wwan_data_is_connected (CcWwanData *self)
++{
++    g_return_val_if_fail (CC_IS_WWAN_DATA (self), FALSE);
++
++    return self->nm_device && nm_device_get_state (self->nm_device) == NM_DEVICE_STATE_ACTIVATED;
+ }
+ 
+ gboolean
+--- a/panels/wwan/cc-wwan-data.h
++++ b/panels/wwan/cc-wwan-data.h
+@@ -63,6 +63,7 @@
+ CcWwanDataApn *cc_wwan_data_get_default_apn (CcWwanData *self);
+ CcWwanApnFit cc_wwan_data_get_apn_fit (CcWwanData *self, CcWwanDataApn *apn);
+ gboolean cc_wwan_data_get_enabled (CcWwanData *self);
++gboolean cc_wwan_data_is_connected (CcWwanData *self);
+ void cc_wwan_data_set_enabled (CcWwanData *self, gboolean enabled);
+ gboolean cc_wwan_data_get_roaming_enabled (CcWwanData *self);
+ void cc_wwan_data_set_roaming_enabled (CcWwanData *self, gboolean enable_roaming);
+--- a/panels/wwan/cc-wwan-panel.c
++++ b/panels/wwan/cc-wwan-panel.c
+@@ -32,6 +32,7 @@
+ #include "cc-wwan-data.h"
+ #include "cc-wwan-device-page.h"
+ #include "cc-wwan-call-guard.h"
++#include "cc-wwan-switch-watch.h"
+ #include "cc-wwan-device.h"
+ #include "cc-wwan-panel.h"
+ #include "a22x-line-style.h"
+@@ -65,6 +66,9 @@
+     GtkWidget *data_notice;
+     CcWwanDataPolicy *data_policy;
+     guint data_policy_id;
++    guint switch_watch_id;
++    guint switch_watch_ticks;
++    CcWwanDevice *switch_watch_device;
+     guint relabel_id;
+     GtkStack *devices_stack;
+     GtkStackSwitcher *devices_switcher;
+@@ -1247,6 +1251,8 @@
+         g_cancellable_cancel (self->cancellable);
+ 
+     g_clear_handle_id (&self->relabel_id, g_source_remove);
++    g_clear_handle_id (&self->switch_watch_id, g_source_remove);
++    g_clear_object (&self->switch_watch_device);
+     g_clear_object (&self->line_styles);
+     self->line_manager = NULL;
+     g_clear_handle_id (&self->data_policy_id, g_source_remove);
+--- /dev/null
++++ b/panels/wwan/cc-wwan-switch-watch.h
+@@ -0,0 +1,33 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * After the data line was written, wait for the line to really carry data.
++ * Writing the preference is not the same as the switch having happened: the
++ * service may refuse it later. Say so, instead of leaving a quiet selector. */
++#pragma once
++
++#include <glib.h>
++#include <glib/gi18n.h>
++
++#define CC_WWAN_SWITCH_WATCH_SECONDS 15
++
++typedef enum {
++    CC_WWAN_SWITCH_WAIT,   /* keep watching */
++    CC_WWAN_SWITCH_DONE,   /* the chosen line carries data */
++    CC_WWAN_SWITCH_FAILED, /* the time ended without a connection */
++    CC_WWAN_SWITCH_SKIP,   /* data is off on that line, nothing to wait for */
++} CcWwanSwitchWatch;
++
++static inline CcWwanSwitchWatch
++cc_wwan_switch_watch_step (guint elapsed, gboolean data_enabled, gboolean connected)
++{
++    if (!data_enabled)
++        return CC_WWAN_SWITCH_SKIP;
++    if (connected)
++        return CC_WWAN_SWITCH_DONE;
++    return elapsed >= CC_WWAN_SWITCH_WATCH_SECONDS ? CC_WWAN_SWITCH_FAILED : CC_WWAN_SWITCH_WAIT;
++}
++
++static inline const char *
++cc_wwan_switch_failed_text (void)
++{
++    return _("The SIM did not take over mobile data. The previous line may still be in use.");
++}
+--- a/po/POTFILES.in
++++ b/po/POTFILES.in
+@@ -294,6 +294,7 @@
+ panels/wwan/cc-wwan-scan-result.h
+ panels/wwan/cc-wwan-sim-lock-dialog.blp
+ panels/wwan/cc-wwan-sim-lock-dialog.c
++panels/wwan/cc-wwan-switch-watch.h
+ panels/wwan/gnome-wwan-panel.desktop.in
+ shell/appdata/org.gnome.Settings.metainfo.xml.in.in
+ shell/cc-application.c
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -13819,3 +13819,7 @@
+ #: panels/wwan/cc-wwan-call-guard.h
+ msgid "Mobile data can’t be changed during a call. Try again after the call."
+ msgstr "Мобільні дані не можна змінювати під час дзвінка. Спробуйте ще раз після його завершення."
++
++#: panels/wwan/cc-wwan-switch-watch.h
++msgid "The SIM did not take over mobile data. The previous line may still be in use."
++msgstr "SIM не перейняла мобільний інтернет. Можливо, ще використовується попередня лінія."

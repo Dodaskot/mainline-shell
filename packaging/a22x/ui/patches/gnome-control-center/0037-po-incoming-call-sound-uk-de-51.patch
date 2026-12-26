@@ -1,0 +1,80 @@
+diff --git a/po/de.po b/po/de.po
+index 5bac54e..4fc8811 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -43,6 +43,35 @@ msgstr ""
+ msgid "Add Keyboard Shortcuts"
+ msgstr "Tastenkürzel hinzufügen"
+ 
++#: panels/wwan/cc-wwan-line-style.inc
++msgid "Default sound"
++msgstr "Standardton"
++
++#: panels/wwan/cc-wwan-line-style.inc
++msgid "No sound"
++msgstr "Kein Ton"
++
++#: panels/wwan/cc-wwan-line-style.inc
++msgid "Sound file…"
++msgstr "Tondatei …"
++
++#: panels/wwan/cc-wwan-line-style.inc
++msgid "Choose an incoming call sound"
++msgstr "Ton für eingehende Anrufe wählen"
++
++#: panels/wwan/cc-wwan-line-style.inc
++#, c-format
++msgid "SIM %u incoming call sound"
++msgstr "Ton für eingehende Anrufe auf SIM %u"
++
++#: panels/wwan/cc-wwan-line-style.inc
++msgid "Listen"
++msgstr "Anhören"
++
++#: panels/wwan/cc-wwan-line-style.inc
++msgid "Vibrate"
++msgstr "Vibrieren"
++
+ #: global-shortcuts-provider/cc-global-shortcut-dialog.blp:17 panels/applications/cc-application-shortcut-dialog.c:128 panels/color/cc-color-calibrate.blp:22 panels/common/cc-language-chooser.blp:17 panels/display/cc-display-panel.blp:26 panels/display/cc-display-panel.blp:136 panels/display/cc-display-panel.blp:184
+ #: panels/keyboard/cc-input-chooser.blp:16 panels/keyboard/cc-keyboard-shortcut-editor.blp:15 panels/keyboard/cc-keyboard-shortcut-page.blp:130 panels/network/cc-net-proxy-page.blp:15 panels/network/cc-wifi-hotspot-dialog.blp:16 panels/network/cc-wifi-panel.blp:182 panels/network/connection-editor/ce-page-details.c:87
+ #: panels/network/connection-editor/connection-editor.blp:17 panels/printers/pp-jobs-dialog.blp:112 panels/printers/pp-new-printer-dialog.ui:65 panels/printers/pp-ppd-selection-dialog.blp:19 panels/privacy/usage/cc-usage-page.blp:114 panels/privacy/usage/cc-usage-page.blp:127 panels/privacy/usage/cc-usage-page.blp:140
+diff --git a/po/uk.po b/po/uk.po
+index 906ffc7..f41e876 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -98,6 +98,35 @@ msgstr ""
+ "Усі дії від %s, які було зареєстровано для загальних скорочень, буде "
+ "вилучено."
+ 
++#: panels/wwan/cc-wwan-line-style.inc
++msgid "Default sound"
++msgstr "Типовий звук"
++
++#: panels/wwan/cc-wwan-line-style.inc
++msgid "No sound"
++msgstr "Без звуку"
++
++#: panels/wwan/cc-wwan-line-style.inc
++msgid "Sound file…"
++msgstr "Файл зі звуком…"
++
++#: panels/wwan/cc-wwan-line-style.inc
++msgid "Choose an incoming call sound"
++msgstr "Виберіть звук вхідного дзвінка"
++
++#: panels/wwan/cc-wwan-line-style.inc
++#, c-format
++msgid "SIM %u incoming call sound"
++msgstr "Звук вхідного дзвінка SIM %u"
++
++#: panels/wwan/cc-wwan-line-style.inc
++msgid "Listen"
++msgstr "Прослухати"
++
++#: panels/wwan/cc-wwan-line-style.inc
++msgid "Vibrate"
++msgstr "Вібрація"
++
+ #: panels/applications/cc-application-shortcut-dialog.c:128
+ #: panels/keyboard/cc-keyboard-shortcut-editor.blp:156
+ #: panels/system/users/cc-user-page.blp:197

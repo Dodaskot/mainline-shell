@@ -1,0 +1,1184 @@
+From 67df7c7d96a0e0270e96beb254560b30b5b9869e Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Fri, 25 Dec 2026 15:43:10 +0100
+Subject: [PATCH] a22x: turn a locked screen off that nobody touches
+
+With an idle delay of 0, which many choose for the unlocked screen, a message
+or a call turned the screen of a locked phone on for good, and the phone did
+not sleep any more. Now a locked screen goes off after 15 seconds without a
+touch, whatever has turned it on. There is one rule for it, which looks at the
+state and not at the source: locked, on, not touched.
+
+It waits while a call rings or is in progress, an alarm rings or the list of
+emergency contacts is open, and gives the full time afterwards. The unlocked
+screen stays as it is. The time is the new key screen-off-delay of
+mobi.phosh.shell.lockscreen; 0 turns it off.
+
+A message which came in the moment in which the screen went off was lost: the
+wish for light looked at the display, which had not gone off yet. The last
+wish counts now.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ data/mobi.phosh.shell.gschema.xml   |  11 +
+ src/emergency-calls-manager.c       |  15 +
+ src/emergency-calls-manager.h       |   1 +
+ src/locked-timeout.c                | 301 ++++++++++++++
+ src/locked-timeout.h                |  19 +
+ src/meson.build                     |   2 +
+ src/notifications/notify-feedback.c |   4 +-
+ src/phosh-wayland.c                 |   2 +-
+ src/screen-saver-manager.c          |  22 +-
+ tests/meson.build                   |   2 +
+ tests/test-locked-timeout.c         | 582 ++++++++++++++++++++++++++++
+ tests/testlib-full-shell.c          |   7 +
+ 12 files changed, 965 insertions(+), 3 deletions(-)
+ create mode 100644 src/locked-timeout.c
+ create mode 100644 src/locked-timeout.h
+ create mode 100644 tests/test-locked-timeout.c
+
+diff --git a/data/mobi.phosh.shell.gschema.xml b/data/mobi.phosh.shell.gschema.xml
+index e2e0665..12703d2 100644
+--- a/data/mobi.phosh.shell.gschema.xml
++++ b/data/mobi.phosh.shell.gschema.xml
+@@ -220,6 +220,17 @@
+         or password by simply swiping up.
+       </description>
+     </key>
++
++    <key name="screen-off-delay" type="u">
++      <default>15</default>
++      <summary>When a locked screen goes off</summary>
++      <description>
++        How many seconds a locked screen stays on without a touch or a key,
++        whatever has turned it on. It waits for the end of a call, of an alarm
++        and of the list of emergency contacts. 0 turns this off. The unlocked
++        screen follows the idle delay of the session.
++      </description>
++    </key>
+   </schema>
+ 
+   <enum id='mobi.phosh.shell.NotificationUrgency'>
+diff --git a/src/emergency-calls-manager.c b/src/emergency-calls-manager.c
+index 8370c5c..95b1f28 100644
+--- a/src/emergency-calls-manager.c
++++ b/src/emergency-calls-manager.c
+@@ -451,3 +451,18 @@ phosh_emergency_calls_manager_call (PhoshEmergencyCallsManager *self,
+                                                           on_call_emergency_contact_finish,
+                                                           self);
+ }
++
++
++/**
++ * phosh_emergency_calls_manager_get_open:
++ * @self: The manager
++ *
++ * Returns: Whether the user sees the emergency contacts
++ */
++gboolean
++phosh_emergency_calls_manager_get_open (PhoshEmergencyCallsManager *self)
++{
++  g_return_val_if_fail (PHOSH_IS_EMERGENCY_CALLS_MANAGER (self), FALSE);
++
++  return self->dialog != NULL;
++}
+diff --git a/src/emergency-calls-manager.h b/src/emergency-calls-manager.h
+index 7063e52..47a1ed7 100644
+--- a/src/emergency-calls-manager.h
++++ b/src/emergency-calls-manager.h
+@@ -23,5 +23,6 @@ G_DECLARE_FINAL_TYPE (PhoshEmergencyCallsManager, phosh_emergency_calls_manager,
+ PhoshEmergencyCallsManager *phosh_emergency_calls_manager_new (void);
+ GListStore *phosh_emergency_calls_manager_get_list_store (PhoshEmergencyCallsManager *self);
+ void        phosh_emergency_calls_manager_call (PhoshEmergencyCallsManager *self, const char *id);
++gboolean    phosh_emergency_calls_manager_get_open (PhoshEmergencyCallsManager *self);
+ 
+ G_END_DECLS
+diff --git a/src/locked-timeout.c b/src/locked-timeout.c
+new file mode 100644
+index 0000000..e824981
+--- /dev/null
++++ b/src/locked-timeout.c
+@@ -0,0 +1,301 @@
++/*
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#define G_LOG_DOMAIN "phosh-locked-timeout"
++
++#include "phosh-config.h"
++
++#include "calls-manager.h"
++#include "emergency-calls-manager.h"
++#include "locked-timeout.h"
++#include "notifications/notify-manager.h"
++#include "phosh-wayland.h"
++#include "shell-priv.h"
++
++#include <gio/gdesktopappinfo.h>
++#include <cui-call.h>
++
++#define SETTINGS "mobi.phosh.shell.lockscreen"
++#define KEY      "screen-off-delay"
++
++/* Nobody has stopped the alarm, and nobody will. */
++#define ALARM_SECONDS (30 * 60)
++/* The display needs a moment to go off. */
++#define OFF_SECONDS 2
++
++/**
++ * PhoshLockedTimeout:
++ *
++ * A locked screen that nobody touches goes off again. There is one rule for
++ * it, whatever has turned the screen on: a key, a call, a message, a cable or
++ * the end of a suspend. It looks only at the state: locked, on, and not
++ * touched for the time of the setting `screen-off-delay`.
++ *
++ * It waits as long as a call rings or is in progress, the list of emergency
++ * contacts is open or an alarm rings, and gives the full time afterwards. The
++ * screen of an unlocked phone is not its business.
++ */
++
++enum {
++  EXPIRED,
++  N_SIGNALS
++};
++static guint signals[N_SIGNALS];
++
++struct _PhoshLockedTimeout {
++  GObject                          parent;
++
++  GSettings                       *settings;
++  struct ext_idle_notification_v1 *idle;
++  guint                            tick_id;   /* while locked and on */
++  gboolean                         held;
++  gint64                           expired;   /* when the screen was to go off, or 0 */
++};
++
++G_DEFINE_TYPE (PhoshLockedTimeout, phosh_locked_timeout, G_TYPE_OBJECT)
++
++
++static gboolean
++in_call (PhoshShell *shell)
++{
++  GListModel *calls = G_LIST_MODEL (phosh_shell_get_calls_manager (shell));
++
++  /* One on hold is a call, too. An ended one stays in the list for a moment. */
++  for (guint i = 0; i < g_list_model_get_n_items (calls); i++) {
++    g_autoptr (PhoshCall) call = g_list_model_get_item (calls, i);
++    CuiCallState state = cui_call_get_state (CUI_CALL (call));
++
++    if (state != CUI_CALL_STATE_DISCONNECTED && state != CUI_CALL_STATE_UNKNOWN)
++      return TRUE;
++  }
++  return FALSE;
++}
++
++
++/* An alarm says so with its category, "alarm.ringing" or "x-vendor.alarm", or it
++ * is a pressing notification of a clock. A pressing one of anybody else, such
++ * as an empty battery, does not keep the screen on. */
++static gboolean
++is_alarm (PhoshNotification *notification)
++{
++  GAppInfo *info = phosh_notification_get_app_info (notification);
++  GDateTime *since = phosh_notification_get_timestamp (notification);
++  const char *category = phosh_notification_get_category (notification);
++  g_autoptr (GDateTime) now = g_date_time_new_now_local ();
++  g_auto (GStrv) kinds = NULL;
++
++  if (since && g_date_time_difference (now, since) > ALARM_SECONDS * G_TIME_SPAN_SECOND)
++    return FALSE;
++  if (category && (g_str_has_prefix (category, "alarm.") || g_str_has_suffix (category, ".alarm")))
++    return TRUE;
++  if (phosh_notification_get_urgency (notification) != PHOSH_NOTIFICATION_URGENCY_CRITICAL ||
++      !G_IS_DESKTOP_APP_INFO (info))
++    return FALSE;
++  kinds = g_strsplit (g_desktop_app_info_get_categories (G_DESKTOP_APP_INFO (info)) ?: "", ";", -1);
++  return g_strv_contains ((const char *const *) kinds, "Clock");
++}
++
++
++static gboolean
++alarm_rings (void)
++{
++  GListModel *sources = G_LIST_MODEL (phosh_notify_manager_get_list (phosh_notify_manager_get_default ()));
++
++  for (guint i = 0; i < g_list_model_get_n_items (sources); i++) {
++    g_autoptr (GListModel) source = g_list_model_get_item (sources, i);
++
++    for (guint n = 0; n < g_list_model_get_n_items (source); n++) {
++      g_autoptr (PhoshNotification) notification = g_list_model_get_item (source, n);
++
++      if (is_alarm (notification))
++        return TRUE;
++    }
++  }
++  return FALSE;
++}
++
++
++static gboolean
++is_held (void)
++{
++  PhoshShell *shell = phosh_shell_get_default ();
++
++  if (!phosh_shell_is_startup_finished (shell))
++    return FALSE;
++  return in_call (shell) || alarm_rings () ||
++         phosh_emergency_calls_manager_get_open (phosh_shell_get_emergency_calls_manager (shell));
++}
++
++
++static void
++on_idled (void *data, struct ext_idle_notification_v1 *idle)
++{
++  PhoshLockedTimeout *self = PHOSH_LOCKED_TIMEOUT (data);
++
++  self->held = is_held ();
++  if (self->held)
++    return;
++  g_debug ("Nobody has touched the locked screen");
++  self->expired = g_get_monotonic_time ();
++  g_signal_emit (self, signals[EXPIRED], 0);
++}
++
++
++static void
++on_resumed (void *data, struct ext_idle_notification_v1 *idle)
++{
++  PhoshLockedTimeout *self = PHOSH_LOCKED_TIMEOUT (data);
++
++  self->expired = 0;
++}
++
++
++static const struct ext_idle_notification_v1_listener idle_listener = {
++  .idled = on_idled,
++  .resumed = on_resumed,
++};
++
++
++static void
++disarm (PhoshLockedTimeout *self)
++{
++  g_clear_pointer (&self->idle, ext_idle_notification_v1_destroy);
++  self->expired = 0;
++}
++
++
++/* The compositor sees every touch and key. It counts from here. */
++static void
++arm (PhoshLockedTimeout *self)
++{
++  PhoshWayland *wl = phosh_wayland_get_default ();
++  struct ext_idle_notifier_v1 *notifier = phosh_wayland_get_ext_idle_notifier_v1 (wl);
++  guint ms = MIN (g_settings_get_uint (self->settings, KEY), G_MAXUINT / 1000) * 1000;
++
++  disarm (self);
++  /* A video below the lock screen can't keep it on. */
++#ifdef EXT_IDLE_NOTIFIER_V1_GET_INPUT_IDLE_NOTIFICATION_SINCE_VERSION
++  if (ext_idle_notifier_v1_get_version (notifier) >=
++      EXT_IDLE_NOTIFIER_V1_GET_INPUT_IDLE_NOTIFICATION_SINCE_VERSION)
++    self->idle = ext_idle_notifier_v1_get_input_idle_notification (notifier, ms,
++                                                                   phosh_wayland_get_wl_seat (wl));
++#endif
++  if (!self->idle)
++    self->idle = ext_idle_notifier_v1_get_idle_notification (notifier, ms,
++                                                             phosh_wayland_get_wl_seat (wl));
++  ext_idle_notification_v1_add_listener (self->idle, &idle_listener, self);
++}
++
++
++static gboolean
++on_tick (gpointer data)
++{
++  PhoshLockedTimeout *self = PHOSH_LOCKED_TIMEOUT (data);
++
++  if (is_held ()) {
++    self->held = TRUE;
++  } else if (self->held) {
++    /* The full time after a call, an alarm, ... */
++    self->held = FALSE;
++    arm (self);
++  } else if (self->expired &&
++             g_get_monotonic_time () - self->expired > OFF_SECONDS * G_TIME_SPAN_SECOND) {
++    /* Still on: something has asked for the light in this very moment. */
++    arm (self);
++  }
++  return G_SOURCE_CONTINUE;
++}
++
++
++static void
++sync_state (PhoshLockedTimeout *self)
++{
++  PhoshShellStateFlags state = phosh_shell_get_state (phosh_shell_get_default ());
++  gboolean wanted = (state & PHOSH_STATE_LOCKED) && !(state & PHOSH_STATE_BLANKED) &&
++                    g_settings_get_uint (self->settings, KEY) > 0;
++
++  if (wanted == !!self->tick_id)
++    return;
++  if (wanted) {
++    self->held = FALSE;
++    self->tick_id = g_timeout_add_seconds (1, on_tick, self);
++    g_source_set_name_by_id (self->tick_id, "[phosh] locked timeout");
++    arm (self);
++  } else {
++    g_clear_handle_id (&self->tick_id, g_source_remove);
++    disarm (self);
++  }
++}
++
++
++static void
++on_delay_changed (PhoshLockedTimeout *self)
++{
++  sync_state (self);
++  phosh_locked_timeout_restart (self);
++}
++
++
++static void
++phosh_locked_timeout_dispose (GObject *object)
++{
++  PhoshLockedTimeout *self = PHOSH_LOCKED_TIMEOUT (object);
++
++  g_clear_handle_id (&self->tick_id, g_source_remove);
++  disarm (self);
++  g_clear_object (&self->settings);
++
++  G_OBJECT_CLASS (phosh_locked_timeout_parent_class)->dispose (object);
++}
++
++
++static void
++phosh_locked_timeout_class_init (PhoshLockedTimeoutClass *klass)
++{
++  G_OBJECT_CLASS (klass)->dispose = phosh_locked_timeout_dispose;
++
++  /**
++   * PhoshLockedTimeout::expired:
++   *
++   * The screen has to go off.
++   */
++  signals[EXPIRED] = g_signal_new ("expired", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0, NULL,
++                                   NULL, NULL, G_TYPE_NONE, 0);
++}
++
++
++static void
++phosh_locked_timeout_init (PhoshLockedTimeout *self)
++{
++  self->settings = g_settings_new (SETTINGS);
++  g_signal_connect_object (self->settings, "changed::" KEY, G_CALLBACK (on_delay_changed), self,
++                           G_CONNECT_SWAPPED);
++  g_signal_connect_object (phosh_shell_get_default (), "notify::shell-state",
++                           G_CALLBACK (sync_state), self, G_CONNECT_SWAPPED);
++  sync_state (self);
++}
++
++
++/**
++ * phosh_locked_timeout_restart:
++ * @self: The timeout
++ *
++ * There is something new to see on a locked screen which may be on already.
++ */
++void
++phosh_locked_timeout_restart (PhoshLockedTimeout *self)
++{
++  g_return_if_fail (PHOSH_IS_LOCKED_TIMEOUT (self));
++
++  if (self->tick_id)
++    arm (self);
++}
++
++
++PhoshLockedTimeout *
++phosh_locked_timeout_new (void)
++{
++  return g_object_new (PHOSH_TYPE_LOCKED_TIMEOUT, NULL);
++}
+diff --git a/src/locked-timeout.h b/src/locked-timeout.h
+new file mode 100644
+index 0000000..f9f6b90
+--- /dev/null
++++ b/src/locked-timeout.h
+@@ -0,0 +1,19 @@
++/*
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#pragma once
++
++#include <glib-object.h>
++
++G_BEGIN_DECLS
++
++#define PHOSH_TYPE_LOCKED_TIMEOUT (phosh_locked_timeout_get_type ())
++
++G_DECLARE_FINAL_TYPE (PhoshLockedTimeout, phosh_locked_timeout, PHOSH, LOCKED_TIMEOUT, GObject)
++
++PhoshLockedTimeout *phosh_locked_timeout_new     (void);
++void                phosh_locked_timeout_restart (PhoshLockedTimeout *self);
++
++G_END_DECLS
+diff --git a/src/meson.build b/src/meson.build
+index 03cae9d..93780ab 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -308,6 +308,7 @@ phosh_tool_sources = files(
+ # This list *must* be kept in sync with libphosh.h
+ libphosh_headers = files(
+   'layersurface.h',
++  'locked-timeout.h',
+   'lockscreen-manager.h',
+   'lockscreen.h',
+   'quick-setting.h',
+@@ -421,6 +422,7 @@ phosh_sources = files(
+   'location-info.c',
+   'location-manager.c',
+   'lockscreen-bg.c',
++  'locked-timeout.c',
+   'lockscreen-manager.c',
+   'lockscreen.c',
+   'monitor-manager.c',
+diff --git a/src/notifications/notify-feedback.c b/src/notifications/notify-feedback.c
+index 38f4b6c..6a5cdc6 100644
+--- a/src/notifications/notify-feedback.c
++++ b/src/notifications/notify-feedback.c
+@@ -55,7 +55,9 @@ G_DEFINE_TYPE (PhoshNotifyFeedback, phosh_notify_feedback, G_TYPE_OBJECT)
+ static void
+ end_notify_feedback (PhoshNotifyFeedback *self)
+ {
+-  g_return_if_fail (lfb_is_initted ());
++  /* At its end the shell gives up the feedback first. */
++  if (!lfb_is_initted ())
++    return;
+ 
+   if (self->active_event && lfb_event_get_state (self->active_event) == LFB_EVENT_STATE_RUNNING)
+     lfb_event_end_feedback_async (self->active_event, NULL, NULL, NULL);
+diff --git a/src/phosh-wayland.c b/src/phosh-wayland.c
+index bd9acd5..9f14ad3 100644
+--- a/src/phosh-wayland.c
++++ b/src/phosh-wayland.c
+@@ -152,7 +152,7 @@ registry_handle_global (void               *data,
+     self->ext_idle_notifier_v1 = wl_registry_bind (registry,
+                                                    name,
+                                                    &ext_idle_notifier_v1_interface,
+-                                                   1);
++                                                   MIN (version, ext_idle_notifier_v1_interface.version));
+   }
+ }
+ 
+diff --git a/src/screen-saver-manager.c b/src/screen-saver-manager.c
+index c60e78f..ae9ed3a 100644
+--- a/src/screen-saver-manager.c
++++ b/src/screen-saver-manager.c
+@@ -14,6 +14,7 @@
+ #include "idle-manager.h"
+ #include "login1-manager-dbus.h"
+ #include "login1-session-dbus.h"
++#include "locked-timeout.h"
+ #include "lockscreen-manager.h"
+ #include "session-presence.h"
+ #include "util.h"
+@@ -81,6 +82,8 @@ typedef struct _PhoshScreenSaverManager
+   PhoshLockscreenManager *lockscreen_manager;
+   PhoshSessionPresence *presence;  /* gnome-session's presence interface */
+   gboolean active;
++  gboolean wanted; /* what was asked for last. The display follows a moment later */
++  PhoshLockedTimeout *locked_timeout;
+ 
+   /* Power button */
+   guint    long_press_id;
+@@ -162,8 +165,10 @@ arm_lock_delay_timer (PhoshScreenSaverManager *self, gboolean active, gboolean l
+ static void
+ screen_saver_set_active (PhoshScreenSaverManager *self, gboolean active, gboolean lock)
+ {
+-  if (self->active == active)
++  /* Light which is asked for while the display goes off must not get lost. */
++  if (self->active == active && self->wanted == active)
+     return;
++  self->wanted = active;
+ 
+   g_debug ("Activating screen saver: %d, lock: %d, lock_delay: %d", active, lock,
+     self->lock_delay);
+@@ -177,6 +182,13 @@ screen_saver_set_active (PhoshScreenSaverManager *self, gboolean active, gboolea
+ }
+ 
+ 
++static void
++on_locked_timeout_expired (PhoshScreenSaverManager *self)
++{
++  screen_saver_set_active (self, TRUE, self->lock_enabled);
++}
++
++
+ static gboolean
+ on_long_press (gpointer data)
+ {
+@@ -470,6 +482,8 @@ phosh_screen_saver_manager_wakeup_screen (PhoshScreenSaverManager *self)
+   g_return_if_fail (PHOSH_IS_SCREEN_SAVER_MANAGER (self));
+ 
+   skeleton = G_DBUS_INTERFACE_SKELETON (self);
++  /* Also when the screen is on, so that it is seen for the whole time. */
++  phosh_locked_timeout_restart (self->locked_timeout);
+   g_debug ("Signaling WakeUpScreen");
+   g_dbus_connection_emit_signal (g_dbus_interface_skeleton_get_connection (skeleton),
+                                  NULL,
+@@ -651,6 +665,7 @@ phosh_screen_saver_manager_dispose (GObject *object)
+   if (g_dbus_interface_skeleton_get_object_path (G_DBUS_INTERFACE_SKELETON (self)))
+     g_dbus_interface_skeleton_unexport (G_DBUS_INTERFACE_SKELETON (self));
+ 
++  g_clear_object (&self->locked_timeout);
+   g_clear_object (&self->settings);
+   g_clear_object (&self->lockscreen_manager);
+   g_clear_object (&self->logind_session_proxy);
+@@ -827,6 +842,7 @@ on_primary_monitor_power_mode_changed (PhoshScreenSaverManager *self,
+   g_debug ("Screensaver marked as %sactive", active ? "" : "in");
+   if (active != self->active) {
+     self->active = active;
++    self->wanted = active;
+     g_object_notify_by_pspec(G_OBJECT (self), props[PROP_ACTIVE]);
+     notify_active_changed (self);
+   }
+@@ -929,6 +945,10 @@ phosh_screen_saver_manager_constructed (GObject *object)
+ 
+   add_keybindings (self);
+ 
++  self->locked_timeout = phosh_locked_timeout_new ();
++  g_signal_connect_object (self->locked_timeout, "expired", G_CALLBACK (on_locked_timeout_expired),
++                           self, G_CONNECT_SWAPPED);
++
+   self->presence = phosh_session_presence_get_default_failable ();
+   if (self->presence) {
+     g_signal_connect_swapped (self->presence,
+diff --git a/tests/meson.build b/tests/meson.build
+index 6deca9a..1993f1f 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -227,6 +227,7 @@ tests_manager = [
+   ['calls-manager', true],
+   ['gtk-mount-manager', true],
+   ['idle-manager', true],
++  ['locked-timeout', true, 400],
+   ['lockscreen', true],
+   ['monitor-manager', true],
+   ['notify-manager', true],
+@@ -558,6 +559,7 @@ if run_phoc_tests
+       suite: ['integration'],
+       depends: [compiled_schemas],
+       is_parallel: parallel,
++      timeout: item.get(2, 30),
+     )
+   endforeach
+ 
+diff --git a/tests/test-locked-timeout.c b/tests/test-locked-timeout.c
+new file mode 100644
+index 0000000..7950443
+--- /dev/null
++++ b/tests/test-locked-timeout.c
+@@ -0,0 +1,582 @@
++/*
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * A locked screen goes off again whatever has turned it on. The whole shell
++ * runs in a compositor of its own. The power daemon, which turns the screen on
++ * for a cable, for a message, ..., is a stand-in, and so are the calls.
++ */
++
++#include "calls-dbus.h"
++#include "lockscreen-manager.h"
++#include "mpris-dbus.h"
++#include "notifications/notify-manager.h"
++#include "shell-priv.h"
++
++#include "testlib-emergency-calls.h"
++#include "testlib-full-shell.h"
++
++#define POP_TIMEOUT 50000000
++#define CALLS       "/org/gnome/Calls"
++#define DELAY       3      /* seconds */
++#define LATE        6000   /* ms more than that, on a slow machine */
++
++typedef PhoshTestFullShellFixture Fixture;
++typedef void (*Step) (gpointer data);
++
++typedef struct {
++  Step         step;
++  gpointer     data;
++  GAsyncQueue *done;
++} Job;
++
++static GSettings *settings, *notify_settings;
++static GDBusConnection *bus;
++static GDBusObjectManagerServer *calls;
++static PhoshDBusCallsCall *call;
++static guint owner;
++
++
++static void
++run_job (gpointer data)
++{
++  Job *job = data;
++
++  job->step (job->data);
++  g_async_queue_push (job->done, GINT_TO_POINTER (TRUE));
++}
++
++
++/* In the thread of the shell */
++static void
++in_shell (Step step, gpointer data)
++{
++  g_autoptr (GAsyncQueue) done = g_async_queue_new ();
++  Job job = { step, data, done };
++
++  g_idle_add_once (run_job, &job);
++  g_assert_nonnull (g_async_queue_timeout_pop (done, POP_TIMEOUT));
++}
++
++
++static void
++read_state (gpointer data)
++{
++  *(PhoshShellStateFlags *) data = phosh_shell_get_state (phosh_shell_get_default ());
++}
++
++
++static gboolean
++is_on (void)
++{
++  PhoshShellStateFlags state;
++
++  in_shell (read_state, &state);
++  return !(state & PHOSH_STATE_BLANKED);
++}
++
++
++static gint64
++now_ms (void)
++{
++  return g_get_monotonic_time () / 1000;
++}
++
++
++static void
++wait_for (gboolean on, int ms)
++{
++  gint64 end = now_ms () + ms;
++
++  while (is_on () != on) {
++    g_assert_cmpint (now_ms (), <, end);
++    g_usleep (20000);
++  }
++}
++
++
++/* It is on for the whole time since @begin, and then it goes off by itself. */
++static void
++expect_off (gint64 begin)
++{
++  wait_for (FALSE, DELAY * 1000 + LATE);
++  /* The compositor starts to count a little later than this test, or earlier. */
++  g_assert_cmpint (now_ms () - begin, >=, DELAY * 1000 - 500);
++}
++
++
++static void
++stays_on (int ms)
++{
++  for (gint64 end = now_ms () + ms; now_ms () < end; g_usleep (50000))
++    g_assert_true (is_on ());
++}
++
++
++static void
++set_locked (gpointer data)
++{
++  phosh_shell_set_locked (phosh_shell_get_default (), GPOINTER_TO_INT (data));
++}
++
++
++/* What the power daemon does for a key, a cable, a headset or an empty battery */
++static void
++light (gpointer unused)
++{
++  g_dbus_connection_call (bus, "org.gnome.ScreenSaver", "/org/gnome/ScreenSaver",
++                          "org.gnome.ScreenSaver", "SetActive", g_variant_new ("(b)", FALSE),
++                          NULL, G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL, NULL);
++}
++
++
++static void
++on_wake_up (GDBusConnection *connection, const char *sender, const char *path, const char *iface,
++            const char *signal, GVariant *params, gpointer unused)
++{
++  light (NULL);
++}
++
++
++static void
++add_notification (PhoshNotification *notification)
++{
++  static guint id;
++
++  phosh_notification_set_id (notification, ++id);
++  phosh_notify_manager_add_notification (phosh_notify_manager_get_default (), "synthetic.desktop", 0,
++                                         notification);
++}
++
++
++static void
++notify (gpointer data)
++{
++  const char *category = data;
++  g_autoptr (PhoshNotification) notification =
++    g_object_new (PHOSH_TYPE_NOTIFICATION, "summary", "Synthetic", "category", category,
++                  "urgency", g_str_equal (category, "battery") ? PHOSH_NOTIFICATION_URGENCY_CRITICAL :
++                  PHOSH_NOTIFICATION_URGENCY_NORMAL, NULL);
++
++  add_notification (notification);
++}
++
++
++static void
++begin (Fixture *fixture)
++{
++  g_autoptr (GError) err = NULL;
++
++  g_assert_nonnull (g_async_queue_timeout_pop (fixture->queue, POP_TIMEOUT));
++  settings = g_settings_new ("mobi.phosh.shell.lockscreen");
++  notify_settings = g_settings_new ("mobi.phosh.shell.notifications");
++  g_settings_set_flags (notify_settings, "wakeup-screen-triggers", PHOSH_NOTIFY_SCREEN_WAKEUP_FLAG_ANY);
++  bus = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, &err);
++  g_assert_no_error (err);
++  g_dbus_connection_signal_subscribe (bus, NULL, "org.gnome.ScreenSaver", "WakeUpScreen", NULL, NULL,
++                                      G_DBUS_SIGNAL_FLAGS_NONE, on_wake_up, NULL, NULL);
++}
++
++
++static void
++set_delay (gpointer data)
++{
++  g_settings_set_uint (settings, "screen-off-delay", GPOINTER_TO_UINT (data));
++}
++
++
++static void
++end (void)
++{
++  in_shell (set_delay, GUINT_TO_POINTER (0));
++  in_shell (set_locked, GINT_TO_POINTER (FALSE));
++  g_clear_object (&settings);
++  g_clear_object (&notify_settings);
++  g_clear_object (&bus);
++}
++
++
++/* Dark and locked */
++static void
++go_dark (void)
++{
++  in_shell (set_delay, GUINT_TO_POINTER (DELAY));
++  in_shell (set_locked, GINT_TO_POINTER (TRUE));
++  wait_for (FALSE, DELAY * 1000 + LATE);
++}
++
++
++/* The first screen after a restart, and everything which arrives as a wish for
++ * light of the power daemon or as a notification. */
++static void
++test_sources (Fixture *fixture, gconstpointer unused)
++{
++  const struct { const char *name; Step step; const char *data; } sources[] = {
++    { "power key", light, NULL },
++    { "cable in", light, NULL },
++    { "cable out", light, NULL },
++    { "headset on", light, NULL },
++    { "headset off", light, NULL },
++    { "end of a suspend", light, NULL },
++    { "SMS", notify, "x-phosh.sms.received" },
++    { "message of an application", notify, "im.received" },
++    { "missed call", notify, "call.unanswered" },
++    { "empty battery", notify, "battery" },
++  };
++
++  begin (fixture);
++  g_assert_true (is_on ());
++  in_shell (set_delay, GUINT_TO_POINTER (DELAY));
++  expect_off (now_ms ());
++  for (guint i = 0; i < G_N_ELEMENTS (sources); i++) {
++    gint64 begin_ms = now_ms ();
++
++    g_test_message ("%s", sources[i].name);
++    in_shell (sources[i].step, (gpointer) sources[i].data);
++    wait_for (TRUE, LATE);
++    expect_off (begin_ms);
++  }
++  end ();
++}
++
++
++/* Ten messages, one after the other. The last one is seen for the whole time. */
++static void
++test_many (Fixture *fixture, gconstpointer unused)
++{
++  gint64 last = 0;
++
++  begin (fixture);
++  go_dark ();
++  for (guint i = 0; i < 10; i++) {
++    in_shell (notify, "x-phosh.sms.received");
++    last = now_ms ();
++    if (i == 0)
++      wait_for (TRUE, LATE);
++    stays_on (700);
++  }
++  expect_off (last);
++  end ();
++}
++
++
++static void
++off_and_on (gpointer unused)
++{
++  /* The display has not even heard of the first wish. */
++  g_dbus_connection_call (bus, "org.gnome.ScreenSaver", "/org/gnome/ScreenSaver",
++                          "org.gnome.ScreenSaver", "SetActive", g_variant_new ("(b)", TRUE),
++                          NULL, G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL, NULL);
++  light (NULL);
++}
++
++
++/* A message in the moment in which the screen goes off */
++static void
++test_same_moment (Fixture *fixture, gconstpointer unused)
++{
++  begin (fixture);
++  go_dark ();
++  for (guint i = 0; i < 5; i++) {
++    in_shell (light, NULL);
++    wait_for (TRUE, LATE);
++    in_shell (off_and_on, NULL);
++    g_usleep (500000);
++    g_assert_true (is_on ());
++    wait_for (FALSE, DELAY * 1000 + LATE);
++  }
++  end ();
++}
++
++
++static void
++start_call (gpointer data)
++{
++  g_autoptr (PhoshDBusObjectSkeleton) object = phosh_dbus_object_skeleton_new (CALLS "/Call/1");
++
++  call = phosh_dbus_calls_call_skeleton_new ();
++  phosh_dbus_calls_call_set_state (call, GPOINTER_TO_INT (data));
++  phosh_dbus_calls_call_set_inbound (call, TRUE);
++  phosh_dbus_calls_call_set_id (call, "0001");
++  g_dbus_object_skeleton_add_interface (G_DBUS_OBJECT_SKELETON (object), G_DBUS_INTERFACE_SKELETON (call));
++  g_dbus_object_manager_server_export (calls, G_DBUS_OBJECT_SKELETON (object));
++}
++
++
++static void
++set_call (gpointer data)
++{
++  phosh_dbus_calls_call_set_state (call, GPOINTER_TO_INT (data));
++}
++
++
++static void
++end_call (gpointer unused)
++{
++  g_dbus_object_manager_server_unexport (calls, CALLS "/Call/1");
++  g_clear_object (&call);
++}
++
++
++static void
++on_name (GDBusConnection *connection, const char *name, gpointer queue)
++{
++  g_async_queue_push (queue, GINT_TO_POINTER (TRUE));
++}
++
++
++/* Missed or declined, ended by the other side, and one which was on hold */
++static void
++test_calls (Fixture *fixture, gconstpointer unused)
++{
++  const PhoshCallState ways[][3] = {
++    { PHOSH_CALL_STATE_INCOMING, 0, 0 },
++    { PHOSH_CALL_STATE_INCOMING, PHOSH_CALL_STATE_ACTIVE, 0 },
++    { PHOSH_CALL_STATE_INCOMING, PHOSH_CALL_STATE_ACTIVE, PHOSH_CALL_STATE_HELD },
++    { PHOSH_CALL_STATE_DIALING, PHOSH_CALL_STATE_ACTIVE, 0 },
++  };
++
++  begin (fixture);
++  calls = g_dbus_object_manager_server_new (CALLS);
++  g_dbus_object_manager_server_set_connection (calls, bus);
++  owner = g_bus_own_name_on_connection (bus, "org.gnome.Calls", G_BUS_NAME_OWNER_FLAGS_NONE,
++                                        on_name, NULL, fixture->queue, NULL);
++  g_assert_nonnull (g_async_queue_timeout_pop (fixture->queue, POP_TIMEOUT));
++  g_usleep (500000);
++  go_dark ();
++  for (guint i = 0; i < G_N_ELEMENTS (ways); i++) {
++    gint64 ended;
++
++    in_shell (start_call, GINT_TO_POINTER (ways[i][0]));
++    wait_for (TRUE, LATE);
++    stays_on (DELAY * 1000 + 2500);
++    for (guint n = 1; n < 3 && ways[i][n]; n++) {
++      in_shell (set_call, GINT_TO_POINTER (ways[i][n]));
++      stays_on (DELAY * 1000 + 2500);
++    }
++    /* Calls shows an ended call for a moment. */
++    in_shell (set_call, GINT_TO_POINTER (PHOSH_CALL_STATE_DISCONNECTED));
++    ended = now_ms ();
++    g_usleep (500000);
++    in_shell (end_call, NULL);
++    expect_off (ended);
++  }
++  g_clear_handle_id (&owner, g_bus_unown_name);
++  g_clear_object (&calls);
++  end ();
++}
++
++
++static void
++allow_menu (gpointer unused)
++{
++  g_autoptr (GSettings) emergency = g_settings_new ("mobi.phosh.shell.emergency-calls");
++
++  g_settings_set_boolean (emergency, "enabled", TRUE);
++}
++
++
++static void
++toggle_menu (gpointer unused)
++{
++  phosh_shell_activate_action (phosh_shell_get_default (), "emergency.toggle-menu", NULL);
++}
++
++
++static void
++read_menu (gpointer data)
++{
++  PhoshShell *shell = phosh_shell_get_default ();
++
++  *(gboolean *) data =
++    phosh_emergency_calls_manager_get_open (phosh_shell_get_emergency_calls_manager (shell));
++}
++
++
++static PhoshNotification *alarm_note;
++
++/* @data: the category of the notification, "Clock" for a clock without one */
++static void
++start_alarm (gpointer data)
++{
++  const char *category = data;
++  gboolean clock = !g_strcmp0 (category, "Clock");
++  g_autoptr (GKeyFile) file = g_key_file_new ();
++  g_autoptr (GDesktopAppInfo) info = NULL;
++
++  g_key_file_set_string (file, "Desktop Entry", "Type", "Application");
++  g_key_file_set_string (file, "Desktop Entry", "Name", "Synthetic");
++  g_key_file_set_string (file, "Desktop Entry", "Exec", "true");
++  g_key_file_set_string (file, "Desktop Entry", "Categories", clock ? "Utility;Clock;" : "Utility;");
++  info = g_desktop_app_info_new_from_keyfile (file);
++  alarm_note = g_object_new (PHOSH_TYPE_NOTIFICATION, "summary", "Synthetic", "app-info", info,
++                             "category", clock ? NULL : category,
++                             "urgency", PHOSH_NOTIFICATION_URGENCY_CRITICAL, NULL);
++  add_notification (alarm_note);
++}
++
++
++static void
++stop_alarm (gpointer unused)
++{
++  phosh_notification_close (alarm_note, PHOSH_NOTIFICATION_REASON_DISMISSED);
++  g_clear_object (&alarm_note);
++}
++
++
++static void
++test_held (Fixture *fixture, gconstpointer unused)
++{
++  g_autoptr (PhoshTestEmergencyCallsMock) mock = phosh_test_emergency_calls_mock_new ();
++  const char *alarms[] = { "Clock", "x-a22x.alarm", "alarm.ringing" };
++  gboolean open = FALSE;
++  gint64 ended;
++
++  begin (fixture);
++  in_shell (allow_menu, NULL);
++  phosh_test_emergency_calls_mock_export (mock);
++  /* The list of emergency contacts, as soon as Calls has told that it is there */
++  for (guint i = 0; i < 100 && !open; i++) {
++    g_usleep (100000);
++    in_shell (toggle_menu, NULL);
++    in_shell (read_menu, &open);
++  }
++  g_assert_true (open);
++  in_shell (set_delay, GUINT_TO_POINTER (DELAY));
++  in_shell (set_locked, GINT_TO_POINTER (TRUE));
++  stays_on (DELAY * 1000 + 2500);
++  in_shell (toggle_menu, NULL);
++  ended = now_ms ();
++  expect_off (ended);
++  /* An alarm */
++  for (guint i = 0; i < G_N_ELEMENTS (alarms); i++) {
++    in_shell (start_alarm, (gpointer) alarms[i]);
++    wait_for (TRUE, LATE);
++    stays_on (DELAY * 1000 + 2500);
++    in_shell (stop_alarm, NULL);
++    ended = now_ms ();
++    expect_off (ended);
++  }
++  /* Anybody else who is as pressing */
++  in_shell (start_alarm, NULL);
++  ended = now_ms ();
++  wait_for (TRUE, LATE);
++  expect_off (ended);
++  in_shell (stop_alarm, NULL);
++  end ();
++}
++
++
++/* Every key and touch begins the time again, for example in the passcode. */
++static void
++test_touch (Fixture *fixture, gconstpointer unused)
++{
++  g_autoptr (GTimer) timer = g_timer_new ();
++  struct zwp_virtual_keyboard_v1 *keyboard;
++
++  begin (fixture);
++  keyboard = phosh_test_keyboard_new (phosh_wayland_get_default ());
++  go_dark ();
++  in_shell (light, NULL);
++  wait_for (TRUE, LATE);
++  for (guint i = 0; i < 6; i++) {
++    phosh_test_keyboard_press_keys (keyboard, timer, KEY_1, NULL);
++    stays_on (1000);
++  }
++  expect_off (now_ms () - 1000);
++  zwp_virtual_keyboard_v1_destroy (keyboard);
++  end ();
++}
++
++
++/* Unlocked nothing changes, 0 is never, and a new time counts at once. */
++static void
++test_never (Fixture *fixture, gconstpointer unused)
++{
++  begin (fixture);
++  in_shell (set_delay, GUINT_TO_POINTER (DELAY));
++  stays_on (DELAY * 1000 + 2500);
++  in_shell (set_delay, GUINT_TO_POINTER (0));
++  in_shell (set_locked, GINT_TO_POINTER (TRUE));
++  stays_on (DELAY * 1000 + 2500);
++  in_shell (set_delay, GUINT_TO_POINTER (DELAY));
++  expect_off (now_ms ());
++  in_shell (light, NULL);
++  wait_for (TRUE, LATE);
++  in_shell (set_locked, GINT_TO_POINTER (FALSE));
++  stays_on (DELAY * 1000 + 2500);
++  end ();
++}
++
++
++/* Whatever anybody asks of the player */
++static GDBusMessage *
++on_message (GDBusConnection *connection, GDBusMessage *message, gboolean incoming, gpointer asked)
++{
++  if (incoming && !g_strcmp0 (g_dbus_message_get_interface (message), "org.mpris.MediaPlayer2.Player") &&
++      g_dbus_message_get_message_type (message) == G_DBUS_MESSAGE_TYPE_METHOD_CALL)
++    g_atomic_int_inc ((int *) asked);
++  return message;
++}
++
++
++/* Music in the headphones goes on. */
++static void
++test_music (Fixture *fixture, gconstpointer unused)
++{
++  g_autoptr (PhoshDBusMediaPlayer2Player) player = phosh_dbus_media_player2_player_skeleton_new ();
++  g_autoptr (GError) err = NULL;
++  static int asked;
++  guint filter;
++
++  begin (fixture);
++  phosh_dbus_media_player2_player_set_playback_status (player, "Playing");
++  phosh_dbus_media_player2_player_set_can_play (player, TRUE);
++  g_dbus_interface_skeleton_export (G_DBUS_INTERFACE_SKELETON (player), bus, "/org/mpris/MediaPlayer2", &err);
++  g_assert_no_error (err);
++  filter = g_dbus_connection_add_filter (bus, on_message, &asked, NULL);
++  owner = g_bus_own_name_on_connection (bus, "org.mpris.MediaPlayer2.synthetic", G_BUS_NAME_OWNER_FLAGS_NONE,
++                                        on_name, NULL, fixture->queue, NULL);
++  g_assert_nonnull (g_async_queue_timeout_pop (fixture->queue, POP_TIMEOUT));
++  go_dark ();
++  in_shell (light, NULL);
++  wait_for (TRUE, LATE);
++  wait_for (FALSE, DELAY * 1000 + LATE);
++  g_usleep (1000000);
++  g_assert_cmpint (g_atomic_int_get (&asked), ==, 0);
++  g_assert_cmpstr (phosh_dbus_media_player2_player_get_playback_status (player), ==, "Playing");
++  g_dbus_connection_remove_filter (bus, filter);
++  g_clear_handle_id (&owner, g_bus_unown_name);
++  g_dbus_interface_skeleton_unexport (G_DBUS_INTERFACE_SKELETON (player));
++  end ();
++}
++
++
++static void
++setup_locked (Fixture *fixture, gconstpointer cfg)
++{
++  fixture->start_locked = TRUE;
++  phosh_test_full_shell_setup (fixture, cfg);
++}
++
++
++int
++main (int argc, char *argv[])
++{
++  g_autoptr (PhoshTestFullShellFixtureCfg) cfg = NULL;
++
++  g_test_init (&argc, &argv, NULL);
++  cfg = phosh_test_full_shell_fixture_cfg_new ("phosh-locked-timeout phosh-screen-saver-manager");
++
++#define ADD(name, setup) g_test_add ("/phosh/locked-timeout/" #name, Fixture, cfg, setup, test_ ## name, \
++                                     phosh_test_full_shell_teardown)
++  ADD (sources, setup_locked);
++  ADD (many, phosh_test_full_shell_setup);
++  ADD (same_moment, phosh_test_full_shell_setup);
++  ADD (calls, phosh_test_full_shell_setup);
++  ADD (held, phosh_test_full_shell_setup);
++  ADD (touch, phosh_test_full_shell_setup);
++  ADD (never, phosh_test_full_shell_setup);
++  ADD (music, phosh_test_full_shell_setup);
++  return g_test_run ();
++}
+diff --git a/tests/testlib-full-shell.c b/tests/testlib-full-shell.c
+index 3253d7f..27eb35c 100644
+--- a/tests/testlib-full-shell.c
++++ b/tests/testlib-full-shell.c
+@@ -75,6 +75,13 @@ phosh_test_full_shell_thread (gpointer data)
+   flags = g_log_set_always_fatal (0);
+   g_log_set_always_fatal (flags & ~G_LOG_LEVEL_WARNING);
+ 
++  {
++    /* A test which locks the screen does not wait for the end of its light. */
++    g_autoptr (GSettings) lockscreen = g_settings_new ("mobi.phosh.shell.lockscreen");
++
++    g_settings_set_uint (lockscreen, "screen-off-delay", 0);
++  }
++
+   shell = phosh_shell_new ();
+   phosh_shell_set_default (shell);
+   phosh_wall_clock_set_default (PHOSH_WALL_CLOCK (wall_clock));

@@ -1,0 +1,16 @@
+[Unit]
+Description=Alarms of GNOME Clocks, also out of the sleep
+Documentation=file:/usr/share/doc/a22x-alarm/README.uk.md
+PartOf=graphical-session.target
+After=graphical-session.target pipewire.service wireplumber.service
+
+[Service]
+ExecStart=/usr/bin/a22x-alarm
+Restart=always
+RestartSec=2
+# rings under load as well
+CPUWeight=500
+OOMScoreAdjust=-100
+
+[Install]
+WantedBy=graphical-session.target

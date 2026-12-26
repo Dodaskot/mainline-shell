@@ -1,0 +1,46 @@
+diff --git a/plugins/provider/sip/calls-sip-call.c b/plugins/provider/sip/calls-sip-call.c
+index d62f574f45ec9f8e80fd50d1685cb4784f6fbabc..7122d73e3d26bf0b1f2c79e66a991ec7ebcd698f 100644
+--- a/plugins/provider/sip/calls-sip-call.c
++++ b/plugins/provider/sip/calls-sip-call.c
+@@ -105,10 +105,14 @@ calls_sip_call_answer (CallsCall *call)
+   if (calls_call_get_state (CALLS_CALL (self)) != CALLS_CALL_STATE_INCOMING) {
+     g_warning ("Call must be in 'incoming' state in order to answer");
+     return;
+   }
+
++  /* A local rejection can precede the final state notification. */
++  if (calls_call_get_we_hung_up (call))
++    return;
++
+   /* call-added can precede the state event carrying the remote offer. */
+   if (!self->incoming_ready) {
+     self->answer_pending = TRUE;
+     return;
+   }
+diff --git a/plugins/provider/tests/test-sip.c b/plugins/provider/tests/test-sip.c
+index 4c83bf245d43c1d698b10efe241eac39db3d1054..b3628519421169f84c7fe5b72eb6c8a3ea7a7b0b 100644
+--- a/plugins/provider/tests/test-sip.c
++++ b/plugins/provider/tests/test-sip.c
+@@ -269,18 +269,17 @@ on_early_answer (CallsOrigin *origin,
+   if (accept)
+     g_signal_connect (call, "state-changed", G_CALLBACK (on_state_changed_cb), user_data);
+   else
+     g_signal_connect (call, "notify::state", G_CALLBACK (on_autoreject_state_changed), NULL);
+
+-  /* call-added runs before the state event carrying the remote offer.
+-   * Another answer must coalesce, and a rejection must cancel it. */
++  /* Answer synchronously, before the state event with the remote offer.
++   * A duplicate must coalesce and must not undo an intervening rejection. */
+   calls_call_answer (call);
+   g_assert_cmpint (calls_call_get_state (call), ==, CALLS_CALL_STATE_INCOMING);
+-  if (accept)
+-    calls_call_answer (call);
+-  else
++  if (!accept)
+     calls_call_hang_up (call);
++  calls_call_answer (call);
+ }
+
+
+ static gboolean
+ on_outgoing_call_cb (CallsOrigin *origin,

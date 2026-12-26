@@ -1,0 +1,117 @@
+Description: wwan-info: do not show 'no data' on the line that is not the data line
+ With data on one SIM the status bar showed the other SIM with the 'no data'
+ signal icon (exclamation mark), as if it failed. Show the normal signal
+ icon unless no line has a data connection.
+Forwarded: no
+Last-Update: 2026-12-22
+---
+diff --git a/src/wwan-info.c b/src/wwan-info.c
+index 19bf781cc2a27ebe036c886ce2c83ee42eab025b..2f2b138c99b740fe7858a7f1ca4e2754b41fbc6f 100644
+--- a/src/wwan-info.c
++++ b/src/wwan-info.c
+@@ -252,9 +252,9 @@ get_extra_modems (PhoshWWanInfo     *self,
+   for (guint i = 0; i < n; i++) {
+     PhoshWWanInfoExtra extra = { 0 };
+ 
+-    gboolean enabled = !self->show_detail ||
+-                       (data != PHOSH_WWAN_DATA_IDLE &&
+-                        (data != PHOSH_WWAN_DATA_ACTIVE || active == i + 1));
++    /* A line that is not carrying the data is not a failed line: only
++     * show "no data" when no line has a data connection. */
++    gboolean enabled = !self->show_detail || data != PHOSH_WWAN_DATA_IDLE;
+ 
+     if (!line_status (lines, i + 1, enabled, &extra))
+       continue;
+@@ -513,8 +513,7 @@ update_icon_data (PhoshWWanInfo *self, GParamSpec *pspec, PhoshWWan *wwan)
+       data_enabled = enabled &&
+                      phosh_wwan_manager_get_data_enabled (PHOSH_WWAN_MANAGER (self->wwan));
+     else
+-      data_enabled = data == PHOSH_WWAN_DATA_UNKNOWN ||
+-                     (data == PHOSH_WWAN_DATA_ACTIVE && active == 0);
++      data_enabled = data != PHOSH_WWAN_DATA_IDLE;
+     if (!self->show_detail)
+       data_enabled = TRUE; /* The tile has a separate data indicator. */
+     if (PHOSH_IS_WWAN_LINES (self->wwan) &&
+diff --git a/tests/test-wwan-lines.c b/tests/test-wwan-lines.c
+index f432985a137ae8fe38ad2cff4b69dcb4f90023db..55492e3ca97f4b217502bc682f468861d43bc3bf 100644
+--- a/tests/test-wwan-lines.c
++++ b/tests/test-wwan-lines.c
+@@ -523,6 +523,70 @@ test_no_data_service (void)
+ }
+ 
+ 
++static void
++collect_icons (GtkWidget *widget, GString *icons)
++{
++  if (GTK_IS_IMAGE (widget) && gtk_widget_get_visible (widget)) {
++    const char *name = NULL;
++
++    gtk_image_get_icon_name (GTK_IMAGE (widget), &name, NULL);
++    if (name)
++      g_string_append_printf (icons, "%s%s", icons->len ? "|" : "", name);
++  }
++  if (GTK_IS_CONTAINER (widget))
++    gtk_container_foreach (GTK_CONTAINER (widget), (GtkCallback) collect_icons, icons);
++}
++
++
++/* The line that does not carry the data shows its normal signal icon
++ * ("no data" with an exclamation mark only when no line has data). */
++static void
++test_other_line_icon (void)
++{
++  g_autoptr (PhoshWWan) radio = g_object_new (test_data_get_type (), NULL);
++  GtkWidget *info;
++  g_autoptr (GString) icons = g_string_new (NULL);
++  g_autofree char *primary = NULL;
++
++  gtk_init (NULL, NULL);
++  provider = (TestData *) radio;
++  provider->parent.parent.count = 2;
++  provider->parent.parent.states[0] = PHOSH_WWAN_LINE_STATE_MEASURED;
++  provider->parent.parent.states[1] = PHOSH_WWAN_LINE_STATE_MEASURED;
++  device_known = device_active = TRUE;
++  info = g_object_ref_sink (phosh_wwan_info_new ());
++  phosh_wwan_info_set_show_detail (PHOSH_WWAN_INFO (info), TRUE);
++
++  /* data on the first line */
++  provider->data = PHOSH_WWAN_DATA_ACTIVE;
++  provider->index = 0;
++  g_signal_emit_by_name (radio, "lines-changed");
++  primary = phosh_status_icon_get_icon_name (PHOSH_STATUS_ICON (info));
++  collect_icons (phosh_status_icon_get_extra_widget (PHOSH_STATUS_ICON (info)), icons);
++  g_assert_cmpstr (primary, ==, "network-cellular-signal-good-symbolic");
++  g_assert_null (strstr (icons->str, "no-data"));
++  g_assert_nonnull (strstr (icons->str, "network-cellular-signal-ok-symbolic"));
++
++  /* data on the second line: the first one is not a failure either */
++  g_free (primary);
++  provider->index = 1;
++  g_signal_emit_by_name (radio, "lines-changed");
++  primary = phosh_status_icon_get_icon_name (PHOSH_STATUS_ICON (info));
++  g_assert_cmpstr (primary, ==, "network-cellular-signal-good-symbolic");
++
++  /* no data connection anywhere: "no data" stays */
++  g_free (primary);
++  provider->data = PHOSH_WWAN_DATA_IDLE;
++  device_active = FALSE;
++  g_signal_emit_by_name (radio, "lines-changed");
++  primary = phosh_status_icon_get_icon_name (PHOSH_STATUS_ICON (info));
++  g_assert_nonnull (strstr (primary, "no-data"));
++
++  gtk_widget_destroy (info);
++  provider = NULL;
++}
++
++
+ static void
+ on_launch_settings (GSimpleAction *action, GVariant *parameter, gpointer user_data)
+ {
+@@ -782,6 +846,7 @@ main (int argc, char **argv)
+   g_test_add_func ("/phosh/wwan-lines/data/stale-index", test_stale_index);
+ 
+   g_test_add_func ("/phosh/wwan-lines/tile/service", test_no_data_service);
++  g_test_add_func ("/phosh/wwan-lines/tile/other-line-icon", test_other_line_icon);
+   g_test_add_func ("/phosh/wwan-lines/tile/status", test_data_tile);
+ 
+   return g_test_run ();

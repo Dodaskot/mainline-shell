@@ -1,0 +1,161 @@
+From: a22x <a22x@localhost>
+Subject: [PATCH] notifications: Which calls ring in "Do Not Disturb"
+
+Three switches below it: contacts with a star, the same number for the second
+time within 15 minutes, both off by default, and the soft ring in the headset
+of a silent phone. They are settings of Calls and appear only when it has them.
+Ukrainian and German included.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+diff --git a/panels/notifications/cc-notifications-panel.blp b/panels/notifications/cc-notifications-panel.blp
+index 4365513..04a1630 100644
+--- a/panels/notifications/cc-notifications-panel.blp
++++ b/panels/notifications/cc-notifications-panel.blp
+@@ -15,6 +15,29 @@ template $CcNotificationsPanel: $CcPanel {
+           use-underline: true;
+         }
+ 
++        Adw.SwitchRow dnd_favourites_row {
++          visible: false;
++          title: _("_Favorite Contacts");
++          subtitle: _("Calls from contacts with a star ring anyway");
++          use-underline: true;
++        }
++
++        Adw.SwitchRow dnd_repeated_row {
++          visible: false;
++          title: _("_Repeated Calls");
++          subtitle: _("The same number rings the second time within 15 minutes");
++          use-underline: true;
++        }
++
++        Adw.SwitchRow headset_ring_row {
++          visible: false;
++          title: _("Ring in the _Headset");
++          subtitle: _("Softly, while the phone is silent or in “Do Not Disturb”");
++          use-underline: true;
++        }
++      }
++
++      Adw.PreferencesGroup {
+         Adw.SwitchRow lock_screen_row {
+           /* Translators: Whether to show notifications on the lock screen */
+           title: _("_Lock Screen Notifications");
+diff --git a/panels/notifications/cc-notifications-panel.c b/panels/notifications/cc-notifications-panel.c
+index 00c081c..1170556 100644
+--- a/panels/notifications/cc-notifications-panel.c
++++ b/panels/notifications/cc-notifications-panel.c
+@@ -42,6 +42,9 @@ struct _CcNotificationsPanel {
+     GtkListBox *app_listbox;
+     AdwSwitchRow *lock_screen_row;
+     AdwSwitchRow *dnd_row;
++    AdwSwitchRow *dnd_favourites_row;
++    AdwSwitchRow *dnd_repeated_row;
++    AdwSwitchRow *headset_ring_row;
+ 
+     GSettings *master_settings;
+ 
+@@ -110,6 +113,23 @@ on_perm_store_ready (GObject *source_object, GAsyncResult *res, gpointer user_da
+     self->perm_store = proxy;
+ }
+ 
++/* What calls do in the meantime is a setting of the phone application. Without
++ * it, or with an older one, the row is not there. */
++static void
++bind_call_setting (AdwSwitchRow *row, const char *key)
++{
++    GSettingsSchemaSource *source = g_settings_schema_source_get_default ();
++    g_autoptr(GSettingsSchema) schema = g_settings_schema_source_lookup (source, "org.gnome.Calls", TRUE);
++    g_autoptr(GSettings) settings = NULL;
++
++    if (!schema || !g_settings_schema_has_key (schema, key))
++        return;
++
++    settings = g_settings_new ("org.gnome.Calls");
++    g_settings_bind (settings, key, row, "active", G_SETTINGS_BIND_DEFAULT);
++    gtk_widget_set_visible (GTK_WIDGET (row), TRUE);
++}
++
+ static void
+ cc_notifications_panel_init (CcNotificationsPanel *self)
+ {
+@@ -125,6 +145,10 @@ cc_notifications_panel_init (CcNotificationsPanel *self)
+     g_settings_bind (self->master_settings, "show-in-lock-screen", self->lock_screen_row, "active",
+                      G_SETTINGS_BIND_DEFAULT);
+ 
++    bind_call_setting (self->dnd_favourites_row, "dnd-favourites");
++    bind_call_setting (self->dnd_repeated_row, "dnd-repeated-calls");
++    bind_call_setting (self->headset_ring_row, "ring-headset-when-silent");
++
+     gtk_list_box_set_sort_func (self->app_listbox, (GtkListBoxSortFunc) sort_apps, NULL, NULL);
+ 
+     build_app_store (self);
+@@ -162,6 +186,9 @@ cc_notifications_panel_class_init (CcNotificationsPanelClass *klass)
+     gtk_widget_class_bind_template_child (widget_class, CcNotificationsPanel, app_listbox);
+     gtk_widget_class_bind_template_child (widget_class, CcNotificationsPanel, lock_screen_row);
+     gtk_widget_class_bind_template_child (widget_class, CcNotificationsPanel, dnd_row);
++    gtk_widget_class_bind_template_child (widget_class, CcNotificationsPanel, dnd_favourites_row);
++    gtk_widget_class_bind_template_child (widget_class, CcNotificationsPanel, dnd_repeated_row);
++    gtk_widget_class_bind_template_child (widget_class, CcNotificationsPanel, headset_ring_row);
+ 
+     gtk_widget_class_bind_template_callback (widget_class, cc_util_keynav_propagate_vertical);
+     gtk_widget_class_bind_template_callback (widget_class, select_app);
+diff --git a/po/de.po b/po/de.po
+index 42c4647..856fcf4 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -1024,6 +1024,24 @@ msgstr "Bluetooth ist im Flugzeugmodus deaktiviert"
+ msgid "_Turn Off Airplane Mode"
+ msgstr "Flugzeugmodus _ausschalten"
+ 
++msgid "_Favorite Contacts"
++msgstr "_Favoriten"
++
++msgid "Calls from contacts with a star ring anyway"
++msgstr "Kontakte mit Stern klingeln trotzdem"
++
++msgid "_Repeated Calls"
++msgstr "_Wiederholte Anrufe"
++
++msgid "The same number rings the second time within 15 minutes"
++msgstr "Dieselbe Nummer klingelt, wenn sie binnen 15 Minuten wieder anruft"
++
++msgid "Ring in the _Headset"
++msgstr "Klingeln im _Headset"
++
++msgid "Softly, while the phone is silent or in “Do Not Disturb”"
++msgstr "Leiser, wenn das Telefon stumm ist oder „Nicht stören“ gilt"
++
+ msgid "Wi-Fi Hotspot"
+ msgstr "Hotspot"
+ 
+diff --git a/po/uk.po b/po/uk.po
+index fc498c2..8f37d0c 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -1134,6 +1134,24 @@ msgstr "Bluetooth вимкнено, коли режим польоту ввім
+ msgid "_Turn Off Airplane Mode"
+ msgstr "Ви_мкнути режим польоту"
+ 
++msgid "_Favorite Contacts"
++msgstr "_Вибрані контакти"
++
++msgid "Calls from contacts with a star ring anyway"
++msgstr "Контакти із зірочкою дзвонять і в цьому режимі"
++
++msgid "_Repeated Calls"
++msgstr "_Повторний дзвінок"
++
++msgid "The same number rings the second time within 15 minutes"
++msgstr "Той самий номер дзвонить, якщо телефонує вдруге за 15 хвилин"
++
++msgid "Ring in the _Headset"
++msgstr "_Дзвінок у навушниках"
++
++msgid "Softly, while the phone is silent or in “Do Not Disturb”"
++msgstr "Тихіше, коли телефон без звуку або «Не турбувати»"
++
+ msgid "Wi-Fi Hotspot"
+ msgstr "Точка доступу"
+ 

@@ -1,0 +1,1211 @@
+diff --git a/plugins/provider/mm/calls-mm-incoming.inc b/plugins/provider/mm/calls-mm-incoming.inc
+new file mode 100644
+index 0000000000000000000000000000000000000000..468f5f83dd85ec370528ed861ae70b40cf879f72
+--- /dev/null
++++ b/plugins/provider/mm/calls-mm-incoming.inc
+@@ -0,0 +1,264 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++
++/* Only the ringer waits. Keep the existing UI delay and manual actions.
++ * A missing or slow extension must never mute a call indefinitely. */
++#define ALERT_TIMEOUT_MS 500
++
++typedef struct {
++  GWeakRef      origin;
++  GWeakRef      call;
++  GCancellable *cancel;
++  guint64       epoch;
++  gint64        expires;
++  guint         timeout;
++  gboolean      confirmed;
++} AlertRead;
++
++static void alert_refresh (CallsMMOrigin *self, CallsCall *call);
++
++
++static void
++alert_read_free (gpointer data)
++{
++  AlertRead *read = data;
++
++  g_clear_handle_id (&read->timeout, g_source_remove);
++  g_cancellable_cancel (read->cancel);
++  g_object_unref (read->cancel);
++  g_weak_ref_clear (&read->call);
++  g_weak_ref_clear (&read->origin);
++  g_free (read);
++}
++
++
++static void
++alert_finish (GSimpleAction *alert,
++              gboolean       silence)
++{
++  /* A timeout or retirement also invalidates a queued completion. */
++  if (!g_object_get_data (G_OBJECT (alert), "read"))
++    return;
++
++  g_object_set_data (G_OBJECT (alert), "read", NULL);
++  g_simple_action_set_state (alert, g_variant_new_string (silence ? "silence" : "ring"));
++}
++
++
++static gboolean
++alert_expired (gpointer data)
++{
++  GSimpleAction *alert = data;
++  AlertRead *read = g_object_get_data (G_OBJECT (alert), "read");
++
++  read->timeout = 0;
++  alert_finish (alert, FALSE);
++  return G_SOURCE_REMOVE;
++}
++
++
++/* The subject of a pending decision changed. Never read or log its value. */
++static void
++on_alert_target_changed (GSimpleAction *alert)
++{
++  AlertRead *read = g_object_get_data (G_OBJECT (alert), "read");
++
++  if (read && read->epoch)
++    g_cancellable_cancel (read->cancel);
++}
++
++
++static void
++alert_prepare (CallsMMOrigin *self,
++               CallsCall     *call)
++{
++  GSimpleAction *alert;
++  AlertRead *read;
++
++  if (!self->authority || self->authority->closed ||
++      (!self->authority->pending && !self->authority->lines) ||
++      !calls_call_get_inbound (call) || calls_call_get_state (call) != CALLS_CALL_STATE_INCOMING)
++    return;
++
++  alert = g_simple_action_new_stateful ("alert", NULL, g_variant_new_string ("pending"));
++  g_simple_action_set_enabled (alert, FALSE);
++  g_object_set_data_full (G_OBJECT (call), "calls-a22x-alert", alert, g_object_unref);
++  read = g_new0 (AlertRead, 1);
++  g_weak_ref_init (&read->origin, self);
++  g_weak_ref_init (&read->call, call);
++  read->cancel = g_cancellable_new ();
++  read->expires = g_get_monotonic_time () + ALERT_TIMEOUT_MS * G_TIME_SPAN_MILLISECOND;
++  read->timeout = g_timeout_add (ALERT_TIMEOUT_MS, alert_expired, alert);
++  g_object_set_data_full (G_OBJECT (alert), "read", read, alert_read_free);
++  g_signal_connect_object (call, "notify::id", G_CALLBACK (on_alert_target_changed),
++                           alert, G_CONNECT_SWAPPED);
++}
++
++
++/* The origin owns the roster. A reused object path or a replacement
++ * subscription must not inherit another object's answer. */
++static gboolean
++alert_current (CallsMMOrigin *self,
++               CallsCall     *call,
++               AlertRead     *read,
++               guint64       *epoch)
++{
++  LineAuthority *auth = self->authority;
++  MMCall *proxy = g_object_get_data (G_OBJECT (call), "calls-a22x-proxy");
++  g_autofree char *key = NULL;
++  const char *path;
++  const char * const *paths;
++  guint matches = 0;
++
++  if (!auth || g_get_monotonic_time () >= read->expires ||
++      !same_subscription (self) || !line_authority_live (auth, G_DBUS_PROXY (self->voice)) ||
++      !proxy || !line_authority_live (auth, G_DBUS_PROXY (proxy)) ||
++      calls_call_get_state (call) != CALLS_CALL_STATE_INCOMING ||
++      mm_call_get_direction (proxy) != MM_CALL_DIRECTION_INCOMING ||
++      (mm_call_get_state (proxy) != MM_CALL_STATE_RINGING_IN &&
++       mm_call_get_state (proxy) != MM_CALL_STATE_WAITING))
++    return FALSE;
++
++  path = mm_call_get_path (proxy);
++  if (!line_path_valid (path, LINE_MM_ROOT "/Call/") ||
++      g_hash_table_lookup (self->calls, path) != call)
++    return FALSE;
++
++  paths = mm_gdbus_modem_voice_get_calls (MM_GDBUS_MODEM_VOICE (self->voice));
++  for (guint i = 0; paths && paths[i]; i++)
++    matches += g_str_equal (paths[i], path);
++
++  if (matches != 1)
++    return FALSE;
++
++  /* Changed covers both lines, including a peer CallAdded. A refresh
++   * invalidates the cached map, not necessarily this call. Wait for the
++   * new map and verify our own binding before committing the decision. */
++  if (auth->pending) {
++    *epoch = 0;
++    return TRUE;
++  }
++
++  key = line_authority_key (auth, auth->modem, LINE_EPOCH);
++  return key && !g_strcmp0 (key, self->authority_epoch) &&
++         g_variant_lookup (auth->lines, g_dbus_proxy_get_object_path (auth->modem),
++                           "(&outu)", NULL, NULL, epoch, NULL);
++}
++
++
++static void
++alert_owner_checked (GObject      *object,
++                     GAsyncResult *result,
++                     gpointer      data)
++{
++  g_autoptr (GSimpleAction) alert = data;
++  g_autoptr (GVariant) body = g_dbus_connection_call_finish (G_DBUS_CONNECTION (object),
++                                                             result, NULL);
++  AlertRead *read = g_object_get_data (G_OBJECT (alert), "read");
++  g_autoptr (CallsMMOrigin) self = read ? g_weak_ref_get (&read->origin) : NULL;
++  g_autoptr (CallsCall) call = read ? g_weak_ref_get (&read->call) : NULL;
++  const char *owner = NULL;
++
++  if (!read || g_cancellable_is_cancelled (read->cancel))
++    return;
++  if (body)
++    g_variant_get (body, "(&s)", &owner);
++  if (!self || !call || !owner || g_strcmp0 (self->owner, owner)) {
++    alert_finish (alert, FALSE);
++    return;
++  }
++
++  read->confirmed = TRUE;
++  alert_refresh (self, call);
++}
++
++
++static void
++alert_decided (GObject      *object,
++               GAsyncResult *result,
++               gpointer      data)
++{
++  g_autoptr (GSimpleAction) alert = data;
++  g_autoptr (GDBusMessage) reply =
++    g_dbus_connection_send_message_with_reply_finish (G_DBUS_CONNECTION (object), result, NULL);
++  AlertRead *read = g_object_get_data (G_OBJECT (alert), "read");
++  g_autoptr (CallsMMOrigin) self = read ? g_weak_ref_get (&read->origin) : NULL;
++  GVariant *body = reply ? g_dbus_message_get_body (reply) : NULL;
++  const char *decision;
++
++  if (!read || g_cancellable_is_cancelled (read->cancel))
++    return;
++
++  /* A reject is never a request to silence, answer or hang up here. */
++  if (!self || !body ||
++      g_dbus_message_get_message_type (reply) != G_DBUS_MESSAGE_TYPE_METHOD_RETURN ||
++      g_strcmp0 (g_dbus_message_get_sender (reply), self->owner) ||
++      !g_variant_is_of_type (body, G_VARIANT_TYPE ("(s)"))) {
++    alert_finish (alert, FALSE);
++    return;
++  }
++
++  g_variant_get (body, "(&s)", &decision);
++  if (!g_str_equal (decision, "silence")) {
++    alert_finish (alert, FALSE);
++    return;
++  }
++
++  g_dbus_connection_call (G_DBUS_CONNECTION (object), "org.freedesktop.DBus",
++                          "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetNameOwner",
++                          g_variant_new ("(s)", LINE_MM_NAME), G_VARIANT_TYPE ("(s)"),
++                          G_DBUS_CALL_FLAGS_NO_AUTO_START, ALERT_TIMEOUT_MS, read->cancel,
++                          alert_owner_checked, g_steal_pointer (&alert));
++}
++
++
++static void
++alert_refresh (CallsMMOrigin *self,
++               CallsCall     *call)
++{
++  GSimpleAction *alert = g_object_get_data (G_OBJECT (call), "calls-a22x-alert");
++  AlertRead *read = alert ? g_object_get_data (G_OBJECT (alert), "read") : NULL;
++  LineAuthority *auth = self->authority;
++  g_autoptr (GDBusMessage) request = NULL;
++  guint64 epoch;
++
++  if (!read || g_cancellable_is_cancelled (read->cancel))
++    return;
++
++  /* The first roster or line map can follow CallAdded. Wait only within
++   * the original budget and never rebind an in-flight read. */
++  if (!alert_current (self, call, read, &epoch)) {
++    /* PropertiesChanged can precede StateChanged or CallDeleted. Do not
++     * unmute a disappearing call in that gap. The original timer still
++     * releases an incoming call if the service never follows up. */
++    if (read->epoch)
++      g_cancellable_cancel (read->cancel);
++    else if (!auth || auth->closed ||
++             (!auth->pending && !auth->lines) ||
++             calls_call_get_state (call) != CALLS_CALL_STATE_INCOMING)
++      alert_finish (alert, FALSE);
++    return;
++  }
++  if (!epoch)
++    return;
++  if (read->epoch) {
++    if (read->epoch != epoch)
++      g_cancellable_cancel (read->cancel);
++    else if (read->confirmed)
++      alert_finish (alert, TRUE);
++    return;
++  }
++
++  read->epoch = epoch;
++  request = g_dbus_message_new_method_call (auth->owner, LINE_MM_ROOT, LINE_AUTH_IFACE,
++                                            "GetIncomingDecision");
++  g_dbus_message_set_body (request,
++                           g_variant_new ("(oto)", g_dbus_proxy_get_object_path (auth->modem),
++                                          epoch,
++                                          calls_mm_call_get_object_path (CALLS_MM_CALL (call))));
++  g_dbus_message_set_flags (request, G_DBUS_MESSAGE_FLAGS_NO_AUTO_START);
++  g_dbus_connection_send_message_with_reply (auth->bus, request, G_DBUS_SEND_MESSAGE_FLAGS_NONE,
++                                             ALERT_TIMEOUT_MS, NULL, read->cancel, alert_decided,
++                                             g_object_ref (alert));
++}
++
++#undef ALERT_TIMEOUT_MS
+diff --git a/plugins/provider/mm/calls-mm-origin.c b/plugins/provider/mm/calls-mm-origin.c
+index bcc52777f76f3303b74b78f97ed57b33013da76e..0caeb6a0a7c1e9ee00a49d5658e85bc7d57f4537 100644
+--- a/plugins/provider/mm/calls-mm-origin.c
++++ b/plugins/provider/mm/calls-mm-origin.c
+@@ -590,6 +590,8 @@ get_network_country_code (CallsOrigin *origin)
+ }
+
+
++#include "calls-mm-incoming.inc"
++
+ static void refresh_legs (CallsMMOrigin *self);
+
+
+@@ -598,6 +600,7 @@ static void refresh_legs (CallsMMOrigin *self);
+ static void
+ retire_leg (CallsMMOrigin *self, CallsCall *call)
+ {
++  GSimpleAction *alert = g_object_get_data (G_OBJECT (call), "calls-a22x-alert");
+   GSimpleAction *leg = g_object_get_data (G_OBJECT (call), "calls-a22x-leg");
+   GSimpleAction *hold = g_object_get_data (G_OBJECT (call), "calls-set-held");
+   MMCall *proxy = g_object_get_data (G_OBJECT (call), "calls-a22x-proxy");
+@@ -614,6 +617,8 @@ retire_leg (CallsMMOrigin *self, CallsCall *call)
+     g_simple_action_set_enabled (hold, FALSE);
+   g_simple_action_set_state (leg, g_variant_new_string ("gone"));
+   calls_call_set_state (call, CALLS_CALL_STATE_DISCONNECTED);
++  if (alert)
++    alert_finish (alert, FALSE);
+ }
+
+
+@@ -810,6 +815,7 @@ refresh_legs (CallsMMOrigin *self)
+                                    g_variant_get_boolean (enabled));
+     }
+     g_simple_action_set_state (leg, g_variant_new_string (state));
++    alert_refresh (self, call);
+   }
+ }
+
+@@ -861,6 +867,7 @@ add_call (CallsMMOrigin *self,
+     g_object_set_data_full (G_OBJECT (call), "calls-a22x-leg", leg, g_object_unref);
+     /* The CallsMMCall already owns its proxy. */
+     g_object_set_data (G_OBJECT (call), "calls-a22x-proxy", mm_call);
++    alert_prepare (self, CALLS_CALL (call));
+     g_signal_connect_object (mm_call, "g-properties-changed", G_CALLBACK (refresh_legs),
+                              self, G_CONNECT_SWAPPED | G_CONNECT_AFTER);
+     g_signal_connect_object (mm_call, "state-changed", G_CALLBACK (refresh_legs),
+diff --git a/src/calls-ui-call-data.c b/src/calls-ui-call-data.c
+index bd3c4d80c19c14e1930082d6c0ad0361850ae8ad..c9a166262ae5673363c538154f56785590f944aa 100644
+--- a/src/calls-ui-call-data.c
++++ b/src/calls-ui-call-data.c
+@@ -67,20 +67,21 @@ struct _CallsUiCallData {
+
+   GTimer         *timer;
+   gdouble         active_time;
+-  guint           timer_id;
++  guint timer_id;
+
+   CuiCallState    state;
+   CuiCallType     call_type;
+
+-  char           *origin_id;
++  char *origin_id;
+   char *origin_name;
+   gboolean        silenced;
++  gboolean        alert_pending;
+
+   gboolean        ui_active; /* whether a UI should be shown (or the ringer should ring) */
+   char *review_id;
+   guint review_timeout;
+   gboolean        declined;
+-  guint           set_active_id;
++  guint set_active_id;
+ };
+
+ static void calls_ui_call_data_cui_call_interface_init (CuiCallInterface *iface);
+@@ -595,6 +596,11 @@ set_state (CallsUiCallData *self,
+
+   old_state = self->state;
+   self->state = new_state;
++  if (self->alert_pending && new_state != CUI_CALL_STATE_INCOMING) {
++    self->alert_pending = FALSE;
++    if (!self->silenced)
++      g_object_notify_by_pspec (G_OBJECT (self), props[PROP_SILENCED]);
++  }
+
+   g_debug ("Setting UI call state from %s to %s",
+            cui_call_state_to_string (old_state),
+@@ -747,12 +753,35 @@ on_delay_set_active (CallsUiCallData *self)
+ }
+
+
++/* Only gate ringing. The incoming screen and actions keep their normal
++ * timing. Manual silence remains in force when a pending read ends. */
++static void
++on_alert_changed (GAction         *alert,
++                  GParamSpec      *pspec,
++                  CallsUiCallData *self)
++{
++  g_autoptr (GVariant) value = g_action_get_state (alert);
++  const char *state = g_variant_get_string (value, NULL);
++  gboolean was_silent = calls_ui_call_data_get_silenced (self);
++
++  if (!self->call || self->state != CUI_CALL_STATE_INCOMING)
++    return;
++
++  self->alert_pending = g_str_equal (state, "pending");
++  if (g_str_equal (state, "silence"))
++    self->silenced = TRUE;
++  if (was_silent != calls_ui_call_data_get_silenced (self))
++    g_object_notify_by_pspec (G_OBJECT (self), props[PROP_SILENCED]);
++}
++
++
+ #define DELAY_UI_MS 100
+ static void
+ calls_ui_call_data_constructed (GObject *object)
+ {
+   CallsUiCallData *self = CALLS_UI_CALL_DATA (object);
+   GAction *hold;
++  GAction *alert;
+   GVariant *audio;
+
+   G_OBJECT_CLASS (calls_ui_call_data_parent_class)->constructed (object);
+@@ -785,6 +814,12 @@ calls_ui_call_data_constructed (GObject *object)
+     return;
+   }
+
++  alert = g_object_get_data (G_OBJECT (self->call), "calls-a22x-alert");
++  if (alert) {
++    g_signal_connect_object (alert, "notify::state", G_CALLBACK (on_alert_changed), self, 0);
++    on_alert_changed (alert, NULL, self);
++  }
++
+   set_ui_active (self, FALSE);
+   self->set_active_id = g_timeout_add_full (G_PRIORITY_DEFAULT, DELAY_UI_MS,
+                                             G_SOURCE_FUNC (on_delay_set_active),
+@@ -1062,7 +1097,8 @@ calls_ui_call_data_silence_ring (CallsUiCallData *self)
+     return;
+
+   self->silenced = TRUE;
+-  g_object_notify_by_pspec (G_OBJECT (self), props[PROP_SILENCED]);
++  if (!self->alert_pending)
++    g_object_notify_by_pspec (G_OBJECT (self), props[PROP_SILENCED]);
+ }
+
+ /**
+@@ -1076,7 +1112,7 @@ calls_ui_call_data_get_silenced (CallsUiCallData *self)
+ {
+   g_return_val_if_fail (CALLS_IS_UI_CALL_DATA (self), FALSE);
+
+-  return self->silenced;
++  return self->silenced || self->alert_pending;
+ }
+
+ /**
+diff --git a/tests/meson.build b/tests/meson.build
+index 64292be37d8575f32756515c429b0017d0a525b1..4d826497d707c902368732156395a4fad678b393 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -45,6 +45,20 @@ test_includes = include_directories('.')
+
+ subdir('mock')
+ subdir('services')
++
++mm_quiet_test = executable(
++  'mm-quiet',
++  'test-mm-quiet.c',
++  '../plugins/provider/mm/calls-mm-call.c',
++  '../plugins/provider/mm/calls-mm-origin.c',
++  include_directories: [
++    calls_includes,
++    include_directories('../plugins/provider/mm'),
++  ],
++  dependencies: calls_deps + mm_deps,
++  link_with: [calls_vala, libcalls, libfeedback],
++)
++test('mm-quiet', mm_quiet_test, env: test_env, depends: compiled)
+
+ tests = [
+   ['contacts', ['test-contacts.c']],
+diff --git a/tests/test-mm-quiet.c b/tests/test-mm-quiet.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..b490d6819df997ffb22a52b1f91044ac9b16ff3e
+--- /dev/null
++++ b/tests/test-mm-quiet.c
+@@ -0,0 +1,755 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++/* Real MM proxies, Calls UI and ringer. No dial, answer or hang-up.
++ * Feedback starts and stops use the project's test double. */
++#include "calls-manager.h"
++#include "calls-mm-origin.h"
++#include "calls-origin.h"
++#include "calls-ringer.h"
++#include "calls-ui-call-data.h"
++#include "mobile-line-authority.h"
++
++#define WAIT_FOR(condition) \
++        G_STMT_START { \
++          while (!(condition)) \
++          g_main_context_iteration (NULL, TRUE); \
++        } G_STMT_END
++
++typedef enum {
++  SILENT,
++  NORMAL,
++  REJECT,
++  MALFORMED,
++  UNSUPPORTED,
++  UNAVAILABLE,
++  GENERIC,
++  MANUAL,
++  EXPIRED,
++  REPLACED,
++  DISCONNECTED,
++  ACTIVE,
++  NEW_EPOCH,
++  NO_OWNER,
++  NEW_OWNER,
++  STARTUP,
++  LATE_ROSTER,
++  WAITING,
++  DUAL_FIRST,
++  DUAL_SECOND,
++  OUTGOING,
++  ABSENT,
++  REGAINED,
++  IMMEDIATE,
++  WRONG_BODY,
++  ROSTER_REMOVED,
++  RETIRED,
++  RECHECK_LINE,
++  TARGET_CHANGED,
++} Scenario;
++
++typedef struct {
++  const char            *modem;
++  const char            *sim;
++  const char            *path;
++  guint64                epoch;
++  MmGdbusModemVoice     *voice;
++  MmGdbusSim            *card;
++  MmGdbusCall           *item;
++  CallsMMOrigin         *origin;
++  CallsUiCallData       *ui;
++  GDBusMethodInvocation *decision;
++  gboolean               announce;
++  guint requests;
++  guint audible;
++  guint changed;
++} Line;
++
++typedef struct {
++  Line                   lines[2];
++  guint                  count;
++  GDBusConnection       *service;
++  GDBusMethodInvocation *snapshot;
++  MMManager             *manager;
++  Scenario               scenario;
++  guint                  rings;
++} Fixture;
++
++static const char xml[] =
++  "<node>"
++  " <interface name='" LINE_AUTH_IFACE "'>"
++  "  <method name='GetMobileLines'>"
++  "   <arg type='u' direction='out'/><arg type='a{o(outu)}' direction='out'/>"
++  "  </method>"
++  "  <method name='GetIncomingDecision'>"
++  "   <arg type='o'/><arg type='t'/><arg type='o'/><arg type='s' direction='out'/>"
++  "  </method>"
++  " </interface>"
++  "</node>";
++
++static GTestDBus *sandbox;
++static gint writes;
++
++
++static gboolean
++deadline (gpointer data)
++{
++  g_error ("Timed out waiting for fixture state");
++  return G_SOURCE_REMOVE;
++}
++
++
++static gboolean
++done (gpointer data)
++{
++  gboolean *finished = data;
++
++  *finished = TRUE;
++  return G_SOURCE_REMOVE;
++}
++
++
++static void
++drain (guint milliseconds)
++{
++  gboolean finished = FALSE;
++
++  g_timeout_add (milliseconds, done, &finished);
++  WAIT_FOR (finished);
++}
++
++
++static GDBusMessage *
++observe (GDBusConnection *bus,
++         GDBusMessage    *message,
++         gboolean         incoming,
++         gpointer         user_data)
++{
++  const char *iface = g_dbus_message_get_interface (message);
++  const char *method = g_dbus_message_get_member (message);
++
++  if (!incoming && g_dbus_message_get_message_type (message) == G_DBUS_MESSAGE_TYPE_METHOD_CALL &&
++      (!g_strcmp0 (iface, MM_DBUS_INTERFACE_CALL) ||
++       !g_strcmp0 (iface, MM_DBUS_INTERFACE_MODEM_VOICE) ||
++       (!g_strcmp0 (iface, LINE_AUTH_IFACE) && g_strcmp0 (method, "GetMobileLines") &&
++        g_strcmp0 (method, "GetIncomingDecision"))))
++    g_atomic_int_inc (&writes);
++  return message;
++}
++
++
++static void
++send_lines (Fixture *f)
++{
++  GVariantBuilder lines = G_VARIANT_BUILDER_INIT (G_VARIANT_TYPE ("a{o(outu)}"));
++
++  /* Deliberately reverse discovery order. */
++  for (guint i = f->count; i > 0; i--) {
++    Line *line = &f->lines[i - 1];
++
++    g_variant_builder_add (&lines, "{o(outu)}", line->modem, line->sim, i,
++                           line->epoch, LINE_VOICE);
++  }
++  g_dbus_method_invocation_return_value (g_steal_pointer (&f->snapshot),
++                                         g_variant_new ("(ua{o(outu)})", 1u, &lines));
++}
++
++
++static void
++read_policy (GDBusConnection       *bus,
++             const char            *sender,
++             const char            *path,
++             const char            *interface,
++             const char            *method,
++             GVariant              *parameters,
++             GDBusMethodInvocation *invocation,
++             gpointer               user_data)
++{
++  Fixture *f = user_data;
++  GDBusMessage *message = g_dbus_method_invocation_get_message (invocation);
++  const char *modem, *item;
++  guint64 epoch;
++
++  g_assert_true (g_str_equal (g_dbus_message_get_destination (message),
++                              g_dbus_connection_get_unique_name (bus)));
++  g_assert_true (g_dbus_message_get_flags (message) & G_DBUS_MESSAGE_FLAGS_NO_AUTO_START);
++  g_assert_false (g_dbus_message_get_flags (message) & G_DBUS_MESSAGE_FLAGS_NO_REPLY_EXPECTED);
++  if (g_str_equal (method, "GetMobileLines")) {
++    g_assert_null (f->snapshot);
++    f->snapshot = invocation;
++    if (f->scenario != STARTUP &&
++        !(f->scenario == RECHECK_LINE && f->lines[0].requests))
++      send_lines (f);
++    return;
++  }
++
++  g_assert_true (g_str_equal (method, "GetIncomingDecision"));
++  g_variant_get (parameters, "(&ot&o)", &modem, &epoch, &item);
++  for (guint i = 0; i < f->count; i++) {
++    Line *line = &f->lines[i];
++
++    if (!g_str_equal (line->modem, modem))
++      continue;
++
++    g_assert_true (g_str_equal (line->path, item));
++    g_assert_true (line->epoch == epoch);
++    g_assert_null (line->decision);
++    line->requests++;
++    line->decision = invocation;
++    return;
++  }
++  g_assert_not_reached ();
++}
++
++
++static void
++respond (Line       *line,
++         const char *decision)
++{
++  GDBusMethodInvocation *invocation = g_steal_pointer (&line->decision);
++
++  g_assert_nonnull (invocation);
++  if (decision)
++    g_dbus_method_invocation_return_value (invocation, g_variant_new ("(s)", decision));
++  else
++    g_dbus_method_invocation_return_error_literal (invocation, G_DBUS_ERROR,
++                                                   G_DBUS_ERROR_UNKNOWN_METHOD, "Unavailable");
++}
++
++
++static void
++on_ui (CallsUiCallData *ui,
++       GParamSpec      *pspec,
++       Line            *line)
++{
++  if (g_str_equal (pspec->name, "silenced"))
++    line->changed++;
++  if (calls_ui_call_data_get_ui_active (ui) && !calls_ui_call_data_get_silenced (ui) &&
++      cui_call_get_state (CUI_CALL (ui)) == CUI_CALL_STATE_INCOMING)
++    line->audible++;
++}
++
++
++static void
++on_added (CallsOrigin *origin,
++          CallsCall   *call,
++          Line        *line)
++{
++  g_assert_null (line->ui);
++  line->ui = calls_ui_call_data_new (call, NULL);
++  g_signal_connect (line->ui, "notify::silenced", G_CALLBACK (on_ui), line);
++  g_signal_connect (line->ui, "notify::ui-active", G_CALLBACK (on_ui), line);
++  g_signal_emit_by_name (calls_manager_get_default (), "ui-call-added", line->ui);
++}
++
++
++static void
++on_ring (CallsRinger *ringer,
++         GParamSpec  *pspec,
++         Fixture     *f)
++{
++  CallsRingState state = calls_ringer_get_state (ringer);
++
++  g_assert_cmpint (state, !=, CALLS_RING_STATE_ERROR);
++  if (state == CALLS_RING_STATE_RINGING || state == CALLS_RING_STATE_RINGING_SOFT)
++    f->rings++;
++}
++
++
++static void
++on_manager (GObject      *object,
++            GAsyncResult *result,
++            gpointer      data)
++{
++  Fixture *f = data;
++  g_autoptr (GError) error = NULL;
++
++  f->manager = mm_manager_new_finish (result, &error);
++  g_assert_no_error (error);
++}
++
++
++static GDBusConnection *
++connect_bus (void)
++{
++  g_autoptr (GError) error = NULL;
++  GDBusConnection *bus =
++    g_dbus_connection_new_for_address_sync (g_test_dbus_get_bus_address (sandbox),
++                                            G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT |
++                                            G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION,
++                                            NULL, NULL, &error);
++  g_assert_no_error (error);
++  return bus;
++}
++
++
++static void
++set_owner (GDBusConnection *bus,
++           gboolean         take)
++{
++  g_autoptr (GError) error = NULL;
++  g_autoptr (GVariant) reply =
++    g_dbus_connection_call_sync (bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
++                                 "org.freedesktop.DBus", take ? "RequestName" : "ReleaseName",
++                                 take ? g_variant_new ("(su)", LINE_MM_NAME, 0u) :
++                                 g_variant_new ("(s)", LINE_MM_NAME),
++                                 G_VARIANT_TYPE ("(u)"), 0, 1000, NULL, &error);
++  guint result;
++
++  g_assert_no_error (error);
++  g_variant_get (reply, "(u)", &result);
++  g_assert_cmpuint (result, ==, 1);
++}
++
++
++static void
++export_line (Fixture                  *f,
++             GDBusObjectManagerServer *server,
++             guint                     index)
++{
++  Line *line = &f->lines[index];
++  g_autoptr (MmGdbusObjectSkeleton) object = mm_gdbus_object_skeleton_new (line->modem);
++  MmGdbusModem *modem = mm_gdbus_modem_skeleton_new ();
++  g_autoptr (GError) error = NULL;
++
++  line->announce = f->count == 2 || f->scenario == SILENT;
++  line->card = mm_gdbus_sim_skeleton_new ();
++  line->voice = mm_gdbus_modem_voice_skeleton_new ();
++  line->item = mm_gdbus_call_skeleton_new ();
++  mm_gdbus_modem_set_plugin (modem, f->scenario == GENERIC ? "generic" : "a22x");
++  mm_gdbus_modem_set_model (modem, "Fixture");
++  mm_gdbus_modem_set_state (modem, MM_MODEM_STATE_REGISTERED);
++  mm_gdbus_modem_set_unlock_required (modem, MM_MODEM_LOCK_NONE);
++  mm_gdbus_modem_set_sim (modem, line->sim);
++#if MM_CHECK_VERSION (1, 16, 0)
++  {
++    const char *slots[] = { f->lines[0].sim, f->count == 2 ? f->lines[1].sim : "/", NULL };
++
++    mm_gdbus_modem_set_sim_slots (modem, slots);
++    mm_gdbus_modem_set_primary_sim_slot (modem, index + 1);
++  }
++#endif
++  if (g_object_class_find_property (G_OBJECT_GET_CLASS (line->card), "active"))
++    g_object_set (line->card, "active", TRUE, NULL);
++  mm_gdbus_call_set_direction (line->item, f->scenario == OUTGOING ?
++                               MM_CALL_DIRECTION_OUTGOING : MM_CALL_DIRECTION_INCOMING);
++  mm_gdbus_call_set_state (line->item, f->scenario == OUTGOING ? MM_CALL_STATE_DIALING :
++                           f->scenario == WAITING ? MM_CALL_STATE_WAITING :
++                           MM_CALL_STATE_RINGING_IN);
++  g_dbus_interface_skeleton_export (G_DBUS_INTERFACE_SKELETON (line->card), f->service,
++                                    line->sim, &error);
++  g_assert_no_error (error);
++  g_dbus_interface_skeleton_export (G_DBUS_INTERFACE_SKELETON (line->item), f->service,
++                                    line->path, &error);
++  g_assert_no_error (error);
++  mm_gdbus_object_skeleton_set_modem (object, modem);
++  mm_gdbus_object_skeleton_set_modem_voice (object, line->voice);
++  g_object_unref (modem);
++  g_dbus_object_manager_server_export (server, G_DBUS_OBJECT_SKELETON (object));
++}
++
++
++static void
++publish_roster (Line *line)
++{
++  const char *paths[] = { line->path, NULL };
++
++  mm_gdbus_modem_voice_set_calls (line->voice, paths);
++  g_dbus_interface_skeleton_flush (G_DBUS_INTERFACE_SKELETON (line->voice));
++}
++
++
++static void
++show (Line    *line,
++      gboolean delay_roster)
++{
++  if (!delay_roster)
++    publish_roster (line);
++  mm_gdbus_modem_voice_emit_call_added (line->voice, line->path);
++  if (line->announce) {
++    GDBusConnection *bus =
++      g_dbus_interface_skeleton_get_connection (G_DBUS_INTERFACE_SKELETON (line->voice));
++
++    /* Real publication order: an unrelated peer can refresh our map. */
++    g_assert_true (g_dbus_connection_emit_signal (bus, NULL, LINE_MM_ROOT, LINE_AUTH_IFACE,
++                                                  "Changed", NULL, NULL));
++  }
++  WAIT_FOR (line->ui);
++}
++
++
++static void
++forget (Line *line)
++{
++  g_signal_emit_by_name (calls_manager_get_default (), "ui-call-removed", line->ui);
++  g_clear_object (&line->ui);
++}
++
++
++static void
++exercise (Fixture     *f,
++          CallsRinger *ringer)
++{
++  Scenario scenario = f->scenario;
++  g_autoptr (GDBusMessage) reply = NULL;
++  Line *a = &f->lines[0], *b = &f->lines[1];
++  gboolean sound = FALSE;
++  gboolean silent = FALSE;
++  g_autoptr (CallsCall) call = NULL;
++
++  show (a, scenario == LATE_ROSTER);
++  if (scenario == STARTUP || scenario == LATE_ROSTER) {
++    WAIT_FOR (calls_ui_call_data_get_ui_active (a->ui));
++    g_assert_cmpuint (a->requests, ==, 0);
++    g_assert_cmpuint (a->audible, ==, 0);
++    if (scenario == STARTUP)
++      send_lines (f);
++    else
++      publish_roster (a);
++  }
++
++  if (scenario == IMMEDIATE) {
++    WAIT_FOR (a->decision);
++    respond (a, "ring");
++    sound = TRUE;
++    WAIT_FOR (calls_ui_call_data_get_ui_active (a->ui));
++    g_assert_cmpuint (a->requests, ==, 1);
++  } else if (scenario == GENERIC || scenario == UNAVAILABLE || scenario == OUTGOING) {
++    sound = scenario != OUTGOING;
++    WAIT_FOR (calls_ui_call_data_get_ui_active (a->ui));
++    g_assert_cmpuint (a->requests, ==, 0);
++    g_assert_false (calls_ui_call_data_get_silenced (a->ui));
++  } else {
++    if (f->count == 2) {
++      show (b, FALSE);
++      WAIT_FOR (b->decision);
++    }
++    WAIT_FOR (calls_ui_call_data_get_ui_active (a->ui));
++    drain (60);
++    g_assert_cmpuint (a->audible, ==, 0);
++    g_assert_cmpuint (f->rings, ==, 0);
++    WAIT_FOR (a->decision);
++    g_assert_cmpuint (a->requests, ==, 1);
++    g_assert_true (calls_ui_call_data_get_silenced (a->ui));
++
++    switch (scenario) {
++    case DUAL_FIRST:
++    case DUAL_SECOND:
++      g_assert_cmpuint (b->requests, ==, 1);
++      WAIT_FOR (calls_ui_call_data_get_ui_active (b->ui));
++      g_assert_cmpuint (b->audible, ==, 0);
++      silent = scenario == DUAL_FIRST;
++      respond (b, silent ? "ring" : "silence");
++      respond (a, silent ? "silence" : "ring");
++      sound = TRUE;
++      break;
++
++    case EXPIRED:
++      WAIT_FOR (f->rings);
++      respond (a, "silence");
++      sound = TRUE;
++      break;
++
++    case MANUAL:
++      calls_ui_call_data_silence_ring (a->ui);
++      calls_ui_call_data_silence_ring (a->ui);
++      respond (a, "ring");
++      silent = TRUE;
++      break;
++
++    case ACTIVE:
++      mm_gdbus_call_set_state (a->item, MM_CALL_STATE_ACTIVE);
++      g_dbus_interface_skeleton_flush (G_DBUS_INTERFACE_SKELETON (a->item));
++      mm_gdbus_call_emit_state_changed (a->item, MM_CALL_STATE_RINGING_IN,
++                                        MM_CALL_STATE_ACTIVE, MM_CALL_STATE_REASON_UNKNOWN);
++      WAIT_FOR (cui_call_get_state (CUI_CALL (a->ui)) == CUI_CALL_STATE_ACTIVE);
++      respond (a, "silence");
++      break;
++
++    case RETIRED:
++      calls_mm_origin_retire (a->origin);
++      g_assert_cmpint (cui_call_get_state (CUI_CALL (a->ui)), ==, CUI_CALL_STATE_DISCONNECTED);
++      respond (a, "silence");
++      break;
++
++    case REPLACED:
++    case ROSTER_REMOVED:
++    case DISCONNECTED:
++      if (scenario == ROSTER_REMOVED) {
++        const char *empty[] = { NULL };
++
++        mm_gdbus_modem_voice_set_calls (a->voice, empty);
++        g_dbus_interface_skeleton_flush (G_DBUS_INTERFACE_SKELETON (a->voice));
++        drain (70);
++        g_assert_cmpuint (a->audible, ==, 0);
++      }
++      mm_gdbus_modem_voice_emit_call_deleted (a->voice, a->path);
++      WAIT_FOR (cui_call_get_state (CUI_CALL (a->ui)) == CUI_CALL_STATE_DISCONNECTED);
++      if (scenario == REPLACED) {
++        GDBusMethodInvocation *old = g_steal_pointer (&a->decision);
++
++        forget (a);
++        show (a, FALSE);
++        WAIT_FOR (a->decision);
++        g_assert_cmpuint (a->requests, ==, 2);
++        g_dbus_method_invocation_return_value (old, g_variant_new ("(s)", "silence"));
++        respond (a, "ring");
++        sound = TRUE;
++      } else {
++        respond (a, "silence");
++      }
++      break;
++
++    case RECHECK_LINE:
++      g_assert_true (g_dbus_connection_emit_signal (f->service, NULL, LINE_MM_ROOT,
++                                                    LINE_AUTH_IFACE, "Changed", NULL, NULL));
++      WAIT_FOR (f->snapshot);
++      respond (a, "silence");
++      drain (45);
++      g_assert_cmpuint (a->audible, ==, 0);
++      send_lines (f);
++      silent = TRUE;
++      break;
++
++    case TARGET_CHANGED:
++      g_object_get (a->ui, "call", &call, NULL);
++      g_object_notify (G_OBJECT (call), "id");
++      respond (a, "silence");
++      sound = TRUE;
++      break;
++
++    case NEW_EPOCH:
++      a->epoch++;
++      g_assert_true (g_dbus_connection_emit_signal (f->service, NULL, LINE_MM_ROOT,
++                                                    LINE_AUTH_IFACE, "Changed", NULL, NULL));
++      respond (a, "silence");
++      sound = TRUE;
++      break;
++
++    case NO_OWNER:
++    case REGAINED:
++    case NEW_OWNER:
++      set_owner (f->service, FALSE);
++      if (scenario == NEW_OWNER) {
++        g_autoptr (GDBusConnection) next = connect_bus ();
++        g_autoptr (GDBusObjectManagerServer) replacement =
++          g_dbus_object_manager_server_new (LINE_MM_ROOT);
++
++        g_dbus_object_manager_server_set_connection (replacement, next);
++        set_owner (next, TRUE);
++        respond (a, "silence");
++        WAIT_FOR (f->rings);
++        set_owner (next, FALSE);
++        g_dbus_object_manager_server_set_connection (replacement, NULL);
++        g_assert_true (g_dbus_connection_close_sync (next, NULL, NULL));
++      } else {
++        if (scenario == REGAINED)
++          set_owner (f->service, TRUE);
++        respond (a, "silence");
++      }
++      sound = TRUE;
++      break;
++
++    case WRONG_BODY:
++      reply = g_dbus_message_new_method_reply (g_dbus_method_invocation_get_message (a->decision));
++
++      g_dbus_message_set_body (reply, g_variant_new ("(u)", 0u));
++      g_assert_true (g_dbus_connection_send_message (f->service, reply,
++                                                     G_DBUS_SEND_MESSAGE_FLAGS_NONE, NULL, NULL));
++      g_clear_object (&a->decision);
++      sound = TRUE;
++      break;
++
++    case NORMAL:
++    case REJECT:
++    case MALFORMED:
++    case UNSUPPORTED:
++      respond (a, scenario == NORMAL ? "ring" : scenario == REJECT ? "reject" :
++               scenario == MALFORMED ? "filter" : NULL);
++      sound = TRUE;
++      break;
++
++    case SILENT:
++    case ABSENT:
++    case STARTUP:
++    case LATE_ROSTER:
++    case WAITING:
++      respond (a, "silence");
++      silent = TRUE;
++      break;
++
++    default:
++      g_assert_not_reached ();
++    }
++  }
++
++  if (sound)
++    WAIT_FOR (f->rings);
++  /* A still-pending read would be released by the deadline. */
++  drain (silent || b->ui ? 550 : 80);
++  g_assert_cmpuint (f->rings, ==, sound ? 1 : 0);
++  g_assert_cmpint (calls_ui_call_data_get_silenced (a->ui), ==, silent);
++  g_assert_cmpuint (a->audible, ==, sound && !silent ? 1 : 0);
++  if (silent)
++    g_assert_cmpuint (a->changed, ==, 0);
++  if (b->ui) {
++    g_assert_cmpint (calls_ui_call_data_get_silenced (b->ui), ==, !silent);
++    g_assert_cmpuint (b->audible, ==, silent ? 1 : 0);
++    forget (b);
++  }
++  forget (a);
++  WAIT_FOR (calls_ringer_get_state (ringer) == CALLS_RING_STATE_INACTIVE);
++  drain (20);
++}
++
++
++static void
++run_scenario (gconstpointer data)
++{
++  Scenario scenario = GPOINTER_TO_INT (data);
++  g_autoptr (GDBusConnection) service = connect_bus ();
++  g_autoptr (GDBusConnection) client = connect_bus ();
++  g_autoptr (GDBusObjectManagerServer) server = g_dbus_object_manager_server_new (LINE_MM_ROOT);
++  g_autoptr (GDBusNodeInfo) node = g_dbus_node_info_new_for_xml (xml, NULL);
++  g_autoptr (CallsRinger) ringer = calls_ringer_new ();
++  const GDBusInterfaceVTable handlers = { .method_call = read_policy };
++  Fixture f = {
++    .lines = {
++      { .modem = LINE_MM_ROOT "/Modem/West", .sim = LINE_MM_ROOT "/SIM/West",
++        .path = LINE_MM_ROOT "/Call/Left", .epoch = 7 },
++      { .modem = LINE_MM_ROOT "/Modem/East", .sim = LINE_MM_ROOT "/SIM/East",
++        .path = LINE_MM_ROOT "/Call/Right", .epoch = 11 },
++    },
++    .count = scenario == DUAL_FIRST || scenario == DUAL_SECOND ? 2 : 1,
++    .service = service,
++    .scenario = scenario,
++  };
++  guint timeout = g_timeout_add_seconds (6, deadline, NULL);
++  guint observer = g_dbus_connection_add_filter (client, observe, NULL, NULL);
++  guint policy = 0;
++
++  if (scenario == ABSENT) {
++    g_autolist (GDBusObject) objects = NULL;
++
++    mm_manager_new (client, G_DBUS_OBJECT_MANAGER_CLIENT_FLAGS_DO_NOT_AUTO_START,
++                    NULL, on_manager, &f);
++    WAIT_FOR (f.manager);
++    objects = g_dbus_object_manager_get_objects (G_DBUS_OBJECT_MANAGER (f.manager));
++    g_assert_null (objects);
++    g_assert_cmpint (calls_ringer_get_state (ringer), ==, CALLS_RING_STATE_INACTIVE);
++    g_clear_object (&f.manager);
++  }
++  set_owner (service, TRUE);
++  if (scenario != UNAVAILABLE) {
++    policy = g_dbus_connection_register_object (service, LINE_MM_ROOT, node->interfaces[0],
++                                                &handlers, &f, NULL, NULL);
++    g_assert_cmpuint (policy, !=, 0);
++  }
++  for (guint i = 0; i < f.count; i++)
++    export_line (&f, server, i);
++  g_dbus_object_manager_server_set_connection (server, service);
++  mm_manager_new (client, G_DBUS_OBJECT_MANAGER_CLIENT_FLAGS_DO_NOT_AUTO_START,
++                  NULL, on_manager, &f);
++  WAIT_FOR (f.manager);
++  for (guint i = 0; i < f.count; i++) {
++    Line *line = &f.lines[i];
++    g_autoptr (GDBusObject) proxy =
++      g_dbus_object_manager_get_object (G_DBUS_OBJECT_MANAGER (f.manager), line->modem);
++
++    g_assert_nonnull (proxy);
++#if !MM_CHECK_VERSION (1, 16, 0)
++    /* Older skeletons lack slot setters. Supply the same raw properties
++     * that a newer service sends to an older client. */
++    {
++      const char *slots[] = { f.lines[0].sim, f.count == 2 ? f.lines[1].sim : "/", NULL };
++      g_autoptr (MMModem) modem = mm_object_get_modem (MM_OBJECT (proxy));
++
++      g_dbus_proxy_set_cached_property (G_DBUS_PROXY (modem), "SimSlots",
++                                        g_variant_new_objv (slots, -1));
++      g_dbus_proxy_set_cached_property (G_DBUS_PROXY (modem), "PrimarySimSlot",
++                                        g_variant_new_uint32 (i + 1));
++    }
++#endif
++    line->origin = calls_mm_origin_new (MM_OBJECT (proxy), "fixture");
++    g_signal_connect (line->origin, "call-added", G_CALLBACK (on_added), line);
++    if (scenario == STARTUP)
++      WAIT_FOR (f.snapshot);
++    else
++      WAIT_FOR (calls_origin_is_available (CALLS_ORIGIN (line->origin)));
++  }
++  g_signal_connect (ringer, "notify::state", G_CALLBACK (on_ring), &f);
++  exercise (&f, ringer);
++  g_signal_handlers_disconnect_by_data (ringer, &f);
++  for (guint i = 0; i < f.count; i++) {
++    Line *line = &f.lines[i];
++
++    g_assert_null (line->decision);
++    calls_mm_origin_retire (line->origin);
++    calls_mm_origin_retire (line->origin);
++    g_clear_object (&line->origin);
++    g_dbus_interface_skeleton_unexport (G_DBUS_INTERFACE_SKELETON (line->card));
++    g_dbus_interface_skeleton_unexport (G_DBUS_INTERFACE_SKELETON (line->item));
++    g_clear_object (&line->card);
++    g_clear_object (&line->item);
++    g_clear_object (&line->voice);
++  }
++  g_assert_null (f.snapshot);
++  if (policy)
++    g_dbus_connection_unregister_object (service, policy);
++  g_clear_object (&f.manager);
++  g_dbus_object_manager_server_set_connection (server, NULL);
++  g_dbus_connection_remove_filter (client, observer);
++  g_assert_true (g_dbus_connection_close_sync (client, NULL, NULL));
++  g_assert_true (g_dbus_connection_close_sync (service, NULL, NULL));
++  g_assert_cmpint (g_atomic_int_get (&writes), ==, 0);
++  g_source_remove (timeout);
++}
++
++
++int
++main (int argc, char **argv)
++{
++  int result;
++
++  g_test_init (&argc, &argv, NULL);
++  sandbox = g_test_dbus_new (G_TEST_DBUS_NONE);
++  g_test_dbus_up (sandbox);
++
++#define CHECK(name, scenario) \
++        g_test_add_data_func ("/mm/quiet/" name, GINT_TO_POINTER (scenario), run_scenario)
++
++  CHECK ("delayed-silence", SILENT);
++  CHECK ("ring", NORMAL);
++  CHECK ("reject-is-not-silence", REJECT);
++  CHECK ("wrong-decision", MALFORMED);
++  CHECK ("no-decision-extension", UNSUPPORTED);
++  CHECK ("no-line-extension", UNAVAILABLE);
++  CHECK ("generic", GENERIC);
++  CHECK ("manual-silence", MANUAL);
++  CHECK ("timeout-late-reply", EXPIRED);
++  CHECK ("reused-path", REPLACED);
++  CHECK ("removed", DISCONNECTED);
++  CHECK ("answered-elsewhere", ACTIVE);
++  CHECK ("replacement-line", NEW_EPOCH);
++  CHECK ("lost-owner", NO_OWNER);
++  CHECK ("replaced-owner", NEW_OWNER);
++  CHECK ("delayed-lines", STARTUP);
++  CHECK ("delayed-roster", LATE_ROSTER);
++  CHECK ("waiting", WAITING);
++  CHECK ("quiet-first", DUAL_FIRST);
++  CHECK ("quiet-second", DUAL_SECOND);
++  CHECK ("outgoing", OUTGOING);
++  CHECK ("absent-on-startup", ABSENT);
++  CHECK ("same-owner-new-lease", REGAINED);
++  CHECK ("immediate-ring", IMMEDIATE);
++  CHECK ("wrong-body", WRONG_BODY);
++  CHECK ("roster-before-deletion", ROSTER_REMOVED);
++  CHECK ("retire-with-reply-pending", RETIRED);
++  CHECK ("same-line-refresh", RECHECK_LINE);
++  CHECK ("caller-changed", TARGET_CHANGED);
++
++#undef CHECK
++
++  result = g_test_run ();
++  g_test_dbus_down (sandbox);
++  g_clear_object (&sandbox);
++  return result;
++}

@@ -1,0 +1,16 @@
+--- a/src/wwan/phosh-wwan-mm.c
++++ b/src/wwan/phosh-wwan-mm.c
+@@ -282,8 +282,12 @@
+     g_debug ("WWAN 3gpp property %s changed", property);
+     if (g_strcmp0 (property, "OperatorName") == 0) {
+       phosh_wwan_mm_update_operator (self);
++      return;
+     }
+   }
++
++  if (invalidated && g_strv_contains ((const char *const *) invalidated, "OperatorName"))
++    phosh_wwan_mm_update_operator (self);
+ }
+
+
+--

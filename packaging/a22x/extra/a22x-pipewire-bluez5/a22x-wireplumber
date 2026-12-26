@@ -1,0 +1,35 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Start WirePlumber with the bluez5 plugin that passes the call buttons of a
+# headset to ModemManager. PipeWire looks for each plugin in every directory
+# of SPA_PLUGIN_DIR in turn, so a plugin that does not load, and all codecs,
+# come from the system. The plugin is tied to one release of PipeWire: with
+# any other release, or after a crash in this session, only the system is used.
+own=${A22X_SPA_DIR:-@OWN@}
+system=${A22X_SPA_SYSTEM:-@SPA@}
+library=${A22X_PIPEWIRE_LIB:-@LIB@/libpipewire-0.3.so.0}
+off=${XDG_RUNTIME_DIR:-/nonexistent}/a22x-bluez5.off
+
+if [ "$1" = --stopped ]; then
+    # ExecStopPost: systemd says how the service ended.
+    case ${SERVICE_RESULT:-success} in
+    success) ;;
+    *) [ -d "${off%/*}" ] && : >"$off" ;;
+    esac
+    exit 0
+fi
+
+built=$(cat "$own/soversion" 2>/dev/null)
+now=$(readlink -f "$library" 2>/dev/null)
+if [ -e "$off" ]; then
+    echo "a22x-bluez5: off until the next login, WirePlumber failed with it" >&2
+elif [ -z "$built" ] || [ "${now##*/libpipewire-0.3.so.}" != "$built" ]; then
+    echo "a22x-bluez5: built for another PipeWire, using the system plugin" >&2
+elif ! (cd "$own" && sha256sum -c --status SHA256SUMS) 2>/dev/null; then
+    # A cut file does not fail to load, it crashes.
+    echo "a22x-bluez5: the plugin is damaged, using the system plugin" >&2
+else
+    SPA_PLUGIN_DIR=$own:${SPA_PLUGIN_DIR:-$system}
+    export SPA_PLUGIN_DIR
+fi
+exec ${A22X_WIREPLUMBER:-/usr/bin/wireplumber} "$@"

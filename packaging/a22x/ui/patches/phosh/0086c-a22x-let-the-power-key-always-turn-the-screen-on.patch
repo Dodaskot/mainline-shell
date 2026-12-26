@@ -1,0 +1,835 @@
+From 62290a400379ee32529c28756eb11c95f961adf8 Mon Sep 17 00:00:00 2001
+From: Dodaskot <86083703+Dodaskot@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 18:34:59 +0100
+Subject: [PATCH] a22x: let the power key always turn the screen on
+
+Reading the property "active" of the screen saver cleared it. The shell reads
+it at each press of the power key, so after such a press the screen saver
+thought that the screen was on, and did not tell anybody when it came on. The
+power daemon missed that change. The next time the screen went off by the key
+the daemon heard nothing new, stayed in its state, and did not turn the screen
+on any more, whatever was pressed: off, on, off, and then dark for good.
+
+Read it properly. Moreover the shell does not rely on the daemon any more: a
+press on a dark screen, unlocking and whatever wakes the screen turn it on
+directly, and again while it stays dark. What the daemon asks for in the
+first second after that is its late answer to the end of the light before, and
+is left aside. Such a press has no other
+meaning, so the release does not turn the screen off again. PowerSaveMode says
+how the display is, also if the shell has turned it off itself.
+
+While the rule for the locked screen is on, only this rule and the user turn a
+locked screen off, not the daemon, for example while the passcode is entered.
+
+phosh_shell_get_screen_saver_manager() checked the wrong object and always
+failed.
+
+The test runs with a stand-in for the daemon, and with the real one if
+POWER_DAEMON names a program which starts it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/locked-timeout.c        |  22 ++-
+ src/locked-timeout.h        |   1 +
+ src/monitor-manager.c       |  69 ++++++-
+ src/monitor-manager.h       |   2 +
+ src/screen-saver-manager.c  |  91 ++++++++-
+ src/shell.c                 |   2 +-
+ tests/meson.build           |   2 +-
+ tests/test-locked-timeout.c | 381 ++++++++++++++++++++++++++++++++++++
+ 8 files changed, 562 insertions(+), 8 deletions(-)
+
+diff --git a/src/locked-timeout.c b/src/locked-timeout.c
+index f93419e..991ff19 100644
+--- a/src/locked-timeout.c
++++ b/src/locked-timeout.c
+@@ -39,7 +39,7 @@
+  *
+  * The power daemon has a rule of its own: a screen which it was asked to turn
+  * on goes off after 15 seconds, whatever is on it. See
+- * phosh_locked_timeout_holds().
++ * phosh_locked_timeout_rules().
+  */
+ 
+ enum {
+@@ -328,6 +328,26 @@ phosh_locked_timeout_holds (void)
+ }
+ 
+ 
++/**
++ * phosh_locked_timeout_rules:
++ *
++ * Returns: %TRUE if the lit screen of a locked phone goes off by this rule, or
++ *   must stay on. Nobody else has to turn it off then, for example under the
++ *   finger of the user who enters the passcode.
++ */
++gboolean
++phosh_locked_timeout_rules (void)
++{
++  PhoshShellStateFlags state = phosh_shell_get_state (phosh_shell_get_default ());
++  g_autoptr (GSettings) settings = NULL;
++
++  if (!(state & PHOSH_STATE_LOCKED) || (state & PHOSH_STATE_BLANKED))
++    return FALSE;
++  settings = g_settings_new (SETTINGS);
++  return g_settings_get_uint (settings, KEY) > 0 || phosh_locked_timeout_holds ();
++}
++
++
+ PhoshLockedTimeout *
+ phosh_locked_timeout_new (void)
+ {
+diff --git a/src/locked-timeout.h b/src/locked-timeout.h
+index b51f258..80a65b3 100644
+--- a/src/locked-timeout.h
++++ b/src/locked-timeout.h
+@@ -16,5 +16,6 @@ G_DECLARE_FINAL_TYPE (PhoshLockedTimeout, phosh_locked_timeout, PHOSH, LOCKED_TI
+ PhoshLockedTimeout *phosh_locked_timeout_new     (void);
+ void                phosh_locked_timeout_restart (PhoshLockedTimeout *self);
+ gboolean            phosh_locked_timeout_holds   (void);
++gboolean            phosh_locked_timeout_rules   (void);
+ 
+ G_END_DECLS
+diff --git a/src/monitor-manager.c b/src/monitor-manager.c
+index 248c2ff..f9e7e59 100644
+--- a/src/monitor-manager.c
++++ b/src/monitor-manager.c
+@@ -26,6 +26,8 @@
+ 
+ #include <gdk/gdkwayland.h>
+ 
++#define HOLD_LIGHT_MS 1000
++
+ #define GSD_COLOR_BUS_NAME "org.gnome.SettingsDaemon.Color"
+ #define GSD_COLOR_OBJECT_PATH "/org/gnome/SettingsDaemon/Color"
+ 
+@@ -76,6 +78,8 @@ typedef struct _PhoshMonitorManager
+   guint32                  night_light_temp;
+ 
+   GPtrArray *monitors;   /* Currently known monitors */
++  gboolean                                 dark;       /* what was asked of them last */
++  gint64                                   light_until; /* the user has just asked for light */
+   GPtrArray *heads;      /* Currently known heads */
+ 
+   int dbus_name_id;
+@@ -874,6 +878,24 @@ phosh_monitor_manager_display_config_init (PhoshDBusDisplayConfigIface *iface)
+ }
+ 
+ 
++static void power_save_mode_changed_cb (PhoshMonitorManager *self, GParamSpec *pspec, gpointer unused);
++
++
++/* The property says how it is, without asking for anything. It is written only
++ * if it says something else: a notification which is written again from its own
++ * handler starts over, without an end. */
++static void
++tell_power_save (PhoshMonitorManager *self, gboolean dark)
++{
++  if (phosh_dbus_display_config_get_power_save_mode (PHOSH_DBUS_DISPLAY_CONFIG (self)) == (dark ? 3 : 0))
++    return;
++
++  g_signal_handlers_block_by_func (self, power_save_mode_changed_cb, NULL);
++  phosh_dbus_display_config_set_power_save_mode (PHOSH_DBUS_DISPLAY_CONFIG (self), dark ? 3 : 0);
++  g_signal_handlers_unblock_by_func (self, power_save_mode_changed_cb, NULL);
++}
++
++
+ static void
+ power_save_mode_changed_cb (PhoshMonitorManager *self,
+                             GParamSpec          *pspec,
+@@ -891,9 +913,13 @@ power_save_mode_changed_cb (PhoshMonitorManager *self,
+     ps_mode = PHOSH_MONITOR_POWER_SAVE_MODE_ON;
+     break;
+   default:
+-    /* The power daemon does not know what is on the locked screen. */
+-    if (phosh_locked_timeout_holds ()) {
+-      g_debug ("The locked screen stays on");
++    /* The power daemon does not know what is on the locked screen, nor that
++     * the user touches it. The shell turns it off itself. And what it asks for
++     * now can be its answer to the end of the light before the user came. */
++    if (!self->dark &&
++        (phosh_locked_timeout_rules () || g_get_monotonic_time () < self->light_until)) {
++      g_debug ("The screen stays on");
++      tell_power_save (self, FALSE);
+       return;
+     }
+     ps_mode = PHOSH_MONITOR_POWER_SAVE_MODE_OFF;
+@@ -1641,6 +1667,13 @@ phosh_monitor_manager_set_power_save_mode (PhoshMonitorManager       *self,
+ {
+   g_return_if_fail (PHOSH_IS_MONITOR_MANAGER (self));
+ 
++  self->dark = mode == PHOSH_MONITOR_POWER_SAVE_MODE_OFF;
++  if (self->dark)
++    self->light_until = 0;
++  /* The power daemon turns the screen on by a change of this property. That is
++   * no change if the shell has turned it off alone and does not tell. */
++  tell_power_save (self, self->dark);
++
+   for (int i = 0; i < self->monitors->len; i++) {
+     PhoshMonitor *monitor = g_ptr_array_index (self->monitors, i);
+ 
+@@ -1648,6 +1681,36 @@ phosh_monitor_manager_set_power_save_mode (PhoshMonitorManager       *self,
+   }
+ }
+ 
++
++/**
++ * phosh_monitor_manager_hold_light:
++ * @self: The monitor manager
++ *
++ * The user has asked for light. For a moment only the shell turns it off.
++ */
++void
++phosh_monitor_manager_hold_light (PhoshMonitorManager *self)
++{
++  g_return_if_fail (PHOSH_IS_MONITOR_MANAGER (self));
++
++  self->light_until = g_get_monotonic_time () + HOLD_LIGHT_MS * G_TIME_SPAN_MILLISECOND;
++}
++
++
++/**
++ * phosh_monitor_manager_get_dark:
++ * @self: The monitor manager
++ *
++ * Returns: %TRUE if the monitors were last asked to go off
++ */
++gboolean
++phosh_monitor_manager_get_dark (PhoshMonitorManager *self)
++{
++  g_return_val_if_fail (PHOSH_IS_MONITOR_MANAGER (self), FALSE);
++
++  return self->dark;
++}
++
+ /**
+  * phosh_monitor_manager_enable_fallback:
+  * @self: a #PhoshMonitorManager
+diff --git a/src/monitor-manager.h b/src/monitor-manager.h
+index f55a09b..c304a62 100644
+--- a/src/monitor-manager.h
++++ b/src/monitor-manager.h
+@@ -53,6 +53,8 @@ void                  phosh_monitor_manager_set_sensor_proxy_manager  (PhoshMoni
+ gboolean              phosh_monitor_manager_enable_fallback           (PhoshMonitorManager *self);
+ void                  phosh_monitor_manager_set_power_save_mode       (PhoshMonitorManager *self,
+                                                                        PhoshMonitorPowerSaveMode mode);
++gboolean                       phosh_monitor_manager_get_dark          (PhoshMonitorManager *self);
++void                           phosh_monitor_manager_hold_light        (PhoshMonitorManager *self);
+ gboolean              phosh_monitor_manager_get_night_light_supported (PhoshMonitorManager *self);
+ guint32               phosh_monitor_manager_get_night_light_temp      (PhoshMonitorManager *self);
+ 
+diff --git a/src/screen-saver-manager.c b/src/screen-saver-manager.c
+index 78e20bf..6db1fe4 100644
+--- a/src/screen-saver-manager.c
++++ b/src/screen-saver-manager.c
+@@ -16,6 +16,7 @@
+ #include "login1-session-dbus.h"
+ #include "locked-timeout.h"
+ #include "lockscreen-manager.h"
++#include "monitor-manager.h"
+ #include "session-presence.h"
+ #include "util.h"
+ 
+@@ -23,6 +24,11 @@
+ #include <gio/gunixfdlist.h>
+ 
+ #define LONG_PRESS_TIMEOUT 1 /* seconds */
++#define LIGHT_TRIES 5
++/* Sooner than phosh_monitor_manager_hold_light() ends: what turns the screen
++ * off later than that is meant. */
++#define LIGHT_CHECK_MS 900
++#define JUST_LIT_MS 200
+ 
+ /**
+  * PhoshScreenSaverManager:
+@@ -85,7 +91,13 @@ typedef struct _PhoshScreenSaverManager
+   gboolean wanted; /* what was asked for last. The display follows a moment later */
+   PhoshLockedTimeout *locked_timeout;
+ 
++  /* The user wants light, by the power key or by unlocking */
++  guint    light_id;
++  guint    light_tries;
++
+   /* Power button */
++  gboolean press_lights; /* this press only gives the screen back */
++  gint64   lit;          /* when the screen came on */
+   guint    long_press_id;
+ 
+   GSettings *settings;
+@@ -170,6 +182,10 @@ screen_saver_set_active (PhoshScreenSaverManager *self, gboolean active, gboolea
+     return;
+   self->wanted = active;
+ 
++  /* Somebody turns it off after the user has seen it. */
++  if (active)
++    g_clear_handle_id (&self->light_id, g_source_remove);
++
+   g_debug ("Activating screen saver: %d, lock: %d, lock_delay: %d", active, lock,
+     self->lock_delay);
+ 
+@@ -182,6 +198,54 @@ screen_saver_set_active (PhoshScreenSaverManager *self, gboolean active, gboolea
+ }
+ 
+ 
++static gboolean
++is_dark (PhoshScreenSaverManager *self)
++{
++  PhoshMonitorManager *monitors = phosh_shell_get_monitor_manager (phosh_shell_get_default ());
++
++  /* What was asked for last counts, too: the display may be on its way. */
++  return self->active || phosh_monitor_manager_get_dark (monitors);
++}
++
++
++static void
++light_up (PhoshScreenSaverManager *self)
++{
++  self->wanted = FALSE;
++  phosh_monitor_manager_hold_light (phosh_shell_get_monitor_manager (phosh_shell_get_default ()));
++  phosh_shell_enable_power_save (phosh_shell_get_default (), FALSE);
++  arm_lock_delay_timer (self, FALSE, FALSE);
++}
++
++
++static gboolean
++on_light_check (gpointer data)
++{
++  PhoshScreenSaverManager *self = PHOSH_SCREEN_SAVER_MANAGER (data);
++
++  if (!is_dark (self) || !--self->light_tries) {
++    self->light_id = 0;
++    return G_SOURCE_REMOVE;
++  }
++  g_warning ("The screen is still dark, asking again");
++  light_up (self);
++  return G_SOURCE_CONTINUE;
++}
++
++
++/* The user must always get a screen. This does not wait for the power daemon,
++ * which usually does it, and does not believe in the first try. */
++static void
++give_light (PhoshScreenSaverManager *self)
++{
++  light_up (self);
++  self->light_tries = LIGHT_TRIES;
++  g_clear_handle_id (&self->light_id, g_source_remove);
++  self->light_id = g_timeout_add (LIGHT_CHECK_MS, on_light_check, self);
++  g_source_set_name_by_id (self->light_id, "[PhoshScreenSaverManager] light");
++}
++
++
+ static void
+ on_locked_timeout_expired (PhoshScreenSaverManager *self)
+ {
+@@ -212,6 +276,22 @@ on_power_button_pressed (GSimpleAction *action, GVariant *param, gpointer data)
+   gboolean press = g_variant_get_boolean (param);
+   gboolean handled = FALSE;
+ 
++  /* A dark screen comes back with the press, whoever has turned it off and
++   * whatever else is going on. */
++  if (press) {
++    /* Somebody else can be faster than this key. */
++    self->press_lights = is_dark (self) ||
++                         g_get_monotonic_time () - self->lit < JUST_LIT_MS * G_TIME_SPAN_MILLISECOND;
++    if (self->press_lights) {
++      g_signal_emit (self, signals[PB_PRESSED], 0);
++      give_light (self);
++      return;
++    }
++  } else if (self->press_lights) {
++    self->press_lights = FALSE;
++    return;
++  }
++
+   /* We only detect long press when screen is active */
+   if (press && self->active == FALSE) {
+     if (self->long_press_id) {
+@@ -224,7 +304,6 @@ on_power_button_pressed (GSimpleAction *action, GVariant *param, gpointer data)
+     g_source_set_name_by_id (self->long_press_id, "[PhoshScreensaverManager] long press");
+   }
+ 
+-  /* Press already unblanks since presence status changes due to key press so nothing to do here */
+   if (press) {
+     g_signal_emit (self, signals[PB_PRESSED], 0);
+     state_on_press = self->active;
+@@ -302,7 +381,7 @@ phosh_screen_saver_manager_get_property (GObject    *object,
+     g_value_set_int (value, self->lock_delay);
+     break;
+   case PROP_ACTIVE:
+-    self->active = g_value_get_boolean (value);
++    g_value_set_boolean (value, self->active);
+     break;
+   default:
+     G_OBJECT_WARN_INVALID_PROPERTY_ID (object, property_id, pspec);
+@@ -487,6 +566,8 @@ phosh_screen_saver_manager_wakeup_screen (PhoshScreenSaverManager *self)
+   skeleton = G_DBUS_INTERFACE_SKELETON (self);
+   /* Also when the screen is on, so that it is seen for the whole time. */
+   phosh_locked_timeout_restart (self->locked_timeout);
++  if (is_dark (self))
++    give_light (self);
+   g_debug ("Signaling WakeUpScreen");
+   g_dbus_connection_emit_signal (g_dbus_interface_skeleton_get_connection (skeleton),
+                                  NULL,
+@@ -554,6 +635,9 @@ on_lockscreen_manager_locked_changed (PhoshScreenSaverManager *self)
+     return;
+ 
+   unarm_lock_delay_timer (self, "unlock");
++  /* Nobody unlocks a phone to look at a dark screen. */
++  if (is_dark (self))
++    give_light (self);
+ }
+ 
+ 
+@@ -668,6 +752,7 @@ phosh_screen_saver_manager_dispose (GObject *object)
+   if (g_dbus_interface_skeleton_get_object_path (G_DBUS_INTERFACE_SKELETON (self)))
+     g_dbus_interface_skeleton_unexport (G_DBUS_INTERFACE_SKELETON (self));
+ 
++  g_clear_handle_id (&self->light_id, g_source_remove);
+   g_clear_object (&self->locked_timeout);
+   g_clear_object (&self->settings);
+   g_clear_object (&self->lockscreen_manager);
+@@ -846,6 +931,8 @@ on_primary_monitor_power_mode_changed (PhoshScreenSaverManager *self,
+   if (active != self->active) {
+     self->active = active;
+     self->wanted = active;
++    if (!active)
++      self->lit = g_get_monotonic_time ();
+     g_object_notify_by_pspec(G_OBJECT (self), props[PROP_ACTIVE]);
+     notify_active_changed (self);
+   }
+diff --git a/src/shell.c b/src/shell.c
+index 111ec50..dfe1c97 100644
+--- a/src/shell.c
++++ b/src/shell.c
+@@ -2089,7 +2089,7 @@ phosh_shell_get_screen_saver_manager (PhoshShell *self)
+   g_return_val_if_fail (PHOSH_IS_SHELL (self), NULL);
+   priv = phosh_shell_get_instance_private (self);
+ 
+-  g_return_val_if_fail (PHOSH_IS_SCREEN_SAVER_MANAGER (self), NULL);
++  g_return_val_if_fail (PHOSH_IS_SCREEN_SAVER_MANAGER (priv->screen_saver_manager), NULL);
+   return priv->screen_saver_manager;
+ }
+ 
+diff --git a/tests/meson.build b/tests/meson.build
+index efdf2b4..20395bc 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -227,7 +227,7 @@ tests_manager = [
+   ['calls-manager', true],
+   ['gtk-mount-manager', true],
+   ['idle-manager', true],
+-  ['locked-timeout', true, 400],
++  ['locked-timeout', true, 1000],
+   ['lockscreen', true, 90],
+   ['monitor-manager', true],
+   ['notify-manager', true],
+diff --git a/tests/test-locked-timeout.c b/tests/test-locked-timeout.c
+index f21fff7..46d2fbe 100644
+--- a/tests/test-locked-timeout.c
++++ b/tests/test-locked-timeout.c
+@@ -7,6 +7,8 @@
+  * for a cable, for a message, ..., is a stand-in, and so are the calls.
+  */
+ 
++#include <gdk/gdkwayland.h>
++#include <signal.h>
+ #include "calls-dbus.h"
+ #include "lockscreen-manager.h"
+ #include "mpris-dbus.h"
+@@ -576,6 +578,383 @@ test_alarm_service (Fixture *fixture, gconstpointer unused)
+ }
+ 
+ 
++/* ---- gsd-power as it is: a mode of its own, and it hears only what changes ---- */
++static struct {
++  gboolean blank, saver, before;
++  guint    soon, idle, active, monitor_id, saver_id, writes;
++} daemon_;
++
++static void daemon_mode (gboolean blank);
++
++static void
++monitor_call (const char *method, GVariant *args, GAsyncReadyCallback done)
++{
++  g_dbus_connection_call (bus, "org.gnome.Mutter.IdleMonitor", "/org/gnome/Mutter/IdleMonitor/Core",
++                          "org.gnome.Mutter.IdleMonitor", method, args, NULL, G_DBUS_CALL_FLAGS_NONE,
++                          -1, NULL, done, NULL);
++}
++
++static void
++on_watch_id (GObject *source, GAsyncResult *result, gpointer unused)
++{
++  g_autoptr (GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, NULL);
++
++  if (reply)
++    g_variant_get (reply, "(u)", &daemon_.active);
++}
++
++static void
++on_idle_id (GObject *source, GAsyncResult *result, gpointer unused)
++{
++  g_autoptr (GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, NULL);
++
++  if (reply)
++    g_variant_get (reply, "(u)", &daemon_.idle);
++}
++
++static void
++daemon_mode (gboolean blank)
++{
++  if (daemon_.blank == blank)
++    return;
++  daemon_.blank = blank;
++  daemon_.writes++;
++  set_power_save (GINT_TO_POINTER (blank ? 3 : 0));
++  if (blank)
++    monitor_call ("AddUserActiveWatch", NULL, on_watch_id);
++}
++
++static void
++on_daemon_soon (gpointer unused)
++{
++  daemon_.soon = 0;
++  daemon_mode (daemon_.before);
++}
++
++static void
++on_daemon_signal (GDBusConnection *connection, const char *sender, const char *path, const char *iface,
++                  const char *signal, GVariant *params, gpointer unused)
++{
++  if (g_str_equal (signal, "ActiveChanged")) {
++    gboolean saver;
++
++    g_variant_get (params, "(b)", &saver);
++    if (saver == daemon_.saver)
++      return;
++    daemon_.saver = saver;
++    if (daemon_.idle)
++      monitor_call ("RemoveWatch", g_variant_new ("(u)", daemon_.idle), NULL);
++    daemon_.idle = 0;
++    if (saver) {
++      monitor_call ("AddIdleWatch", g_variant_new ("(t)", (guint64) DAEMON_SECONDS * 1000), on_idle_id);
++      daemon_mode (TRUE);
++    }
++  } else if (g_str_equal (signal, "WakeUpScreen")) {
++    if (!daemon_.soon)
++      daemon_.before = daemon_.blank;
++    g_clear_handle_id (&daemon_.soon, g_source_remove);
++    daemon_mode (FALSE);
++    daemon_.soon = g_timeout_add_seconds_once (DAEMON_SECONDS, on_daemon_soon, NULL);
++  } else if (g_str_equal (signal, "WatchFired")) {
++    guint id;
++
++    g_variant_get (params, "(u)", &id);
++    if (id == daemon_.active) {
++      daemon_.active = 0;
++      g_clear_handle_id (&daemon_.soon, g_source_remove);
++      daemon_mode (FALSE);
++    } else if (id == daemon_.idle) {
++      daemon_mode (TRUE);
++    }
++  }
++}
++
++/* POWER_DAEMON names a program which runs the real power daemon on this bus. */
++static GSubprocess *power_daemon;
++
++static const char *
++daemon_program (void)
++{
++  const char *program = g_getenv ("POWER_DAEMON");
++
++  return program && *program ? program : NULL;
++}
++
++
++static void
++start_daemon (gpointer on)
++{
++  const char *program = daemon_program ();
++
++  if (program && on) {
++    g_autoptr (GError) err = NULL;
++
++    power_daemon = g_subprocess_new (G_SUBPROCESS_FLAGS_NONE, &err, program, NULL);
++    g_assert_no_error (err);
++    return;
++  }
++  if (program) {
++    g_subprocess_send_signal (power_daemon, SIGTERM);
++    g_clear_object (&power_daemon);
++    return;
++  }
++  if (on) {
++    daemon_.saver_id = g_dbus_connection_signal_subscribe (bus, NULL, "org.gnome.ScreenSaver", NULL, NULL, NULL,
++                                                           G_DBUS_SIGNAL_FLAGS_NONE, on_daemon_signal, NULL, NULL);
++    daemon_.monitor_id = g_dbus_connection_signal_subscribe (bus, NULL, "org.gnome.Mutter.IdleMonitor", "WatchFired",
++                                                             NULL, NULL, G_DBUS_SIGNAL_FLAGS_NONE, on_daemon_signal,
++                                                             NULL, NULL);
++    return;
++  }
++  g_dbus_connection_signal_unsubscribe (bus, daemon_.saver_id);
++  g_dbus_connection_signal_unsubscribe (bus, daemon_.monitor_id);
++  g_clear_handle_id (&daemon_.soon, g_source_remove);
++  memset (&daemon_, 0, sizeof daemon_);
++}
++
++
++static struct zwp_virtual_keyboard_v1 *keys;
++static GTimer *key_timer;
++
++/* The real one needs a while. It is there when it has its name. */
++static void
++wait_for_daemon (void)
++{
++  if (!daemon_program ())
++    return;
++  for (int i = 0; i < 200; i++) {
++    g_autoptr (GVariant) reply =
++      g_dbus_connection_call_sync (bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
++                                   "NameHasOwner", g_variant_new ("(s)", "org.gnome.SettingsDaemon.Power"),
++                                   G_VARIANT_TYPE ("(b)"), G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL);
++    gboolean there = FALSE;
++
++    if (reply)
++      g_variant_get (reply, "(b)", &there);
++    if (there) {
++      g_usleep (1000000);
++      return;
++    }
++    g_usleep (100000);
++  }
++  g_assert_not_reached ();
++}
++
++
++static void
++send_key (gboolean press)
++{
++  zwp_virtual_keyboard_v1_key (keys, (guint) (g_timer_elapsed (key_timer, NULL) * 1000), KEY_POWER,
++                               press ? WL_KEYBOARD_KEY_STATE_PRESSED : WL_KEYBOARD_KEY_STATE_RELEASED);
++  wl_display_flush (gdk_wayland_display_get_wl_display (gdk_display_get_default ()));
++}
++
++
++/* Down, and up after as long as a finger needs */
++static void
++power_key (void)
++{
++  send_key (TRUE);
++  g_usleep (g_random_int_range (60, 260) * 1000);
++  send_key (FALSE);
++}
++
++
++/* The same key twenty times: off, on, off, and never a press for nothing. */
++static void
++press_again_and_again (gboolean locked)
++{
++  in_shell (set_locked, GINT_TO_POINTER (locked));
++  if (!is_on ())
++    power_key ();
++  wait_for (TRUE, 1500);
++  for (guint i = 0; i < 20; i++) {
++    gboolean on = is_on ();
++
++    g_usleep (g_random_int_range (200, 1000) * 1000);
++    if (is_on () != on)
++      on = is_on ();
++    power_key ();
++    g_test_message ("press %u, locked at first %d: was %s", i, locked, on ? "on" : "dark");
++    wait_for (!on, 1500);
++    /* Whoever turns it off by the key has locked it. */
++    if (on) {
++      PhoshShellStateFlags state;
++
++      in_shell (read_state, &state);
++      g_assert_true (state & PHOSH_STATE_LOCKED);
++    }
++  }
++}
++
++
++static void
++read_active (gpointer data)
++{
++  g_object_get (phosh_shell_get_screen_saver_manager (phosh_shell_get_default ()), "active", data, NULL);
++}
++
++
++/* What Phosh says about the screen, to itself and on the bus, is so. */
++static void
++check_told (gboolean dark)
++{
++  g_autoptr (GVariant) reply = NULL;
++  gboolean active = !dark, told = !dark;
++
++  in_shell (read_active, &active);
++  g_assert_cmpint (active, ==, dark);
++  in_shell (read_active, &active);
++  g_assert_cmpint (active, ==, dark);
++  reply = g_dbus_connection_call_sync (bus, "org.gnome.ScreenSaver", "/org/gnome/ScreenSaver",
++                                       "org.gnome.ScreenSaver", "GetActive", NULL, G_VARIANT_TYPE ("(b)"),
++                                       G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL);
++  g_assert_nonnull (reply);
++  g_variant_get (reply, "(b)", &told);
++  g_assert_cmpint (told, ==, dark);
++}
++
++
++/* One press on a dark screen, and it is there and stays for a while. */
++static void
++press_for_light (const char *what)
++{
++  gint64 begin_ms;
++
++  g_test_message ("%s", what);
++  wait_for (FALSE, DELAY * 1000 + LATE);
++  g_usleep (g_random_int_range (0, 400000));
++  if (is_on ())
++    return;
++  check_told (TRUE);
++  power_key ();
++  begin_ms = now_ms ();
++  wait_for (TRUE, 1500);
++  g_test_message ("%s: after %d ms", what, (int) (now_ms () - begin_ms));
++  stays_on (700);
++  check_told (FALSE);
++}
++
++
++/* The power key gives light in every state, and unlocking does. */
++static void
++test_power_key (Fixture *fixture, gconstpointer unused)
++{
++  begin (fixture);
++  keys = phosh_test_keyboard_new (phosh_wayland_get_default ());
++  key_timer = g_timer_new ();
++  in_shell (start_daemon, GINT_TO_POINTER (TRUE));
++  wait_for_daemon ();
++  in_shell (set_delay, GUINT_TO_POINTER (DELAY));
++
++  press_again_and_again (FALSE);
++  press_again_and_again (TRUE);
++  /* Unlocked: off by the key, on by the key, many times */
++  for (guint i = 0; i < 5; i++) {
++    in_shell (set_locked, GINT_TO_POINTER (FALSE));
++    wait_for (TRUE, 1500);
++    g_usleep (700000);
++    power_key ();
++    press_for_light ("turned off by the key");
++  }
++  /* Locked: off by itself */
++  for (guint i = 0; i < 5; i++)
++    press_for_light ("gone off by itself");
++  /* After a message, whose light the daemon wants to take back */
++  for (guint i = 0; i < 3; i++) {
++    wait_for (FALSE, DELAY * 1000 + LATE);
++    in_shell (notify, "x-phosh.sms.received");
++    wait_for (TRUE, 1500);
++    press_for_light ("after a message");
++  }
++  /* Somebody else turns it off without a word to the shell, locked or not. */
++  for (guint i = 0; i < 4; i++) {
++    in_shell (set_locked, GINT_TO_POINTER (i & 1));
++    in_shell (set_delay, GUINT_TO_POINTER (0));
++    g_usleep (700000);
++    if (is_on ()) {
++      power_key ();
++      wait_for (FALSE, 1500);
++    }
++    power_key ();
++    wait_for (TRUE, 1500);
++    /* Not at once: then it could be late, and the light is wanted. */
++    in_shell (set_power_save, GINT_TO_POINTER (3));
++    stays_on (1200);
++    in_shell (set_power_save, GINT_TO_POINTER (3));
++    press_for_light ("turned off by another program");
++    in_shell (set_delay, GUINT_TO_POINTER (DELAY));
++  }
++  /* With an alarm and in a call, which hold the light: the key is stronger. */
++  for (guint i = 0; i < 4; i++) {
++    in_shell (set_locked, GINT_TO_POINTER (i & 1));
++    in_shell (start_alarm, "x-a22x.alarm");
++    wait_for (TRUE, 1500);
++    g_usleep (700000);
++    power_key ();
++    press_for_light ("with an alarm");
++    in_shell (stop_alarm, NULL);
++  }
++  calls = g_dbus_object_manager_server_new (CALLS);
++  g_dbus_object_manager_server_set_connection (calls, bus);
++  owner = g_bus_own_name_on_connection (bus, "org.gnome.Calls", G_BUS_NAME_OWNER_FLAGS_NONE,
++                                        on_name, NULL, fixture->queue, NULL);
++  g_assert_nonnull (g_async_queue_timeout_pop (fixture->queue, POP_TIMEOUT));
++  g_usleep (500000);
++  for (guint i = 0; i < 4; i++) {
++    in_shell (set_locked, GINT_TO_POINTER (i & 1));
++    in_shell (start_call, GINT_TO_POINTER (i & 2 ? PHOSH_CALL_STATE_ACTIVE : PHOSH_CALL_STATE_INCOMING));
++    wait_for (TRUE, 1500);
++    g_usleep (700000);
++    power_key ();
++    press_for_light ("in a call");
++    in_shell (set_call, GINT_TO_POINTER (PHOSH_CALL_STATE_DISCONNECTED));
++    in_shell (end_call, NULL);
++  }
++  g_clear_handle_id (&owner, g_bus_unown_name);
++  g_clear_object (&calls);
++  in_shell (start_daemon, NULL);
++  zwp_virtual_keyboard_v1_destroy (keys);
++  g_timer_destroy (key_timer);
++  end ();
++}
++
++
++/* The phone is unlocked just when the screen goes off. */
++static void
++test_unlock (Fixture *fixture, gconstpointer unused)
++{
++  int rounds = g_test_slow () ? 200 : 20;
++
++  begin (fixture);
++  keys = phosh_test_keyboard_new (phosh_wayland_get_default ());
++  key_timer = g_timer_new ();
++  in_shell (start_daemon, GINT_TO_POINTER (TRUE));
++  wait_for_daemon ();
++  in_shell (set_delay, GUINT_TO_POINTER (1));
++  for (int i = 0; i < rounds; i++) {
++    int ms = 2000 * i / rounds;
++
++    in_shell (set_locked, GINT_TO_POINTER (TRUE));
++    if (!is_on ())
++      power_key ();
++    wait_for (TRUE, 1500);
++    in_shell (light, NULL);
++    g_usleep (ms * 1000);
++    in_shell (set_locked, GINT_TO_POINTER (FALSE));
++    g_test_message ("unlocked after %d ms", ms);
++    /* Without the second try, which comes after a second */
++    g_usleep (300000);
++    stays_on (500);
++    check_told (FALSE);
++  }
++  in_shell (start_daemon, NULL);
++  zwp_virtual_keyboard_v1_destroy (keys);
++  g_timer_destroy (key_timer);
++  end ();
++}
++
++
+ /* Every key and touch begins the time again, for example in the passcode. */
+ static void
+ test_touch (Fixture *fixture, gconstpointer unused)
+@@ -685,6 +1064,8 @@ main (int argc, char *argv[])
+   ADD (calls, phosh_test_full_shell_setup);
+   ADD (held, phosh_test_full_shell_setup);
+   ADD (alarm_service, phosh_test_full_shell_setup);
++  ADD (power_key, phosh_test_full_shell_setup);
++  ADD (unlock, phosh_test_full_shell_setup);
+   ADD (touch, phosh_test_full_shell_setup);
+   ADD (never, phosh_test_full_shell_setup);
+   ADD (music, phosh_test_full_shell_setup);
+-- 
+2.56.1
+

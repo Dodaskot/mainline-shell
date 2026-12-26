@@ -1,0 +1,181 @@
+--- a/subprojects/libcall-ui/src/cui-call-display.ui
++++ b/subprojects/libcall-ui/src/cui-call-display.ui
+@@ -9,7 +9,7 @@
+       <object class="GtkOverlay" id="overlay">
+         <property name="vexpand">True</property>
+         <property name="child">
+-          <object class="GtkBox">
++          <object class="GtkBox" id="display_box">
+             <property name="width-request">300</property>
+             <property name="sensitive" bind-source="dial_pad_revealer" bind-property="reveal-child" bind-flags="bidirectional|sync-create|invert-boolean"/>
+             <property name="halign">center</property>
+--- a/subprojects/libcall-ui/src/cui-call-display.c
++++ b/subprojects/libcall-ui/src/cui-call-display.c
+@@ -39,6 +39,7 @@
+ enum {
+   PROP_0,
+   PROP_CALL,
++  PROP_COMPACT_LAYOUT,
+   PROP_LAST_PROP,
+ };
+ static GParamSpec *props[PROP_LAST_PROP];
+@@ -86,6 +87,8 @@
+   GtkLabel               *line_context;
+   GtkLabel               *hold_label;
+   GtkBox                 *call_info;
++  GtkBox                 *display_box;
++  gboolean                compact_layout;
+   GAction                *context;
+   gboolean                offer_single;
+   gboolean                offer_waiting;
+@@ -243,6 +246,33 @@
+ #include "cui-a22x-audio.inc"
+
+
++static void
++update_layout (CuiCallDisplay *self)
++{
++  gboolean incoming, compact;
++
++  if (!self->overlay)
++    return;
++
++  incoming = self->call && cui_call_get_state (self->call) == CUI_CALL_STATE_INCOMING;
++  compact = self->compact_layout && self->call;
++
++  gtk_box_set_spacing (self->display_box, compact ? 6 : 24);
++  gtk_box_set_spacing (self->call_info, compact ? 2 : (self->context ? 4 : 12));
++  gtk_box_set_spacing (self->controls, compact ? 4 : (self->context ? 12 : 24));
++  gtk_widget_set_visible (GTK_WIDGET (self->secondary_contact_info),
++                          !compact || *gtk_label_get_text (self->secondary_contact_info));
++
++  /* Keep the caller visible when deciding whether to answer. In a short
++   * active view, make room for the controls before the decorative avatar. */
++  gtk_widget_set_visible (GTK_WIDGET (self->avatar), !compact || incoming);
++  if (incoming)
++    adw_avatar_set_size (self->avatar, compact ? 112 : ADW_AVATAR_SIZE_BIG);
++  else
++    adw_avatar_set_size (self->avatar, self->context ? 64 : ADW_AVATAR_SIZE_DEFAULT);
++}
++
++
+ /* The optional call context belongs to the provider's UI call object.
+  * Only the separate Hold and answer button can request that operation. */
+ static void
+@@ -265,6 +295,7 @@
+   self->offer_hold = self->offer_swap || g_str_equal (mode, "single");
+
+   gtk_label_set_text (self->line_context, hint);
++  gtk_widget_set_tooltip_text (GTK_WIDGET (self->line_context), *hint ? hint : NULL);
+   gtk_widget_set_visible (GTK_WIDGET (self->line_context), !!*hint);
+   gtk_widget_set_visible (GTK_WIDGET (self->answer), self->offer_single);
+   gtk_widget_set_visible (GTK_WIDGET (self->answer_waiting), self->offer_waiting);
+@@ -298,8 +329,8 @@
+   if (self->context) {
+     g_signal_handlers_disconnect_by_data (self->context, self);
+     g_clear_object (&self->context);
+-    gtk_box_set_spacing (self->call_info, 12);
+-    gtk_box_set_spacing (self->controls, 24);
++    update_layout (self);
++    gtk_widget_set_tooltip_text (GTK_WIDGET (self->line_context), NULL);
+     gtk_widget_set_visible (GTK_WIDGET (self->line_context), FALSE);
+     gtk_widget_set_visible (GTK_WIDGET (self->answer_waiting), FALSE);
+     gtk_label_set_text (self->hold_label, _("Hold"));
+@@ -418,21 +449,18 @@
+   if (self->context)
+     update_context (self);
+
++  update_layout (self);
++
+   /* Widgets and call audio mode*/
+   switch (state)
+   {
+   case CUI_CALL_STATE_INCOMING:
+-    adw_avatar_set_size (self->avatar, ADW_AVATAR_SIZE_BIG);
+-
+     gtk_widget_set_visible (GTK_WIDGET (self->controls), false);
+     gtk_widget_set_visible (GTK_WIDGET (self->answer), !self->context || self->offer_single);
+     gtk_widget_remove_css_class(GTK_WIDGET (self->hang_up), ADW_CSS_CLASS_DESTRUCTIVE_ACTION);
+     break;
+
+   case CUI_CALL_STATE_ACTIVE:
+-    adw_avatar_set_size (self->avatar, self->context ? 64 : ADW_AVATAR_SIZE_DEFAULT);
+-    G_GNUC_FALLTHROUGH;
+-
+   case CUI_CALL_STATE_CALLING:
+   case CUI_CALL_STATE_HELD:
+     gtk_widget_add_css_class
+@@ -524,6 +552,7 @@
+
+   adw_avatar_set_text (self->avatar, display_name);
+   adw_avatar_set_show_initials (self->avatar, show_initials);
++  update_layout (self);
+ }
+
+
+@@ -571,7 +600,7 @@
+   self->update_status_time = TRUE;
+   adw_avatar_set_custom_image (self->avatar, NULL);
+   adw_avatar_set_text (self->avatar, "");
+-  adw_avatar_set_size (self->avatar, self->context ? 64 : ADW_AVATAR_SIZE_DEFAULT);
++  update_layout (self);
+   gtk_label_set_label (self->primary_contact_info, "");
+   gtk_label_set_label (self->secondary_contact_info, "");
+   gtk_label_set_label (self->status, "");
+@@ -617,6 +646,9 @@
+   case PROP_CALL:
+     g_value_set_object (value, self->call);
+     break;
++  case PROP_COMPACT_LAYOUT:
++    g_value_set_boolean (value, self->compact_layout);
++    break;
+   default:
+     G_OBJECT_WARN_INVALID_PROPERTY_ID (object, property_id, pspec);
+     break;
+@@ -634,6 +666,13 @@
+   switch (property_id) {
+   case PROP_CALL:
+     cui_call_display_set_call (self, g_value_get_object (value));
++    break;
++  case PROP_COMPACT_LAYOUT:
++    if (self->compact_layout != g_value_get_boolean (value)) {
++      self->compact_layout = g_value_get_boolean (value);
++      update_layout (self);
++      g_object_notify_by_pspec (object, props[PROP_COMPACT_LAYOUT]);
++    }
+     break;
+   default:
+     G_OBJECT_WARN_INVALID_PROPERTY_ID (object, property_id, pspec);
+@@ -731,6 +770,15 @@
+                                           G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
+                                           G_PARAM_EXPLICIT_NOTIFY);
+
++  /**
++   * CuiCallDisplay:compact-layout:
++   *
++   * Prioritize actions and call information when vertical space is limited.
++   */
++  props[PROP_COMPACT_LAYOUT] =
++    g_param_spec_boolean ("compact-layout", "", "", FALSE,
++                          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS | G_PARAM_EXPLICIT_NOTIFY);
++
+   g_object_class_install_properties (object_class, PROP_LAST_PROP, props);
+
+   gtk_widget_class_set_template_from_resource (widget_class, "/org/gnome/CallUI/ui/cui-call-display.ui");
+@@ -740,6 +788,7 @@
+   gtk_widget_class_bind_template_child (widget_class, CuiCallDisplay, line_context);
+   gtk_widget_class_bind_template_child (widget_class, CuiCallDisplay, hold_label);
+   gtk_widget_class_bind_template_child (widget_class, CuiCallDisplay, call_info);
++  gtk_widget_class_bind_template_child (widget_class, CuiCallDisplay, display_box);
+   gtk_widget_class_bind_template_callback (widget_class, on_answer_waiting_clicked);
+   gtk_widget_class_bind_template_child (widget_class, CuiCallDisplay, avatar);
+   gtk_widget_class_bind_template_child (widget_class, CuiCallDisplay, controls);
+@@ -870,8 +919,6 @@
+   self->context = g_object_get_data (G_OBJECT (call), "calls-a22x-context");
+   if (self->context) {
+     g_object_ref (self->context);
+-    gtk_box_set_spacing (self->call_info, 4);
+-    gtk_box_set_spacing (self->controls, 12);
+     g_signal_connect_object (self->context, "notify::state", G_CALLBACK (update_context),
+                              self, G_CONNECT_SWAPPED);
+     g_signal_connect_object (self->context, "notify::enabled", G_CALLBACK (on_response_enabled),

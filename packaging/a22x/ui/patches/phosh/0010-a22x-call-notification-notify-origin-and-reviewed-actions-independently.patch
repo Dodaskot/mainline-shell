@@ -1,0 +1,224 @@
+Description: Notify line label and reviewed call actions independently
+ Cache the sanitized origin label, announce its changes only once and
+ keep incoming controls current using a separate review-changed signal.
+Forwarded: no
+Last-Update: 2026-12-20
+---
+diff --git a/src/call-notification.c b/src/call-notification.c
+index 9d2e3f687426f474ff3c868d8933fedf31a5173f..5e62e7248088d0064ceb106c7edc9fc6d9031102 100644
+--- a/src/call-notification.c
++++ b/src/call-notification.c
+@@ -91,6 +91,13 @@ on_caller_info_changed (PhoshCallNotification *self, GParamSpec *pspec, PhoshCal
+ }
+
+
++static void
++on_review_changed (PhoshCallNotification *self, PhoshCall *call)
++{
++  on_caller_info_changed (self, NULL, call);
++}
++
++
+ static gboolean
+ transform_label_to_visible (GBinding     *binding,
+                             const GValue *from_value,
+@@ -150,6 +157,7 @@ phosh_call_notification_set_call (PhoshCallNotification *self, PhoshCall *call)
+   g_set_object (&self->call, call);
+   g_object_connect (call,
+                     "swapped-object-signal::notify::state", on_caller_info_changed, self,
++                    "swapped-object-signal::review-changed", on_review_changed, self,
+                     "swapped-object-signal::notify::origin-label", on_caller_info_changed, self,
+                     "swapped-object-signal::notify::display-name", on_caller_info_changed, self,
+                     "swapped-object-signal::notify::id", on_caller_info_changed, self,
+diff --git a/src/call.c b/src/call.c
+index 3d36e89578620afdee6919fcb2ac72f39ed5dcc0..e404ee54bc9cbd7ea2ddb27ff3658ba56f46e73c 100644
+--- a/src/call.c
++++ b/src/call.c
+@@ -43,6 +43,12 @@ enum {
+ };
+ static GParamSpec *props[PROP_NUM_PROPS];
+
++enum {
++  REVIEW_CHANGED,
++  N_SIGNALS,
++};
++static guint signals[N_SIGNALS];
++
+
+ typedef struct _PhoshCall {
+   GObject             parent;
+@@ -50,6 +56,7 @@ typedef struct _PhoshCall {
+   PhoshDBusCallsCall *proxy; /* DBus proxy to a single call on gnome-calls' DBus service */
+   GCancellable       *cancel;
+   GVariant           *review;
++  char               *origin_label;
+
+   GLoadableIcon      *avatar_icon;
+   gboolean            can_dtmf;
+@@ -157,16 +164,18 @@ phosh_call_get_active_time (CuiCall *call)
+ char *
+ phosh_call_dup_origin_label (PhoshCall *self)
+ {
+-  g_autoptr (GVariant) hints = NULL;
+-  const char *label = NULL;
+-  g_autofree char *short_label = NULL;
+-
+   g_return_val_if_fail (PHOSH_IS_CALL (self), NULL);
+
+-  if (!self->proxy)
+-    return NULL;
++  return g_strdup (self->origin_label);
++}
++
++
++static char *
++label_from_hints (GVariant *hints)
++{
++  const char *label = NULL;
++  g_autofree char *short_label = NULL;
+
+-  hints = phosh_dbus_calls_call_dup_hints (self->proxy);
+   if (!hints || !g_variant_lookup (hints, "origin-label", "&s", &label) ||
+       gm_str_is_null_or_empty (label))
+     return NULL;
+@@ -194,15 +203,31 @@ phosh_call_retire (PhoshCall *self)
+ /* Only the service can assess WAITING and its live peer. Never infer
+  * them from similar labels or from the number of registered lines. */
+ static void
+-update_review (PhoshCall *self)
++update_hints (PhoshCall *self, gboolean notify)
+ {
+   g_autoptr (GVariant) hints = phosh_dbus_calls_call_dup_hints (self->proxy);
++  g_autoptr (GVariant) review = hints ? g_variant_lookup_value (hints, "a22x-review", NULL) : NULL;
++  g_autofree char *label = label_from_hints (hints);
++  gboolean label_changed = g_strcmp0 (self->origin_label, label) != 0;
++  gboolean review_changed = (!!review != !!self->review ||
++                             (review && !g_variant_equal (review, self->review)));
++
++  /* Publish both values before observers can read either of them. */
++  if (label_changed) {
++    g_free (self->origin_label);
++    self->origin_label = g_steal_pointer (&label);
++  }
++  if (review_changed) {
++    g_clear_pointer (&self->review, g_variant_unref);
++    self->review = g_steal_pointer (&review);
++    if (self->review)
++      g_object_set_data (G_OBJECT (self), "phosh-calls-own-audio", GINT_TO_POINTER (1));
++  }
+
+-  g_clear_pointer (&self->review, g_variant_unref);
+-  if (hints)
+-    self->review = g_variant_lookup_value (hints, "a22x-review", NULL);
+-  if (self->review)
+-    g_object_set_data (G_OBJECT (self), "phosh-calls-own-audio", GINT_TO_POINTER (1));
++  if (notify && label_changed)
++    g_object_notify_by_pspec (G_OBJECT (self), props[PROP_ORIGIN_LABEL]);
++  if (notify && review_changed)
++    g_signal_emit (self, signals[REVIEW_CHANGED], 0);
+ }
+
+
+@@ -259,8 +284,7 @@ on_prop_changed (PhoshCall *self, GParamSpec *pspec)
+   const char *name = g_param_spec_get_name (pspec);
+
+   if (g_str_equal (name, "hints")) {
+-    update_review (self);
+-    g_object_notify_by_pspec (G_OBJECT (self), props[PROP_ORIGIN_LABEL]);
++    update_hints (self, TRUE);
+     return;
+   }
+
+@@ -408,7 +432,7 @@ phosh_call_constructed (GObject *object)
+   }
+
+   /* Discover whether Calls already owns the mobile audio route. */
+-  update_review (self);
++  update_hints (self, FALSE);
+
+   /* Sync active property */
+   on_state_changed (self);
+@@ -423,6 +447,7 @@ phosh_call_dispose (GObject *object)
+   g_cancellable_cancel (self->cancel);
+   g_clear_object (&self->cancel);
+   g_clear_pointer (&self->review, g_variant_unref);
++  g_clear_pointer (&self->origin_label, g_free);
+   if (self->proxy)
+     g_signal_handlers_disconnect_by_data (self->proxy, self);
+   g_clear_object (&self->proxy);
+@@ -460,6 +485,17 @@ phosh_call_class_init (PhoshCallClass *klass)
+                                                   G_PARAM_READABLE | G_PARAM_STATIC_STRINGS);
+   g_object_class_install_properties (object_class, PROP_NUM_OBJ_PROPS, props);
+
++  /**
++   * PhoshCall::review-changed:
++   *
++   * The decision for an incoming call changed or was revoked.
++   */
++  signals[REVIEW_CHANGED] = g_signal_new ("review-changed",
++                                         G_TYPE_FROM_CLASS (klass),
++                                         G_SIGNAL_RUN_LAST,
++                                         0, NULL, NULL, NULL,
++                                         G_TYPE_NONE, 0);
++
+   g_object_class_override_property (object_class,
+                                     PROP_AVATAR_ICON,
+                                     "avatar-icon");
+diff --git a/src/lockscreen.c b/src/lockscreen.c
+index 2e55c9448dd18200a350858a46942aa4063344ed..a2b0155dcf313a8c7a0248d962752175dc2fef22 100644
+--- a/src/lockscreen.c
++++ b/src/lockscreen.c
+@@ -678,6 +678,24 @@ refresh_call_display (PhoshLockscreen *self, GParamSpec *unused, PhoshCall *call
+ }
+
+
++static void
++on_review_changed (PhoshLockscreen *self, PhoshCall *call)
++{
++  refresh_call_display (self, NULL, call);
++}
++
++
++static void
++disconnect_call_display (PhoshLockscreen *self, PhoshCall *call)
++{
++  if (!call)
++    return;
++
++  g_signal_handlers_disconnect_by_func (call, refresh_call_display, self);
++  g_signal_handlers_disconnect_by_func (call, on_review_changed, self);
++}
++
++
+ static void
+ update_active_call (PhoshLockscreen *self, const char *path)
+ {
+@@ -687,8 +705,7 @@ update_active_call (PhoshLockscreen *self, const char *path)
+   if (priv->active) {
+     PhoshCall *previous = phosh_calls_manager_get_call (priv->calls_manager, priv->active);
+
+-    if (previous)
+-      g_signal_handlers_disconnect_by_func (previous, refresh_call_display, self);
++    disconnect_call_display (self, previous);
+   }
+   g_clear_pointer (&priv->active, g_free);
+   if (call) {
+@@ -697,6 +714,8 @@ update_active_call (PhoshLockscreen *self, const char *path)
+                              self, G_CONNECT_SWAPPED);
+     g_signal_connect_object (call, "notify::origin-label", G_CALLBACK (refresh_call_display),
+                              self, G_CONNECT_SWAPPED);
++    g_signal_connect_object (call, "review-changed", G_CALLBACK (on_review_changed),
++                             self, G_CONNECT_SWAPPED);
+     g_signal_emit (self, signals[WAKEUP_OUTPUT], 0);
+   }
+   refresh_call_display (self, NULL, call);
+@@ -1073,8 +1092,7 @@ phosh_lockscreen_dispose (GObject *object)
+   if (priv->active && priv->calls_manager) {
+     PhoshCall *call = phosh_calls_manager_get_call (priv->calls_manager, priv->active);
+
+-    if (call)
+-      g_signal_handlers_disconnect_by_func (call, refresh_call_display, self);
++    disconnect_call_display (self, call);
+   }
+   g_clear_object (&priv->calls_manager);
+   g_clear_pointer (&priv->active, g_free);

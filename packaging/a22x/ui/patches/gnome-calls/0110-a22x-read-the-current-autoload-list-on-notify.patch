@@ -1,0 +1,54 @@
+diff --git a/src/calls-settings.c b/src/calls-settings.c
+index 064df9be6cea5ea532c2c9bfcfd25ad253df7b75..6c3999960e654f50cd57e4138ada28f44d5e2c66 100644
+--- a/src/calls-settings.c
++++ b/src/calls-settings.c
+@@ -319,7 +319,7 @@ calls_settings_get_autoload_plugins (CallsSettings *self)
+ {
+   g_return_val_if_fail (CALLS_IS_SETTINGS (self), NULL);
+
+-  return g_settings_get_strv (G_SETTINGS (self->settings), "autoload-plugins");
++  return g_strdupv (self->autoload_plugins);
+ }
+
+ /**
+diff --git a/tests/test-settings.c b/tests/test-settings.c
+index b005a6a51c7bf7c5cb15142804effbed81d23249..b4b60ee354240cb64258e8b1522082de68aaac63 100644
+--- a/tests/test-settings.c
++++ b/tests/test-settings.c
+@@ -55,6 +55,28 @@ test_vector_lifetime (void)
+ }
+
+
++static void
++test_autoload_update (void)
++{
++  const char *plugins[] = { "dummy", "mm", NULL };
++  const char *empty[] = { NULL };
++  g_autoptr (GSettings) stored = g_settings_new ("org.gnome.Calls");
++  g_autoptr (CallsSettings) settings = g_object_new (CALLS_TYPE_SETTINGS, NULL);
++  g_auto (GStrv) saved = NULL;
++  g_auto (GStrv) value = NULL;
++
++  g_assert_true (g_settings_set_strv (stored, "autoload-plugins", empty));
++  calls_settings_set_autoload_plugins (settings, plugins);
++  saved = g_settings_get_strv (stored, "autoload-plugins");
++  g_assert_cmpstrv (saved, plugins);
++
++  g_assert_true (g_settings_set_strv (stored, "autoload-plugins", empty));
++  value = calls_settings_get_autoload_plugins (settings);
++  g_assert_cmpstrv (value, empty);
++  g_settings_reset (stored, "autoload-plugins");
++}
++
++
+ int
+ main (gint   argc,
+       gchar *argv[])
+@@ -63,6 +85,7 @@ main (gint   argc,
+
+   g_test_add_func ("/Calls/Settings/default", test_default);
+   g_test_add_func ("/Calls/Settings/vector_lifetime", test_vector_lifetime);
++  g_test_add_func ("/Calls/Settings/autoload_update", test_autoload_update);
+
+   return g_test_run ();
+ }

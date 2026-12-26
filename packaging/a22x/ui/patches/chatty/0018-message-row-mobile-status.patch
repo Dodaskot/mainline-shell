@@ -1,0 +1,270 @@
+Description: Show localized mobile message status and preserve long line labels
+Forwarded: no
+Last-Update: 2026-12-20
+---
+diff --git a/po/uk.po b/po/uk.po
+index 7d96ab80d777c4de063cd84ea3b0cb16b25d634f..e956eb6dc08e01733853fc12f3e79b5919527134 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -2208,3 +2208,33 @@ msgstr "Відповідь SMS через %s"
+
+ msgid "The reply line is unavailable. Choose a SIM again."
+ msgstr "Лінія для відповіді недоступна. Виберіть SIM знову."
++
++#: src/chatty-message-row.c
++msgctxt "Outgoing message status"
++msgid "Sending…"
++msgstr "Надсилання…"
++
++#: src/chatty-message-row.c
++msgctxt "Outgoing message status"
++msgid "Sent"
++msgstr "Надіслано"
++
++#: src/chatty-message-row.c
++msgctxt "Outgoing message status"
++msgid "Delivered"
++msgstr "Доставлено"
++
++#: src/chatty-message-row.c
++msgctxt "Outgoing message status"
++msgid "Read"
++msgstr "Прочитано"
++
++#: src/chatty-message-row.c
++msgctxt "Outgoing message status"
++msgid "Sending failed"
++msgstr "Не вдалося надіслати"
++
++#: src/chatty-message-row.c
++msgctxt "Outgoing message status"
++msgid "Delivery failed"
++msgstr "Не вдалося доставити"
+diff --git a/src/chatty-message-row.c b/src/chatty-message-row.c
+index 18bac368f9ab7c5121c0a985bb4783ea6eb857aa..c4ad9c9f6e745e4fec03e467e4af913990ba57eb 100644
+--- a/src/chatty-message-row.c
++++ b/src/chatty-message-row.c
+@@ -203,12 +203,37 @@ message_row_get_clock_signal (time_t time_stamp)
+   return NULL;
+ }
+
++/* Status text is visible and read aloud, including without colour. */
++static const char *
++message_row_mobile_status (ChattyMsgStatus status)
++{
++  switch (status) {
++  case CHATTY_STATUS_SENDING:
++    return C_("Outgoing message status", "Sending…");
++  case CHATTY_STATUS_SENT:
++    return C_("Outgoing message status", "Sent");
++  case CHATTY_STATUS_DELIVERED:
++    return C_("Outgoing message status", "Delivered");
++  case CHATTY_STATUS_READ:
++    return C_("Outgoing message status", "Read");
++  case CHATTY_STATUS_SENDING_FAILED:
++    return C_("Outgoing message status", "Sending failed");
++  case CHATTY_STATUS_DELIVERY_FAILED:
++    return C_("Outgoing message status", "Delivery failed");
++  case CHATTY_STATUS_UNKNOWN:
++  case CHATTY_STATUS_DRAFT:
++  case CHATTY_STATUS_RECEIVED:
++  default:
++    return NULL;
++  }
++}
++
+ static gboolean
+ chatty_message_row_update_footer (ChattyMessageRow *self)
+ {
+   g_autofree char *time_str = NULL;
+   g_autofree char *footer = NULL;
+-  const char *status_str = "", *time_signal;
++  const char *time_signal;
+   ChattyMsgStatus status;
+   time_t time_stamp;
+
+@@ -224,25 +249,37 @@ chatty_message_row_update_footer (ChattyMessageRow *self)
+
+   status = chatty_message_get_status (self->message);
+
+-  if (status == CHATTY_STATUS_SENDING_FAILED)
+-    status_str = "<span color='red'> x</span>";
+-  else if (status == CHATTY_STATUS_SENT)
+-    status_str = " ✓";
+-  else if (status == CHATTY_STATUS_DELIVERED)
+-    status_str = "<span color='#6cba3d'> ✓</span>";
+-
+   time_stamp = chatty_message_get_time (self->message);
+   time_str = chatty_clock_get_human_time (chatty_clock_get_default (),
+                                           time_stamp, TRUE);
+
+-  if (chatty_message_get_sms_line_label (self->message)) {
+-    g_autofree char *line = chatty_mm_line_short_label (chatty_message_get_sms_line_label (self->message));
+-    g_autofree char *label = g_markup_escape_text (line, -1);
++  if (self->protocol == CHATTY_PROTOCOL_MMS_SMS ||
++      self->protocol == CHATTY_PROTOCOL_MMS) {
++    const char *label = chatty_message_get_sms_line_label (self->message);
++    g_autofree char *line = chatty_mm_line_short_label (label);
++    const char *description = NULL;
++
++    if (chatty_message_get_msg_direction (self->message) ==
++        CHATTY_DIRECTION_OUT)
++      description = message_row_mobile_status (status);
++    if (line)
++      footer = g_strjoin (" · ", line, time_str, description, NULL);
++    else
++      footer = g_strjoin (" · ", time_str, description, NULL);
++    gtk_label_set_text (GTK_LABEL (self->footer_label), footer);
++  } else {
++    const char *status_str = "";
++
++    if (status == CHATTY_STATUS_SENDING_FAILED)
++      status_str = "<span color='red'> x</span>";
++    else if (status == CHATTY_STATUS_SENT)
++      status_str = " ✓";
++    else if (status == CHATTY_STATUS_DELIVERED)
++      status_str = "<span color='#6cba3d'> ✓</span>";
+
+-    footer = g_strconcat (label, " · ", time_str, status_str, NULL);
+-  } else
+     footer = g_strconcat (time_str, status_str, NULL);
+-  gtk_label_set_markup (GTK_LABEL (self->footer_label), footer);
++    gtk_label_set_markup (GTK_LABEL (self->footer_label), footer);
++  }
+   gtk_widget_set_visible (self->footer_label, footer && *footer);
+
+   time_signal = message_row_get_clock_signal (time_stamp);
+@@ -251,10 +288,11 @@ chatty_message_row_update_footer (ChattyMessageRow *self)
+     g_clear_signal_handler (&self->clock_id, chatty_clock_get_default ());
+     g_object_set_data (G_OBJECT (self), "time-signal", (gpointer)time_signal);
+
+-    if (time_signal)
++    if (time_signal) {
+       self->clock_id = g_signal_connect_object (chatty_clock_get_default (), time_signal,
+                                                 G_CALLBACK (chatty_message_row_update_footer),
+                                                 self, G_CONNECT_SWAPPED);
++    }
+     return G_SOURCE_REMOVE;
+   }
+
+@@ -420,9 +458,9 @@ message_row_add_files (ChattyMessageRow *self)
+ }
+
+ GtkWidget *
+-chatty_message_row_new (ChattyMessage  *message,
+-                        ChattyProtocol  protocol,
+-                        gboolean        is_im)
++chatty_message_row_new (ChattyMessage *message,
++                        ChattyProtocol protocol,
++                        gboolean       is_im)
+ {
+   ChattyMessageRow *self;
+   const char *text, *subject;
+@@ -521,6 +559,17 @@ chatty_message_row_new (ChattyMessage  *message,
+     gtk_label_set_xalign (GTK_LABEL (self->footer_label), 0);
+   }
+
++  if (protocol == CHATTY_PROTOCOL_MMS_SMS || protocol == CHATTY_PROTOCOL_MMS) {
++    GtkLabel *footer = GTK_LABEL (self->footer_label);
++
++    /* Align the bubble itself. A wrapping grid must take the row width. */
++    gtk_widget_set_halign (self->content_grid, GTK_ALIGN_FILL);
++    gtk_label_set_single_line_mode (footer, FALSE);
++    gtk_label_set_ellipsize (footer, PANGO_ELLIPSIZE_NONE);
++    gtk_label_set_wrap_mode (footer, PANGO_WRAP_WORD_CHAR);
++    gtk_label_set_wrap (footer, TRUE);
++  }
++
+   if ((is_im && protocol != CHATTY_PROTOCOL_MATRIX) || direction == CHATTY_DIRECTION_SYSTEM ||
+       direction == CHATTY_DIRECTION_OUT)
+     self->show_avatar = FALSE;
+diff --git a/tests/message-row.c b/tests/message-row.c
+index 0ac0df1b616f2e6b1a5a9d151add1d8b42628039..51828779939eea9f41dd4fdb5a4a4c93d4ff8d35 100644
+--- a/tests/message-row.c
++++ b/tests/message-row.c
+@@ -119,6 +119,77 @@ test_message_text_markup (void)
+   }
+ }
+
++static void
++test_sms_footer (void)
++{
++  const struct {
++    ChattyMsgStatus status;
++    const char     *description;
++  } states[] = {
++    { CHATTY_STATUS_SENDING, "Sending…" },
++    { CHATTY_STATUS_SENT, "Sent" },
++    { CHATTY_STATUS_DELIVERED, "Delivered" },
++    { CHATTY_STATUS_READ, "Read" },
++    { CHATTY_STATUS_SENDING_FAILED, "Sending failed" },
++    { CHATTY_STATUS_DELIVERY_FAILED, "Delivery failed" },
++    { CHATTY_STATUS_UNKNOWN, NULL },
++    { CHATTY_STATUS_DRAFT, NULL },
++    { CHATTY_STATUS_RECEIVED, NULL },
++  };
++  g_autoptr (ChattyMessage) message = NULL;
++  g_autoptr (GtkWidget) widget = NULL;
++  GtkLabel *footer;
++  const char *line = "A&B <test> WWWWWWWWWWWWWWWWWWWWW";
++  int minimum;
++
++  g_type_ensure (CHATTY_TYPE_AVATAR);
++  message = chatty_message_new (NULL, "Test", NULL, 0, CHATTY_MESSAGE_TEXT,
++                                CHATTY_DIRECTION_OUT, CHATTY_STATUS_UNKNOWN);
++  g_assert_true (chatty_message_set_sms_line (message, "test", line));
++  widget = g_object_ref_sink (chatty_message_row_new (message,
++                                                      CHATTY_PROTOCOL_MMS_SMS,
++                                                      TRUE));
++  footer = GTK_LABEL (CHATTY_MESSAGE_ROW (widget)->footer_label);
++  chatty_message_row_hide_footer (CHATTY_MESSAGE_ROW (widget));
++  for (guint i = 0; i < G_N_ELEMENTS (states); i++) {
++    const char *text;
++    const char *last;
++
++    chatty_message_set_status (message, states[i].status, 0);
++    text = gtk_label_get_text (footer);
++    g_assert_true (gtk_widget_get_visible (GTK_WIDGET (footer)));
++    gtk_test_accessible_assert_property (footer, GTK_ACCESSIBLE_PROPERTY_LABEL,
++                                         text);
++    g_assert_true (g_str_has_prefix (text, line));
++    last = g_strrstr (text, " · ");
++    g_assert_nonnull (last);
++    if (states[i].description)
++      g_assert_cmpstr (last + strlen (" · "), ==, states[i].description);
++    else
++      g_assert_true (last == text + strlen (line));
++  }
++  g_assert_cmpint (gtk_widget_get_halign (
++                     CHATTY_MESSAGE_ROW (widget)->content_grid),
++                   ==, GTK_ALIGN_FILL);
++  g_assert_true (gtk_label_get_wrap (footer));
++  g_assert_cmpint (gtk_label_get_ellipsize (footer), ==, PANGO_ELLIPSIZE_NONE);
++  gtk_widget_measure (widget, GTK_ORIENTATION_HORIZONTAL, -1,
++                      &minimum, NULL, NULL, NULL);
++  g_assert_cmpint (minimum, <=, 360);
++
++  /* A historical row without line metadata must not invent a slot. */
++  g_clear_object (&widget);
++  g_clear_object (&message);
++  message = chatty_message_new (NULL, "Test", NULL, 0, CHATTY_MESSAGE_TEXT,
++                                CHATTY_DIRECTION_OUT, CHATTY_STATUS_SENT);
++  widget = g_object_ref_sink (chatty_message_row_new (message,
++                                                      CHATTY_PROTOCOL_MMS_SMS,
++                                                      TRUE));
++  footer = GTK_LABEL (CHATTY_MESSAGE_ROW (widget)->footer_label);
++  g_assert_true (g_str_has_suffix (gtk_label_get_text (footer), " · Sent"));
++  g_assert_null (strstr (gtk_label_get_text (footer), "SIM"));
++}
++
+ int
+ main (int   argc,
+       char *argv[])
+@@ -126,6 +197,7 @@ main (int   argc,
+   gtk_test_init (&argc, &argv, NULL);
+
+   g_test_add_func ("/message-text/markup", test_message_text_markup);
++  g_test_add_func ("/message-row/sms-footer", test_sms_footer);
+
+   return g_test_run ();
+ }

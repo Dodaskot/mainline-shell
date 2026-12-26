@@ -1,0 +1,24 @@
+Description: tests: Fail safely on invalid WWAN fixture line indices
+ Use the size of the test fixture's line array as the actual bound.
+ A callback with an invalid index must fail the current test without
+ indexing outside the array, including builds with G_DISABLE_ASSERT.
+Forwarded: no
+Last-Update: 2026-12-21
+---
+diff --git a/tests/test-wwan-lines.c b/tests/test-wwan-lines.c
+index 00cb4195610b91765dbbf6dbfe23a7f33a621039..f432985a137ae8fe38ad2cff4b69dcb4f90023db 100644
+--- a/tests/test-wwan-lines.c
++++ b/tests/test-wwan-lines.c
+@@ -179,7 +179,11 @@ test_line (PhoshWWanLines *provider,
+   TestRadio *radio = (TestRadio *) provider;
+   PhoshWWanLineState state;
+
+-  g_assert_cmpuint (index, <=, 1);
++  if (index >= G_N_ELEMENTS (radio->states)) {
++    g_test_fail_printf ("WWAN fixture received an out-of-range line index");
++    return PHOSH_WWAN_LINE_STATE_ABSENT;
++  }
++
+   state = radio->states[index];
+   if (state == PHOSH_WWAN_LINE_STATE_MEASURED ||
+       state == PHOSH_WWAN_LINE_STATE_REGISTERED) {

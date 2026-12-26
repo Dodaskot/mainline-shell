@@ -1,0 +1,53 @@
+Description: Format the three new WWAN test registrations
+Forwarded: no
+Last-Update: 2026-12-21
+---
+diff --git a/tests/meson.build b/tests/meson.build
+index d0a67641f2da2aabdf0b44435c0923bda34586ce..dea27d7f97ea41c2908ce83076989971ba29dcbc 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -118,7 +118,13 @@ t = executable(
+   link_args: test_link_args,
+   dependencies: [phosh_static_lib_dep, testlib_dep],
+ )
+-test('ofono-strength', t, env: test_env_unit, depends: [compiled_schemas], suite: ['unit'])
++test(
++  'ofono-strength',
++  t,
++  env: test_env_unit,
++  depends: [compiled_schemas],
++  suite: ['unit'],
++)
+
+ tests_unit = [
+   'activity',
+@@ -163,7 +169,13 @@ t = executable(
+   link_args: test_link_args,
+   dependencies: [phosh_static_lib_dep, testlib_dep],
+ )
+-test('mobile-provider', t, env: test_env_unit, depends: [compiled_schemas], suite: ['unit'])
++test(
++  'mobile-provider',
++  t,
++  env: test_env_unit,
++  depends: [compiled_schemas],
++  suite: ['unit'],
++)
+
+ tests_searchd = ['search-result-meta', 'search-source', 'search-provider']
+
+@@ -230,7 +242,13 @@ t = executable(
+   link_args: test_link_args,
+   dependencies: [phosh_static_lib_dep, testlib_dep],
+ )
+-test('wwan-lines', t, env: test_env_unit, depends: [compiled_schemas], suite: ['unit'])
++test(
++  'wwan-lines',
++  t,
++  env: test_env_unit,
++  depends: [compiled_schemas],
++  suite: ['unit'],
++)
+
+ if run_phoc_tests
+   test_env_phoc = test_env_common

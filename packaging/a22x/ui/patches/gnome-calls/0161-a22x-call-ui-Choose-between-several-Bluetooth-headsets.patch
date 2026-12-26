@@ -1,0 +1,566 @@
+From d8746023e8479a69cabd28e2f0e95a510f65d122 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 02:46:01 +0100
+Subject: [PATCH 161/163] call-ui: Choose between several Bluetooth headsets
+
+With two or more headsets the Bluetooth button opens a list with the phone and
+every headset. A choice takes the voice of the running call there, also from
+one headset to another. Equal names get the end of their address. With one
+headset the button works as before.
+---
+ subprojects/libcall-ui/po/de.po               |   8 +
+ subprojects/libcall-ui/po/uk.po               |   8 +
+ subprojects/libcall-ui/src/cui-a22x-audio.inc | 165 ++++++++++-
+ subprojects/libcall-ui/src/cui-call-display.c |   1 +
+ tests/test-call-sound.c                       | 268 ++++++++++++++++++
+ 5 files changed, 439 insertions(+), 11 deletions(-)
+
+diff --git a/subprojects/libcall-ui/po/de.po b/subprojects/libcall-ui/po/de.po
+index 38b0605..59b8794 100644
+--- a/subprojects/libcall-ui/po/de.po
++++ b/subprojects/libcall-ui/po/de.po
+@@ -189,3 +189,11 @@ msgstr "Klingelton stoppen, der Anruf bleibt offen"
+ #: src/cui-call-display.ui
+ msgid "HD voice"
+ msgstr "HD-Sprachqualität"
++
++#: src/cui-a22x-audio.inc
++msgid "Phone"
++msgstr "Telefon"
++
++#: src/cui-a22x-audio.inc
++msgid "Current audio output"
++msgstr "Aktuelle Audioausgabe"
+diff --git a/subprojects/libcall-ui/po/uk.po b/subprojects/libcall-ui/po/uk.po
+index a4ec0a7..267fa21 100644
+--- a/subprojects/libcall-ui/po/uk.po
++++ b/subprojects/libcall-ui/po/uk.po
+@@ -267,3 +267,11 @@ msgstr "Вимкнути дзвінок, виклик лишається від
+ #: src/cui-call-display.ui
+ msgid "HD voice"
+ msgstr "Голос HD"
++
++#: src/cui-a22x-audio.inc
++msgid "Phone"
++msgstr "Телефон"
++
++#: src/cui-a22x-audio.inc
++msgid "Current audio output"
++msgstr "Поточний вихід звуку"
+diff --git a/subprojects/libcall-ui/src/cui-a22x-audio.inc b/subprojects/libcall-ui/src/cui-a22x-audio.inc
+index cd23ce6..5f16a99 100644
+--- a/subprojects/libcall-ui/src/cui-a22x-audio.inc
++++ b/subprojects/libcall-ui/src/cui-a22x-audio.inc
+@@ -293,6 +293,8 @@ update_audio_route (CuiCallDisplay *self)
+   gtk_accessible_update_state (GTK_ACCESSIBLE (button), GTK_ACCESSIBLE_STATE_PRESSED,
+                                connected ? GTK_ACCESSIBLE_TRISTATE_TRUE :
+                                GTK_ACCESSIBLE_TRISTATE_FALSE, -1);
++  if (self->headset_menu && !enabled)
++    gtk_popover_popdown (self->headset_menu);
+   /* Never offer the unrelated Add call placeholder during an outage. */
+   gtk_widget_set_visible (button, available);
+   gtk_widget_set_visible (GTK_WIDGET (self->audio_route_label), available);
+@@ -384,37 +386,176 @@ route_finished_cb (GObject      *source,
+ }
+ 
+ 
++/* Bluetooth on or off, or to exactly this headset. */
+ static void
+-audio_route_toggled_cb (GtkToggleButton *button,
+-                        CuiCallDisplay  *self)
++request_bluetooth (CuiCallDisplay *self,
++                   gboolean        wanted,
++                   const char     *address)
+ {
+   const char *owner;
+ 
+-  if (self->audio_syncing || !self->audio_identity)
+-    return;
+-
+   update_audio_route (self);
+-  if (!gtk_widget_is_sensitive (GTK_WIDGET (button)))
++  if (!self->audio_identity || !gtk_widget_is_sensitive (GTK_WIDGET (self->audio_route)))
+     return;
+ 
+   g_variant_get_child (self->audio_identity, 0, "&s", &owner);
+-  self->bt_wanted = !self->bt_requested;
++  self->bt_wanted = wanted;
+   self->bt_had_audio = FALSE;
+-  /* A successful stop reply can precede the properties that clear audio. */
+-  self->bt_releasing = !self->bt_wanted;
++  /* A successful stop reply can precede the properties that clear audio.
++   * A move to another headset first stops the previous one. */
++  self->bt_releasing = !wanted || (address && self->bt_requested);
+   self->bt_pending = TRUE;
+   self->bt_failed = FALSE;
+   update_audio_route (self);
+   /* Address the unique owner that issued the call. A name handover can
+    * never redirect a late click to the replacement service. */
+   g_dbus_connection_call (g_dbus_proxy_get_connection (self->audio_proxy),
+-                          owner, A22X_ROOT, A22X_AUDIO, "SetBluetooth",
++                          owner, A22X_ROOT, A22X_AUDIO,
++                          address ? "SelectHeadset" : "SetBluetooth",
++                          address ? g_variant_new ("(s)", address) :
+                           g_variant_new ("(b)", self->bt_wanted), G_VARIANT_TYPE ("(b)"),
+                           G_DBUS_CALL_FLAGS_NO_AUTO_START, 3000, self->audio_lifetime,
+                           route_finished_cb, audio_operation (self));
+ }
+ 
+ 
++/* The headsets connected now, or NULL if there is nothing to choose. */
++static GVariant *
++several_headsets (CuiCallDisplay *self)
++{
++  g_autoptr (GVariant) rows = NULL;
++
++  if (!audio_owner_matches (self, self->audio_proxy))
++    return NULL;
++  rows = g_dbus_proxy_get_cached_property (self->audio_proxy, "Headsets");
++  if (!rows || !g_variant_is_of_type (rows, G_VARIANT_TYPE ("a(ssb)")) ||
++      g_variant_n_children (rows) < 2)
++    return NULL;
++
++  return g_steal_pointer (&rows);
++}
++
++
++static void
++on_headset_clicked (GtkButton *row,
++                    gpointer   user_data)
++{
++  CuiCallDisplay *self = CUI_CALL_DISPLAY (user_data);
++  g_autofree char *address = g_strdup (g_object_get_data (G_OBJECT (row), "headset"));
++
++  gtk_popover_popdown (self->headset_menu);
++  if (address || self->bt_requested)
++    request_bluetooth (self, address != NULL, address);
++}
++
++
++static void
++add_headset_row (CuiCallDisplay *self,
++                 GtkBox         *box,
++                 const char     *label,
++                 const char     *address,
++                 gboolean        current)
++{
++  GtkWidget *row = gtk_button_new ();
++  GtkWidget *line = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 12);
++  GtkWidget *text = gtk_label_new (label);
++  GtkWidget *mark = gtk_image_new_from_icon_name ("object-select-symbolic");
++
++  gtk_label_set_ellipsize (GTK_LABEL (text), PANGO_ELLIPSIZE_END);
++  gtk_label_set_max_width_chars (GTK_LABEL (text), 24);
++  gtk_label_set_xalign (GTK_LABEL (text), 0);
++  gtk_widget_set_hexpand (text, TRUE);
++  gtk_widget_set_opacity (mark, current ? 1 : 0);
++  gtk_box_append (GTK_BOX (line), text);
++  gtk_box_append (GTK_BOX (line), mark);
++  gtk_button_set_child (GTK_BUTTON (row), line);
++  gtk_button_set_has_frame (GTK_BUTTON (row), FALSE);
++  gtk_widget_set_size_request (row, -1, 44);
++  g_object_set_data_full (G_OBJECT (row), "headset", g_strdup (address), g_free);
++  gtk_accessible_update_property (GTK_ACCESSIBLE (row), GTK_ACCESSIBLE_PROPERTY_LABEL, label,
++                                  GTK_ACCESSIBLE_PROPERTY_DESCRIPTION,
++                                  current ? _("Current audio output") : "", -1);
++  g_signal_connect_object (row, "clicked", G_CALLBACK (on_headset_clicked), self, 0);
++  gtk_box_append (box, row);
++}
++
++
++/* Two headsets can have the same name. The end of the address, which is
++ * also in the Bluetooth settings, tells them apart. */
++static char *
++headset_label (GVariant   *rows,
++               const char *address,
++               const char *name)
++{
++  const char *other;
++  guint same = 0;
++
++  for (gsize i = 0; i < g_variant_n_children (rows); i++) {
++    g_variant_get_child (rows, i, "(&s&sb)", NULL, &other, NULL);
++    same += g_str_equal (other, name);
++  }
++  if (!*name)
++    return g_strdup (address);
++  return same < 2 || strlen (address) < 5 ? g_strdup (name) :
++         g_strdup_printf ("%s (%s)", name, address + strlen (address) - 5);
++}
++
++
++static void
++show_headsets (CuiCallDisplay *self,
++               GVariant       *rows)
++{
++  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
++  const char *address, *name;
++  gboolean target;
++
++  if (!self->headset_menu) {
++    self->headset_menu = GTK_POPOVER (gtk_popover_new ());
++    gtk_widget_set_parent (GTK_WIDGET (self->headset_menu), GTK_WIDGET (self->audio_route));
++  }
++  add_headset_row (self, GTK_BOX (box), _("Phone"), NULL, !self->bt_requested);
++  for (gsize i = 0; i < g_variant_n_children (rows); i++) {
++    g_autofree char *label = NULL;
++
++    g_variant_get_child (rows, i, "(&s&sb)", &address, &name, &target);
++    label = headset_label (rows, address, name);
++    add_headset_row (self, GTK_BOX (box), label, address, self->bt_requested && target);
++  }
++  gtk_popover_set_child (self->headset_menu, box);
++  gtk_popover_popup (self->headset_menu);
++}
++
++
++static void
++drop_headset_menu (CuiCallDisplay *self)
++{
++  if (self->headset_menu)
++    gtk_widget_unparent (GTK_WIDGET (self->headset_menu));
++  self->headset_menu = NULL;
++}
++
++
++static void
++audio_route_toggled_cb (GtkToggleButton *button,
++                        CuiCallDisplay  *self)
++{
++  g_autoptr (GVariant) rows = NULL;
++
++  if (self->audio_syncing || !self->audio_identity)
++    return;
++
++  update_audio_route (self);
++  if (!gtk_widget_is_sensitive (GTK_WIDGET (button)))
++    return;
++
++  rows = several_headsets (self);
++  if (rows)
++    show_headsets (self, rows);
++  else
++    request_bluetooth (self, !self->bt_requested, NULL);
++}
++
++
+ static void
+ route_proxy_ready_cb (GObject      *source,
+                       GAsyncResult *result,
+@@ -475,8 +616,9 @@ activate_audio_control (GSimpleAction  *action,
+ 
+   wanted = g_variant_get_boolean (parameter);
+   if (g_str_equal (name, "bluetooth")) {
++    /* No menu on another screen: the chosen or the newest headset. */
+     if (wanted != self->bt_requested)
+-      audio_route_toggled_cb (self->audio_route, self);
++      request_bluetooth (self, wanted, NULL);
+     return;
+   }
+ 
+@@ -542,6 +684,7 @@ clear_audio_route (CuiCallDisplay *self)
+   if (!self->audio_identity)
+     return;
+ 
++  drop_headset_menu (self);
+   g_cancellable_cancel (self->audio_lifetime);
+   g_clear_object (&self->audio_lifetime);
+   if (self->audio_proxy)
+diff --git a/subprojects/libcall-ui/src/cui-call-display.c b/subprojects/libcall-ui/src/cui-call-display.c
+index 7d14379..6ebed68 100644
+--- a/subprojects/libcall-ui/src/cui-call-display.c
++++ b/subprojects/libcall-ui/src/cui-call-display.c
+@@ -116,6 +116,7 @@ struct _CuiCallDisplay {
+   GBinding               *encryption_bind;
+   GtkLabel               *hd;
+   GBinding               *hd_bind;
++  GtkPopover             *headset_menu;
+ 
+   gboolean                needs_cam_reset; /* cam = Call Audio Mode */
+   gboolean                update_status_time;
+diff --git a/tests/test-call-sound.c b/tests/test-call-sound.c
+index a2a706e..6957b17 100644
+--- a/tests/test-call-sound.c
++++ b/tests/test-call-sound.c
+@@ -163,6 +163,273 @@ test_hd (gconstpointer data)
+ }
+ 
+ 
++#define MM "org.freedesktop.ModemManager1"
++#define ROOT "/org/freedesktop/ModemManager1"
++#define MODEM ROOT "/Modem/0"
++#define AUDIO "org.a22x.CallAudio"
++
++static const char audio_xml[] =
++  "<node>"
++  " <interface name='" MM ".Modem.Voice'><property name='Calls' type='ao' access='read'/></interface>"
++  " <interface name='" AUDIO "'>"
++  "  <property name='Speaker' type='b' access='read'/>"
++  "  <property name='Mute' type='b' access='read'/>"
++  "  <property name='BluetoothRequested' type='b' access='read'/>"
++  "  <property name='BluetoothActive' type='b' access='read'/>"
++  "  <property name='BluetoothBlocked' type='b' access='read'/>"
++  "  <property name='Headsets' type='a(ssb)' access='read'/>"
++  "  <method name='SetBluetooth'><arg type='b'/><arg type='b' direction='out'/></method>"
++  "  <method name='SelectHeadset'><arg type='s'/><arg type='b' direction='out'/></method>"
++  " </interface>"
++  "</node>";
++
++/* The part of the service which owns the headsets: a move first takes the
++ * voice back, then asks for the new headset. */
++typedef struct {
++  GDBusConnection *bus;
++  guint    count;      /* connected headsets */
++  int      target;     /* index, or -1 without a choice */
++  gboolean on;
++  GString *log;
++} Audio;
++
++static const char * const addresses[] = { "AA:BB:CC:00:00:01", "AA:BB:CC:00:00:02" };
++
++
++static GVariant *
++headsets (Audio *audio)
++{
++  GVariantBuilder rows;
++
++  g_variant_builder_init (&rows, G_VARIANT_TYPE ("a(ssb)"));
++  for (guint i = 0; i < audio->count; i++)
++    g_variant_builder_add (&rows, "(ssb)", addresses[i], "Buds", (int) i == audio->target);
++  return g_variant_builder_end (&rows);
++}
++
++
++static GVariant *
++audio_property (GDBusConnection *bus, const char *sender, const char *path, const char *iface,
++                const char *name, GError **error, gpointer data)
++{
++  static const char * const calls[] = { CALL_PATH, NULL };
++  Audio *audio = data;
++
++  if (g_str_equal (name, "Calls"))
++    return g_variant_new_objv (calls, -1);
++  if (g_str_equal (name, "Headsets"))
++    return headsets (audio);
++  return g_variant_new_boolean (audio->on && !g_str_has_suffix (name, "Blocked") &&
++                                g_str_has_prefix (name, "Bluetooth"));
++}
++
++
++static void
++audio_publish (Audio *audio)
++{
++  GVariantBuilder fields;
++
++  g_variant_builder_init (&fields, G_VARIANT_TYPE_VARDICT);
++  g_variant_builder_add (&fields, "{sv}", "BluetoothRequested", g_variant_new_boolean (audio->on));
++  g_variant_builder_add (&fields, "{sv}", "BluetoothActive", g_variant_new_boolean (audio->on));
++  g_variant_builder_add (&fields, "{sv}", "Headsets", headsets (audio));
++  g_dbus_connection_emit_signal (audio->bus, NULL, ROOT, "org.freedesktop.DBus.Properties",
++                                 "PropertiesChanged",
++                                 g_variant_new ("(sa{sv}as)", AUDIO, &fields, NULL), NULL);
++}
++
++
++static void
++audio_method (GDBusConnection *bus, const char *sender, const char *path, const char *iface,
++              const char *method, GVariant *parameters, GDBusMethodInvocation *invocation,
++              gpointer data)
++{
++  Audio *audio = data;
++  g_autofree char *text = g_variant_print (parameters, FALSE);
++
++  g_string_append_printf (audio->log, "%s%s ", method, text);
++  if (g_str_equal (method, "SelectHeadset")) {
++    if (audio->on) {
++      audio->on = FALSE;
++      audio_publish (audio);
++    }
++    for (guint i = 0; i < audio->count; i++) {
++      if (strstr (text, addresses[i]))
++        audio->target = i;
++    }
++    audio->on = TRUE;
++  } else {
++    g_variant_get (parameters, "(b)", &audio->on);
++  }
++  g_dbus_method_invocation_return_value (invocation, g_variant_new ("(b)", TRUE));
++  audio_publish (audio);
++}
++
++
++static gboolean
++on_expired (gpointer data)
++{
++  g_error ("timeout: %s", (const char *) data);
++  return G_SOURCE_REMOVE;
++}
++
++
++static const char *
++route_label (CuiCallDisplay *display)
++{
++  return gtk_label_get_text (GTK_LABEL (gtk_widget_get_template_child (
++                                          GTK_WIDGET (display), CUI_TYPE_CALL_DISPLAY,
++                                          "audio_route_label")));
++}
++
++
++static void
++wait_label (CuiCallDisplay *display, const char *label)
++{
++  guint id = g_timeout_add_seconds (10, on_expired, (gpointer) label);
++
++  while (!g_str_equal (route_label (display), label) ||
++         !gtk_widget_is_sensitive (GTK_WIDGET (gtk_widget_get_template_child (
++                                                 GTK_WIDGET (display), CUI_TYPE_CALL_DISPLAY,
++                                                 "audio_route")))) {
++    g_assert_cmpstr (route_label (display), !=, "Failed");
++    g_main_context_iteration (NULL, TRUE);
++  }
++  g_source_remove (id);
++}
++
++
++static GtkPopover *
++find_menu (GtkWidget *button)
++{
++  for (GtkWidget *it = gtk_widget_get_first_child (button); it; it = gtk_widget_get_next_sibling (it)) {
++    if (GTK_IS_POPOVER (it))
++      return GTK_POPOVER (it);
++  }
++  return NULL;
++}
++
++
++/* The rows as text, "*" for the current one. Clicks the row number "pick". */
++static char *
++use_menu (GtkPopover *menu, int pick)
++{
++  GString *text = g_string_new (NULL);
++  GtkWidget *chosen = NULL;
++  int n = 0;
++
++  for (GtkWidget *row = gtk_widget_get_first_child (gtk_popover_get_child (menu)); row;
++       row = gtk_widget_get_next_sibling (row), n++) {
++    GtkWidget *label = gtk_widget_get_first_child (gtk_button_get_child (GTK_BUTTON (row)));
++
++    g_string_append_printf (text, "%s%s|", gtk_label_get_text (GTK_LABEL (label)),
++                            gtk_widget_get_opacity (gtk_widget_get_next_sibling (label)) > 0 ? "*" : "");
++    if (n == pick)
++      chosen = row;
++  }
++  g_assert_nonnull (chosen);
++  g_signal_emit_by_name (chosen, "clicked");
++  return g_string_free (text, FALSE);
++}
++
++
++static void
++test_headsets (gconstpointer data)
++{
++  static const GDBusInterfaceVTable vtable = { .get_property = audio_property,
++                                               .method_call = audio_method };
++  Buses *buses = (Buses *) data;
++  Audio audio = { .bus = buses->service, .count = 2, .target = -1, .log = g_string_new (NULL) };
++  g_autoptr (GDBusNodeInfo) node = NULL;
++  g_autoptr (GError) error = NULL;
++  g_autoptr (MMCall) proxy = new_proxy (buses, FALSE);
++  g_autoptr (CallsMMCall) call = calls_mm_call_new (proxy);
++  g_autoptr (CallsUiCallData) ui = NULL;
++  g_autofree char *rows = NULL;
++  CuiCallDisplay *display;
++  GtkWidget *window, *button;
++  guint ids[2];
++
++  node = g_dbus_node_info_new_for_xml (audio_xml, &error);
++  g_assert_no_error (error);
++  for (guint i = 0; i < 2; i++) {
++    ids[i] = g_dbus_connection_register_object (buses->service, i ? ROOT : MODEM,
++                                                node->interfaces[i], &vtable, &audio, NULL, &error);
++    g_assert_no_error (error);
++  }
++  g_variant_unref (g_dbus_connection_call_sync (buses->service, "org.freedesktop.DBus", "/",
++                                                "org.freedesktop.DBus", "RequestName",
++                                                g_variant_new ("(su)", MM, 0u), NULL,
++                                                G_DBUS_CALL_FLAGS_NONE, -1, NULL, &error));
++  g_assert_no_error (error);
++  g_object_set_data_full (G_OBJECT (call), "calls-a22x-audio",
++                          g_variant_ref_sink (g_variant_new ("(soo)",
++                                                             g_dbus_connection_get_unique_name (buses->service),
++                                                             MODEM, CALL_PATH)),
++                          (GDestroyNotify) g_variant_unref);
++  ui = calls_ui_call_data_new (CALLS_CALL (call), "one");
++  display = g_object_ref_sink (cui_call_display_new (CUI_CALL (ui)));
++  window = gtk_window_new ();
++  gtk_widget_set_size_request (GTK_WIDGET (display), 360, 720);
++  gtk_window_set_resizable (GTK_WINDOW (window), FALSE);
++  gtk_window_set_child (GTK_WINDOW (window), GTK_WIDGET (display));
++  gtk_window_present (GTK_WINDOW (window));
++  button = GTK_WIDGET (gtk_widget_get_template_child (GTK_WIDGET (display), CUI_TYPE_CALL_DISPLAY,
++                                                      "audio_route"));
++  wait_label (display, "Bluetooth");
++
++  /* Same name twice: the addresses tell them apart. Nothing is sent before
++   * the person chose. */
++  g_signal_emit_by_name (button, "clicked");
++  g_assert_nonnull (find_menu (button));
++  g_assert_cmpstr (audio.log->str, ==, "");
++  rows = use_menu (find_menu (button), 2);
++  g_assert_cmpstr (rows, ==, "Phone*|Buds (00:01)|Buds (00:02)|");
++  wait_label (display, "Connected");
++  g_assert_cmpstr (audio.log->str, ==, "SelectHeadset('AA:BB:CC:00:00:02',) ");
++
++  /* To the other one in the middle of the call, never through "Failed". */
++  g_string_truncate (audio.log, 0);
++  g_signal_emit_by_name (button, "clicked");
++  g_free (rows);
++  rows = use_menu (find_menu (button), 1);
++  g_assert_cmpstr (rows, ==, "Phone|Buds (00:01)|Buds (00:02)*|");
++  while (!audio.log->len || audio.target != 0)
++    g_main_context_iteration (NULL, TRUE);
++  wait_label (display, "Connected");
++  g_assert_cmpstr (audio.log->str, ==, "SelectHeadset('AA:BB:CC:00:00:01',) ");
++
++  /* Back to the phone. */
++  g_string_truncate (audio.log, 0);
++  g_signal_emit_by_name (button, "clicked");
++  g_free (rows);
++  rows = use_menu (find_menu (button), 0);
++  g_assert_cmpstr (rows, ==, "Phone|Buds (00:01)*|Buds (00:02)|");
++  wait_label (display, "Bluetooth");
++  g_assert_cmpstr (audio.log->str, ==, "SetBluetooth(false,) ");
++
++  /* One headset needs no question. */
++  audio.count = 1;
++  audio_publish (&audio);
++  for (guint i = 0; i < 50; i++) {
++    g_usleep (1000);
++    while (g_main_context_iteration (NULL, FALSE));
++  }
++  g_string_truncate (audio.log, 0);
++  g_signal_emit_by_name (button, "clicked");
++  wait_label (display, "Connected");
++  g_assert_cmpstr (audio.log->str, ==, "SetBluetooth(true,) ");
++
++  cui_call_display_set_call (display, NULL);
++  g_assert_null (find_menu (button));
++  gtk_window_destroy (GTK_WINDOW (window));
++  g_object_unref (display);
++  for (guint i = 0; i < 2; i++)
++    g_dbus_connection_unregister_object (buses->service, ids[i]);
++  g_string_free (audio.log, TRUE);
++}
++
++
+ /* The audio mode of a call which is not routed by our own service. */
+ static void
+ relay_method (GDBusConnection *bus, const char *sender, const char *path, const char *iface,
+@@ -239,6 +506,7 @@ main (int argc, char **argv)
+   serve_relay (buses.service);
+ 
+   g_test_add_data_func ("/Calls/sound/hd", &buses, test_hd);
++  g_test_add_data_func ("/Calls/sound/headsets", &buses, test_headsets);
+   status = g_test_run ();
+ 
+   cui_uninit ();

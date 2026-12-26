@@ -1,0 +1,32 @@
+From 715308a275b656b3a8f6376b78d3b2d483ecd996 Mon Sep 17 00:00:00 2001
+From: Dodaskot <86083703+Dodaskot@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 19:22:59 +0100
+Subject: [PATCH] 0065d the button of the PIN dialog leaves the keyboard open
+
+The button took the focus from the code when it was pressed. The keyboard of a
+phone went away then, the dialog grew, and the button was not under the finger
+any more when it was lifted: the first tap only closed the keyboard. It is one
+button for the PIN, its change, and the PUK.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ panels/wwan/cc-wwan-sim-lock-dialog.c | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/panels/wwan/cc-wwan-sim-lock-dialog.c b/panels/wwan/cc-wwan-sim-lock-dialog.c
+index 68d0b73..a02469d 100644
+--- a/panels/wwan/cc-wwan-sim-lock-dialog.c
++++ b/panels/wwan/cc-wwan-sim-lock-dialog.c
+@@ -628,6 +628,9 @@ code_page_new (CcWwanSimLockDialog *self)
+     gtk_widget_add_css_class (GTK_WIDGET (self->send), "suggested-action");
+     gtk_widget_add_css_class (GTK_WIDGET (self->send), "pill");
+     gtk_widget_set_halign (GTK_WIDGET (self->send), GTK_ALIGN_CENTER);
++    /* It must not take the focus from the code: the keyboard would go then, and
++     * the button would move away under the finger before it is lifted. */
++    gtk_widget_set_focus_on_click (GTK_WIDGET (self->send), FALSE);
+     g_signal_connect_swapped (self->send, "clicked", G_CALLBACK (code_send), self);
+     self->send_stack = GTK_STACK (gtk_stack_new ());
+     gtk_stack_add_named (self->send_stack, GTK_WIDGET (self->send), "send");
+-- 
+2.56.1
+

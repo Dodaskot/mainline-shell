@@ -1,0 +1,281 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Thu, 24 Dec 2026 17:15:03 +0100
+Subject: [PATCH 194/195] mm: let an emergency call reach the service without a
+ network
+
+Flight mode takes the rights of every line and leaves none registered, so
+Calls refused 112 by itself. The service ends flight mode for such a call,
+and right after the loss of a network it waits for the next one. It knows
+best whether it can, and answers. The card has to be the same as before.
+
+When the service has accepted the Start in flight mode, the switch of the
+desktop goes off, too, and stays off, as Android does it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ plugins/provider/mm/calls-mm-origin.c | 52 ++++++++++++++++++++++----
+ src/calls-flight-mode.c               | 53 +++++++++++++++++++++++++++
+ src/calls-flight-mode.h               |  1 +
+ tests/test-mm-draft.c                 | 19 ++++++++--
+ 4 files changed, 113 insertions(+), 12 deletions(-)
+
+diff --git a/plugins/provider/mm/calls-mm-origin.c b/plugins/provider/mm/calls-mm-origin.c
+index ac81aa4..c1e46c0 100644
+--- a/plugins/provider/mm/calls-mm-origin.c
++++ b/plugins/provider/mm/calls-mm-origin.c
+@@ -25,6 +25,7 @@
+ #define G_LOG_DOMAIN "CallsMMOrigin"
+ 
+ #include "calls-emergency-dial.h"
++#include "calls-flight-mode.h"
+ #include "calls-mm-origin.h"
+ #include "a22x-line-style.h"
+ #include "mobile-line-authority.h"
+@@ -58,6 +59,7 @@ struct _CallsMMOrigin {
+   gboolean         creating;
+   gboolean         can_claim_draft;
+   gboolean         emergency; /* the number dialed last */
++  gboolean         flight;    /* the service was in flight mode then */
+   gboolean         registered;
+   char *owner;
+   char *sim_path;
+@@ -410,10 +412,14 @@ same_subscription (CallsMMOrigin *self)
+ }
+ 
+ 
+-/* @refreshing: whether the line map may be on its way at this moment */
++/* @refreshing: whether the line map may be on its way at this moment
++ * @help: whether it is for an emergency call. The service itself knows then
++ * whether it can: without a network yet, or with the radio off in flight mode,
++ * which takes the rights of every line. The card stays the same one. */
+ static gboolean
+ line_usable (CallsMMOrigin *self,
+-             gboolean       refreshing)
++             gboolean       refreshing,
++             gboolean       help)
+ {
+   g_autoptr (MMModem) modem = NULL;
+   g_autoptr (MMModem3gpp) gpp = NULL;
+@@ -422,14 +428,14 @@ line_usable (CallsMMOrigin *self,
+       (self->authority && (self->authority->closed ||
+                            (self->authority->pending && !refreshing))))
+     return FALSE;
+-  if (self->authority && self->authority->lines) {
++  if (!help && self->authority && self->authority->lines) {
+     g_autofree char *allowed = line_authority_key (self->authority, self->authority->modem,
+                                                    LINE_VOICE);
+     if (!allowed)
+       return FALSE;
+   }
+   modem = mm_object_get_modem (self->mm_obj);
+-  if (mm_modem_get_state (modem) < MM_MODEM_STATE_REGISTERED ||
++  if ((!help && mm_modem_get_state (modem) < MM_MODEM_STATE_REGISTERED) ||
+       (self->lock != MM_MODEM_LOCK_NONE && self->lock != MM_MODEM_LOCK_UNKNOWN &&
+        self->lock != MM_MODEM_LOCK_SIM_PIN2 && self->lock != MM_MODEM_LOCK_SIM_PUK2))
+     return FALSE;
+@@ -454,7 +460,7 @@ line_usable (CallsMMOrigin *self,
+ static gboolean
+ is_available (CallsOrigin *origin)
+ {
+-  return line_usable (CALLS_MM_ORIGIN (origin), FALSE);
++  return line_usable (CALLS_MM_ORIGIN (origin), FALSE, FALSE);
+ }
+ 
+ 
+@@ -485,6 +491,20 @@ report_not_started (CallsMMOrigin *self)
+ }
+ 
+ 
++static void
++flight_read_cb (GObject       *source,
++                GAsyncResult  *result,
++                CallsMMOrigin *origin)
++{
++  g_autoptr (CallsMMOrigin) self = origin;
++  g_autoptr (GVariant) reply =
++    g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, NULL);
++
++  if (reply)
++    g_variant_get (reply, "(b)", &self->flight);
++}
++
++
+ static void
+ start_cb (MMCall        *call,
+           GAsyncResult  *res,
+@@ -494,7 +514,15 @@ start_cb (MMCall        *call,
+   g_autoptr (GError) error = NULL;
+ 
+   self->creating = FALSE;
+-  if (mm_call_start_finish (call, res, &error) || self->retired)
++  if (mm_call_start_finish (call, res, &error)) {
++    if (self->emergency && !self->retired) {
++      if (self->flight)
++        calls_flight_mode_end ();
++      self->flight = FALSE;
++    }
++    return;
++  }
++  if (self->retired)
+     return;
+   /* Hung up while the service still held the Start. A caller who came
+    * first ends the draft with an error instead, and that is told below. */
+@@ -560,7 +588,7 @@ dial_cb (MMModemVoice  *voice,
+   /* The new call itself makes the service announce its lines again. Reading
+    * them takes no right away, and the service checks this Start once more. A
+    * draft that nobody starts would hold the conversation of both SIMs. */
+-  if (!line_usable (self, TRUE)) {
++  if (!line_usable (self, TRUE, self->emergency)) {
+     g_warning ("A new call was not started, its line is not available any more");
+     if (same_subscription (self))
+       delete_call (self, mm_call_get_path (call));
+@@ -610,8 +638,9 @@ dial (CallsOrigin *origin,
+   self->emergency = calls_emergency_is_number (number, NULL) ||
+                     (self->emergency_numbers &&
+                      g_strv_contains ((const char * const *) self->emergency_numbers, number));
++  self->flight = FALSE;
+   /* An emergency number does not wait for the line map to be read again. */
+-  if (!line_usable (self, self->emergency)) {
++  if (!line_usable (self, self->emergency, self->emergency)) {
+     if (self->emergency)
+       report_not_started (self);
+     return;
+@@ -635,6 +664,13 @@ dial (CallsOrigin *origin,
+                           g_hash_table_size (self->drafts) == 0 &&
+                           g_hash_table_size (self->pending_calls) == 0;
+   self->creating = TRUE;
++  /* Asked before the call, so the answer tells how it was before. */
++  if (self->emergency && self->a22x_audio)
++    g_dbus_connection_call (g_dbus_proxy_get_connection (G_DBUS_PROXY (self->voice)),
++                            self->owner, LINE_MM_ROOT, LINE_AUTH_IFACE, "GetFlightMode",
++                            NULL, G_VARIANT_TYPE ("(b)"), G_DBUS_CALL_FLAGS_NONE, -1,
++                            self->cancel, (GAsyncReadyCallback) flight_read_cb,
++                            g_object_ref (self));
+   mm_modem_voice_create_call (self->voice,
+                               call_props,
+                               self->cancel,
+diff --git a/src/calls-flight-mode.c b/src/calls-flight-mode.c
+index 31ee9a6..45c07d6 100644
+--- a/src/calls-flight-mode.c
++++ b/src/calls-flight-mode.c
+@@ -120,3 +120,56 @@ calls_flight_mode_read (CallsFlightModeFunc func,
+                           NULL, G_VARIANT_TYPE ("(b)"), G_DBUS_CALL_FLAGS_NO_AUTO_START,
+                           ANSWER_MS, NULL, on_service_read, reader);
+ }
++
++
++static void
++on_switched (GObject      *source,
++             GAsyncResult *result,
++             gpointer      unused)
++{
++  g_autoptr (GVariant) reply = rfkill_finish (source, result);
++
++  if (!reply)
++    g_warning ("The flight mode switch could not be turned off");
++}
++
++
++static void
++on_switches_read (GObject      *source,
++                  GAsyncResult *result,
++                  gpointer      unused)
++{
++  /* The whole switch, or only its mobile part if Wi-Fi was turned on again.
++   * Then Bluetooth, for example, stays as the user has left it. */
++  const char * const names[] = { "AirplaneMode", "WwanAirplaneMode" };
++  g_autoptr (GVariant) reply = rfkill_finish (source, result);
++  g_autoptr (GVariant) values = NULL;
++
++  if (!reply)
++    return;
++  values = g_variant_get_child_value (reply, 0);
++  for (guint i = 0; i < G_N_ELEMENTS (names); i++) {
++    gboolean on = FALSE;
++
++    if (!g_variant_lookup (values, names[i], "b", &on) || !on)
++      continue;
++    rfkill_call ("Set", g_variant_new ("(ssv)", RFKILL_NAME, names[i],
++                                       g_variant_new_boolean (FALSE)),
++                 NULL, on_switched, NULL);
++    return;
++  }
++}
++
++
++/**
++ * calls_flight_mode_end:
++ *
++ * Turn the switch of the desktop off, after the service has ended flight mode
++ * for an emergency call. Android does the same and leaves it off.
++ */
++void
++calls_flight_mode_end (void)
++{
++  rfkill_call ("GetAll", g_variant_new ("(s)", RFKILL_NAME), G_VARIANT_TYPE ("(a{sv})"),
++               on_switches_read, NULL);
++}
+diff --git a/src/calls-flight-mode.h b/src/calls-flight-mode.h
+index 50a6878..4fd1293 100644
+--- a/src/calls-flight-mode.h
++++ b/src/calls-flight-mode.h
+@@ -8,5 +8,6 @@ G_BEGIN_DECLS
+ typedef void (*CallsFlightModeFunc) (gboolean on, gpointer user_data);
+ 
+ void calls_flight_mode_read (CallsFlightModeFunc func, gpointer user_data);
++void calls_flight_mode_end  (void);
+ 
+ G_END_DECLS
+diff --git a/tests/test-mm-draft.c b/tests/test-mm-draft.c
+index 440f78a..f700791 100644
+--- a/tests/test-mm-draft.c
++++ b/tests/test-mm-draft.c
+@@ -37,6 +37,7 @@ typedef struct {
+   /* The service holds the Start until the time is over or the user hangs up. */
+   gboolean   held;
+   gboolean   emergency;
++  gboolean   away;
+   guint      hangups;
+   CallsCall *call;
+   GDBusMethodInvocation *start;
+@@ -73,6 +74,14 @@ on_create (MmGdbusModemVoice     *voice,
+   const char *paths[] = { OWN_PATH, OTHER_PATH, NULL };
+   Fixture *f = user_data;
+ 
++  if (f->away) {
++    /* No network, and none on its way: the service knows that. */
++    f->created++;
++    g_dbus_method_invocation_return_dbus_error (invocation,
++                                                "org.freedesktop.ModemManager1.Error.Core.WrongState",
++                                                "no network");
++    return TRUE;
++  }
+   if (f->created++) {
+     /* A second press is a call of its own. The fixture has no room for it. */
+     g_dbus_method_invocation_return_dbus_error (invocation, "org.example.Busy", "second");
+@@ -366,7 +375,7 @@ test_draft (gconstpointer data)
+   g_autoptr (GDBusNodeInfo) map_node = NULL;
+   Fixture f = { .refreshing = refreshing, .refused = refused,
+                 .overtaken = overtaken, .held = c->held,
+-                .emergency = c->emergency };
++                .emergency = c->emergency, .away = c->away };
+   gpointer alive = NULL;
+   gboolean expired = FALSE;
+   guint deadline, own, other, lines;
+@@ -452,10 +461,12 @@ test_draft (gconstpointer data)
+     g_test_expect_message ("CallsMMOrigin", G_LOG_LEVEL_WARNING, "*Error starting a call*");
+   calls_origin_dial (CALLS_ORIGIN (origin), c->emergency ? "112" : "fixture");
+   if (c->away) {
+-    /* The line has lost its network. The answer comes at once, and nothing
+-     * reaches the service. */
++    /* The line has lost its network. A call for help still asks the service,
++     * which may be about to get another one, and its answer is passed on. */
++    while (!expired && !f.errors)
++      g_main_context_iteration (NULL, TRUE);
+     g_assert_cmpuint (f.errors, ==, 1);
+-    g_assert_cmpuint (f.created, ==, 0);
++    g_assert_cmpuint (f.created, ==, 1);
+     goto retire;
+   }
+   if (overtaken) {

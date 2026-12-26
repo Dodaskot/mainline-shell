@@ -1,0 +1,858 @@
+From 62650f27ac46cdb813ec45366907eb9975ee5cbf Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Thu, 24 Dec 2026 17:54:35 +0100
+Subject: [PATCH 72/74] a22x: "Do not disturb" returns to the profile from
+ before
+
+The profile from before was only in the memory of one page, and a shell which
+started with "Do not disturb" took "silent" for it: the phone stayed silent for
+good. Keep it in GSettings until it is back. Who chose "silent" before keeps
+it, and so does who picks a profile in the meantime. What shows no banner does
+not light the screen either, but alarms and warnings of cell broadcasts do both.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ data/mobi.phosh.shell.gschema.xml   |  10 +
+ src/feedback-manager.c              | 103 +++++++++
+ src/feedback-status-page.c          |  29 +--
+ src/notifications/notification.c    |  18 ++
+ src/notifications/notification.h    |   1 +
+ src/notifications/notify-feedback.c |  15 +-
+ src/notifications/notify-manager.c  |   6 +-
+ tests/meson.build                   |  16 ++
+ tests/test-feedback-manager.c       | 321 ++++++++++++++++++++++++++++
+ tests/test-notify-feedback.c        |  21 ++
+ tests/test-notify-manager.c         |  41 ++++
+ 11 files changed, 544 insertions(+), 37 deletions(-)
+ create mode 100644 tests/test-feedback-manager.c
+
+diff --git a/data/mobi.phosh.shell.gschema.xml b/data/mobi.phosh.shell.gschema.xml
+index 7da04d4..e2e0665 100644
+--- a/data/mobi.phosh.shell.gschema.xml
++++ b/data/mobi.phosh.shell.gschema.xml
+@@ -77,6 +77,16 @@
+       </description>
+     </key>
+ 
++    <key name="do-not-disturb-restore" type="s">
++      <default>''</default>
++      <summary>Feedback profile to return to after "Do not disturb"</summary>
++      <description>
++        Kept by the shell itself while "Do not disturb" is on, so that a
++        restart does not leave the phone silent. Empty while it is off. A
++        dash means that the user chose a profile in the meantime.
++      </description>
++    </key>
++
+     <key name="quick-silent" type="b">
+       <default>false</default>
+       <summary>Allow to quickly silence the device</summary>
+diff --git a/src/feedback-manager.c b/src/feedback-manager.c
+index d1af985..1e393d5 100644
+--- a/src/feedback-manager.c
++++ b/src/feedback-manager.c
+@@ -11,9 +11,11 @@
+ #include "phosh-config.h"
+ 
+ #include "feedback-manager.h"
++#include "notifications/notify-manager.h"
+ #include "shell-priv.h"
+ #include "util.h"
+ 
++#include <gmobile.h>
+ #include <libfeedback.h>
+ 
+ /**
+@@ -22,6 +24,9 @@
+  * Sends and configures user feedback
+  */
+ 
++#define KEY_RESTORE "do-not-disturb-restore"
++#define PROFILE_CHOSEN "-"
++
+ #define PHOSH_FEEDBACK_ICON_FULL "preferences-system-notifications-symbolic"
+ #define PHOSH_FEEDBACK_ICON_QUIET "feedback-quiet-symbolic"
+ #define PHOSH_FEEDBACK_ICON_SILENT "notifications-disabled-symbolic"
+@@ -42,6 +47,14 @@ struct _PhoshFeedbackManager {
+   const char *icon_name;
+   gboolean    inited;
+ 
++  /* Do not disturb */
++  gboolean    do_not_disturb;
++  gboolean    silenced;
++  const char *asked;     /* our last profile, until feedbackd has it */
++  guint       asked_id;
++  GSettings  *notifications;
++  GSettings  *settings;
++
+   /* signal emission hooks */
+   gulong      button_clicked_hook_id;
+   gulong      row_activated_hook_id;
+@@ -117,12 +130,89 @@ phosh_feedback_manager_update (PhoshFeedbackManager *self)
+ }
+ 
+ 
++static void
++set_restore_profile (PhoshFeedbackManager *self, const char *profile)
++{
++  g_settings_set_string (self->settings, KEY_RESTORE, profile);
++  /* On disk before the phone is silent: a crash must not make it stay so. */
++  g_settings_sync ();
++}
++
++
++/* "Do not disturb" is the switch for the banners and the silent profile. What
++ * was there before is in the settings, so the end of it can come after any
++ * number of restarts. The profile of someone who chose another one in the
++ * meantime, or who had chosen silence before, is left alone. */
++static void
++on_not_answered (gpointer data)
++{
++  PhoshFeedbackManager *self = PHOSH_FEEDBACK_MANAGER (data);
++
++  self->asked_id = 0;
++  self->asked = NULL;
++}
++
++
++static void
++ask_for_profile (PhoshFeedbackManager *self, const char *profile)
++{
++  self->asked = g_intern_string (profile);
++  self->asked_id = g_timeout_add_seconds_once (3, on_not_answered, self);
++  phosh_feedback_manager_set_profile (self, self->asked);
++}
++
++
++static void
++update_do_not_disturb (PhoshFeedbackManager *self)
++{
++  g_autofree char *restore = g_settings_get_string (self->settings, KEY_RESTORE);
++  gboolean silent = !g_strcmp0 (self->profile, "silent");
++
++  self->do_not_disturb = !g_settings_get_boolean (self->notifications,
++                                                  PHOSH_NOTIFICATIONS_KEY_SHOW_BANNERS);
++  /* feedbackd is not there yet, or has not done the last thing. The change of
++   * the profile comes back here. */
++  if (gm_str_is_null_or_empty (self->profile) || self->asked)
++    return;
++
++  if (!self->do_not_disturb) {
++    self->silenced = FALSE;
++    if (gm_str_is_null_or_empty (restore))
++      return;
++    if (silent && !g_str_equal (restore, PROFILE_CHOSEN) && !g_str_equal (restore, "silent"))
++      ask_for_profile (self, restore);
++    set_restore_profile (self, "");
++    return;
++  }
++
++  if (g_str_equal (restore, PROFILE_CHOSEN))
++    return;
++  if (self->silenced && !silent) {
++    /* The user wants to hear something again */
++    set_restore_profile (self, PROFILE_CHOSEN);
++    return;
++  }
++  if (gm_str_is_null_or_empty (restore))
++    set_restore_profile (self, self->profile);
++  self->silenced = silent;
++  if (!silent)
++    ask_for_profile (self, "silent");
++}
++
++
+ static void
+ on_profile_changed (PhoshFeedbackManager *self, GParamSpec *psepc, LfbGdbusFeedback *proxy)
+ {
+   g_return_if_fail (PHOSH_IS_FEEDBACK_MANAGER (self));
+ 
+   phosh_feedback_manager_update (self);
++  if (self->asked) {
++    if (g_strcmp0 (self->profile, self->asked))
++      return;
++    self->asked = NULL;
++    g_clear_handle_id (&self->asked_id, g_source_remove);
++  }
++  update_do_not_disturb (self);
+ }
+ 
+ 
+@@ -163,6 +253,13 @@ phosh_feedback_manager_constructed (GObject *object)
+                             (GCallback)on_profile_changed,
+                             self);
+   phosh_feedback_manager_update (self);
++
++  g_signal_connect_object (self->notifications,
++                           "changed::" PHOSH_NOTIFICATIONS_KEY_SHOW_BANNERS,
++                           G_CALLBACK (update_do_not_disturb),
++                           self,
++                           G_CONNECT_SWAPPED);
++  update_do_not_disturb (self);
+ }
+ 
+ 
+@@ -209,6 +306,10 @@ phosh_feedback_manager_finalize (GObject *object)
+     self->inited = FALSE;
+   }
+ 
++  g_clear_handle_id (&self->asked_id, g_source_remove);
++  g_clear_object (&self->notifications);
++  g_clear_object (&self->settings);
++
+   clear_hook (&self->button_clicked_hook_id, "clicked", GTK_TYPE_BUTTON);
+   clear_hook (&self->row_activated_hook_id, "row-activated", GTK_TYPE_LIST_BOX);
+   clear_hook (&self->long_press_hook_id, "pressed", GTK_TYPE_GESTURE_LONG_PRESS);
+@@ -263,6 +364,8 @@ static void
+ phosh_feedback_manager_init (PhoshFeedbackManager *self)
+ {
+   self->icon_name = PHOSH_FEEDBACK_ICON_FULL;
++  self->notifications = g_settings_new (PHOSH_NOTIFICATIONS_SCHEMA_ID);
++  self->settings = g_settings_new ("mobi.phosh.shell");
+ }
+ 
+ 
+diff --git a/src/feedback-status-page.c b/src/feedback-status-page.c
+index 34212c8..6428096 100644
+--- a/src/feedback-status-page.c
++++ b/src/feedback-status-page.c
+@@ -11,9 +11,7 @@
+ #include "phosh-config.h"
+ 
+ #include "feedback-status-page.h"
+-#include "feedback-manager.h"
+ #include "notifications/notify-manager.h"
+-#include "shell-priv.h"
+ 
+ /**
+  * Phosh_feedback_status_page:
+@@ -34,7 +32,6 @@ struct _PhoshFeedbackStatusPage {
+   GtkSwitch      *dnd_switch;
+   GtkImage       *icon;
+   gboolean        do_not_disturb;
+-  char           *prev_profile;
+ };
+ G_DEFINE_TYPE (PhoshFeedbackStatusPage, phosh_feedback_status_page, PHOSH_TYPE_STATUS_PAGE)
+ 
+@@ -56,25 +53,13 @@ dnd_to_icon_name (GBinding     *binding,
+ static void
+ set_do_not_disturb (PhoshFeedbackStatusPage *self, gboolean do_not_disturb)
+ {
+-  PhoshFeedbackManager *manager = phosh_shell_get_feedback_manager (phosh_shell_get_default ());
+-
+   if (self->do_not_disturb == do_not_disturb)
+     return;
+ 
+   g_debug ("Do not disturb: %d", do_not_disturb);
++  /* The feedback manager follows the setting to which this is bound */
+   self->do_not_disturb = do_not_disturb;
+ 
+-  if (self->do_not_disturb) {
+-    g_free (self->prev_profile);
+-    self->prev_profile = g_strdup (phosh_feedback_manager_get_profile (manager));
+-    phosh_feedback_manager_set_profile (manager, "silent");
+-  } else {
+-    /* Restore previous profile only if user didn't change it in between */
+-    if (g_str_equal (phosh_feedback_manager_get_profile (manager), "silent") &&
+-        self->prev_profile)
+-      phosh_feedback_manager_set_profile (manager, self->prev_profile);
+-  }
+-
+   g_object_notify_by_pspec (G_OBJECT (self), props[PROP_DO_NOT_DISTURB]);
+   g_signal_emit_by_name (self, "done", NULL);
+ }
+@@ -126,24 +111,12 @@ phosh_feedback_status_page_get_property (GObject    *object,
+ }
+ 
+ 
+-static void
+-phosh_feedback_status_page_finalize (GObject *object)
+-{
+-  PhoshFeedbackStatusPage *self = PHOSH_FEEDBACK_STATUS_PAGE (object);
+-
+-  g_clear_pointer (&self->prev_profile, g_free);
+-
+-  G_OBJECT_CLASS (phosh_feedback_status_page_parent_class)->finalize (object);
+-}
+-
+-
+ static void
+ phosh_feedback_status_page_class_init (PhoshFeedbackStatusPageClass *klass)
+ {
+   GObjectClass *object_class = G_OBJECT_CLASS (klass);
+   GtkWidgetClass *widget_class = GTK_WIDGET_CLASS (klass);
+ 
+-  object_class->finalize = phosh_feedback_status_page_finalize;
+   object_class->get_property = phosh_feedback_status_page_get_property;
+   object_class->set_property = phosh_feedback_status_page_set_property;
+ 
+diff --git a/src/notifications/notification.c b/src/notifications/notification.c
+index 1fe5631..1772acf 100644
+--- a/src/notifications/notification.c
++++ b/src/notifications/notification.c
+@@ -1132,3 +1132,21 @@ phosh_notification_do_action (PhoshNotification *self, guint id, const char *act
+ 
+   PHOSH_NOTIFICATION_GET_CLASS (self)->do_action (self, id, action);
+ }
++
++/**
++ * phosh_notification_is_pressing:
++ * @self: The notification
++ *
++ * An alarm has to be stopped and a warning to be read, also with "Do not
++ * disturb". The same as in GNOME Shell.
++ *
++ * Returns: %TRUE if the notification does not wait
++ */
++gboolean
++phosh_notification_is_pressing (PhoshNotification *self)
++{
++  g_return_val_if_fail (PHOSH_IS_NOTIFICATION (self), FALSE);
++
++  return phosh_notification_get_urgency (self) == PHOSH_NOTIFICATION_URGENCY_CRITICAL ||
++         g_str_has_prefix (phosh_notification_get_category (self) ?: "", "x-phosh-cellbroadcast.");
++}
+diff --git a/src/notifications/notification.h b/src/notifications/notification.h
+index 54864e2..fb7c5f8 100644
+--- a/src/notifications/notification.h
++++ b/src/notifications/notification.h
+@@ -129,5 +129,6 @@ void                      phosh_notification_close         (PhoshNotification
+ void                     phosh_notification_do_action      (PhoshNotification        *notification,
+                                                             guint                     id,
+                                                             const char               *action);
++gboolean                 phosh_notification_is_pressing    (PhoshNotification        *self);
+ 
+ G_END_DECLS
+diff --git a/src/notifications/notify-feedback.c b/src/notifications/notify-feedback.c
+index ee4cc5e..38f4b6c 100644
+--- a/src/notifications/notify-feedback.c
++++ b/src/notifications/notify-feedback.c
+@@ -13,6 +13,7 @@
+ #include "shell-priv.h"
+ #include "notify-feedback.h"
+ #include "notification-source.h"
++#include "notify-manager.h"
+ #include "util.h"
+ 
+ #include <libfeedback.h>
+@@ -44,6 +45,7 @@ struct _PhoshNotifyFeedback {
+   PhoshNotificationList        *list;
+ 
+   GSettings                    *settings;
++  GSettings                    *banners; /* off: "Do not disturb" */
+   PhoshNotifyScreenWakeupFlags  wakeup_flags;
+   GStrv                         wakeup_categories;
+   PhoshNotificationUrgency      wakeup_min_urgency;
+@@ -141,11 +143,6 @@ maybe_wakeup_screen (PhoshNotifyFeedback *self, PhoshNotificationSource *source,
+ {
+   g_return_if_fail (num > 0);
+ 
+-  if (self->wakeup_flags & PHOSH_NOTIFY_SCREEN_WAKEUP_FLAG_ANY) {
+-    phosh_shell_activate_action (phosh_shell_get_default (), "screensaver.wakeup-screen", NULL);
+-    return;
+-  }
+-
+   for (int i = 0; i < num; i++) {
+     g_autoptr (PhoshNotification) noti = g_list_model_get_item (G_LIST_MODEL (source), position + i);
+     gboolean wakeup;
+@@ -403,6 +400,7 @@ phosh_notify_feedback_dispose (GObject *object)
+   PhoshNotifyFeedback *self = PHOSH_NOTIFY_FEEDBACK (object);
+ 
+   g_clear_object (&self->settings);
++  g_clear_object (&self->banners);
+ 
+   if (self->inactive_event && self->active_event) {
+     end_notify_feedback (self);
+@@ -449,6 +447,7 @@ static void
+ phosh_notify_feedback_init (PhoshNotifyFeedback *self)
+ {
+   self->settings = g_settings_new ("mobi.phosh.shell.notifications");
++  self->banners = g_settings_new (PHOSH_NOTIFICATIONS_SCHEMA_ID);
+ 
+   g_signal_connect_swapped (self->settings, "changed", G_CALLBACK (on_settings_changed), self);
+   on_settings_changed (self, NULL, self->settings);
+@@ -482,7 +481,11 @@ phosh_notify_feedback_check_screen_wakeup (PhoshNotifyFeedback *self,
+ 
+   g_return_val_if_fail (PHOSH_IS_NOTIFICATION (notification), FALSE);
+ 
+-  /* Also apply the existing "any" setting for a single replacement. */
++  /* "Do not disturb": what does not show up does not light the screen either */
++  if (!g_settings_get_boolean (self->banners, PHOSH_NOTIFICATIONS_KEY_SHOW_BANNERS) &&
++      !phosh_notification_is_pressing (notification))
++    return FALSE;
++
+   if (self->wakeup_flags & PHOSH_NOTIFY_SCREEN_WAKEUP_FLAG_ANY)
+     return TRUE;
+ 
+diff --git a/src/notifications/notify-manager.c b/src/notifications/notify-manager.c
+index c423ee1..29ee88d 100644
+--- a/src/notifications/notify-manager.c
++++ b/src/notifications/notify-manager.c
+@@ -944,12 +944,12 @@ phosh_notify_manager_get_show_notification_banner (PhoshNotifyManager *self,
+ 
+   g_return_val_if_fail (PHOSH_IS_NOTIFY_MANAGER (self), FALSE);
+ 
++  if (phosh_notification_is_pressing (notification))
++    return TRUE;
++
+   if (!self->show_banners)
+     return FALSE;
+ 
+-  if (phosh_notification_get_urgency (notification) == PHOSH_NOTIFICATION_URGENCY_CRITICAL)
+-    return TRUE;
+-
+   app_info = phosh_notification_get_app_info (notification);
+   if (!app_info)
+     return TRUE;
+diff --git a/tests/meson.build b/tests/meson.build
+index cb9e65c..b384eda 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -295,6 +295,22 @@ test(
+   suite: ['unit'],
+ )
+ 
++t = executable(
++  'test-feedback-manager',
++  'test-feedback-manager.c',
++  c_args: test_cflags,
++  pie: true,
++  link_args: test_link_args,
++  dependencies: [phosh_static_lib_dep, testlib_dep],
++)
++test(
++  'feedback-manager',
++  t,
++  env: test_env_unit,
++  depends: [compiled_schemas],
++  suite: ['unit'],
++)
++
+ t = executable(
+   'test-hotspot-start',
+   'test-hotspot-start.c',
+diff --git a/tests/test-feedback-manager.c b/tests/test-feedback-manager.c
+new file mode 100644
+index 0000000..5741552
+--- /dev/null
++++ b/tests/test-feedback-manager.c
+@@ -0,0 +1,321 @@
++/*
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * "Do not disturb" and the profile of the phone, with a feedbackd on a
++ * private bus. It has a thread of its own: libfeedback waits for it.
++ */
++
++#include "phosh-config.h"
++
++#include "feedback-manager.h"
++#include "notifications/notify-manager.h"
++
++#define NAME "org.sigxcpu.Feedback"
++#define PATH "/org/sigxcpu/Feedback"
++
++static const char xml[] =
++  "<node><interface name='" NAME "'>"
++  "<property name='Profile' type='s' access='readwrite'/></interface></node>";
++
++typedef struct {
++  GTestDBus            *daemon;
++  GDBusConnection      *bus;
++  GThread              *thread;
++  GMainLoop            *loop;
++  char                 *profile;
++  GMutex                lock;
++  gboolean              ready;
++  GSettings            *notifications;
++  PhoshFeedbackManager *manager;
++} Fixture;
++
++
++static GVariant *
++on_get (GDBusConnection *bus, const char *sender, const char *path, const char *interface,
++        const char *name, GError **error, gpointer data)
++{
++  Fixture *f = data;
++  g_autoptr (GMutexLocker) locker = g_mutex_locker_new (&f->lock);
++
++  return g_variant_new_string (f->profile);
++}
++
++
++static void
++change (Fixture *f, const char *profile)
++{
++  GVariantBuilder changed;
++
++  g_mutex_lock (&f->lock);
++  g_set_str (&f->profile, profile);
++  g_mutex_unlock (&f->lock);
++  g_variant_builder_init (&changed, G_VARIANT_TYPE_VARDICT);
++  g_variant_builder_add (&changed, "{sv}", "Profile", g_variant_new_string (profile));
++  g_dbus_connection_emit_signal (f->bus, NULL, PATH, "org.freedesktop.DBus.Properties",
++                                 "PropertiesChanged",
++                                 g_variant_new ("(sa{sv}as)", NAME, &changed, NULL), NULL);
++}
++
++
++static gboolean
++on_set (GDBusConnection *bus, const char *sender, const char *path, const char *interface,
++        const char *name, GVariant *value, GError **error, gpointer data)
++{
++  /* A slow phone */
++  g_usleep (30000);
++  change (data, g_variant_get_string (value, NULL));
++  return TRUE;
++}
++
++
++static gpointer
++serve (gpointer data)
++{
++  static const GDBusInterfaceVTable vtable = { NULL, on_get, on_set, { 0 } };
++  Fixture *f = data;
++  g_autoptr (GMainContext) context = g_main_context_new ();
++  g_autoptr (GDBusNodeInfo) node = g_dbus_node_info_new_for_xml (xml, NULL);
++  g_autoptr (GError) err = NULL;
++  g_autoptr (GVariant) reply = NULL;
++
++  g_main_context_push_thread_default (context);
++  f->loop = g_main_loop_new (context, FALSE);
++  f->bus = g_dbus_connection_new_for_address_sync (g_test_dbus_get_bus_address (f->daemon),
++                                                   G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT |
++                                                   G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION,
++                                                   NULL, NULL, &err);
++  g_assert_no_error (err);
++  g_dbus_connection_register_object (f->bus, PATH, node->interfaces[0], &vtable, f, NULL, &err);
++  g_assert_no_error (err);
++  reply = g_dbus_connection_call_sync (f->bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
++                                       "org.freedesktop.DBus", "RequestName",
++                                       g_variant_new ("(su)", NAME, 0), NULL,
++                                       G_DBUS_CALL_FLAGS_NONE, -1, NULL, &err);
++  g_assert_no_error (err);
++  g_atomic_int_set (&f->ready, TRUE);
++  g_main_loop_run (f->loop);
++  g_main_context_pop_thread_default (context);
++  return NULL;
++}
++
++
++static void
++drain (guint milliseconds)
++{
++  gint64 deadline = g_get_monotonic_time () + 1000 * milliseconds;
++
++  do {
++    g_main_context_iteration (NULL, FALSE);
++    g_usleep (1000);
++  } while (g_get_monotonic_time () < deadline);
++}
++
++
++static void
++start (Fixture *f)
++{
++  f->manager = phosh_feedback_manager_new ();
++  drain (200);
++}
++
++
++/* Nothing is put in order at the end: the same as a crash. */
++static void
++stop (Fixture *f)
++{
++  g_assert_finalize_object (f->manager);
++}
++
++
++static void
++setup (Fixture *f, gconstpointer unused)
++{
++  f->daemon = g_test_dbus_new (G_TEST_DBUS_NONE);
++  g_test_dbus_up (f->daemon);
++  f->profile = g_strdup ("full");
++  f->thread = g_thread_new ("feedbackd", serve, f);
++  while (!g_atomic_int_get (&f->ready))
++    g_usleep (1000);
++  f->notifications = g_settings_new (PHOSH_NOTIFICATIONS_SCHEMA_ID);
++  start (f);
++}
++
++
++static void
++teardown (Fixture *f, gconstpointer unused)
++{
++  g_autoptr (GSettings) shell = g_settings_new ("mobi.phosh.shell");
++
++  stop (f);
++  g_settings_reset (f->notifications, PHOSH_NOTIFICATIONS_KEY_SHOW_BANNERS);
++  g_settings_reset (shell, "do-not-disturb-restore");
++  g_main_loop_quit (f->loop);
++  g_thread_join (f->thread);
++  g_dbus_connection_close_sync (f->bus, NULL, NULL);
++  g_object_unref (f->bus);
++  g_main_loop_unref (f->loop);
++  g_object_unref (f->notifications);
++  g_free (f->profile);
++  drain (50);
++  g_test_dbus_down (f->daemon);
++  g_object_unref (f->daemon);
++}
++
++
++static void
++quiet (Fixture *f, gboolean on, guint milliseconds)
++{
++  g_settings_set_boolean (f->notifications, PHOSH_NOTIFICATIONS_KEY_SHOW_BANNERS, !on);
++  drain (milliseconds);
++}
++
++
++static void
++user (Fixture *f, const char *profile)
++{
++  change (f, profile);
++  drain (100);
++}
++
++
++static void
++check (Fixture *f, const char *profile)
++{
++  g_autoptr (GMutexLocker) locker = g_mutex_locker_new (&f->lock);
++
++  g_assert_cmpstr (f->profile, ==, profile);
++  g_assert_cmpstr (phosh_feedback_manager_get_profile (f->manager), ==, profile);
++}
++
++
++static void
++test_simple (Fixture *f, gconstpointer unused)
++{
++  static const char *profiles[] = { "full", "quiet", "silent" };
++
++  for (guint i = 0; i < G_N_ELEMENTS (profiles); i++) {
++    user (f, profiles[i]);
++    quiet (f, TRUE, 200);
++    check (f, "silent");
++    quiet (f, FALSE, 200);
++    /* Silence which was there before stays. */
++    check (f, profiles[i]);
++  }
++}
++
++
++static void
++test_restart (Fixture *f, gconstpointer unused)
++{
++  user (f, "quiet");
++  quiet (f, TRUE, 200);
++  /* Twice: the second start finds the silent profile and must not keep it. */
++  for (guint i = 0; i < 2; i++) {
++    stop (f);
++    start (f);
++    check (f, "silent");
++  }
++  quiet (f, FALSE, 200);
++  check (f, "quiet");
++
++  /* Turned off while the shell was not there. */
++  quiet (f, TRUE, 200);
++  stop (f);
++  quiet (f, FALSE, 50);
++  start (f);
++  check (f, "quiet");
++
++  /* Turned on while it was not there. */
++  stop (f);
++  quiet (f, TRUE, 50);
++  start (f);
++  check (f, "silent");
++  quiet (f, FALSE, 200);
++  check (f, "quiet");
++}
++
++
++static void
++test_crash (Fixture *f, gconstpointer unused)
++{
++  /* Right after the switch, before feedbackd has the profile */
++  quiet (f, TRUE, 0);
++  stop (f);
++  user (f, "full");
++  start (f);
++  check (f, "silent");
++  quiet (f, FALSE, 200);
++  check (f, "full");
++}
++
++
++static void
++test_choice (Fixture *f, gconstpointer unused)
++{
++  /* Another profile in the middle stays. */
++  quiet (f, TRUE, 200);
++  user (f, "quiet");
++  stop (f);
++  start (f);
++  check (f, "quiet");
++  quiet (f, FALSE, 200);
++  check (f, "quiet");
++
++  /* Chosen silence stays as well, also over a restart. */
++  user (f, "full");
++  quiet (f, TRUE, 200);
++  user (f, "full");
++  user (f, "silent");
++  stop (f);
++  start (f);
++  quiet (f, FALSE, 200);
++  check (f, "silent");
++
++  /* Both while the shell was not there: a profile and the end. */
++  user (f, "full");
++  quiet (f, TRUE, 200);
++  stop (f);
++  user (f, "quiet");
++  quiet (f, FALSE, 50);
++  start (f);
++  check (f, "quiet");
++
++  /* It is over: the next time counts anew. */
++  user (f, "full");
++  quiet (f, TRUE, 200);
++  quiet (f, FALSE, 200);
++  check (f, "full");
++}
++
++
++static void
++test_hurry (Fixture *f, gconstpointer unused)
++{
++  for (guint i = 0; i < 6; i++)
++    quiet (f, i % 2 == 0, i % 3);
++  drain (500);
++  check (f, "full");
++  for (guint i = 0; i < 7; i++)
++    quiet (f, i % 2 == 0, i % 3);
++  drain (500);
++  check (f, "silent");
++  quiet (f, FALSE, 200);
++  check (f, "full");
++}
++
++
++int
++main (int argc, char *argv[])
++{
++  gtk_test_init (&argc, &argv, NULL);
++
++#define ADD(name) \
++  g_test_add ("/phosh/feedback-manager/dnd/" #name, Fixture, NULL, setup, test_ ## name, teardown)
++  ADD (simple);
++  ADD (restart);
++  ADD (crash);
++  ADD (choice);
++  ADD (hurry);
++
++  return g_test_run ();
++}
+diff --git a/tests/test-notify-feedback.c b/tests/test-notify-feedback.c
+index 0bee02a..9587251 100644
+--- a/tests/test-notify-feedback.c
++++ b/tests/test-notify-feedback.c
+@@ -21,6 +21,7 @@ test_phosh_notify_feedback_screen_wakeup (void)
+   g_autoptr (PhoshNotificationList) list = phosh_notification_list_new ();
+   g_autoptr (PhoshNotifyFeedback) notify_feedback = phosh_notify_feedback_new (list);
+   g_autoptr (GSettings) settings = g_settings_new ("mobi.phosh.shell.notifications");
++  g_autoptr (GSettings) banners = g_settings_new ("org.gnome.desktop.notifications");
+ 
+   info = G_APP_INFO (g_desktop_app_info_new ("demo.app.Second.desktop"));
+ 
+@@ -75,6 +76,26 @@ test_phosh_notify_feedback_screen_wakeup (void)
+   /* Exact match with specific and config has specific too */
+   phosh_notification_set_category  (noti, "foo.bar");
+   g_assert_true (phosh_notify_feedback_check_screen_wakeup (notify_feedback, noti));
++
++  /* "Do not disturb" keeps the screen dark, whatever wakes it otherwise */
++  g_settings_set_boolean (banners, "show-banners", FALSE);
++  g_assert_false (phosh_notify_feedback_check_screen_wakeup (notify_feedback, noti));
++  g_settings_set_flags (settings, "wakeup-screen-triggers", PHOSH_NOTIFY_SCREEN_WAKEUP_FLAG_ANY);
++  phosh_notification_set_category (noti, "x-phosh.sms.received");
++  g_assert_false (phosh_notify_feedback_check_screen_wakeup (notify_feedback, noti));
++  phosh_notification_set_category (noti, "call.unanswered");
++  g_assert_false (phosh_notify_feedback_check_screen_wakeup (notify_feedback, noti));
++
++  /* Not for a warning and not for an alarm */
++  phosh_notification_set_category (noti, "x-phosh-cellbroadcast.emergency");
++  g_assert_true (phosh_notify_feedback_check_screen_wakeup (notify_feedback, noti));
++  phosh_notification_set_category (noti, NULL);
++  phosh_notification_set_urgency (noti, PHOSH_NOTIFICATION_URGENCY_CRITICAL);
++  g_assert_true (phosh_notify_feedback_check_screen_wakeup (notify_feedback, noti));
++
++  phosh_notification_set_urgency (noti, PHOSH_NOTIFICATION_URGENCY_LOW);
++  g_settings_set_boolean (banners, "show-banners", TRUE);
++  g_assert_true (phosh_notify_feedback_check_screen_wakeup (notify_feedback, noti));
+ }
+ 
+ 
+diff --git a/tests/test-notify-manager.c b/tests/test-notify-manager.c
+index cc1f82d..390a80c 100644
+--- a/tests/test-notify-manager.c
++++ b/tests/test-notify-manager.c
+@@ -149,6 +149,44 @@ test_phosh_notify_manager_server_notify (PhoshTestFullShellFixture *fixture, gco
+ }
+ 
+ 
++static gboolean
++shows (PhoshNotifyManager *nm, PhoshNotificationUrgency urgency, const char *category)
++{
++  g_autoptr (GDateTime) now = g_date_time_new_now_local ();
++  g_autoptr (PhoshNotification) noti = phosh_notification_new (0, "test", NULL, "Hey", "Testing", NULL, NULL, urgency,
++                                                               NULL, FALSE, FALSE, category, NULL, now);
++
++  return phosh_notify_manager_get_show_notification_banner (nm, noti);
++}
++
++
++static void
++test_phosh_notify_manager_do_not_disturb (PhoshTestFullShellFixture *fixture, gconstpointer unused)
++{
++  g_autoptr (GSettings) settings = g_settings_new (PHOSH_NOTIFICATIONS_SCHEMA_ID);
++  PhoshNotifyManager *nm;
++  int tries = 100;
++
++  g_assert_nonnull (g_async_queue_timeout_pop (fixture->queue, POP_TIMEOUT));
++  nm = phosh_notify_manager_get_default ();
++
++  g_assert_true (shows (nm, PHOSH_NOTIFICATION_URGENCY_NORMAL, "x-phosh.sms.received"));
++
++  g_settings_set_boolean (settings, PHOSH_NOTIFICATIONS_KEY_SHOW_BANNERS, FALSE);
++  while (phosh_notify_manager_get_show_banners (nm) && tries--)
++    g_usleep (20000);
++  g_assert_false (phosh_notify_manager_get_show_banners (nm));
++
++  g_assert_false (shows (nm, PHOSH_NOTIFICATION_URGENCY_NORMAL, "x-phosh.sms.received"));
++  g_assert_false (shows (nm, PHOSH_NOTIFICATION_URGENCY_NORMAL, "call.unanswered"));
++  g_assert_false (shows (nm, PHOSH_NOTIFICATION_URGENCY_NORMAL, NULL));
++  g_assert_true (shows (nm, PHOSH_NOTIFICATION_URGENCY_CRITICAL, NULL));
++  g_assert_true (shows (nm, PHOSH_NOTIFICATION_URGENCY_NORMAL, "x-phosh-cellbroadcast.emergency"));
++
++  g_settings_reset (settings, PHOSH_NOTIFICATIONS_KEY_SHOW_BANNERS);
++}
++
++
+ int
+ main (int argc, char *argv[])
+ {
+@@ -167,6 +205,9 @@ main (int argc, char *argv[])
+   PHOSH_FULL_SHELL_TEST_ADD ("/phosh/dbus/notify-manager/notify",
+                              cfg,
+                              test_phosh_notify_manager_server_notify);
++  PHOSH_FULL_SHELL_TEST_ADD ("/phosh/dbus/notify-manager/do-not-disturb",
++                             cfg,
++                             test_phosh_notify_manager_do_not_disturb);
+ 
+   return g_test_run ();
+ }

@@ -1,0 +1,104 @@
+--- a/plugins/provider/mm/calls-mm-origin.c
++++ b/plugins/provider/mm/calls-mm-origin.c
+@@ -700,6 +700,35 @@
+ }
+
+
++/* An explicit per-call decision supersedes the older profile flag. Once
++ * observed, an invalidated property must not restore the legacy action. */
++static const char *
++waiting_leg_state (CallsMMOrigin *self,
++                   GSimpleAction *leg,
++                   GVariant      *allowed,
++                   gboolean       managed,
++                   gsize          count)
++{
++  g_autofree char *epoch = NULL;
++
++  if (!managed)
++    return "pending";
++  if (!g_object_get_data (G_OBJECT (leg), "calls-waiting-capability"))
++    return count == 2 ? "wait" : "pending";
++  if (!allowed || !g_variant_is_of_type (allowed, G_VARIANT_TYPE_BOOLEAN) ||
++      !g_variant_get_boolean (allowed) || !self->authority ||
++      self->authority->pending || !self->authority_epoch)
++    return "pending";
++
++  epoch = line_authority_key (self->authority, self->authority->modem, LINE_EPOCH);
++  if (g_strcmp0 (epoch, self->authority_epoch))
++    return "pending";
++  if (count == 1)
++    return "ring";
++  return count == 2 ? "wait-ready" : "pending";
++}
++
++
+ /* Refresh on either MM signal order. Never infer waiting from the number
+  * of pages. The cached state, direction, current voice roster and owner
+  * must all agree. A22xCanHold applies only to SetHeld, not to Accept. */
+@@ -730,12 +759,16 @@
+     GSimpleAction *leg = g_object_get_data (G_OBJECT (call), "calls-a22x-leg");
+     GSimpleAction *hold = g_object_get_data (G_OBJECT (call), "calls-set-held");
+     MMCall *proxy = g_object_get_data (G_OBJECT (call), "calls-a22x-proxy");
++    g_autoptr (GVariant) allowed =
++      g_dbus_proxy_get_cached_property (G_DBUS_PROXY (proxy), "A22xCanAcceptWaiting");
+     const char *state = "checking";
+     gboolean managed = hold && management &&
+                        g_variant_is_of_type (management, G_VARIANT_TYPE_BOOLEAN) &&
+                        g_variant_get_boolean (management);
+     g_autofree char *owner = g_dbus_proxy_get_name_owner (G_DBUS_PROXY (proxy));
+
++    if (allowed)
++      g_object_set_data (G_OBJECT (leg), "calls-waiting-capability", GINT_TO_POINTER (TRUE));
+     if (current && !g_strcmp0 (self->owner, owner) &&
+         paths && g_strv_contains (paths, mm_call_get_path (proxy))) {
+       MMCallState mm = mm_call_get_state (proxy);
+@@ -746,7 +779,7 @@
+         if (mm == MM_CALL_STATE_RINGING_IN)
+           state = count == 1 ? "ring" : "pending";
+         else if (mm == MM_CALL_STATE_WAITING)
+-          state = managed && count == 2 ? "wait" : "pending";
++          state = waiting_leg_state (self, leg, allowed, managed, count);
+       } else if (mm == MM_CALL_STATE_ACTIVE && visible == CALLS_CALL_STATE_ACTIVE) {
+         state = "active";
+       } else if (mm == MM_CALL_STATE_HELD && visible == CALLS_CALL_STATE_HELD) {
+@@ -1436,6 +1469,7 @@
+   }
+   if (!self->authority_epoch)
+     self->authority_epoch = g_steal_pointer (&epoch);
++  refresh_legs (self);
+   g_object_notify (object, "name");
+ }
+
+--- a/src/calls-ui-call-data.c
++++ b/src/calls-ui-call-data.c
+@@ -298,10 +298,17 @@
+   if (!peer_leg || !same_live_origin (self, peer, &different))
+     return different ? "other" : "busy";
+
+-  if (self->state == CUI_CALL_STATE_INCOMING && g_str_equal (state, "wait") &&
+-      peer->state == CUI_CALL_STATE_ACTIVE &&
+-      g_str_equal (g_variant_get_string (peer_leg, NULL), "active"))
+-    return "wait";
++  if (self->state == CUI_CALL_STATE_INCOMING &&
++      (g_str_equal (state, "wait") || g_str_equal (state, "wait-ready"))) {
++    if (peer->state == CUI_CALL_STATE_ACTIVE &&
++        g_str_equal (g_variant_get_string (peer_leg, NULL), "active"))
++      return "wait";
++    /* A held peer needs no further hold. Only a current per-call
++     * capability allows a plain answer while this peer remains held. */
++    if (g_str_equal (state, "wait-ready") && peer->state == CUI_CALL_STATE_HELD &&
++        g_str_equal (g_variant_get_string (peer_leg, NULL), "held"))
++      return "ring";
++  }
+   if ((self->state == CUI_CALL_STATE_ACTIVE && g_str_equal (state, "active") &&
+        peer->state == CUI_CALL_STATE_HELD &&
+        g_str_equal (g_variant_get_string (peer_leg, NULL), "held")) ||
+@@ -395,6 +402,7 @@
+            self->state == CUI_CALL_STATE_INCOMING &&
+            (g_str_equal (g_variant_get_string (leg, NULL), "ring") ||
+             g_str_equal (g_variant_get_string (leg, NULL), "wait") ||
++            g_str_equal (g_variant_get_string (leg, NULL), "wait-ready") ||
+             g_str_equal (g_variant_get_string (leg, NULL), "pending"))) {
+     g_autoptr (GList) calls = calls_manager_get_calls (calls_manager_get_default ());
+     gboolean route, keep;

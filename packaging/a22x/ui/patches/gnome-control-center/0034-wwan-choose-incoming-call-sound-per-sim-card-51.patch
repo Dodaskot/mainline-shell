@@ -1,0 +1,436 @@
+
+--- a/panels/wwan/cc-wwan-line-ring.h	1970-01-01 01:00:00.000000000 +0100
++++ b/panels/wwan/cc-wwan-line-ring.h	2026-12-22 15:34:47.331809232 +0100
+@@ -0,0 +1,124 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#pragma once
++
++#include <gio/gio.h>
++#include <string.h>
++
++/* Incoming call sound and vibration of a SIM card. The setting is kept in
++ * org.gnome.Calls.MobileLines "line-rings" (a{s(sb)}) under the same salted
++ * line key that Calls uses for the voice default: HMAC-SHA256 keyed with the
++ * "voice-line-salt" of org.gnome.Calls over the SIM identifier. It follows the
++ * card, not the tray. Cards with an unusable identifier get no setting. */
++#define LINE_RING_KEY "line-rings"
++#define LINE_RING_NONE "none"
++#define LINE_RING_MAX 16
++#define LINE_RING_PATH_MAX 4096
++
++/* Same rule as Calls: an identifier that only names a tray position or is
++ * too short does not identify a card. */
++static inline gboolean
++line_ring_can_persist (const char *id)
++{
++  const char *end, *p;
++
++  if (!id || !*id || *id == '/' || g_ascii_isspace (*id))
++    return FALSE;
++  end = id + strlen (id);
++  if (g_ascii_isspace (end[-1]))
++    return FALSE;
++  p = end;
++  while (p > id && g_ascii_isdigit (p[-1]))
++    p--;
++  if (p == id)
++    return end - id > 2;
++  while (p > id && (g_ascii_isspace (p[-1]) || strchr ("-_:./", p[-1])))
++    p--;
++  if ((p - id >= 4 && g_ascii_strncasecmp (p - 4, "slot", 4) == 0) ||
++      (p - id >= 3 && g_ascii_strncasecmp (p - 3, "sim", 3) == 0))
++    return FALSE;
++  return TRUE;
++}
++
++static inline char *
++line_ring_key (const char *salt, const char *identifier)
++{
++  if (!salt || !*salt || !line_ring_can_persist (identifier))
++    return NULL;
++  return g_compute_hmac_for_string (G_CHECKSUM_SHA256, (const guchar *) salt,
++                                    strlen (salt), identifier, -1);
++}
++
++/* "" ordinary sound, "none", or an absolute path to a regular readable file. */
++static inline gboolean
++line_ring_sound_valid (const char *sound)
++{
++  if (!sound || strlen (sound) > LINE_RING_PATH_MAX || !g_utf8_validate (sound, -1, NULL))
++    return FALSE;
++  return !*sound || g_str_equal (sound, LINE_RING_NONE) || g_path_is_absolute (sound);
++}
++
++static inline gboolean
++line_ring_get (GVariant *all, const char *key, char **sound, gboolean *vibrate)
++{
++  const char *text = NULL;
++  gboolean v = TRUE;
++
++  if (!all || !key || !g_variant_is_of_type (all, G_VARIANT_TYPE ("a{s(sb)}")) ||
++      !g_variant_lookup (all, key, "(&sb)", &text, &v))
++    return FALSE;
++  if (sound)
++    *sound = g_strdup (text);
++  if (vibrate)
++    *vibrate = v;
++  return TRUE;
++}
++
++/* Replace or add one card's entry. An ordinary sound with vibration is the
++ * default and removes the entry. A new entry beyond LINE_RING_MAX evicts one
++ * that is neither of the two current cards. Returns a floating variant, or
++ * NULL if the input is invalid. */
++static inline GVariant *
++line_ring_set (GVariant   *all,
++               const char *key,
++               const char *sound,
++               gboolean    vibrate,
++               const char *keep_a,
++               const char *keep_b)
++{
++  GVariantBuilder b;
++  GVariantIter iter;
++  const char *k, *s;
++  gboolean v;
++  guint count = 0;
++  gboolean evicted = FALSE, existing = FALSE;
++  gboolean is_default = !*(sound ? sound : "") && vibrate;
++
++  if (!all || !key || !*key || !line_ring_sound_valid (sound) ||
++      !g_variant_is_of_type (all, G_VARIANT_TYPE ("a{s(sb)}")))
++    return NULL;
++  g_variant_iter_init (&iter, all);
++  while (g_variant_iter_next (&iter, "{&s(&sb)}", &k, &s, &v)) {
++    count++;
++    existing |= g_str_equal (k, key);
++  }
++  g_variant_builder_init (&b, G_VARIANT_TYPE ("a{s(sb)}"));
++  g_variant_iter_init (&iter, all);
++  while (g_variant_iter_next (&iter, "{&s(&sb)}", &k, &s, &v)) {
++    if (g_str_equal (k, key))
++      continue;
++    if (!existing && !is_default && count >= LINE_RING_MAX && !evicted &&
++        g_strcmp0 (k, keep_a) && g_strcmp0 (k, keep_b)) {
++      evicted = TRUE;
++      continue;
++    }
++    g_variant_builder_add (&b, "{s(sb)}", k, s, v);
++  }
++  if (!is_default) {
++    if (!existing && count >= LINE_RING_MAX && !evicted) {
++      g_variant_builder_clear (&b);
++      return NULL;
++    }
++    g_variant_builder_add (&b, "{s(sb)}", key, sound, vibrate);
++  }
++  return g_variant_builder_end (&b);
++}
+
+--- a/panels/wwan/cc-wwan-line-style.inc	2026-12-22 15:34:47.311046360 +0100
++++ b/panels/wwan/cc-wwan-line-style.inc	2026-12-22 15:34:47.331948585 +0100
+@@ -1,6 +1,7 @@
+ /* SPDX-License-Identifier: GPL-3.0-or-later */
+ /* Personalisation is local to this desktop. No modem or NM writes. */
+ #include "mobile-line-authority.h"
++#include "cc-wwan-line-ring.h"
+ 
+ typedef struct {
+   AdwEntryRow *names[2];
+@@ -14,18 +15,35 @@
+   char *epochs[2], *keys[2][3], *original[2];
+   gboolean changed[2], updating, expired, closing, style_dirty;
+   gboolean dirty;
++  /* Incoming call sound per card; see cc-wwan-line-ring.h */
++  AdwComboRow *rings[2];
++  AdwSwitchRow *vibes[2];
++  GtkWidget *plays[2];
++  char *ring_files[2];
++  guint ring_prev[2]; /* last committed choice, restored when the file dialog is cancelled */
++  gboolean ring_changed[2];
++  GSettings *calls_prefs;
++  GtkMediaStream *preview;
+ } LineEditor;
+ 
++typedef struct {
++  AdwAlertDialog *dialog;
++  guint line;
++} RingChoice;
++
+ static void
+ line_editor_free (gpointer data)
+ {
+   LineEditor *edit = data;
+   g_clear_pointer (&edit->auth, line_authority_free);
++  g_clear_object (&edit->preview);
++  g_clear_object (&edit->calls_prefs);
+   for (guint i = 0; i < 2; i++) {
+     g_clear_object (&edit->lines[i]);
+     g_clear_object (&edit->modems[i]);
+     g_free (edit->epochs[i]);
+     g_free (edit->original[i]);
++    g_free (edit->ring_files[i]);
+     for (guint j = 0; j < 3; j++)
+       g_free (edit->keys[i][j]);
+   }
+@@ -229,6 +247,230 @@
+   }
+ }
+ 
++/* Incoming call sound: Default / No sound / a sound file. Vibration can be
++ * chosen only for "No sound": with a melody feedbackd decides. */
++enum { RING_DEFAULT, RING_NONE, RING_FILE };
++
++static gboolean
++line_ring_supported (CcWwanPanel *self)
++{
++  g_autoptr (GSettingsSchema) schema = NULL;
++  GSettingsSchema *calls = g_settings_schema_source_lookup (
++    g_settings_schema_source_get_default (), "org.gnome.Calls", TRUE);
++  gboolean ok;
++
++  if (!self->line_styles)
++    return FALSE;
++  g_object_get (self->line_styles, "settings-schema", &schema, NULL);
++  ok = schema && g_settings_schema_has_key (schema, LINE_RING_KEY) && calls &&
++       g_settings_schema_has_key (calls, "voice-line-salt");
++  g_clear_pointer (&calls, g_settings_schema_unref);
++  return ok;
++}
++
++static char *
++line_ring_card_key (LineEditor *edit, guint i, gboolean create)
++{
++  const char *id = edit->lines[i] ? cc_wwan_device_get_sim_identifier (edit->lines[i]) : NULL;
++  g_autofree char *salt = NULL;
++
++  if (!edit->calls_prefs || !line_ring_can_persist (id))
++    return NULL;
++  salt = g_settings_get_string (edit->calls_prefs, "voice-line-salt");
++  if (!*salt && create) {
++    g_free (salt);
++    salt = g_uuid_string_random ();
++    g_settings_set_string (edit->calls_prefs, "voice-line-salt", salt);
++  }
++  return line_ring_key (salt, id);
++}
++
++static void
++line_ring_update_rows (LineEditor *edit, guint i)
++{
++  guint sel = adw_combo_row_get_selected (edit->rings[i]);
++  g_autofree char *base = edit->ring_files[i] ? g_path_get_basename (edit->ring_files[i]) : NULL;
++
++  adw_action_row_set_subtitle (ADW_ACTION_ROW (edit->rings[i]), sel == RING_FILE && base ? base : "");
++  gtk_widget_set_sensitive (GTK_WIDGET (edit->vibes[i]), sel == RING_NONE);
++  gtk_widget_set_sensitive (edit->plays[i], sel == RING_FILE && edit->ring_files[i]);
++}
++
++static void
++line_ring_changed (LineEditor *edit, guint i)
++{
++  edit->ring_changed[i] = TRUE;
++  line_ring_update_rows (edit, i);
++  line_editor_changed (edit);
++}
++
++static void
++line_vibe_changed (GObject *row, GParamSpec *pspec, LineEditor *edit)
++{
++  line_ring_changed (edit, row == G_OBJECT (edit->vibes[1]));
++}
++
++static void
++line_ring_file_done (GObject *source, GAsyncResult *res, gpointer data)
++{
++  RingChoice *choice = data;
++  LineEditor *edit = g_object_get_data (G_OBJECT (choice->dialog), "line-editor");
++  g_autoptr (GFile) file = gtk_file_dialog_open_finish (GTK_FILE_DIALOG (source), res, NULL);
++  g_autofree char *path = file ? g_file_get_path (file) : NULL;
++
++  if (edit && !edit->closing) {
++    if (path && line_ring_sound_valid (path)) {
++      g_free (edit->ring_files[choice->line]);
++      edit->ring_files[choice->line] = g_steal_pointer (&path);
++    } else {
++      /* Cancelled: the previous choice stays, as the sound picker does. */
++      edit->updating = TRUE;
++      adw_combo_row_set_selected (edit->rings[choice->line], edit->ring_prev[choice->line]);
++      edit->updating = FALSE;
++    }
++    edit->ring_prev[choice->line] = adw_combo_row_get_selected (edit->rings[choice->line]);
++    line_ring_changed (edit, choice->line);
++  }
++  g_object_unref (choice->dialog);
++  g_free (choice);
++}
++
++static void
++line_ring_selected (AdwComboRow *row, GParamSpec *pspec, LineEditor *edit)
++{
++  guint i = row == edit->rings[1];
++
++  if (edit->updating)
++    return;
++  if (adw_combo_row_get_selected (row) == RING_FILE) {
++    g_autoptr (GtkFileDialog) chooser = gtk_file_dialog_new ();
++    g_autoptr (GtkFileFilter) filter = gtk_file_filter_new ();
++    RingChoice *choice = g_new0 (RingChoice, 1);
++    GtkRoot *root = gtk_widget_get_root (GTK_WIDGET (edit->dialog));
++
++    gtk_file_filter_add_mime_type (filter, "audio/*");
++    gtk_file_dialog_set_default_filter (chooser, filter);
++    gtk_file_dialog_set_title (chooser, _("Choose an incoming call sound"));
++    choice->dialog = g_object_ref (edit->dialog);
++    choice->line = i;
++    gtk_file_dialog_open (chooser, GTK_IS_WINDOW (root) ? GTK_WINDOW (root) : NULL, NULL,
++                          line_ring_file_done, choice);
++    return;
++  }
++  edit->ring_prev[i] = adw_combo_row_get_selected (row);
++  line_ring_changed (edit, i);
++}
++
++static void
++line_ring_play (GtkButton *button, LineEditor *edit)
++{
++  guint i = button == GTK_BUTTON (edit->plays[1]);
++
++  g_clear_object (&edit->preview);
++  if (!edit->ring_files[i] || adw_combo_row_get_selected (edit->rings[i]) != RING_FILE)
++    return;
++  edit->preview = gtk_media_file_new_for_filename (edit->ring_files[i]);
++  gtk_media_stream_play (edit->preview);
++}
++
++static void
++line_ring_build (CcWwanPanel *self, LineEditor *edit, GtkWidget *box)
++{
++  const char *choices[] = { _("Default sound"), _("No sound"), _("Sound file…"), NULL };
++  g_autoptr (GtkStringList) options = gtk_string_list_new (choices);
++  g_autoptr (GVariant) all = NULL;
++
++  if (!line_ring_supported (self))
++    return;
++  edit->calls_prefs = g_settings_new ("org.gnome.Calls");
++  all = g_settings_get_value (self->line_styles, LINE_RING_KEY);
++  for (guint i = 0; i < 2; i++) {
++    g_autofree char *key = line_ring_card_key (edit, i, FALSE);
++    g_autofree char *sound = NULL;
++    g_autofree char *title = g_strdup_printf (_("SIM %u incoming call sound"), i + 1);
++    GtkWidget *list = gtk_list_box_new ();
++    gboolean vibrate = TRUE;
++    guint sel = RING_DEFAULT;
++
++    gtk_list_box_set_selection_mode (GTK_LIST_BOX (list), GTK_SELECTION_NONE);
++    gtk_widget_add_css_class (list, "boxed-list");
++    if (key && line_ring_get (all, key, &sound, &vibrate) && sound) {
++      if (g_str_equal (sound, LINE_RING_NONE))
++        sel = RING_NONE;
++      else if (*sound && g_file_test (sound, G_FILE_TEST_IS_REGULAR)) {
++        sel = RING_FILE;
++        edit->ring_files[i] = g_steal_pointer (&sound);
++      }
++    }
++    edit->rings[i] = ADW_COMBO_ROW (adw_combo_row_new ());
++    adw_preferences_row_set_title (ADW_PREFERENCES_ROW (edit->rings[i]), title);
++    adw_combo_row_set_model (edit->rings[i], G_LIST_MODEL (options));
++    adw_combo_row_set_selected (edit->rings[i], sel);
++    edit->ring_prev[i] = sel;
++    edit->plays[i] = gtk_button_new_from_icon_name ("media-playback-start-symbolic");
++    gtk_widget_set_valign (edit->plays[i], GTK_ALIGN_CENTER);
++    gtk_widget_add_css_class (edit->plays[i], "flat");
++    gtk_widget_set_tooltip_text (edit->plays[i], _("Listen"));
++    adw_action_row_add_suffix (ADW_ACTION_ROW (edit->rings[i]), edit->plays[i]);
++    gtk_list_box_append (GTK_LIST_BOX (list), GTK_WIDGET (edit->rings[i]));
++    edit->vibes[i] = ADW_SWITCH_ROW (adw_switch_row_new ());
++    adw_preferences_row_set_title (ADW_PREFERENCES_ROW (edit->vibes[i]), _("Vibrate"));
++    adw_switch_row_set_active (edit->vibes[i], vibrate);
++    gtk_list_box_append (GTK_LIST_BOX (list), GTK_WIDGET (edit->vibes[i]));
++    gtk_box_append (GTK_BOX (box), list);
++    /* A card that cannot be recognised has no sound of its own. */
++    gtk_widget_set_sensitive (list, key != NULL || line_ring_can_persist (
++      cc_wwan_device_get_sim_identifier (edit->lines[i])));
++    line_ring_update_rows (edit, i);
++    g_signal_connect (edit->rings[i], "notify::selected", G_CALLBACK (line_ring_selected), edit);
++    g_signal_connect (edit->vibes[i], "notify::active", G_CALLBACK (line_vibe_changed), edit);
++    g_signal_connect (edit->plays[i], "clicked", G_CALLBACK (line_ring_play), edit);
++  }
++}
++
++/* One transaction with the names and colours. A card without a usable
++ * identifier is skipped; the sound of the other card is still saved. */
++static gboolean
++line_ring_save (LineEditor *edit, GSettings *settings)
++{
++  g_autoptr (GVariant) all = NULL;
++  char *keys[2] = { NULL, NULL };
++  gboolean ok = FALSE;
++
++  if (!edit->rings[0])
++    return TRUE;
++  for (guint i = 0; i < 2; i++)
++    keys[i] = line_ring_card_key (edit, i, edit->ring_changed[i]);
++  all = g_variant_ref_sink (g_settings_get_value (settings, LINE_RING_KEY));
++  for (guint i = 0; i < 2; i++) {
++    guint sel;
++    const char *sound = "";
++    GVariant *next;
++
++    if (!edit->ring_changed[i])
++      continue;
++    if (!keys[i])
++      goto out;
++    sel = adw_combo_row_get_selected (edit->rings[i]);
++    if (sel == RING_NONE)
++      sound = LINE_RING_NONE;
++    else if (sel == RING_FILE && edit->ring_files[i])
++      sound = edit->ring_files[i];
++    next = line_ring_set (all, keys[i], sound,
++                          sel != RING_NONE || adw_switch_row_get_active (edit->vibes[i]),
++                          keys[0], keys[1]);
++    if (!next)
++      goto out;
++    g_variant_unref (all);
++    all = g_variant_ref_sink (next);
++  }
++  ok = g_settings_set_value (settings, LINE_RING_KEY, all);
++out:
++  g_free (keys[0]);
++  g_free (keys[1]);
++  return ok;
++}
++
+ static void
+ line_defaults_build (CcWwanPanel *self, LineEditor *edit, GtkWidget *box)
+ {
+@@ -341,6 +583,12 @@
+       return;
+     }
+   }
++  if ((edit->ring_changed[0] || edit->ring_changed[1]) && !line_ring_save (edit, settings)) {
++    g_settings_revert (settings);
++    adw_toast_overlay_add_toast (self->toast_overlay,
++                                 adw_toast_new (_("Could not save SIM preferences")));
++    return;
++  }
+   if (edit->epochs[0] || edit->changed[0] || edit->changed[1]) {
+     LineSave *save;
+ 
+@@ -412,6 +660,7 @@
+     gtk_box_append (GTK_BOX (box), list);
+   }
+   line_defaults_build (self, edit, box);
++  line_ring_build (self, edit, box);
+   edit->hint = gtk_label_new (_("Use up to 24 plain text characters without <, > or &."));
+   gtk_label_set_wrap (GTK_LABEL (edit->hint), TRUE);
+   gtk_widget_add_css_class (edit->hint, "error");
+@@ -421,6 +670,8 @@
+     g_signal_connect_swapped (edit->names[i], "changed", G_CALLBACK (line_style_changed), edit);
+     g_signal_connect_swapped (edit->colors[i], "notify::selected", G_CALLBACK (line_style_changed), edit);
+   }
++  /* The ring rows are connected after the first selection, so building them
++   * does not mark the editor changed. */
+   adw_alert_dialog_set_extra_child (dialog, box);
+   g_signal_connect_object (dialog, "response", G_CALLBACK (line_editor_response), self, 0);
+   adw_dialog_present (ADW_DIALOG (dialog), GTK_WIDGET (self));

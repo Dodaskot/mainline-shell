@@ -1,0 +1,2147 @@
+diff --git a/plugins/line-choice-quick-setting/mobile-line-authority.h b/plugins/line-choice-quick-setting/mobile-line-authority.h
+index 32214428908bc31816d159e4f715b76703f19b2c..28f78dde3520a8387a46b0351874731d0712bb17 100644
+--- a/plugins/line-choice-quick-setting/mobile-line-authority.h
++++ b/plugins/line-choice-quick-setting/mobile-line-authority.h
+@@ -4,328 +4,4 @@
+  */
+ #pragma once
+
+-#include <gio/gio.h>
+-#include <string.h>
+-
+-/* Read-only companion to the standard MM objects. The saved value can
+- * match only this bus instance, owner and authority epoch. Tray labels,
+- * equipment, subscriber and contact details never enter this key. */
+-#define LINE_MM_NAME "org.freedesktop.ModemManager1"
+-#define LINE_MM_ROOT "/org/freedesktop/ModemManager1"
+-#define LINE_AUTH_IFACE "org.a22x.ModemAuthority1"
+-#define LINE_DEFAULT_VOICE "voice-default"
+-#define LINE_DEFAULT_SMS "sms-default"
+-#define LINE_ASK "ask"
+-
+-enum { LINE_EPOCH = 0, LINE_VOICE = 1, LINE_SMS = 2 };
+-
+-static inline gboolean
+-line_defaults_supported (GSettings *settings)
+-{
+-  g_autoptr (GSettingsSchema) schema = NULL;
+-
+-  if (!settings)
+-    return FALSE;
+-  g_object_get (settings, "settings-schema", &schema, NULL);
+-  return schema && g_settings_schema_has_key (schema, LINE_DEFAULT_VOICE) &&
+-         g_settings_schema_has_key (schema, LINE_DEFAULT_SMS);
+-}
+-
+-typedef struct {
+-  GDBusConnection *bus;
+-  GDBusProxy      *modem;
+-  char *owner;
+-  GWeakRef         target;
+-  void (*notify) (GObject *);
+-  GVariant        *lines;
+-  GCancellable    *cancel;
+-  guint changed, owner_changed;
+-  guint64          revision;
+-  gboolean         closed, pending;
+-} LineAuthority;
+-
+-typedef struct {
+-  LineAuthority *authority;
+-  guint64        revision;
+-  GVariant      *lines;
+-  void (*checked) (gboolean current, gpointer data);
+-  gpointer       data;
+-} LineRequest;
+-
+-static inline gboolean
+-line_path_valid (const char *path, const char *prefix)
+-{
+-  return g_str_has_prefix (path, prefix) && path[strlen (prefix)] &&
+-         !strchr (path + strlen (prefix), '/');
+-}
+-
+-/* Validate the whole mapping, including duplicate dictionary entries.
+- * Object-path suffixes are opaque. They never imply a slot number. */
+-static inline GVariant *
+-line_snapshot (GVariant *body)
+-{
+-  g_autoptr (GVariant) lines = NULL;
+-  const char *modem, *sim, *first_modem = NULL, *first_sim = NULL;
+-  guint64 generation, epochs[2] = {0, 0};
+-  guint version, slot, flags;
+-  GVariantIter iter;
+-
+-  if (!body || !g_variant_is_of_type (body, G_VARIANT_TYPE ("(ua{o(outu)})")))
+-    return NULL;
+-  g_variant_get (body, "(u@a{o(outu)})", &version, &lines);
+-  if (version != 1 || g_variant_n_children (lines) > 2)
+-    return NULL;
+-  g_variant_iter_init (&iter, lines);
+-  while (g_variant_iter_next (&iter, "{&o(&outu)}", &modem, &sim, &slot, &generation, &flags)) {
+-    if (!line_path_valid (modem, LINE_MM_ROOT "/Modem/") ||
+-        !line_path_valid (sim, LINE_MM_ROOT "/SIM/") ||
+-        !g_strcmp0 (first_modem, modem) || !g_strcmp0 (first_sim, sim) ||
+-        slot < 1 || slot > 2 || epochs[slot - 1] || !generation ||
+-        (flags & ~(LINE_VOICE | LINE_SMS)))
+-      return NULL;
+-    first_modem = modem;
+-    first_sim = sim;
+-    epochs[slot - 1] = generation;
+-  }
+-  return g_steal_pointer (&lines);
+-}
+-
+-static inline gboolean
+-line_authority_live (LineAuthority *auth, GDBusProxy *modem)
+-{
+-  g_autofree char *owner = NULL;
+-
+-  if (!auth || auth->closed || !modem || g_dbus_connection_is_closed (auth->bus) ||
+-      g_dbus_proxy_get_connection (modem) != auth->bus)
+-    return FALSE;
+-  owner = g_dbus_proxy_get_name_owner (modem);
+-  return !g_strcmp0 (owner, auth->owner);
+-}
+-
+-static inline char *
+-line_authority_key (LineAuthority *auth, GDBusProxy *modem, guint service)
+-{
+-  g_autoptr (GVariant) primary = NULL;
+-  g_autoptr (GVariant) slots = NULL;
+-  g_autoptr (GVariant) sim_path = NULL;
+-  g_autofree char *input = NULL;
+-  g_autofree char *digest = NULL;
+-  const char *path, *sim, *active, *other, *guid;
+-  guint64 generation;
+-  guint slot, flags;
+-
+-  if (!line_authority_live (auth, modem) || !auth->lines)
+-    return NULL;
+-  path = g_dbus_proxy_get_object_path (modem);
+-  guid = g_dbus_connection_get_guid (auth->bus);
+-  if (!guid || !g_dbus_is_guid (guid) ||
+-      !g_variant_lookup (auth->lines, path, "(&outu)", &sim, &slot, &generation, &flags) ||
+-      (service && !(flags & service)))
+-    return NULL;
+-  primary = g_dbus_proxy_get_cached_property (modem, "PrimarySimSlot");
+-  slots = g_dbus_proxy_get_cached_property (modem, "SimSlots");
+-  sim_path = g_dbus_proxy_get_cached_property (modem, "Sim");
+-  if (!primary || !g_variant_is_of_type (primary, G_VARIANT_TYPE_UINT32) ||
+-      g_variant_get_uint32 (primary) != slot ||
+-      !slots || !g_variant_is_of_type (slots, G_VARIANT_TYPE ("ao")) ||
+-      g_variant_n_children (slots) != 2 ||
+-      !sim_path || !g_variant_is_of_type (sim_path, G_VARIANT_TYPE_OBJECT_PATH) ||
+-      g_strcmp0 (g_variant_get_string (sim_path, NULL), sim))
+-    return NULL;
+-  g_variant_get_child (slots, slot - 1, "&o", &active);
+-  g_variant_get_child (slots, 2 - slot, "&o", &other);
+-  if (g_strcmp0 (active, sim) || !g_strcmp0 (other, sim))
+-    return NULL;
+-  /* The authenticated server GUID changes when the bus restarts, even
+-   * if the new daemon issues an identical unique name to a new owner. */
+-  input = g_strdup_printf ("mobile-line-v1|%s|%s|%s|%s|%u|%" G_GUINT64_FORMAT "|%u",
+-                           guid, auth->owner, path, sim, slot, generation, service);
+-  digest = g_compute_checksum_for_string (G_CHECKSUM_SHA256, input, -1);
+-  return g_strconcat ("v1:", digest, NULL);
+-}
+-
+-static inline void
+-line_authority_destroy (gpointer data)
+-{
+-  LineAuthority *auth = data;
+-
+-  g_clear_pointer (&auth->lines, g_variant_unref);
+-  g_weak_ref_clear (&auth->target);
+-  g_object_unref (auth->cancel);
+-  g_object_unref (auth->bus);
+-  g_object_unref (auth->modem);
+-  g_free (auth->owner);
+-}
+-
+-static inline void
+-line_authority_release (gpointer data)
+-{
+-  g_rc_box_release_full (data, line_authority_destroy);
+-}
+-
+-static inline void
+-line_authority_close (LineAuthority *auth)
+-{
+-  if (auth->closed)
+-    return;
+-  auth->closed = TRUE;
+-  auth->revision++;
+-  g_cancellable_cancel (auth->cancel);
+-  g_dbus_connection_signal_unsubscribe (auth->bus, auth->changed);
+-  g_dbus_connection_signal_unsubscribe (auth->bus, auth->owner_changed);
+-  g_clear_pointer (&auth->lines, g_variant_unref);
+-}
+-
+-static inline void
+-line_authority_free (gpointer data)
+-{
+-  line_authority_close (data);
+-  line_authority_release (data);
+-}
+-
+-static inline void line_authority_read (LineAuthority *auth,
+-                                        void (*checked) (gboolean, gpointer),
+-                                        gpointer data);
+-
+-static inline void
+-line_authority_done (LineRequest *read, gboolean valid)
+-{
+-  LineAuthority *auth = read->authority;
+-  g_autoptr (GObject) target = g_weak_ref_get (&auth->target);
+-  gboolean current = target && line_authority_live (auth, auth->modem) &&
+-                     read->revision == auth->revision;
+-  gboolean changed = FALSE;
+-
+-  if (!read->checked)
+-    auth->pending = FALSE;
+-  if (current) {
+-    changed = valid ? !auth->lines || !g_variant_equal (auth->lines, read->lines) : !!auth->lines;
+-    g_clear_pointer (&auth->lines, g_variant_unref);
+-    if (valid)
+-      auth->lines = g_steal_pointer (&read->lines);
+-    if (changed || !read->checked)
+-      auth->notify (target);
+-  } else if (!read->checked && target && !auth->closed && read->revision != auth->revision) {
+-    /* Coalesce a burst of Changed signals into one follow-up read. */
+-    line_authority_read (auth, NULL, NULL);
+-  }
+-  if (read->checked)
+-    read->checked (current && valid && !auth->closed && read->revision == auth->revision,
+-                   read->data);
+-  g_clear_pointer (&read->lines, g_variant_unref);
+-  line_authority_release (auth);
+-  g_free (read);
+-}
+-
+-static inline void
+-line_owner_reply (GObject *object, GAsyncResult *result, gpointer data)
+-{
+-  LineRequest *read = data;
+-  g_autoptr (GVariant) body = g_dbus_connection_call_finish (G_DBUS_CONNECTION (object), result,
+-                                                             NULL);
+-  const char *owner = NULL;
+-
+-  if (body)
+-    g_variant_get (body, "(&s)", &owner);
+-  line_authority_done (read, !g_strcmp0 (owner, read->authority->owner));
+-}
+-
+-static inline void
+-line_snapshot_reply (GObject *object, GAsyncResult *result, gpointer data)
+-{
+-  LineRequest *read = data;
+-  LineAuthority *auth = read->authority;
+-  g_autoptr (GDBusMessage) reply =
+-    g_dbus_connection_send_message_with_reply_finish (G_DBUS_CONNECTION (object), result, NULL);
+-
+-  if (reply && !auth->closed && read->revision == auth->revision &&
+-      g_dbus_message_get_message_type (reply) == G_DBUS_MESSAGE_TYPE_METHOD_RETURN &&
+-      !g_strcmp0 (g_dbus_message_get_sender (reply), auth->owner))
+-    read->lines = line_snapshot (g_dbus_message_get_body (reply));
+-  if (!read->lines) {
+-    line_authority_done (read, FALSE);
+-    return;
+-  }
+-  g_dbus_connection_call (auth->bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
+-                          "org.freedesktop.DBus", "GetNameOwner",
+-                          g_variant_new ("(s)", LINE_MM_NAME),
+-                          G_VARIANT_TYPE ("(s)"), G_DBUS_CALL_FLAGS_NO_AUTO_START,
+-                          1000, auth->cancel, line_owner_reply, read);
+-}
+-
+-static inline void
+-line_authority_read (LineAuthority *auth, void (*checked) (gboolean, gpointer), gpointer data)
+-{
+-  g_autoptr (GDBusMessage) request = NULL;
+-  LineRequest *read;
+-
+-  if (!auth || !line_authority_live (auth, auth->modem) || auth->pending) {
+-    if (checked)
+-      checked (FALSE, data);
+-    return;
+-  }
+-  read = g_new0 (LineRequest, 1);
+-  read->authority = g_rc_box_acquire (auth);
+-  read->revision = auth->revision;
+-  read->checked = checked;
+-  read->data = data;
+-  if (!checked)
+-    auth->pending = TRUE;
+-  request = g_dbus_message_new_method_call (auth->owner, LINE_MM_ROOT, LINE_AUTH_IFACE,
+-                                            "GetMobileLines");
+-  g_dbus_message_set_flags (request, G_DBUS_MESSAGE_FLAGS_NO_AUTO_START);
+-  g_dbus_connection_send_message_with_reply (auth->bus, request, G_DBUS_SEND_MESSAGE_FLAGS_NONE,
+-                                             1000, NULL, auth->cancel, line_snapshot_reply, read);
+-}
+-
+-static inline void
+-line_authority_event (GDBusConnection *bus, const char *sender, const char *path,
+-                      const char *interface, const char *member, GVariant *args, gpointer data)
+-{
+-  LineAuthority *auth = data;
+-  g_autoptr (GObject) target = g_weak_ref_get (&auth->target);
+-
+-  if (!target || auth->closed)
+-    return;
+-  if (!g_strcmp0 (member, "NameOwnerChanged")) {
+-    line_authority_close (auth);
+-  } else {
+-    auth->revision++;
+-    g_clear_pointer (&auth->lines, g_variant_unref);
+-    line_authority_read (auth, NULL, NULL);
+-  }
+-  auth->notify (target);
+-}
+-
+-static inline LineAuthority *
+-line_authority_new (GObject *target, GDBusProxy *modem, void (*notify) (GObject *))
+-{
+-  g_autofree char *owner = g_dbus_proxy_get_name_owner (modem);
+-  LineAuthority *auth;
+-
+-  if (!owner || !g_dbus_is_unique_name (owner))
+-    return NULL;
+-  auth = g_rc_box_new0 (LineAuthority);
+-  auth->owner = g_steal_pointer (&owner);
+-  auth->modem = g_object_ref (modem);
+-  auth->bus = g_object_ref (g_dbus_proxy_get_connection (modem));
+-  auth->notify = notify;
+-  auth->cancel = g_cancellable_new ();
+-  g_weak_ref_init (&auth->target, target);
+-  auth->owner_changed = g_dbus_connection_signal_subscribe (auth->bus,
+-                                                            "org.freedesktop.DBus",
+-                                                            "org.freedesktop.DBus",
+-                                                            "NameOwnerChanged",
+-                                                            "/org/freedesktop/DBus", LINE_MM_NAME,
+-                                                            G_DBUS_SIGNAL_FLAGS_NONE,
+-                                                            line_authority_event,
+-                                                            g_rc_box_acquire (auth),
+-                                                            line_authority_release);
+-  auth->changed = g_dbus_connection_signal_subscribe (auth->bus, auth->owner,
+-                                                      LINE_AUTH_IFACE, "Changed", LINE_MM_ROOT,
+-                                                      NULL, G_DBUS_SIGNAL_FLAGS_NONE,
+-                                                      line_authority_event, g_rc_box_acquire (auth),
+-                                                      line_authority_release);
+-  line_authority_read (auth, NULL, NULL);
+-  return auth;
+-}
++#include "wwan/mobile-line-authority.h"
+diff --git a/po/POTFILES.in b/po/POTFILES.in
+index 832a88ab4e487e1db57feba3d1a23fe0e5b9d915..bef8a5aa8c8f1b8dc7fa1628fae7bac9a0e208ef 100644
+--- a/po/POTFILES.in
++++ b/po/POTFILES.in
+@@ -62,6 +62,7 @@ src/notifications/mount-notification.c
+ src/notifications/notification.c
+ src/notifications/notify-manager.c
+ src/notifications/timestamp-label.c
++src/notifications/voicemail.c
+ src/osk-manager.c
+ src/overview.c
+ src/phosh-wayland.c
+diff --git a/po/de.po b/po/de.po
+index 114ee90bdd0d7b5499400892984de9d772940da5..1b488d2cf6d8cb952c669b0dd4862faafa082402 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -422,6 +422,26 @@ msgstr "Öffnen"
+
+ #. We don't just set the app_info but name and icon separately to
+ #. * not overwrite values set by the caller
++#: src/notifications/voicemail.c
++msgid "Voicemail"
++msgstr "Mailbox"
++
++#: src/notifications/voicemail.c
++#, c-format
++msgid "SIM %u · New voicemail"
++msgstr "SIM %u · Neue Sprachnachricht"
++
++#: src/notifications/voicemail.c
++msgid "255+ new voicemail messages"
++msgstr "255+ neue Sprachnachrichten"
++
++#: src/notifications/voicemail.c
++#, c-format
++msgid "%d new voicemail message"
++msgid_plural "%d new voicemail messages"
++msgstr[0] "%d neue Sprachnachricht"
++msgstr[1] "%d neue Sprachnachrichten"
++
+ #: src/notifications/notification.c:422 src/notifications/notification.c:695
+ #: src/notifications/notify-manager.c:1009
+ msgid "Notification"
+diff --git a/po/uk.po b/po/uk.po
+index 1e0042a36b3e6238e7e2b7f5bf8924d371ad2fb8..d4cd49582067f5aa56695bad7f8058a4d4a0a0e0 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -463,6 +463,27 @@ msgstr "Відкрити"
+
+ #. We don't just set the app_info but name and icon separately to
+ #. * not overwrite values set by the caller
++#: src/notifications/voicemail.c
++msgid "Voicemail"
++msgstr "Голосова пошта"
++
++#: src/notifications/voicemail.c
++#, c-format
++msgid "SIM %u · New voicemail"
++msgstr "SIM %u · Нова голосова пошта"
++
++#: src/notifications/voicemail.c
++msgid "255+ new voicemail messages"
++msgstr "255+ нових голосових повідомлень"
++
++#: src/notifications/voicemail.c
++#, c-format
++msgid "%d new voicemail message"
++msgid_plural "%d new voicemail messages"
++msgstr[0] "%d нове голосове повідомлення"
++msgstr[1] "%d нові голосові повідомлення"
++msgstr[2] "%d нових голосових повідомлень"
++
+ #: src/notifications/notification.c:422 src/notifications/notification.c:695
+ #: src/notifications/notify-manager.c:1009
+ msgid "Notification"
+diff --git a/src/meson.build b/src/meson.build
+index 7ae2c50647ac812f9267134860547fdd10a0154d..5957809e953671ee54a2c06b2576b3a089b9fcf7 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -423,6 +423,7 @@ phosh_sources = files(
+   'monitor-manager.c',
+   'network-auth-manager.c',
+   'network-auth-prompt.c',
++  'notifications/voicemail.c',
+   'osk-manager.c',
+   'polkit-auth-agent.c',
+   'polkit-auth-prompt.c',
+diff --git a/src/notifications/voicemail.c b/src/notifications/voicemail.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..d3921e9b5d0d41f149e32dddefd67df3f2b5e1c2
+--- /dev/null
++++ b/src/notifications/voicemail.c
+@@ -0,0 +1,523 @@
++/*
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#define G_LOG_DOMAIN "phosh-voicemail"
++
++#include "phosh-config.h"
++#include "voicemail.h"
++#include "shell.h"
++#include "wwan/mobile-line-authority.h"
++#include "wwan/phosh-wwan-mm.h"
++
++#include <glib/gi18n.h>
++
++/* The service maintains the mailbox. Only remember which indication was
++ * already presented during the lifetime of a verified subscription. */
++typedef struct {
++  PhoshNotification *notice;
++  GDBusProxy        *modem;
++  char *key;
++  gboolean active;
++  gint count;
++} Indication;
++
++typedef struct {
++  GWeakRef      target;
++  GCancellable *cancel;
++  GVariant     *body;
++} Read;
++
++struct _PhoshVoicemail {
++  GObject        parent;
++
++  GWeakRef       manager;
++  PhoshWWan     *provider;
++  GPtrArray     *modems;
++  LineAuthority *authority;
++  GCancellable  *reading;
++  guint          subscription;
++  gboolean       again;
++  gboolean       check_lines;
++  gboolean       locked;
++  Indication     lines[2];
++};
++
++G_DEFINE_TYPE (PhoshVoicemail, phosh_voicemail, G_TYPE_OBJECT)
++
++static void read_mail (PhoshVoicemail *self);
++
++
++static void
++withdraw (Indication *line)
++{
++  g_autoptr (PhoshNotification) notice = g_steal_pointer (&line->notice);
++
++  line->active = FALSE;
++  line->count = -1;
++  if (notice)
++    phosh_notification_close (notice, PHOSH_NOTIFICATION_REASON_CLOSED);
++}
++
++
++static void
++forget (Indication *line)
++{
++  g_clear_pointer (&line->key, g_free);
++  g_clear_object (&line->modem);
++  withdraw (line);
++}
++
++
++static void
++on_closed (PhoshNotification *notice, PhoshNotificationReason reason, PhoshVoicemail *self)
++{
++  for (guint i = 0; i < G_N_ELEMENTS (self->lines); i++) {
++    Indication *line = &self->lines[i];
++
++    /* A dismissal consumes the alert, never the underlying MWI. */
++    if (line->notice == notice)
++      g_clear_object (&line->notice);
++  }
++}
++
++
++static char *
++description (PhoshVoicemail *self, Indication *line)
++{
++  if (self->locked || line->count < 0)
++    return g_strdup ("");
++
++  if (line->count == 255)
++    /* Translators: The protocol saturates at 255 messages. */
++    return g_strdup (_("255+ new voicemail messages"));
++
++  return g_strdup_printf (ngettext ("%d new voicemail message", "%d new voicemail messages",
++                                    line->count), line->count);
++}
++
++
++static void
++on_lock_changed (PhoshVoicemail *self, GParamSpec *pspec, PhoshShell *shell)
++{
++  self->locked = phosh_shell_get_locked (shell);
++  for (guint i = 0; i < G_N_ELEMENTS (self->lines); i++) {
++    Indication *line = &self->lines[i];
++    g_autofree char *body = NULL;
++
++    if (!line->notice)
++      continue;
++
++    body = description (self, line);
++    phosh_notification_set_body (line->notice, body);
++  }
++}
++
++
++static void
++present (PhoshVoicemail *self, guint index, gint count)
++{
++  Indication *line = &self->lines[index];
++  g_autoptr (PhoshNotifyManager) manager = g_weak_ref_get (&self->manager);
++  g_autoptr (GIcon) icon = NULL;
++  g_autofree char *summary = NULL;
++  g_autofree char *body = NULL;
++  guint id;
++
++  if (!manager || (line->active && line->count == count))
++    return;
++
++  line->active = TRUE;
++  line->count = count;
++  body = description (self, line);
++  if (line->notice) {
++    phosh_notification_set_body (line->notice, body);
++    return;
++  }
++
++  /* Translators: %u is the verified physical SIM slot. No phone number
++   * or user-provided name is shown, even when the screen is unlocked. */
++  summary = g_strdup_printf (_("SIM %u · New voicemail"), index + 1);
++  icon = g_themed_icon_new ("mail-unread-symbolic");
++  id = phosh_notify_manager_get_notification_id (manager);
++  line->notice = phosh_notification_new (id, _("Voicemail"), NULL, summary, body, icon, NULL,
++                                         PHOSH_NOTIFICATION_URGENCY_NORMAL, NULL, FALSE, FALSE,
++                                         "x-phosh.voicemail", NULL, NULL);
++  g_signal_connect_object (line->notice, "closed", G_CALLBACK (on_closed), self, 0);
++  phosh_notify_manager_add_notification (manager, PHOSH_APP_ID ".voicemail", 0, line->notice);
++}
++
++
++/* Reject the entire snapshot before changing either notification. */
++static gboolean
++parse_mail (LineAuthority *auth, GVariant *body, gboolean waiting[2], gint count[2])
++{
++  g_autoptr (GVariant) statuses = NULL;
++  GVariantIter iter;
++  const char *path, *sim, *expected;
++  guint version, slot, mapped, flags, seen = 0;
++  guint64 epoch, generation;
++  gboolean known, active;
++  gint messages;
++
++  if (!body || !auth->lines ||
++      !g_variant_is_of_type (body, G_VARIANT_TYPE ("(ua{o(outbbi)})")))
++    return FALSE;
++
++  g_variant_get (body, "(u@a{o(outbbi)})", &version, &statuses);
++  if (version != 1 || g_variant_n_children (statuses) > 2)
++    return FALSE;
++
++  g_variant_iter_init (&iter, statuses);
++  while (g_variant_iter_next (&iter, "{&o(&outbbi)}", &path, &sim, &slot, &epoch, &known,
++                              &active, &messages)) {
++    if (slot < 1 || slot > 2 || (seen & (1u << slot)) ||
++        !g_variant_lookup (auth->lines, path, "(&outu)", &expected, &mapped, &generation, &flags) ||
++        slot != mapped || epoch != generation || g_strcmp0 (sim, expected) ||
++        messages < -1 || messages > 255 || (!known && (active || messages != -1)) ||
++        (known && (active ? messages == 0 : messages != 0)))
++      return FALSE;
++
++    seen |= 1u << slot;
++    waiting[slot - 1] = known && active;
++    count[slot - 1] = messages;
++  }
++
++  return TRUE;
++}
++
++
++static void
++finish_read (Read *read, gboolean valid)
++{
++  g_autoptr (PhoshVoicemail) self = g_weak_ref_get (&read->target);
++
++  if (self && self->reading == read->cancel) {
++    LineAuthority *auth = self->authority;
++
++    g_clear_object (&self->reading);
++    if (self->again) {
++      self->again = FALSE;
++      read_mail (self);
++    } else {
++      gboolean waiting[2] = { FALSE, FALSE };
++      gint count[2] = { -1, -1 };
++
++      valid = valid && !auth->pending && parse_mail (auth, read->body, waiting, count);
++      for (guint i = 0; i < G_N_ELEMENTS (self->lines); i++) {
++        Indication *line = &self->lines[i];
++        g_autofree char *key = line_authority_key (auth, line->modem, LINE_EPOCH);
++
++        if (valid && waiting[i] && key && g_strcmp0 (key, line->key) == 0)
++          present (self, i, count[i]);
++        else
++          withdraw (line);
++      }
++    }
++  }
++
++  g_weak_ref_clear (&read->target);
++  g_clear_pointer (&read->body, g_variant_unref);
++  g_object_unref (read->cancel);
++  g_free (read);
++}
++
++
++static void
++owner_reply (GObject *object, GAsyncResult *result, gpointer data)
++{
++  Read *read = data;
++  g_autoptr (PhoshVoicemail) self = g_weak_ref_get (&read->target);
++  g_autoptr (GVariant) body = g_dbus_connection_call_finish (G_DBUS_CONNECTION (object), result,
++                                                             NULL);
++  const char *owner = NULL;
++
++  if (body)
++    g_variant_get (body, "(&s)", &owner);
++  finish_read (read, self && self->reading == read->cancel &&
++               g_strcmp0 (owner, self->authority->owner) == 0);
++}
++
++
++static void
++mail_reply (GObject *object, GAsyncResult *result, gpointer data)
++{
++  Read *read = data;
++  GDBusConnection *bus = G_DBUS_CONNECTION (object);
++  g_autoptr (PhoshVoicemail) self = g_weak_ref_get (&read->target);
++  g_autoptr (GDBusMessage) reply =
++    g_dbus_connection_send_message_with_reply_finish (bus, result, NULL);
++
++  if (!self || self->reading != read->cancel || self->again || !reply ||
++      g_dbus_message_get_message_type (reply) != G_DBUS_MESSAGE_TYPE_METHOD_RETURN ||
++      g_strcmp0 (g_dbus_message_get_sender (reply), self->authority->owner) ||
++      !g_dbus_message_get_body (reply)) {
++    finish_read (read, FALSE);
++    return;
++  }
++
++  read->body = g_variant_ref (g_dbus_message_get_body (reply));
++  g_dbus_connection_call (bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
++                          "org.freedesktop.DBus", "GetNameOwner",
++                          g_variant_new ("(s)", LINE_MM_NAME), G_VARIANT_TYPE ("(s)"),
++                          G_DBUS_CALL_FLAGS_NO_AUTO_START, 1000, read->cancel, owner_reply, read);
++}
++
++
++static void
++read_mail (PhoshVoicemail *self)
++{
++  g_autoptr (GDBusMessage) call = NULL;
++  LineAuthority *auth = self->authority;
++  Read *read;
++
++  if (!auth || auth->pending || !auth->lines || !line_authority_live (auth, auth->modem))
++    return;
++
++  if (self->reading) {
++    self->again = TRUE;
++    return;
++  }
++
++  read = g_new0 (Read, 1);
++  g_weak_ref_init (&read->target, self);
++  self->reading = g_cancellable_new ();
++  read->cancel = g_object_ref (self->reading);
++  call = g_dbus_message_new_method_call (auth->owner, LINE_MM_ROOT, LINE_AUTH_IFACE,
++                                         "GetVoicemail");
++  g_dbus_message_set_flags (call, G_DBUS_MESSAGE_FLAGS_NO_AUTO_START);
++  g_dbus_connection_send_message_with_reply (auth->bus, call, G_DBUS_SEND_MESSAGE_FLAGS_NONE,
++                                             1000, NULL, read->cancel, mail_reply, read);
++}
++
++
++static void
++on_mail_changed (GDBusConnection *bus, const char *owner, const char *path, const char *iface,
++                 const char *name, GVariant *args, gpointer data)
++{
++  g_autoptr (PhoshVoicemail) self = g_weak_ref_get (data);
++  LineAuthority *auth = self ? self->authority : NULL;
++
++  if (!auth || auth->closed || auth->bus != bus || g_strcmp0 (owner, auth->owner) ||
++      !g_variant_is_of_type (args, G_VARIANT_TYPE_UNIT))
++    return;
++
++  /* The owner can export its modems before it grants read access. A first
++   * VoicemailChanged may then be the only indication that we can retry.
++   * Keep one invalidation if it races a pending line-map request. */
++  if (auth->pending)
++    self->check_lines = TRUE;
++  else if (!auth->lines || !g_variant_n_children (auth->lines))
++    line_authority_read (auth, NULL, NULL);
++  else
++    read_mail (self);
++}
++
++
++static void
++stop_read (PhoshVoicemail *self)
++{
++  g_cancellable_cancel (self->reading);
++  g_clear_object (&self->reading);
++  self->again = FALSE;
++}
++
++
++static void
++refresh (PhoshVoicemail *self, gboolean changed)
++{
++  LineAuthority *auth = self->authority;
++  GDBusProxy *modems[2] = { NULL, NULL };
++
++  if (auth->pending && !auth->closed)
++    return;
++
++  if (auth->lines) {
++    for (guint i = 0; i < self->modems->len; i++) {
++      GDBusProxy *modem = g_ptr_array_index (self->modems, i);
++      const char *path = g_dbus_proxy_get_object_path (modem);
++      PhoshWWanMMExtraState state;
++      const char *tech, *name;
++      gboolean roaming;
++      guint slot, quality;
++
++      state = phosh_wwan_mm_get_line (PHOSH_WWAN_MM (self->provider), i, &quality,
++                                      &tech, &name, &roaming);
++      if (state == PHOSH_WWAN_MM_EXTRA_STATE_ABSENT || state == PHOSH_WWAN_MM_EXTRA_STATE_LOCKED)
++        continue;
++
++      if (g_variant_lookup (auth->lines, path, "(&outu)", NULL, &slot, NULL, NULL))
++        modems[slot - 1] = modem;
++    }
++  }
++
++  for (guint i = 0; i < G_N_ELEMENTS (self->lines); i++) {
++    Indication *line = &self->lines[i];
++    g_autofree char *key = line_authority_key (auth, modems[i], LINE_EPOCH);
++
++    if (line->modem == modems[i] && g_strcmp0 (line->key, key) == 0)
++      continue;
++
++    forget (line);
++    line->key = g_steal_pointer (&key);
++    g_set_object (&line->modem, modems[i]);
++    changed = TRUE;
++  }
++
++  if (changed && (self->lines[0].key || self->lines[1].key))
++    read_mail (self);
++}
++
++
++static void
++on_authority_changed (GObject *object)
++{
++  PhoshVoicemail *self = PHOSH_VOICEMAIL (object);
++  LineAuthority *auth = self->authority;
++
++  stop_read (self);
++  refresh (self, TRUE);
++  if (!auth->pending && self->check_lines) {
++    self->check_lines = FALSE;
++    if (!auth->closed && (!auth->lines || !g_variant_n_children (auth->lines)))
++      line_authority_read (auth, NULL, NULL);
++  }
++}
++
++
++static void
++watch_free (gpointer data)
++{
++  GWeakRef *ref = data;
++
++  g_weak_ref_clear (ref);
++  g_free (ref);
++}
++
++
++static void
++stop_watching (PhoshVoicemail *self)
++{
++  stop_read (self);
++  self->check_lines = FALSE;
++  if (self->subscription)
++    g_dbus_connection_signal_unsubscribe (self->authority->bus, self->subscription);
++  self->subscription = 0;
++  g_clear_pointer (&self->authority, line_authority_free);
++  g_clear_pointer (&self->modems, g_ptr_array_unref);
++}
++
++
++static void
++on_modems_changed (PhoshVoicemail *self)
++{
++  g_autoptr (GPtrArray) current = phosh_wwan_mm_dup_line_modems (self->provider);
++  LineAuthority *auth = self->authority;
++  GWeakRef *watch;
++  gboolean live = auth && line_authority_live (auth, auth->modem);
++
++  if (!current || current->len > 2)
++    g_clear_pointer (&current, g_ptr_array_unref);
++
++  if (live && current && current->len == self->modems->len) {
++    gboolean same = TRUE;
++
++    for (guint i = 0; i < current->len; i++)
++      same &= g_ptr_array_find (self->modems, g_ptr_array_index (current, i), NULL);
++
++    if (same) {
++      refresh (self, FALSE);
++      return;
++    }
++  }
++
++  for (guint i = 0; i < G_N_ELEMENTS (self->lines); i++) {
++    Indication *line = &self->lines[i];
++
++    if (!current || !line_authority_live (auth, line->modem) ||
++        !g_ptr_array_find (current, line->modem, NULL))
++      forget (line);
++  }
++
++  stop_watching (self);
++  if (!current || !current->len)
++    return;
++
++  self->modems = g_steal_pointer (&current);
++  auth = line_authority_new (G_OBJECT (self), g_ptr_array_index (self->modems, 0),
++                             on_authority_changed);
++  if (!auth)
++    return;
++
++  self->authority = auth;
++  watch = g_new (GWeakRef, 1);
++  g_weak_ref_init (watch, self);
++  self->subscription = g_dbus_connection_signal_subscribe (auth->bus, auth->owner, LINE_AUTH_IFACE,
++                                                           "VoicemailChanged", LINE_MM_ROOT, NULL,
++                                                           G_DBUS_SIGNAL_FLAGS_NONE,
++                                                           on_mail_changed, watch, watch_free);
++}
++
++
++static void
++phosh_voicemail_dispose (GObject *object)
++{
++  PhoshVoicemail *self = PHOSH_VOICEMAIL (object);
++
++  stop_watching (self);
++  for (guint i = 0; i < G_N_ELEMENTS (self->lines); i++)
++    forget (&self->lines[i]);
++  g_clear_object (&self->provider);
++
++  G_OBJECT_CLASS (phosh_voicemail_parent_class)->dispose (object);
++}
++
++
++static void
++phosh_voicemail_finalize (GObject *object)
++{
++  PhoshVoicemail *self = PHOSH_VOICEMAIL (object);
++
++  g_weak_ref_clear (&self->manager);
++  G_OBJECT_CLASS (phosh_voicemail_parent_class)->finalize (object);
++}
++
++
++static void
++phosh_voicemail_class_init (PhoshVoicemailClass *klass)
++{
++  GObjectClass *object_class = G_OBJECT_CLASS (klass);
++
++  object_class->dispose = phosh_voicemail_dispose;
++  object_class->finalize = phosh_voicemail_finalize;
++}
++
++
++static void
++phosh_voicemail_init (PhoshVoicemail *self)
++{
++  g_weak_ref_init (&self->manager, NULL);
++}
++
++
++PhoshVoicemail *
++phosh_voicemail_new (PhoshWWan *provider, PhoshNotifyManager *manager)
++{
++  PhoshShell *shell = phosh_shell_get_default ();
++  PhoshVoicemail *self;
++
++  if (!PHOSH_IS_WWAN_MM (provider))
++    return NULL;
++
++  self = g_object_new (PHOSH_TYPE_VOICEMAIL, NULL);
++  self->provider = g_object_ref (provider);
++  g_weak_ref_set (&self->manager, manager);
++  self->locked = phosh_shell_get_locked (shell);
++  g_signal_connect_object (shell, "notify::locked", G_CALLBACK (on_lock_changed),
++                           self, G_CONNECT_SWAPPED);
++  g_signal_connect_object (provider, "lines-changed", G_CALLBACK (on_modems_changed),
++                           self, G_CONNECT_SWAPPED);
++  on_modems_changed (self);
++  return self;
++}
+diff --git a/src/notifications/voicemail.h b/src/notifications/voicemail.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..dcbb473080f65decad5d802af15c0917fdb1bd9a
+--- /dev/null
++++ b/src/notifications/voicemail.h
+@@ -0,0 +1,18 @@
++/*
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++#pragma once
++
++#include "notify-manager.h"
++#include "wwan/phosh-wwan-iface.h"
++
++G_BEGIN_DECLS
++
++#define PHOSH_TYPE_VOICEMAIL (phosh_voicemail_get_type ())
++
++G_DECLARE_FINAL_TYPE (PhoshVoicemail, phosh_voicemail, PHOSH, VOICEMAIL, GObject)
++
++PhoshVoicemail *phosh_voicemail_new (PhoshWWan *provider, PhoshNotifyManager *manager);
++
++G_END_DECLS
+diff --git a/src/shell.c b/src/shell.c
+index 8224d60f75f05a89e8919f33ee69d83c2510e373..5d417aeebafefde8bf06f313bd9edac6a29d78b8 100644
+--- a/src/shell.c
++++ b/src/shell.c
+@@ -74,6 +74,7 @@
+ #include "network-auth-manager.h"
+ #include "notifications/notify-manager.h"
+ #include "notifications/notification-banner.h"
++#include "notifications/voicemail.h"
+ #include "osk-manager.h"
+ #include "password-entry.h"
+ #include "phosh-private-client-protocol.h"
+@@ -176,6 +177,7 @@ typedef struct {
+   PhoshScreenSaverManager    *screen_saver_manager;
+   PhoshScreenshotManager     *screenshot_manager;
+   PhoshNotifyManager         *notify_manager;
++  PhoshVoicemail             *voicemail;
+   PhoshFeedbackManager       *feedback_manager;
+   PhoshBatteryManager        *battery_manager;
+   PhoshBtManager             *bt_manager;
+@@ -624,6 +626,7 @@ phosh_shell_dispose (GObject *object)
+   g_clear_object (&priv->mode_manager);
+   g_clear_object (&priv->torch_manager);
+   g_clear_object (&priv->gnome_shell_manager);
++  g_clear_object (&priv->voicemail);
+   g_clear_object (&priv->wwan);
+   g_clear_object (&priv->mount_manager);
+   g_clear_object (&priv->battery_manager);
+@@ -891,6 +894,8 @@ setup_idle_cb (PhoshShell *self)
+                            self,
+                            G_CONNECT_SWAPPED);
+
++  priv->voicemail = phosh_voicemail_new (phosh_shell_get_wwan (self), priv->notify_manager);
++
+   phosh_shell_get_location_manager (self);
+   if (priv->sensor_proxy_manager) {
+     priv->proximity = phosh_proximity_new (priv->sensor_proxy_manager,
+diff --git a/src/wwan/mobile-line-authority.h b/src/wwan/mobile-line-authority.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..32214428908bc31816d159e4f715b76703f19b2c
+--- /dev/null
++++ b/src/wwan/mobile-line-authority.h
+@@ -0,0 +1,331 @@
++/*
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++#pragma once
++
++#include <gio/gio.h>
++#include <string.h>
++
++/* Read-only companion to the standard MM objects. The saved value can
++ * match only this bus instance, owner and authority epoch. Tray labels,
++ * equipment, subscriber and contact details never enter this key. */
++#define LINE_MM_NAME "org.freedesktop.ModemManager1"
++#define LINE_MM_ROOT "/org/freedesktop/ModemManager1"
++#define LINE_AUTH_IFACE "org.a22x.ModemAuthority1"
++#define LINE_DEFAULT_VOICE "voice-default"
++#define LINE_DEFAULT_SMS "sms-default"
++#define LINE_ASK "ask"
++
++enum { LINE_EPOCH = 0, LINE_VOICE = 1, LINE_SMS = 2 };
++
++static inline gboolean
++line_defaults_supported (GSettings *settings)
++{
++  g_autoptr (GSettingsSchema) schema = NULL;
++
++  if (!settings)
++    return FALSE;
++  g_object_get (settings, "settings-schema", &schema, NULL);
++  return schema && g_settings_schema_has_key (schema, LINE_DEFAULT_VOICE) &&
++         g_settings_schema_has_key (schema, LINE_DEFAULT_SMS);
++}
++
++typedef struct {
++  GDBusConnection *bus;
++  GDBusProxy      *modem;
++  char *owner;
++  GWeakRef         target;
++  void (*notify) (GObject *);
++  GVariant        *lines;
++  GCancellable    *cancel;
++  guint changed, owner_changed;
++  guint64          revision;
++  gboolean         closed, pending;
++} LineAuthority;
++
++typedef struct {
++  LineAuthority *authority;
++  guint64        revision;
++  GVariant      *lines;
++  void (*checked) (gboolean current, gpointer data);
++  gpointer       data;
++} LineRequest;
++
++static inline gboolean
++line_path_valid (const char *path, const char *prefix)
++{
++  return g_str_has_prefix (path, prefix) && path[strlen (prefix)] &&
++         !strchr (path + strlen (prefix), '/');
++}
++
++/* Validate the whole mapping, including duplicate dictionary entries.
++ * Object-path suffixes are opaque. They never imply a slot number. */
++static inline GVariant *
++line_snapshot (GVariant *body)
++{
++  g_autoptr (GVariant) lines = NULL;
++  const char *modem, *sim, *first_modem = NULL, *first_sim = NULL;
++  guint64 generation, epochs[2] = {0, 0};
++  guint version, slot, flags;
++  GVariantIter iter;
++
++  if (!body || !g_variant_is_of_type (body, G_VARIANT_TYPE ("(ua{o(outu)})")))
++    return NULL;
++  g_variant_get (body, "(u@a{o(outu)})", &version, &lines);
++  if (version != 1 || g_variant_n_children (lines) > 2)
++    return NULL;
++  g_variant_iter_init (&iter, lines);
++  while (g_variant_iter_next (&iter, "{&o(&outu)}", &modem, &sim, &slot, &generation, &flags)) {
++    if (!line_path_valid (modem, LINE_MM_ROOT "/Modem/") ||
++        !line_path_valid (sim, LINE_MM_ROOT "/SIM/") ||
++        !g_strcmp0 (first_modem, modem) || !g_strcmp0 (first_sim, sim) ||
++        slot < 1 || slot > 2 || epochs[slot - 1] || !generation ||
++        (flags & ~(LINE_VOICE | LINE_SMS)))
++      return NULL;
++    first_modem = modem;
++    first_sim = sim;
++    epochs[slot - 1] = generation;
++  }
++  return g_steal_pointer (&lines);
++}
++
++static inline gboolean
++line_authority_live (LineAuthority *auth, GDBusProxy *modem)
++{
++  g_autofree char *owner = NULL;
++
++  if (!auth || auth->closed || !modem || g_dbus_connection_is_closed (auth->bus) ||
++      g_dbus_proxy_get_connection (modem) != auth->bus)
++    return FALSE;
++  owner = g_dbus_proxy_get_name_owner (modem);
++  return !g_strcmp0 (owner, auth->owner);
++}
++
++static inline char *
++line_authority_key (LineAuthority *auth, GDBusProxy *modem, guint service)
++{
++  g_autoptr (GVariant) primary = NULL;
++  g_autoptr (GVariant) slots = NULL;
++  g_autoptr (GVariant) sim_path = NULL;
++  g_autofree char *input = NULL;
++  g_autofree char *digest = NULL;
++  const char *path, *sim, *active, *other, *guid;
++  guint64 generation;
++  guint slot, flags;
++
++  if (!line_authority_live (auth, modem) || !auth->lines)
++    return NULL;
++  path = g_dbus_proxy_get_object_path (modem);
++  guid = g_dbus_connection_get_guid (auth->bus);
++  if (!guid || !g_dbus_is_guid (guid) ||
++      !g_variant_lookup (auth->lines, path, "(&outu)", &sim, &slot, &generation, &flags) ||
++      (service && !(flags & service)))
++    return NULL;
++  primary = g_dbus_proxy_get_cached_property (modem, "PrimarySimSlot");
++  slots = g_dbus_proxy_get_cached_property (modem, "SimSlots");
++  sim_path = g_dbus_proxy_get_cached_property (modem, "Sim");
++  if (!primary || !g_variant_is_of_type (primary, G_VARIANT_TYPE_UINT32) ||
++      g_variant_get_uint32 (primary) != slot ||
++      !slots || !g_variant_is_of_type (slots, G_VARIANT_TYPE ("ao")) ||
++      g_variant_n_children (slots) != 2 ||
++      !sim_path || !g_variant_is_of_type (sim_path, G_VARIANT_TYPE_OBJECT_PATH) ||
++      g_strcmp0 (g_variant_get_string (sim_path, NULL), sim))
++    return NULL;
++  g_variant_get_child (slots, slot - 1, "&o", &active);
++  g_variant_get_child (slots, 2 - slot, "&o", &other);
++  if (g_strcmp0 (active, sim) || !g_strcmp0 (other, sim))
++    return NULL;
++  /* The authenticated server GUID changes when the bus restarts, even
++   * if the new daemon issues an identical unique name to a new owner. */
++  input = g_strdup_printf ("mobile-line-v1|%s|%s|%s|%s|%u|%" G_GUINT64_FORMAT "|%u",
++                           guid, auth->owner, path, sim, slot, generation, service);
++  digest = g_compute_checksum_for_string (G_CHECKSUM_SHA256, input, -1);
++  return g_strconcat ("v1:", digest, NULL);
++}
++
++static inline void
++line_authority_destroy (gpointer data)
++{
++  LineAuthority *auth = data;
++
++  g_clear_pointer (&auth->lines, g_variant_unref);
++  g_weak_ref_clear (&auth->target);
++  g_object_unref (auth->cancel);
++  g_object_unref (auth->bus);
++  g_object_unref (auth->modem);
++  g_free (auth->owner);
++}
++
++static inline void
++line_authority_release (gpointer data)
++{
++  g_rc_box_release_full (data, line_authority_destroy);
++}
++
++static inline void
++line_authority_close (LineAuthority *auth)
++{
++  if (auth->closed)
++    return;
++  auth->closed = TRUE;
++  auth->revision++;
++  g_cancellable_cancel (auth->cancel);
++  g_dbus_connection_signal_unsubscribe (auth->bus, auth->changed);
++  g_dbus_connection_signal_unsubscribe (auth->bus, auth->owner_changed);
++  g_clear_pointer (&auth->lines, g_variant_unref);
++}
++
++static inline void
++line_authority_free (gpointer data)
++{
++  line_authority_close (data);
++  line_authority_release (data);
++}
++
++static inline void line_authority_read (LineAuthority *auth,
++                                        void (*checked) (gboolean, gpointer),
++                                        gpointer data);
++
++static inline void
++line_authority_done (LineRequest *read, gboolean valid)
++{
++  LineAuthority *auth = read->authority;
++  g_autoptr (GObject) target = g_weak_ref_get (&auth->target);
++  gboolean current = target && line_authority_live (auth, auth->modem) &&
++                     read->revision == auth->revision;
++  gboolean changed = FALSE;
++
++  if (!read->checked)
++    auth->pending = FALSE;
++  if (current) {
++    changed = valid ? !auth->lines || !g_variant_equal (auth->lines, read->lines) : !!auth->lines;
++    g_clear_pointer (&auth->lines, g_variant_unref);
++    if (valid)
++      auth->lines = g_steal_pointer (&read->lines);
++    if (changed || !read->checked)
++      auth->notify (target);
++  } else if (!read->checked && target && !auth->closed && read->revision != auth->revision) {
++    /* Coalesce a burst of Changed signals into one follow-up read. */
++    line_authority_read (auth, NULL, NULL);
++  }
++  if (read->checked)
++    read->checked (current && valid && !auth->closed && read->revision == auth->revision,
++                   read->data);
++  g_clear_pointer (&read->lines, g_variant_unref);
++  line_authority_release (auth);
++  g_free (read);
++}
++
++static inline void
++line_owner_reply (GObject *object, GAsyncResult *result, gpointer data)
++{
++  LineRequest *read = data;
++  g_autoptr (GVariant) body = g_dbus_connection_call_finish (G_DBUS_CONNECTION (object), result,
++                                                             NULL);
++  const char *owner = NULL;
++
++  if (body)
++    g_variant_get (body, "(&s)", &owner);
++  line_authority_done (read, !g_strcmp0 (owner, read->authority->owner));
++}
++
++static inline void
++line_snapshot_reply (GObject *object, GAsyncResult *result, gpointer data)
++{
++  LineRequest *read = data;
++  LineAuthority *auth = read->authority;
++  g_autoptr (GDBusMessage) reply =
++    g_dbus_connection_send_message_with_reply_finish (G_DBUS_CONNECTION (object), result, NULL);
++
++  if (reply && !auth->closed && read->revision == auth->revision &&
++      g_dbus_message_get_message_type (reply) == G_DBUS_MESSAGE_TYPE_METHOD_RETURN &&
++      !g_strcmp0 (g_dbus_message_get_sender (reply), auth->owner))
++    read->lines = line_snapshot (g_dbus_message_get_body (reply));
++  if (!read->lines) {
++    line_authority_done (read, FALSE);
++    return;
++  }
++  g_dbus_connection_call (auth->bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
++                          "org.freedesktop.DBus", "GetNameOwner",
++                          g_variant_new ("(s)", LINE_MM_NAME),
++                          G_VARIANT_TYPE ("(s)"), G_DBUS_CALL_FLAGS_NO_AUTO_START,
++                          1000, auth->cancel, line_owner_reply, read);
++}
++
++static inline void
++line_authority_read (LineAuthority *auth, void (*checked) (gboolean, gpointer), gpointer data)
++{
++  g_autoptr (GDBusMessage) request = NULL;
++  LineRequest *read;
++
++  if (!auth || !line_authority_live (auth, auth->modem) || auth->pending) {
++    if (checked)
++      checked (FALSE, data);
++    return;
++  }
++  read = g_new0 (LineRequest, 1);
++  read->authority = g_rc_box_acquire (auth);
++  read->revision = auth->revision;
++  read->checked = checked;
++  read->data = data;
++  if (!checked)
++    auth->pending = TRUE;
++  request = g_dbus_message_new_method_call (auth->owner, LINE_MM_ROOT, LINE_AUTH_IFACE,
++                                            "GetMobileLines");
++  g_dbus_message_set_flags (request, G_DBUS_MESSAGE_FLAGS_NO_AUTO_START);
++  g_dbus_connection_send_message_with_reply (auth->bus, request, G_DBUS_SEND_MESSAGE_FLAGS_NONE,
++                                             1000, NULL, auth->cancel, line_snapshot_reply, read);
++}
++
++static inline void
++line_authority_event (GDBusConnection *bus, const char *sender, const char *path,
++                      const char *interface, const char *member, GVariant *args, gpointer data)
++{
++  LineAuthority *auth = data;
++  g_autoptr (GObject) target = g_weak_ref_get (&auth->target);
++
++  if (!target || auth->closed)
++    return;
++  if (!g_strcmp0 (member, "NameOwnerChanged")) {
++    line_authority_close (auth);
++  } else {
++    auth->revision++;
++    g_clear_pointer (&auth->lines, g_variant_unref);
++    line_authority_read (auth, NULL, NULL);
++  }
++  auth->notify (target);
++}
++
++static inline LineAuthority *
++line_authority_new (GObject *target, GDBusProxy *modem, void (*notify) (GObject *))
++{
++  g_autofree char *owner = g_dbus_proxy_get_name_owner (modem);
++  LineAuthority *auth;
++
++  if (!owner || !g_dbus_is_unique_name (owner))
++    return NULL;
++  auth = g_rc_box_new0 (LineAuthority);
++  auth->owner = g_steal_pointer (&owner);
++  auth->modem = g_object_ref (modem);
++  auth->bus = g_object_ref (g_dbus_proxy_get_connection (modem));
++  auth->notify = notify;
++  auth->cancel = g_cancellable_new ();
++  g_weak_ref_init (&auth->target, target);
++  auth->owner_changed = g_dbus_connection_signal_subscribe (auth->bus,
++                                                            "org.freedesktop.DBus",
++                                                            "org.freedesktop.DBus",
++                                                            "NameOwnerChanged",
++                                                            "/org/freedesktop/DBus", LINE_MM_NAME,
++                                                            G_DBUS_SIGNAL_FLAGS_NONE,
++                                                            line_authority_event,
++                                                            g_rc_box_acquire (auth),
++                                                            line_authority_release);
++  auth->changed = g_dbus_connection_signal_subscribe (auth->bus, auth->owner,
++                                                      LINE_AUTH_IFACE, "Changed", LINE_MM_ROOT,
++                                                      NULL, G_DBUS_SIGNAL_FLAGS_NONE,
++                                                      line_authority_event, g_rc_box_acquire (auth),
++                                                      line_authority_release);
++  line_authority_read (auth, NULL, NULL);
++  return auth;
++}
+diff --git a/tests/meson.build b/tests/meson.build
+index 72f445598973bcf9e9144e48595ced61636c8ab1..9188b63e3811376ffa6b102da1201138bbeddcea 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -275,6 +275,27 @@ test(
+   suite: ['unit'],
+ )
+
++t = executable(
++  'test-voicemail',
++  'test-voicemail.c',
++  c_args: test_cflags,
++  pie: true,
++  link_args: test_link_args + [
++    '-Wl,--wrap=phosh_shell_get_default',
++    '-Wl,--wrap=phosh_shell_get_locked',
++    '-Wl,--wrap=phosh_shell_get_wwan',
++    '-Wl,--wrap=phosh_notify_feedback_new',
++  ],
++  dependencies: [phosh_static_lib_dep, testlib_dep],
++)
++test(
++  'voicemail',
++  t,
++  env: test_env_unit,
++  depends: [compiled_schemas],
++  suite: ['unit'],
++)
++
+ t = executable(
+   'test-wwan-lines',
+   'test-wwan-lines.c',
+diff --git a/tests/test-voicemail.c b/tests/test-voicemail.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..4e973e75458418304e48c0fd857ffb53a0a8d83f
+--- /dev/null
++++ b/tests/test-voicemail.c
+@@ -0,0 +1,761 @@
++/*
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * Test the MM provider and the notification list on a private bus.
++ * No dial operation or mailbox address is exposed by this fixture.
++ */
++
++#include <libmm-glib.h>
++#include <handy.h>
++#include "notifications/notification-content.h"
++#include "notifications/notify-manager.h"
++#include "notifications/voicemail.h"
++#include "notifications/notify-feedback.h"
++#include "plugin-shell.h"
++#include "wwan/phosh-wwan-mm.h"
++
++#define AUTHORITY "org.a22x.ModemAuthority1"
++#define UNKNOWN -2
++#define WAITING -1
++
++static PhoshWWan *provider;
++static GObject *shell;
++static gboolean locked;
++
++PhoshShell *         __wrap_phosh_shell_get_default (void);
++gboolean             __wrap_phosh_shell_get_locked (PhoshShell *self);
++PhoshWWan *          __wrap_phosh_shell_get_wwan (PhoshShell *self);
++PhoshNotifyFeedback *__wrap_phosh_notify_feedback_new (PhoshNotificationList *list);
++
++
++PhoshShell *
++__wrap_phosh_shell_get_default (void)
++{
++  return (PhoshShell *) shell;
++}
++
++
++gboolean
++__wrap_phosh_shell_get_locked (PhoshShell *self)
++{
++  return locked;
++}
++
++
++PhoshWWan *
++__wrap_phosh_shell_get_wwan (PhoshShell *self)
++{
++  return provider;
++}
++
++
++PhoshNotifyFeedback *
++__wrap_phosh_notify_feedback_new (PhoshNotificationList *list)
++{
++  /* No sound or screen wakeups on the developer's desktop. */
++  return NULL;
++}
++
++
++static const char * const paths[] = { MM_DBUS_MODEM_PREFIX "/Z", MM_DBUS_MODEM_PREFIX "/A" };
++static const char * const sims[] = { MM_DBUS_PATH "/SIM/Blue", MM_DBUS_PATH "/SIM/Green" };
++static const char * const titles[] = { "SIM 1 · New voicemail", "SIM 2 · New voicemail" };
++static const char xml[] =
++  "<node><interface name='" AUTHORITY "'>"
++  "<method name='GetMobileLines'>"
++  "<arg type='u' direction='out'/><arg type='a{o(outu)}' direction='out'/>"
++  "</method><signal name='Changed'/>"
++  "<method name='GetVoicemail'>"
++  "<arg type='u' direction='out'/><arg type='a{o(outbbi)}' direction='out'/>"
++  "</method><signal name='VoicemailChanged'/></interface></node>";
++
++typedef struct {
++  GDBusConnection          *bus;
++  GDBusObjectManagerServer *server;
++  GDBusMethodInvocation    *held;
++  GDBusMethodInvocation    *map;
++  GVariant *late;
++  PhoshNotifyManager       *manager;
++  PhoshVoicemail *voicemail;
++  guint    owner;
++  guint    registration;
++  guint    reads;
++  guint    maps;
++  guint    alerts[2];
++  guint    id[2];
++  guint64  generation[2];
++  gint     counts[2];
++  gboolean acquired;
++  gboolean delay;
++  gboolean unsupported;
++  gboolean denied;
++  gboolean delay_map;
++  guint    bad;
++} Fixture;
++
++
++static void
++on_method (GDBusConnection *bus, const char *sender, const char *path, const char *interface,
++           const char *method, GVariant *parameters, GDBusMethodInvocation *call, gpointer data)
++{
++  Fixture *f = data;
++  GVariantBuilder rows;
++  GVariant *reply;
++  GDBusMessage *msg = g_dbus_method_invocation_get_message (call);
++
++  g_assert_true (g_variant_is_of_type (parameters, G_VARIANT_TYPE_UNIT));
++  g_assert_true (g_dbus_message_get_flags (msg) & G_DBUS_MESSAGE_FLAGS_NO_AUTO_START);
++  g_assert_true (g_str_equal (g_dbus_message_get_destination (msg),
++                              g_dbus_connection_get_unique_name (bus)));
++  if (g_str_equal (method, "GetMobileLines")) {
++    f->maps++;
++    if (f->delay_map) {
++      g_assert_null (f->map);
++      f->map = call;
++      return;
++    }
++
++    if (f->denied) {
++      g_dbus_method_invocation_return_error_literal (call, G_DBUS_ERROR, G_DBUS_ERROR_ACCESS_DENIED,
++                                                     "No pairing");
++      return;
++    }
++    g_variant_builder_init (&rows, G_VARIANT_TYPE ("a{o(outu)}"));
++    for (guint i = 0; i < G_N_ELEMENTS (paths); i++) {
++      if (f->generation[i])
++        g_variant_builder_add (&rows, "{o(outu)}", paths[i], sims[i], i + 1,
++                               f->generation[i], 3u);
++    }
++    g_dbus_method_invocation_return_value (call, g_variant_new ("(ua{o(outu)})", 1u, &rows));
++    return;
++  }
++
++  g_assert_cmpstr (method, ==, "GetVoicemail");
++  f->reads++;
++  if (f->unsupported) {
++    g_dbus_method_invocation_return_error_literal (call, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_METHOD,
++                                                   "No extension");
++    return;
++  }
++
++  /* Deliberately put the statuses in the opposite order to the line map. */
++  g_variant_builder_init (&rows, G_VARIANT_TYPE ("a{o(outbbi)}"));
++  for (int i = 1; i >= 0; i--) {
++    gboolean known = f->counts[i] != UNKNOWN;
++    gboolean waiting = known && f->counts[i] != 0;
++    guint bad = i ? 0 : f->bad;
++
++    if (!f->generation[i] || bad == 8)
++      continue;
++
++    g_variant_builder_add (&rows, "{o(outbbi)}", paths[i], bad == 1 ? sims[1] : sims[i],
++                           bad == 2 ? 2u : (guint) i + 1, f->generation[i] + (bad == 3),
++                           bad == 4 ? FALSE : known, bad == 5 ? FALSE : waiting,
++                           bad == 6 ? 0 : MAX (-1, f->counts[i]));
++  }
++  reply = g_variant_new ("(ua{o(outbbi)})", f->bad == 7 ? 2u : 1u, &rows);
++  if (f->delay) {
++    g_assert_null (f->held);
++    f->held = call;
++    f->late = g_variant_ref_sink (reply);
++  } else {
++    g_dbus_method_invocation_return_value (call, reply);
++  }
++}
++
++
++static void
++acquired (GDBusConnection *bus, const char *name, gpointer data)
++{
++  Fixture *f = data;
++
++  f->acquired = TRUE;
++}
++
++
++static void
++add_modem (Fixture *f, guint index)
++{
++  g_autoptr (MmGdbusObjectSkeleton) object = mm_gdbus_object_skeleton_new (paths[index]);
++  MmGdbusModem *modem = mm_gdbus_modem_skeleton_new ();
++  MmGdbusModem3gpp *network = mm_gdbus_modem3gpp_skeleton_new ();
++
++  f->generation[index]++;
++  mm_gdbus_modem_set_primary_sim_slot (modem, index + 1);
++  mm_gdbus_modem_set_sim (modem, sims[index]);
++  mm_gdbus_modem_set_sim_slots (modem, (const char *[]) { sims[0], sims[1], NULL });
++  mm_gdbus_modem_set_unlock_required (modem, MM_MODEM_LOCK_NONE);
++  mm_gdbus_modem_set_state (modem, MM_MODEM_STATE_REGISTERED);
++  mm_gdbus_modem3gpp_set_registration_state (network, index ?
++                                             MM_MODEM_3GPP_REGISTRATION_STATE_ROAMING :
++                                             MM_MODEM_3GPP_REGISTRATION_STATE_HOME);
++  mm_gdbus_object_skeleton_set_modem (object, modem);
++  mm_gdbus_object_skeleton_set_modem3gpp (object, network);
++  g_dbus_object_manager_server_export (f->server, G_DBUS_OBJECT_SKELETON (object));
++  g_object_unref (modem);
++  g_object_unref (network);
++}
++
++
++static void
++drain (guint milliseconds)
++{
++  gint64 deadline = g_get_monotonic_time () + 1000 * milliseconds;
++
++  do {
++    g_main_context_iteration (NULL, FALSE);
++    g_usleep (1000);
++  } while (g_get_monotonic_time () < deadline);
++}
++
++
++static void
++on_alert (PhoshNotifyManager *manager, PhoshNotification *notice, Fixture *f)
++{
++  guint index = g_strcmp0 (phosh_notification_get_summary (notice), titles[0]) != 0;
++
++  g_assert_true (g_str_equal (phosh_notification_get_summary (notice), titles[index]));
++  g_assert_cmpstr (phosh_notification_get_category (notice), ==, "x-phosh.voicemail");
++  g_assert_null (phosh_notification_get_actions (notice));
++  f->alerts[index]++;
++  f->id[index] = phosh_notification_get_id (notice);
++}
++
++
++static void
++start_manager (Fixture *f)
++{
++  f->manager = g_object_new (PHOSH_TYPE_NOTIFY_MANAGER, NULL);
++  g_signal_connect (f->manager, "new-notification", G_CALLBACK (on_alert), f);
++  f->voicemail = phosh_voicemail_new (provider, f->manager);
++}
++
++
++static void
++publish (Fixture *f)
++{
++  static const GDBusInterfaceVTable vtable = { .method_call = on_method };
++  g_autoptr (GError) error = NULL;
++  g_autoptr (GDBusNodeInfo) node = g_dbus_node_info_new_for_xml (xml, &error);
++
++  g_assert_no_error (error);
++  f->registration = g_dbus_connection_register_object (f->bus, MM_DBUS_PATH, node->interfaces[0],
++                                                       &vtable, f, NULL, &error);
++  g_assert_no_error (error);
++  if (!f->server)
++    f->server = g_dbus_object_manager_server_new (MM_DBUS_PATH);
++  g_dbus_object_manager_server_set_connection (f->server, f->bus);
++  f->owner = g_bus_own_name_on_connection (f->bus, MM_DBUS_SERVICE, G_BUS_NAME_OWNER_FLAGS_NONE,
++                                           acquired, NULL, f, NULL);
++  while (!f->acquired)
++    g_main_context_iteration (NULL, TRUE);
++}
++
++
++static void
++setup (Fixture *f)
++{
++  g_autoptr (GError) error = NULL;
++
++  g_assert_nonnull (g_getenv ("DBUS_SYSTEM_BUS_ADDRESS"));
++  g_assert_cmpstr (g_getenv ("DBUS_SYSTEM_BUS_ADDRESS"), ==, g_getenv ("DBUS_SESSION_BUS_ADDRESS"));
++  gtk_init (NULL, NULL);
++  hdy_init ();
++  shell = g_object_new (G_TYPE_OBJECT, NULL);
++  f->bus = g_bus_get_sync (G_BUS_TYPE_SYSTEM, NULL, &error);
++  g_assert_no_error (error);
++  publish (f);
++  provider = PHOSH_WWAN (phosh_wwan_mm_new ());
++  start_manager (f);
++}
++
++
++static void
++teardown (Fixture *f)
++{
++  g_clear_object (&f->voicemail);
++  g_clear_object (&f->manager);
++  g_clear_object (&provider);
++  g_clear_object (&shell);
++  if (f->owner)
++    g_bus_unown_name (f->owner);
++  g_dbus_connection_unregister_object (f->bus, f->registration);
++  g_dbus_object_manager_server_set_connection (f->server, NULL);
++  g_clear_object (&f->server);
++  g_clear_object (&f->bus);
++  drain (30);
++}
++
++
++static gboolean
++matches (Fixture *f, const char *one, const char *two)
++{
++  const char *bodies[] = { one, two };
++  PhoshNotificationList *list = phosh_notify_manager_get_list (f->manager);
++  guint found = 0;
++
++  for (guint i = 0; i < g_list_model_get_n_items (G_LIST_MODEL (list)); i++) {
++    g_autoptr (GListModel) group = g_list_model_get_item (G_LIST_MODEL (list), i);
++
++    for (guint j = 0; j < g_list_model_get_n_items (group); j++) {
++      g_autoptr (PhoshNotification) n = g_list_model_get_item (group, j);
++      guint k = g_strcmp0 (phosh_notification_get_summary (n), titles[0]) != 0;
++
++      if ((found & (1u << k)) || !bodies[k] ||
++          g_strcmp0 (phosh_notification_get_summary (n), titles[k]) ||
++          g_strcmp0 (phosh_notification_get_body (n), bodies[k]) ||
++          phosh_notification_list_get_by_id (list, f->id[k]) != n)
++        return FALSE;
++      found |= 1u << k;
++    }
++  }
++
++  return found == ((one ? 1u : 0u) | (two ? 2u : 0u));
++}
++
++
++static void
++expect (Fixture *f, const char *one, const char *two)
++{
++  gint64 deadline = g_get_monotonic_time () + 3 * G_TIME_SPAN_SECOND;
++
++  while (!matches (f, one, two) && g_get_monotonic_time () < deadline)
++    drain (2);
++
++  g_assert_true (matches (f, one, two));
++}
++
++
++static PhoshNotification *
++notice (Fixture *f, guint index)
++{
++  PhoshNotificationList *list = phosh_notify_manager_get_list (f->manager);
++
++  return phosh_notification_list_get_by_id (list, f->id[index]);
++}
++
++
++static void
++emit (GDBusConnection *bus, const char *member)
++{
++  g_autoptr (GError) error = NULL;
++
++  g_dbus_connection_emit_signal (bus, NULL, MM_DBUS_PATH, AUTHORITY, member, NULL, &error);
++  g_assert_no_error (error);
++}
++
++
++static void
++update (Fixture *f, const char *member)
++{
++  gint64 deadline = g_get_monotonic_time () + 2 * G_TIME_SPAN_SECOND;
++  guint reads = f->reads;
++
++  emit (f->bus, member);
++  while (f->reads == reads && g_get_monotonic_time () < deadline)
++    drain (2);
++
++  g_assert_cmpuint (f->reads, >, reads);
++  drain (20);
++}
++
++
++static void
++release (Fixture *f)
++{
++  g_assert_nonnull (f->held);
++  g_dbus_method_invocation_return_value (g_steal_pointer (&f->held), f->late);
++  g_clear_pointer (&f->late, g_variant_unref);
++  f->delay = FALSE;
++  drain (20);
++}
++
++
++static gboolean
++in_child (void)
++{
++  if (g_test_subprocess ())
++    return TRUE;
++
++  g_test_trap_subprocess (NULL, 15 * G_TIME_SPAN_SECOND, G_TEST_SUBPROCESS_DEFAULT);
++  g_test_trap_assert_passed ();
++  return FALSE;
++}
++
++
++static void
++test_indications (void)
++{
++  Fixture f = { .counts = { WAITING, 2 } };
++  guint id;
++
++  if (!in_child ())
++    return;
++
++  setup (&f);
++  drain (20);
++  expect (&f, NULL, NULL);
++  g_assert_cmpuint (f.reads, ==, 0);
++  add_modem (&f, 0);
++  add_modem (&f, 1);
++  expect (&f, "", "2 new voicemail messages");
++  id = f.id[1];
++  g_assert_cmpuint (id, !=, f.id[0]);
++  update (&f, "VoicemailChanged");
++  update (&f, "Changed");
++  expect (&f, "", "2 new voicemail messages");
++  g_assert_cmpuint (f.alerts[0], ==, 1);
++  g_assert_cmpuint (f.alerts[1], ==, 1);
++  f.counts[0] = 0;
++  f.counts[1] = 255;
++  update (&f, "VoicemailChanged");
++  expect (&f, NULL, "255+ new voicemail messages");
++  g_assert_null (notice (&f, 0));
++  g_assert_cmpuint (f.id[1], ==, id);
++  f.counts[0] = 1;
++  f.counts[1] = WAITING;
++  update (&f, "VoicemailChanged");
++  expect (&f, "1 new voicemail message", "");
++  g_assert_cmpuint (f.alerts[0], ==, 2);
++  g_assert_cmpuint (f.alerts[1], ==, 1);
++  phosh_notification_close (notice (&f, 0), PHOSH_NOTIFICATION_REASON_DISMISSED);
++  update (&f, "VoicemailChanged");
++  expect (&f, NULL, "");
++  g_assert_cmpuint (f.alerts[0], ==, 2);
++  f.counts[0] = 2;
++  f.counts[1] = UNKNOWN;
++  update (&f, "VoicemailChanged");
++  expect (&f, "2 new voicemail messages", NULL);
++  g_assert_cmpuint (f.alerts[0], ==, 3);
++  f.counts[0] = UNKNOWN;
++  update (&f, "VoicemailChanged");
++  expect (&f, NULL, NULL);
++  teardown (&f);
++}
++
++
++static void
++test_epochs (void)
++{
++  Fixture f = { .counts = { WAITING, WAITING } };
++  g_autoptr (GDBusObject) object = NULL;
++  g_autoptr (GDBusInterface) iface = NULL;
++  guint id;
++
++  if (!in_child ())
++    return;
++
++  setup (&f);
++  add_modem (&f, 1);
++  expect (&f, NULL, "");
++  id = f.id[1];
++  add_modem (&f, 0);
++  expect (&f, "", "");
++  g_assert_cmpuint (f.id[1], ==, id);
++
++  /* Keep the same object paths but change the subscription epoch. */
++  f.counts[0] = 2;
++  f.delay = TRUE;
++  update (&f, "VoicemailChanged");
++  f.generation[0]++;
++  f.counts[0] = UNKNOWN;
++  f.delay = FALSE;
++  update (&f, "Changed");
++  expect (&f, NULL, "");
++  release (&f);
++  expect (&f, NULL, "");
++  g_assert_cmpuint (f.alerts[0], ==, 1);
++  g_assert_cmpuint (f.id[1], ==, id);
++  f.counts[0] = 2;
++  update (&f, "VoicemailChanged");
++  expect (&f, "2 new voicemail messages", "");
++  g_assert_cmpuint (f.alerts[0], ==, 2);
++
++  object = g_dbus_object_manager_get_object (G_DBUS_OBJECT_MANAGER (f.server), paths[0]);
++  iface = g_dbus_object_get_interface (object, MM_DBUS_INTERFACE_MODEM);
++  mm_gdbus_modem_set_state (MM_GDBUS_MODEM (iface), MM_MODEM_STATE_LOCKED);
++  expect (&f, NULL, "");
++  mm_gdbus_modem_set_sim (MM_GDBUS_MODEM (iface), sims[1]);
++  mm_gdbus_modem_set_state (MM_GDBUS_MODEM (iface), MM_MODEM_STATE_REGISTERED);
++  update (&f, "VoicemailChanged");
++  expect (&f, NULL, "");
++  mm_gdbus_modem_set_sim (MM_GDBUS_MODEM (iface), sims[0]);
++  expect (&f, "2 new voicemail messages", "");
++  g_assert_cmpuint (f.id[1], ==, id);
++
++  /* Remove whichever modem sorted first, then the remaining one. */
++  id = f.id[0];
++  f.generation[1] = 0;
++  g_assert_true (g_dbus_object_manager_server_unexport (f.server, paths[1]));
++  expect (&f, "2 new voicemail messages", NULL);
++  update (&f, "Changed");
++  g_assert_cmpuint (f.id[0], ==, id);
++  f.generation[0] = 0;
++  g_assert_true (g_dbus_object_manager_server_unexport (f.server, paths[0]));
++  expect (&f, NULL, NULL);
++  teardown (&f);
++}
++
++
++static void
++test_inconsistent (void)
++{
++  Fixture f = { .counts = { 1, WAITING }, .unsupported = TRUE, .denied = TRUE };
++  gint64 deadline;
++
++  if (!in_child ())
++    return;
++
++  setup (&f);
++  add_modem (&f, 0);
++  add_modem (&f, 1);
++  deadline = g_get_monotonic_time () + 2 * G_TIME_SPAN_SECOND;
++  while (!f.maps && g_get_monotonic_time () < deadline)
++    drain (2);
++
++  g_assert_cmpuint (f.maps, >, 0);
++  drain (20);
++  g_assert_cmpuint (f.reads, ==, 0);
++  expect (&f, NULL, NULL);
++  f.denied = FALSE;
++  update (&f, "Changed");
++  expect (&f, NULL, NULL);
++  f.unsupported = FALSE;
++  for (guint i = 1; i <= 8; i++) {
++    f.bad = 0;
++    update (&f, "VoicemailChanged");
++    expect (&f, "1 new voicemail message", "");
++    f.bad = i;
++    update (&f, "VoicemailChanged");
++    expect (&f, NULL, i == 8 ? "" : NULL);
++  }
++  f.bad = 0;
++  f.counts[0] = 256;
++  update (&f, "VoicemailChanged");
++  expect (&f, NULL, NULL);
++  f.counts[0] = WAITING;
++  update (&f, "VoicemailChanged");
++  expect (&f, "", "");
++  f.denied = TRUE;
++  emit (f.bus, "Changed");
++  expect (&f, NULL, NULL);
++  /* The owner can be announced before read access is granted. The next
++   * invalidation may be for MWI only, with the same modem and SIM paths. */
++  f.denied = FALSE;
++  update (&f, "VoicemailChanged");
++  expect (&f, "", "");
++
++  /* A delayed denial must not consume the next valid MWI signal. */
++  f.delay_map = TRUE;
++  emit (f.bus, "Changed");
++  deadline = g_get_monotonic_time () + 2 * G_TIME_SPAN_SECOND;
++  while (!f.map && g_get_monotonic_time () < deadline)
++    drain (2);
++
++  g_assert_nonnull (f.map);
++  f.counts[0] = 2;
++  for (guint i = 0; i < 8; i++)
++    emit (f.bus, "VoicemailChanged");
++  drain (20);
++  f.delay_map = FALSE;
++  g_dbus_method_invocation_return_error_literal (g_steal_pointer (&f.map), G_DBUS_ERROR,
++                                                 G_DBUS_ERROR_ACCESS_DENIED, "No pairing");
++  expect (&f, "2 new voicemail messages", "");
++  f.unsupported = TRUE;
++  update (&f, "VoicemailChanged");
++  expect (&f, NULL, NULL);
++  teardown (&f);
++}
++
++
++static void
++test_pending (void)
++{
++  Fixture f = { .counts = { 0, WAITING } };
++
++  if (!in_child ())
++    return;
++
++  setup (&f);
++  add_modem (&f, 0);
++  add_modem (&f, 1);
++  expect (&f, NULL, "");
++  f.delay = TRUE;
++  f.counts[0] = WAITING;
++  update (&f, "VoicemailChanged");
++  for (guint i = 0; i < 32; i++)
++    emit (f.bus, "VoicemailChanged");
++  f.counts[0] = 0;
++  f.counts[1] = 2;
++  release (&f);
++  expect (&f, NULL, "2 new voicemail messages");
++  g_assert_cmpuint (f.alerts[0], ==, 0);
++  g_assert_cmpuint (f.alerts[1], ==, 1);
++  f.delay = TRUE;
++  update (&f, "VoicemailChanged");
++  expect (&f, NULL, NULL);
++  release (&f);
++  expect (&f, NULL, NULL);
++  update (&f, "VoicemailChanged");
++  expect (&f, NULL, "2 new voicemail messages");
++  f.delay = TRUE;
++  update (&f, "VoicemailChanged");
++  g_clear_object (&f.voicemail);
++  g_object_run_dispose (G_OBJECT (f.manager));
++  release (&f);
++  teardown (&f);
++}
++
++
++static void
++test_restart (void)
++{
++  Fixture f = { .counts = { WAITING, WAITING } };
++  g_autoptr (GDBusConnection) old = NULL;
++  g_autoptr (GError) error = NULL;
++  guint reads;
++
++  if (!in_child ())
++    return;
++
++  setup (&f);
++  add_modem (&f, 0);
++  add_modem (&f, 1);
++  expect (&f, "", "");
++  f.delay = TRUE;
++  update (&f, "VoicemailChanged");
++  g_bus_unown_name (f.owner);
++  f.owner = 0;
++  expect (&f, NULL, NULL);
++  f.acquired = FALSE;
++  f.delay = FALSE;
++  old = g_steal_pointer (&f.bus);
++  g_dbus_connection_unregister_object (old, f.registration);
++  f.bus = g_dbus_connection_new_for_address_sync (g_getenv ("DBUS_SYSTEM_BUS_ADDRESS"),
++                                                  G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT |
++                                                  G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION,
++                                                  NULL, NULL, &error);
++  g_assert_no_error (error);
++  g_assert_false (g_str_equal (g_dbus_connection_get_unique_name (old),
++                               g_dbus_connection_get_unique_name (f.bus)));
++  f.counts[0] = UNKNOWN;
++  f.counts[1] = 1;
++  publish (&f);
++  expect (&f, NULL, "1 new voicemail message");
++  reads = f.reads;
++  emit (old, "VoicemailChanged");
++  release (&f);
++  expect (&f, NULL, "1 new voicemail message");
++  g_assert_cmpuint (f.reads, ==, reads);
++  g_assert_cmpuint (f.alerts[0], ==, 1);
++  g_assert_cmpuint (f.alerts[1], ==, 2);
++
++  /* Recreate the shell while the service keeps the current indication. */
++  g_clear_object (&f.voicemail);
++  g_object_run_dispose (G_OBJECT (f.manager));
++  g_clear_object (&f.manager);
++  g_clear_object (&shell);
++  shell = g_object_new (G_TYPE_OBJECT, NULL);
++  start_manager (&f);
++  expect (&f, NULL, "1 new voicemail message");
++  update (&f, "VoicemailChanged");
++  expect (&f, NULL, "1 new voicemail message");
++  g_assert_cmpuint (f.alerts[0], ==, 1);
++  g_assert_cmpuint (f.alerts[1], ==, 3);
++  teardown (&f);
++}
++
++
++static void
++set_locked (gboolean state)
++{
++  g_autoptr (GParamSpec) pspec =
++    g_param_spec_boolean ("locked", "Locked", NULL, FALSE, G_PARAM_READABLE);
++
++  locked = state;
++  g_signal_emit_by_name (shell, "notify::locked", pspec);
++  drain (20);
++}
++
++
++static void
++test_privacy (void)
++{
++  Fixture f = { .counts = { WAITING, 2 } };
++  GtkWidget *window, *row;
++  GtkLabel *body, *summary;
++
++  if (!in_child ())
++    return;
++
++  locked = TRUE;
++  setup (&f);
++  add_modem (&f, 0);
++  add_modem (&f, 1);
++  expect (&f, "", "");
++
++  window = gtk_window_new (GTK_WINDOW_TOPLEVEL);
++  gtk_window_set_default_size (GTK_WINDOW (window), 320, -1);
++  row = phosh_notification_content_new (notice (&f, 1), TRUE, NULL);
++  gtk_container_add (GTK_CONTAINER (window), row);
++  gtk_widget_show (window);
++  drain (40);
++  body = GTK_LABEL (gtk_widget_get_template_child (row, PHOSH_TYPE_NOTIFICATION_CONTENT,
++                                                   "lbl_body"));
++  summary = GTK_LABEL (gtk_widget_get_template_child (row, PHOSH_TYPE_NOTIFICATION_CONTENT,
++                                                      "lbl_summary"));
++  g_assert_true (gtk_widget_get_mapped (row));
++  g_assert_true (gtk_widget_get_mapped (GTK_WIDGET (summary)));
++  g_assert_cmpstr (gtk_label_get_text (summary), ==, titles[1]);
++  /* The generic show-body binding may map a blank label on construction.
++   * Check that even a view allowed to show previews has no private text. */
++  g_assert_cmpstr (gtk_label_get_text (body), ==, "");
++  g_assert_cmpstr (phosh_notification_get_body (notice (&f, 1)), ==, "");
++  set_locked (FALSE);
++  expect (&f, "", "2 new voicemail messages");
++  g_assert_true (gtk_widget_get_mapped (GTK_WIDGET (body)));
++  g_assert_cmpstr (gtk_label_get_text (body), ==, "2 new voicemail messages");
++  set_locked (TRUE);
++  g_assert_false (gtk_widget_get_mapped (GTK_WIDGET (body)));
++  g_assert_cmpstr (gtk_label_get_text (body), ==, "");
++  f.counts[1] = 1;
++  update (&f, "VoicemailChanged");
++  expect (&f, "", "");
++  set_locked (FALSE);
++  expect (&f, "", "1 new voicemail message");
++  g_assert_cmpstr (gtk_label_get_text (body), ==, "1 new voicemail message");
++  g_assert_cmpuint (f.alerts[1], ==, 1);
++  gtk_widget_destroy (window);
++  teardown (&f);
++}
++
++
++int
++main (int argc, char **argv)
++{
++  g_autoptr (GTestDBus) bus = NULL;
++  int result;
++
++  g_test_init (&argc, &argv, NULL);
++  if (!g_test_subprocess ()) {
++    g_autofree char *display = g_strdup (g_getenv ("DISPLAY"));
++
++    bus = g_test_dbus_new (G_TEST_DBUS_NONE);
++    g_test_dbus_up (bus);
++    g_setenv ("DBUS_SYSTEM_BUS_ADDRESS", g_test_dbus_get_bus_address (bus), TRUE);
++    g_setenv ("DISPLAY", display, TRUE);
++  }
++
++  g_test_add_func ("/phosh/voicemail/indications", test_indications);
++  g_test_add_func ("/phosh/voicemail/epochs", test_epochs);
++  g_test_add_func ("/phosh/voicemail/inconsistent", test_inconsistent);
++  g_test_add_func ("/phosh/voicemail/pending", test_pending);
++  g_test_add_func ("/phosh/voicemail/restart", test_restart);
++  g_test_add_func ("/phosh/voicemail/privacy", test_privacy);
++  result = g_test_run ();
++  if (bus)
++    g_test_dbus_down (bus);
++
++  return result;
++}

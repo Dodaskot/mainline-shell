@@ -1,0 +1,696 @@
+diff --git a/po/POTFILES.in b/po/POTFILES.in
+index f469627d86d0b6478d680a47d1968b766add4043..832a88ab4e487e1db57feba3d1a23fe0e5b9d915 100644
+--- a/po/POTFILES.in
++++ b/po/POTFILES.in
+@@ -29,6 +29,7 @@ src/app-grid.c
+ src/app-list-model.c
+ src/arrow.c
+ src/audio-manager.c
++src/audio/audio-devices.c
+ src/auth.c
+ src/background.c
+ src/background-manager.c
+diff --git a/po/de.po b/po/de.po
+index a3a3558c70b2be5086909ad13c4899b7a4e83d06..114ee90bdd0d7b5499400892984de9d772940da5 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -622,6 +622,16 @@ msgstr "Aus dem _Ordner entfernen"
+ msgid "Search apps…"
+ msgstr "Anwendungen suchen …"
+
++#. Translators: An audio input whose name is unavailable.
++#: src/audio/audio-devices.c:227
++msgid "Input Device"
++msgstr "Eingabegerät"
++
++#. Translators: An audio output whose name is unavailable.
++#: src/audio/audio-devices.c:230
++msgid "Output Device"
++msgstr "Ausgabegerät"
++
+ #: src/ui/audio-settings.ui:84
+ msgid "Output Devices"
+ msgstr "Ausgabegeräte"
+diff --git a/po/uk.po b/po/uk.po
+index ba860f900b2285dca68a4aabf8139fa35c2e1fd9..1e0042a36b3e6238e7e2b7f5bf8924d371ad2fb8 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -677,6 +677,16 @@ msgstr "Керування прихованими програмами"
+ msgid "Search apps…"
+ msgstr "Шукати серед програм…"
+
++#. Translators: An audio input whose name is unavailable.
++#: src/audio/audio-devices.c:227
++msgid "Input Device"
++msgstr "Пристрій введення звуку"
++
++#. Translators: An audio output whose name is unavailable.
++#: src/audio/audio-devices.c:230
++msgid "Output Device"
++msgstr "Пристрій відтворення звуку"
++
+ #: src/ui/audio-settings.ui:84
+ msgid "Output Devices"
+ msgstr "Пристрої відтворення"
+diff --git a/src/audio/audio-devices.c b/src/audio/audio-devices.c
+index 48fec64718a26637ae6180634f1f124b0243ec67..01448918092d90ef1ff7037fd91394fad3e0365b 100644
+--- a/src/audio/audio-devices.c
++++ b/src/audio/audio-devices.c
+@@ -19,6 +19,7 @@
+ #include <gmobile.h>
+
+ #include <gio/gio.h>
++#include <glib/gi18n.h>
+
+ /**
+  * PhoshAudioDevices:
+@@ -43,6 +44,8 @@ struct _PhoshAudioDevices {
+   GListStore      *devices;
+   gboolean         is_input;
+   gboolean         has_devices;
++  gboolean         connected;
++  guint            active_id;
+   GvcMixerControl *mixer_control;
+ };
+
+@@ -132,79 +135,160 @@ phosh_list_model_iface_init (GListModelInterface *iface)
+ }
+
+
++static guint
++find_device (PhoshAudioDevices *self, guint id)
++{
++  GListModel *devices = G_LIST_MODEL (self->devices);
++
++  for (guint i = 0; i < g_list_model_get_n_items (devices); i++) {
++    g_autoptr (PhoshAudioDevice) device = g_list_model_get_item (devices, i);
++
++    if (phosh_audio_device_get_id (device) == id)
++      return i;
++  }
++
++  return G_MAXUINT;
++}
++
++
+ static void
+-on_device_added (PhoshAudioDevices *self, guint id)
++on_device_removed (PhoshAudioDevices *self, guint id)
+ {
+-  GvcMixerUIDevice *device = NULL;
+-  GvcMixerStream *stream = NULL;
+-  g_autofree char *description = NULL;
+-  const char *icon_name;
+-  const char *origin;
+-  g_autoptr (PhoshAudioDevice) audio_device = NULL;
+-  guint stream_id;
++  guint pos = find_device (self, id);
++
++  if (self->active_id == id)
++    self->active_id = GVC_MIXER_UI_DEVICE_INVALID;
++  if (pos != G_MAXUINT)
++    g_list_store_remove (self->devices, pos);
++}
++
++
++static GvcMixerUIDevice *
++lookup_device (PhoshAudioDevices *self, guint id)
++{
++  GvcMixerUIDevice *device;
++  gboolean available;
++
++  if (id == GVC_MIXER_UI_DEVICE_INVALID)
++    return NULL;
+
+-  g_debug ("Adding audio device %d", id);
+   if (self->is_input)
+     device = gvc_mixer_control_lookup_input_id (self->mixer_control, id);
+   else
+     device = gvc_mixer_control_lookup_output_id (self->mixer_control, id);
+
+-  if (device == NULL) {
+-    g_debug ("No device for id %u", id);
++  if (!device)
++    return NULL;
++
++  /* A disconnected port can remain in GVC's device table. */
++  g_object_get (device, "port-available", &available, NULL);
++  return available ? device : NULL;
++}
++
++
++static void
++on_device_added (PhoshAudioDevices *self, guint id)
++{
++  GvcMixerUIDevice *device;
++  GvcMixerStream *stream;
++  g_autofree char *description = NULL;
++  const char *icon_name, *origin, *name;
++  g_autoptr (PhoshAudioDevice) audio_device = NULL;
++  guint stream_id, pos;
++
++  if (!self->connected)
++    return;
++
++  device = lookup_device (self, id);
++  if (!device) {
++    on_device_removed (self, id);
+     return;
+   }
+
+   stream_id = gvc_mixer_ui_device_get_stream_id (device);
+   stream = gvc_mixer_control_lookup_stream_id (self->mixer_control, stream_id);
+   if (stream) {
+-    const char *name;
++    const char *stream_name = gvc_mixer_stream_get_name (stream);
+
+-    name = gvc_mixer_stream_get_name (stream);
+-    /* Don't add role loopbacks as switching to them is not useful */
+-    if (g_str_has_prefix (name, "input.loopback.sink.role."))
++    /* Don't add role loopbacks as switching to them is not useful. */
++    if (stream_name && g_str_has_prefix (stream_name, "input.loopback.sink.role.")) {
++      on_device_removed (self, id);
+       return;
++    }
+   }
+
+   origin = gvc_mixer_ui_device_get_origin (device);
+-  if (gm_str_is_null_or_empty (origin)) {
+-    description = g_strdup (gvc_mixer_ui_device_get_description (device));
++  name = gvc_mixer_ui_device_get_description (device);
++  if (gm_str_is_null_or_empty (name)) {
++    if (!gm_str_is_null_or_empty (origin))
++      description = g_strdup (origin);
++    else if (self->is_input)
++      /* Translators: An audio input whose name is unavailable. */
++      description = g_strdup (_("Input Device"));
++    else
++      /* Translators: An audio output whose name is unavailable. */
++      description = g_strdup (_("Output Device"));
++  } else if (gm_str_is_null_or_empty (origin)) {
++    description = g_strdup (name);
+   } else {
+-    description = g_strdup_printf ("%s - %s",
+-                                   gvc_mixer_ui_device_get_description (device),
+-                                   origin);
++    description = g_strdup_printf ("%s - %s", name, origin);
+   }
+
+   icon_name = gvc_mixer_ui_device_get_icon_name (device);
++  if (gm_str_is_null_or_empty (icon_name))
++    icon_name = self->is_input ? "audio-input-microphone-symbolic" : "audio-speakers-symbolic";
++
++  /* A port can be announced again as its description becomes available.
++   * Keep a single row per device within each direction. */
++  pos = find_device (self, id);
++  if (pos != G_MAXUINT) {
++    g_autoptr (PhoshAudioDevice) old = g_list_model_get_item (G_LIST_MODEL (self), pos);
++    g_autofree char *old_icon = NULL;
++
++    g_object_get (old, "icon-name", &old_icon, NULL);
++    if (g_strcmp0 (old_icon, icon_name) == 0 &&
++        g_strcmp0 (phosh_audio_device_get_description (old), description) == 0)
++      return;
++  }
++
+   audio_device = phosh_audio_device_new (id, icon_name, description);
+-  g_list_store_append (self->devices, audio_device);
++  phosh_audio_device_set_active (audio_device, id == self->active_id);
++  if (pos == G_MAXUINT)
++    g_list_store_append (self->devices, audio_device);
++  else
++    g_list_store_splice (self->devices, pos, 1, (gpointer[]) { audio_device }, 1);
+ }
+
+
+ static void
+-on_device_removed (PhoshAudioDevices *self, guint id)
++on_active_updated (PhoshAudioDevices *self, guint id)
+ {
+-  g_debug ("Removing audio device %d", id);
+-  for (int i = 0; i < g_list_model_get_n_items (G_LIST_MODEL (self->devices)); i++) {
+-    g_autoptr (PhoshAudioDevice) device = g_list_model_get_item (G_LIST_MODEL (self->devices), i);
++  if (!self->connected)
++    return;
+
+-    if (id == phosh_audio_device_get_id (device)) {
+-      g_list_store_remove (self->devices, i);
+-      return;
+-    }
++  if (!lookup_device (self, id))
++    id = GVC_MIXER_UI_DEVICE_INVALID;
++  self->active_id = id;
++  for (guint i = 0; i < g_list_model_get_n_items (G_LIST_MODEL (self)); i++) {
++    g_autoptr (PhoshAudioDevice) device = g_list_model_get_item (G_LIST_MODEL (self), i);
++
++    phosh_audio_device_set_active (device, id == phosh_audio_device_get_id (device));
+   }
+-  g_debug ("Device %u not present, can't remove", id);
+ }
+
+
+ static void
+-on_active_udpated (PhoshAudioDevices *self, guint id)
++on_state_changed (PhoshAudioDevices *self, GvcMixerControlState state)
+ {
+-  for (int i = 0; i < g_list_model_get_n_items (G_LIST_MODEL (self->devices)); i++) {
+-    g_autoptr (PhoshAudioDevice) device = g_list_model_get_item (G_LIST_MODEL (self->devices), i);
+-    gboolean active = id == phosh_audio_device_get_id (device);
++  /* GVC delivers the initial device list while connecting. A failed
++   * connection can lose its ports without individual removal signals. */
++  self->connected = state == GVC_STATE_CONNECTING || state == GVC_STATE_READY;
++  if (self->connected)
++    return;
+
+-    phosh_audio_device_set_active (device, active);
+-  }
++  self->active_id = GVC_MIXER_UI_DEVICE_INVALID;
++  if (self->has_devices)
++    g_list_store_remove_all (self->devices);
+ }
+
+
+@@ -216,17 +300,21 @@ phosh_audio_devices_constructed (GObject *object)
+   /* Listen for new devices now that we have a mixer and know whether we handle input or output */
+   g_assert (GVC_IS_MIXER_CONTROL (self->mixer_control));
+
++  g_signal_connect_object (self->mixer_control, "state-changed",
++                           G_CALLBACK (on_state_changed), self, G_CONNECT_SWAPPED);
++  on_state_changed (self, gvc_mixer_control_get_state (self->mixer_control));
++
+   if (self->is_input) {
+     g_object_connect (self->mixer_control,
+                       "swapped-object-signal::input-added", on_device_added, self,
+                       "swapped-object-signal::input-removed", on_device_removed, self,
+-                      "swapped-object-signal::active-input-update", on_active_udpated, self,
++                      "swapped-object-signal::active-input-update", on_active_updated, self,
+                       NULL);
+   } else {
+     g_object_connect (self->mixer_control,
+                       "swapped-object-signal::output-added", on_device_added, self,
+                       "swapped-object-signal::output-removed", on_device_removed, self,
+-                      "swapped-object-signal::active-output-update", on_active_udpated, self,
++                      "swapped-object-signal::active-output-update", on_active_updated, self,
+                       NULL);
+   }
+
+@@ -243,6 +331,10 @@ phosh_audio_devices_dispose (GObject *object)
+     g_signal_handlers_disconnect_by_data (self->mixer_control, self);
+   g_clear_object (&self->mixer_control);
+
++  if (self->devices)
++    g_signal_handlers_disconnect_by_data (self->devices, self);
++  g_clear_object (&self->devices);
++
+   G_OBJECT_CLASS (phosh_audio_devices_parent_class)->dispose (object);
+ }
+
+diff --git a/tests/meson.build b/tests/meson.build
+index 9e66aa57d77a68ffa55a67d69cf1af0b30f10770..a20fbc44ef3dfa30e1066a844e8a57f3b12abb3a 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -110,6 +110,23 @@ testlib_dep = declare_dependency(
+   link_with: testlib,
+ )
+
++t = executable(
++  'test-audio-devices',
++  'test-audio-devices.c',
++  '../src/audio/audio-device.c',
++  '../src/audio/audio-devices.c',
++  '../src/settings/audio-device-row.c',
++  phosh_resources[0],
++  include_directories: [root_inc, phosh_inc],
++  dependencies: [gtk_dep, gmobile_dep, libgvc_dep],
++  link_args: test_link_args + [
++    '-Wl,--wrap=gvc_mixer_control_lookup_input_id',
++    '-Wl,--wrap=gvc_mixer_control_lookup_output_id',
++  ],
++  pie: true,
++)
++test('audio-devices', t, env: test_env_unit, suite: ['unit'])
++
+ t = executable(
+   'test-call-audio-route',
+   libcall_ui.get_variable('audio_route_test_sources'),
+diff --git a/tests/test-audio-devices.c b/tests/test-audio-devices.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..0b030c465ca922581a840ffd6e2bb8acc584ea60
+--- /dev/null
++++ b/tests/test-audio-devices.c
+@@ -0,0 +1,355 @@
++/*
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#include "audio/audio-devices.h"
++#include "settings/audio-device-row.h"
++
++#include <gtk/gtk.h>
++
++
++typedef struct {
++  GvcMixerControl   *mixer;
++  PhoshAudioDevices *inputs;
++  PhoshAudioDevices *outputs;
++  GvcMixerUIDevice  *mic;
++  GvcMixerUIDevice  *headphones;
++  GvcMixerUIDevice  *watch;
++  guint changes;
++  guint notifications;
++} Fixture;
++
++
++GvcMixerUIDevice *__wrap_gvc_mixer_control_lookup_input_id (GvcMixerControl *mixer, guint id);
++GvcMixerUIDevice *__wrap_gvc_mixer_control_lookup_output_id (GvcMixerControl *mixer, guint id);
++
++
++GvcMixerUIDevice *
++__wrap_gvc_mixer_control_lookup_input_id (GvcMixerControl *mixer, guint id)
++{
++  Fixture *f = g_object_get_data (G_OBJECT (mixer), "fixture");
++
++  return f->mic && gvc_mixer_ui_device_get_id (f->mic) == id ? f->mic : NULL;
++}
++
++
++GvcMixerUIDevice *
++__wrap_gvc_mixer_control_lookup_output_id (GvcMixerControl *mixer, guint id)
++{
++  Fixture *f = g_object_get_data (G_OBJECT (mixer), "fixture");
++
++  if (gvc_mixer_ui_device_get_id (f->watch) == id)
++    return f->watch;
++
++  return gvc_mixer_ui_device_get_id (f->headphones) == id ? f->headphones : NULL;
++}
++
++
++static void
++count_change (guint *count)
++{
++  (*count)++;
++}
++
++
++static void
++setup (Fixture *f, gconstpointer data)
++{
++  /* Only the control object and its signals are needed. Never open a mixer. */
++  f->mixer = gvc_mixer_control_new ("Test");
++  g_object_set_data (G_OBJECT (f->mixer), "fixture", f);
++  f->mic = g_object_new (GVC_TYPE_MIXER_UI_DEVICE,
++                         "type", UIDeviceInput,
++                         "description", "Microphone",
++                         "port-available", TRUE,
++                         NULL);
++  f->headphones = g_object_new (GVC_TYPE_MIXER_UI_DEVICE,
++                                "type", UIDeviceOutput,
++                                "description", "Headphones",
++                                "port-available", TRUE,
++                                NULL);
++  f->watch = g_object_new (GVC_TYPE_MIXER_UI_DEVICE,
++                           "type", UIDeviceOutput,
++                           "description", "Watch",
++                           "port-available", TRUE,
++                           NULL);
++
++  f->inputs = phosh_audio_devices_new (f->mixer, TRUE);
++  f->outputs = phosh_audio_devices_new (f->mixer, FALSE);
++  g_signal_connect_swapped (f->inputs, "notify::has-devices",
++                            G_CALLBACK (count_change), &f->notifications);
++  g_signal_connect_swapped (f->inputs, "items-changed", G_CALLBACK (count_change), &f->changes);
++  g_signal_emit_by_name (f->mixer, "state-changed", GVC_STATE_CONNECTING);
++}
++
++
++static void
++teardown (Fixture *f, gconstpointer data)
++{
++  g_clear_object (&f->inputs);
++  g_clear_object (&f->outputs);
++  g_clear_object (&f->mic);
++  g_clear_object (&f->headphones);
++  g_clear_object (&f->watch);
++  g_clear_object (&f->mixer);
++}
++
++
++static void
++emit_device (Fixture *f, const char *signal, GvcMixerUIDevice *device)
++{
++  g_signal_emit_by_name (f->mixer, signal, gvc_mixer_ui_device_get_id (device));
++}
++
++
++static void
++assert_devices (PhoshAudioDevices *devices, guint count)
++{
++  gboolean has_devices;
++
++  g_object_get (devices, "has-devices", &has_devices, NULL);
++  g_assert_cmpuint (g_list_model_get_n_items (G_LIST_MODEL (devices)), ==, count);
++  g_assert_cmpint (has_devices, ==, count != 0);
++}
++
++
++static void
++assert_active (PhoshAudioDevices *devices, guint pos, gboolean expected)
++{
++  g_autoptr (PhoshAudioDevice) item = g_list_model_get_item (G_LIST_MODEL (devices), pos);
++  gboolean active;
++
++  g_assert_nonnull (item);
++  g_object_get (item, "active", &active, NULL);
++  g_assert_cmpint (active, ==, expected);
++}
++
++
++static void
++test_microphone_removed (Fixture *f, gconstpointer data)
++{
++  assert_devices (f->inputs, 0);
++  assert_devices (f->outputs, 0);
++  emit_device (f, "output-added", f->headphones);
++  emit_device (f, "input-added", f->mic);
++  emit_device (f, "input-added", f->mic);
++  emit_device (f, "active-input-update", f->mic);
++  emit_device (f, "input-removed", f->mic);
++  assert_devices (f->inputs, 0);
++  assert_devices (f->outputs, 1);
++  emit_device (f, "input-removed", f->mic);
++  g_assert_cmpuint (f->changes, ==, 2);
++  g_assert_cmpuint (f->notifications, ==, 2);
++
++  emit_device (f, "input-added", f->mic);
++  assert_active (f->inputs, 0, FALSE);
++}
++
++
++static void
++test_playback_only (Fixture *f, gconstpointer data)
++{
++  /* An output alone implies neither an input nor an active route. */
++  emit_device (f, "output-added", f->watch);
++  assert_active (f->outputs, 0, FALSE);
++  emit_device (f, "active-output-update", f->headphones);
++  emit_device (f, "output-added", f->headphones);
++  assert_devices (f->outputs, 2);
++  assert_active (f->outputs, 0, FALSE);
++  assert_active (f->outputs, 1, TRUE);
++  emit_device (f, "output-removed", f->headphones);
++  assert_devices (f->outputs, 1);
++  assert_active (f->outputs, 0, FALSE);
++  assert_devices (f->inputs, 0);
++}
++
++
++static void
++test_unavailable_port (Fixture *f, gconstpointer data)
++{
++  emit_device (f, "input-added", f->mic);
++  emit_device (f, "active-input-update", f->mic);
++  g_object_set (f->mic, "port-available", FALSE, NULL);
++  emit_device (f, "input-removed", f->mic);
++  assert_devices (f->inputs, 0);
++
++  /* GVC still knows this port. Stale events must not restore its row or check mark. */
++  emit_device (f, "input-added", f->mic);
++  emit_device (f, "active-input-update", f->mic);
++  assert_devices (f->inputs, 0);
++  g_object_set (f->mic, "port-available", TRUE, NULL);
++  emit_device (f, "input-added", f->mic);
++  assert_active (f->inputs, 0, FALSE);
++  g_assert_cmpuint (f->notifications, ==, 3);
++}
++
++
++static void
++test_mixer_lost (Fixture *f, gconstpointer data)
++{
++  emit_device (f, "input-added", f->mic);
++  emit_device (f, "output-added", f->watch);
++  emit_device (f, "output-added", f->headphones);
++  emit_device (f, "active-input-update", f->mic);
++  g_signal_emit_by_name (f->mixer, "state-changed", GVC_STATE_READY);
++  assert_devices (f->inputs, 1);
++  assert_devices (f->outputs, 2);
++
++  g_signal_emit_by_name (f->mixer, "state-changed", GVC_STATE_FAILED);
++  assert_devices (f->inputs, 0);
++  assert_devices (f->outputs, 0);
++  emit_device (f, "input-added", f->mic);
++  emit_device (f, "active-input-update", f->mic);
++  assert_devices (f->inputs, 0);
++
++  g_signal_emit_by_name (f->mixer, "state-changed", GVC_STATE_CONNECTING);
++  emit_device (f, "input-added", f->mic);
++  assert_active (f->inputs, 0, FALSE);
++  g_signal_emit_by_name (f->mixer, "state-changed", GVC_STATE_CLOSED);
++  g_signal_emit_by_name (f->mixer, "state-changed", GVC_STATE_CLOSED);
++  assert_devices (f->inputs, 0);
++  g_assert_cmpuint (f->notifications, ==, 4);
++  g_assert_cmpuint (f->changes, ==, 4);
++}
++
++
++static void
++test_refresh (Fixture *f, gconstpointer data)
++{
++  g_autoptr (PhoshAudioDevice) input = NULL;
++  g_autofree char *icon = NULL;
++  GvcMixerUIDevice *removed;
++
++  g_object_set (f->mic, "description", NULL, "origin", NULL, NULL);
++  emit_device (f, "input-added", f->mic);
++  input = g_list_model_get_item (G_LIST_MODEL (f->inputs), 0);
++  g_assert_nonnull (phosh_audio_device_get_description (input));
++  g_object_get (input, "icon-name", &icon, NULL);
++  g_assert_cmpstr (icon, ==, "audio-input-microphone-symbolic");
++  g_clear_object (&input);
++
++  emit_device (f, "active-input-update", f->mic);
++  g_object_set (f->mic, "origin", "Headset", NULL);
++  emit_device (f, "input-added", f->mic);
++  assert_devices (f->inputs, 1);
++  assert_active (f->inputs, 0, TRUE);
++  input = g_list_model_get_item (G_LIST_MODEL (f->inputs), 0);
++  g_assert_cmpstr (phosh_audio_device_get_description (input), ==, "Headset");
++  g_assert_cmpuint (f->changes, ==, 2);
++  g_assert_cmpuint (f->notifications, ==, 1);
++
++  removed = g_steal_pointer (&f->mic);
++  emit_device (f, "input-added", removed);
++  f->mic = removed;
++  assert_devices (f->inputs, 0);
++}
++
++
++static void
++test_dispose (Fixture *f, gconstpointer data)
++{
++  PhoshAudioDevice *item;
++
++  emit_device (f, "input-added", f->mic);
++  item = g_list_model_get_item (G_LIST_MODEL (f->inputs), 0);
++  g_object_add_weak_pointer (G_OBJECT (item), (gpointer *) &item);
++  g_object_unref (item);
++  g_object_run_dispose (G_OBJECT (f->inputs));
++  g_clear_object (&f->inputs);
++  g_assert_null (item);
++  emit_device (f, "input-added", f->mic);
++  g_signal_emit_by_name (f->mixer, "state-changed", GVC_STATE_FAILED);
++}
++
++
++static GtkWidget *
++create_row (gpointer item, gpointer data)
++{
++  return GTK_WIDGET (phosh_audio_device_row_new (PHOSH_AUDIO_DEVICE (item)));
++}
++
++
++static void
++test_rows (Fixture *f, gconstpointer data)
++{
++  GtkWidget *window = gtk_window_new (GTK_WINDOW_TOPLEVEL);
++  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
++  GtkWidget *inputs = gtk_list_box_new ();
++  GtkWidget *outputs = gtk_list_box_new ();
++  GtkListBoxRow *row;
++  GtkImage *image;
++  GtkRevealer *revealer;
++  GIcon *icon;
++  g_autoptr (GIcon) speakers = g_themed_icon_new_with_default_fallbacks ("audio-speakers-symbolic");
++  GtkSettings *settings = gtk_settings_get_default ();
++  g_autofree char *font = NULL;
++  int x, y;
++
++  g_object_get (settings, "gtk-font-name", &font, NULL);
++  g_object_set (settings, "gtk-font-name", "Sans 20", NULL);
++  gtk_window_set_default_size (GTK_WINDOW (window), 320, 640);
++  gtk_widget_set_margin_top (box, 32);
++  gtk_container_add (GTK_CONTAINER (window), box);
++  gtk_container_add (GTK_CONTAINER (box), inputs);
++  gtk_container_add (GTK_CONTAINER (box), outputs);
++  gtk_list_box_bind_model (GTK_LIST_BOX (inputs), G_LIST_MODEL (f->inputs), create_row, NULL, NULL);
++  gtk_list_box_bind_model (GTK_LIST_BOX (outputs), G_LIST_MODEL (f->outputs), create_row, NULL,
++                           NULL);
++  g_object_bind_property (f->inputs, "has-devices", inputs, "visible", G_BINDING_SYNC_CREATE);
++  g_object_bind_property (f->outputs, "has-devices", outputs, "visible", G_BINDING_SYNC_CREATE);
++
++  emit_device (f, "input-added", f->mic);
++  emit_device (f, "output-added", f->headphones);
++  gtk_widget_show (box);
++  gtk_widget_show (window);
++  row = gtk_list_box_get_row_at_index (GTK_LIST_BOX (inputs), 0);
++  g_assert_true (PHOSH_IS_AUDIO_DEVICE_ROW (row));
++  g_assert_true (gtk_widget_get_mapped (GTK_WIDGET (row)));
++  g_assert_cmpint (gtk_widget_get_allocated_width (window), ==, 320);
++  g_assert_true (gtk_widget_translate_coordinates (GTK_WIDGET (row), window, 0, 0, &x, &y));
++  g_assert_cmpint (x, >=, 0);
++  g_assert_cmpint (y, >=, 32);
++  g_assert_cmpint (x + gtk_widget_get_allocated_width (GTK_WIDGET (row)), <=, 320);
++
++  emit_device (f, "input-added", f->mic);
++  emit_device (f, "input-removed", f->mic);
++  g_assert_false (gtk_widget_get_mapped (inputs));
++  g_assert_true (gtk_widget_get_mapped (outputs));
++
++  emit_device (f, "active-output-update", f->headphones);
++  g_object_set (f->headphones, "description", "", "icon-name", "", NULL);
++  emit_device (f, "output-added", f->headphones);
++  assert_devices (f->outputs, 1);
++  row = gtk_list_box_get_row_at_index (GTK_LIST_BOX (outputs), 0);
++  image = GTK_IMAGE (gtk_widget_get_template_child (GTK_WIDGET (row),
++                                                    PHOSH_TYPE_AUDIO_DEVICE_ROW, "icon"));
++  gtk_image_get_gicon (image, &icon, NULL);
++  g_assert_true (g_icon_equal (icon, speakers));
++  revealer = GTK_REVEALER (gtk_widget_get_template_child (GTK_WIDGET (row),
++                                                          PHOSH_TYPE_AUDIO_DEVICE_ROW, "revealer"));
++  g_assert_true (gtk_revealer_get_reveal_child (revealer));
++  g_signal_emit_by_name (f->mixer, "state-changed", GVC_STATE_CLOSED);
++  g_assert_false (gtk_widget_get_mapped (outputs));
++  gtk_widget_destroy (window);
++  g_object_set (settings, "gtk-font-name", font, NULL);
++}
++
++
++int
++main (int argc, char **argv)
++{
++  gtk_test_init (&argc, &argv, NULL);
++
++  g_test_add ("/phosh/audio-devices/remove", Fixture, NULL, setup, test_microphone_removed,
++              teardown);
++  g_test_add ("/phosh/audio-devices/playback", Fixture, NULL, setup, test_playback_only, teardown);
++  g_test_add ("/phosh/audio-devices/unavailable", Fixture, NULL, setup, test_unavailable_port,
++              teardown);
++  g_test_add ("/phosh/audio-devices/loss", Fixture, NULL, setup, test_mixer_lost, teardown);
++  g_test_add ("/phosh/audio-devices/refresh", Fixture, NULL, setup, test_refresh, teardown);
++  g_test_add ("/phosh/audio-devices/dispose", Fixture, NULL, setup, test_dispose, teardown);
++  g_test_add ("/phosh/audio-devices/rows", Fixture, NULL, setup, test_rows, teardown);
++
++  return g_test_run ();
++}

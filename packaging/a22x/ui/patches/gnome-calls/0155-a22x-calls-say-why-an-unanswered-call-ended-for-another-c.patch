@@ -1,0 +1,459 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 02:08:42 +0100
+Subject: [PATCH] calls: say why an unanswered call ended for another caller
+
+A phone with one radio for two SIM cards ends an unanswered call when
+somebody calls the other SIM card, and that caller is shown at once. The
+service marks the ended call with A22xYielded. A notification now names the
+cause and offers to call the same number with the same SIM card again. It
+goes away when the number is in a call again.
+---
+ plugins/provider/mm/calls-mm-call.c |  13 +++
+ po/de.po                            |  13 +++
+ po/uk.po                            |  13 +++
+ src/calls-call.c                    |  37 ++++++++
+ src/calls-call.h                    |   2 +
+ src/calls-notifier.c                |  52 ++++++++++++
+ tests/test-e2e-notify.c             | 127 ++++++++++++++++++++++++----
+ 7 files changed, 239 insertions(+), 18 deletions(-)
+
+diff --git a/plugins/provider/mm/calls-mm-call.c b/plugins/provider/mm/calls-mm-call.c
+index fe01ed8..b476178 100644
+--- a/plugins/provider/mm/calls-mm-call.c
++++ b/plugins/provider/mm/calls-mm-call.c
+@@ -159,6 +159,17 @@ apply_forwarded (CallsMMCall *self,
+ }
+ 
+ 
++/* The service ended an unanswered call for a caller on the other SIM card.
++ * It says so just before the call terminates. */
++static void
++apply_yielded (CallsMMCall *self,
++               GVariant    *value)
++{
++  if (value && g_variant_is_of_type (value, G_VARIANT_TYPE_BOOLEAN) && g_variant_get_boolean (value))
++    calls_call_mark_yielded (CALLS_CALL (self));
++}
++
++
+ /* What the network told about one call. Nothing here is the state of a
+  * service: that is shown in the settings, after an explicit check. */
+ static const char *
+@@ -230,10 +241,12 @@ on_call_properties (GDBusProxy         *proxy,
+ {
+   g_autoptr (GVariant) hint = g_variant_lookup_value (changed, "A22xLocalDecline", NULL);
+   g_autoptr (GVariant) forwarded = g_variant_lookup_value (changed, "A22xForwarded", NULL);
++  g_autoptr (GVariant) yielded = g_variant_lookup_value (changed, "A22xYielded", NULL);
+   gint32 state, reason;
+   gboolean local, held;
+ 
+   apply_forwarded (self, forwarded);
++  apply_yielded (self, yielded);
+ 
+   /* A VoLTE call learns of the hold from SIP, not from a CallNotice. The
+    * end of the call takes the mark away without a word. */
+diff --git a/po/de.po b/po/de.po
+index 0c43ae5..9300ed1 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -1172,3 +1172,16 @@ msgstr "Während das Telefon klingelt"
+ #: src/ui/main-window.ui
+ msgid "_Answering and Ending Calls"
+ msgstr "_Annehmen und beenden"
++
++#: src/calls-notifier.c
++msgid "Call interrupted"
++msgstr "Anruf unterbrochen"
++
++#: src/calls-notifier.c
++#, c-format
++msgid "Somebody called your other SIM card before %s answered."
++msgstr "Jemand hat Ihre andere SIM-Karte angerufen, bevor %s abgenommen hat."
++
++#: src/calls-notifier.c
++msgid "Call Again"
++msgstr "Erneut anrufen"
+diff --git a/po/uk.po b/po/uk.po
+index 093f505..e47d9a9 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -1245,3 +1245,16 @@ msgstr "Під час вхідного дзвінка"
+ #: src/ui/main-window.ui
+ msgid "_Answering and Ending Calls"
+ msgstr "_Відповідь і відбій"
++
++#: src/calls-notifier.c
++msgid "Call interrupted"
++msgstr "Набір перервано"
++
++#: src/calls-notifier.c
++#, c-format
++msgid "Somebody called your other SIM card before %s answered."
++msgstr "Виклик до %s завершено: на іншу вашу SIM-картку хтось подзвонив."
++
++#: src/calls-notifier.c
++msgid "Call Again"
++msgstr "Подзвонити ще раз"
+diff --git a/src/calls-call.c b/src/calls-call.c
+index 663a97b..bba09ec 100644
+--- a/src/calls-call.c
++++ b/src/calls-call.c
+@@ -79,6 +79,7 @@ typedef struct {
+   CallsCallType  call_type;
+   gboolean       hung_up;
+   gboolean       local_end;
++  gboolean       yielded;
+ } CallsCallPrivate;
+ 
+ G_DEFINE_ABSTRACT_TYPE_WITH_PRIVATE (CallsCall, calls_call, G_TYPE_OBJECT)
+@@ -551,6 +552,42 @@ calls_call_mark_forwarded (CallsCall *self)
+ }
+ 
+ 
++/**
++ * calls_call_get_yielded:
++ * @self: a #CallsCall
++ *
++ * Returns: %TRUE if this unanswered outgoing call had to end because
++ *   somebody called another line of the phone
++ */
++gboolean
++calls_call_get_yielded (CallsCall *self)
++{
++  CallsCallPrivate *priv = calls_call_get_instance_private (self);
++
++  g_return_val_if_fail (CALLS_IS_CALL (self), FALSE);
++
++  return priv->yielded;
++}
++
++
++/**
++ * calls_call_mark_yielded:
++ * @self: a #CallsCall
++ *
++ * The provider knows this cause before the call changes to disconnected.
++ */
++void
++calls_call_mark_yielded (CallsCall *self)
++{
++  CallsCallPrivate *priv = calls_call_get_instance_private (self);
++
++  g_return_if_fail (CALLS_IS_CALL (self));
++
++  if (!priv->inbound)
++    priv->yielded = TRUE;
++}
++
++
+ /**
+  * calls_call_set_state: (attributes org.gtk.Method.set_property=state org.gtk.Method.signal=state-changed)
+  * @self: a #CallsCall
+diff --git a/src/calls-call.h b/src/calls-call.h
+index cb13757..83abe3b 100644
+--- a/src/calls-call.h
++++ b/src/calls-call.h
+@@ -101,6 +101,8 @@ void                     calls_call_set_incoming_disposition (CallsCall
+                                                                CallsIncomingDisposition  disposition);
+ gboolean       calls_call_get_forwarded          (CallsCall *self);
+ void           calls_call_mark_forwarded         (CallsCall *self);
++gboolean       calls_call_get_yielded            (CallsCall *self);
++void           calls_call_mark_yielded           (CallsCall *self);
+ CallsCallState calls_call_get_state              (CallsCall *self);
+ void           calls_call_set_state              (CallsCall     *self,
+                                                   CallsCallState state);
+diff --git a/src/calls-notifier.c b/src/calls-notifier.c
+index b710df8..09fcf95 100644
+--- a/src/calls-notifier.c
++++ b/src/calls-notifier.c
+@@ -47,10 +47,15 @@ struct _CallsNotifier {
+   GSettings             *settings;
+   CallsCallbackReminder *reminder;
+   GHashTable            *reminded;   /* notification ref -> GNotification */
++
++  char                  *yielded;    /* number of the call that ended for a caller */
+ };
+ 
+ #define REMINDER_REPEATS 2
+ 
++/* One at a time: only the last interrupted attempt matters. */
++#define YIELDED_REF "yielded-call"
++
+ G_DEFINE_TYPE (CallsNotifier, calls_notifier, G_TYPE_OBJECT);
+ 
+ 
+@@ -148,6 +153,39 @@ notify (CallsNotifier *self, CuiCall *call)
+ }
+ 
+ 
++/* The user was calling somebody, and suddenly another caller is on the
++ * screen. Say what happened to the call, and offer it again. */
++static void
++notify_yielded (CallsNotifier *self, CuiCall *call)
++{
++  GApplication *app = g_application_get_default ();
++  g_autoptr (GNotification) notification = NULL;
++  g_autofree char *body = NULL;
++  const char *origin = calls_ui_call_data_get_origin_id (CALLS_UI_CALL_DATA (call));
++  const char *name = cui_call_get_display_name (call);
++  const char *id = cui_call_get_id (call);
++
++  if (!app || STR_IS_NULL_OR_EMPTY (id))
++    return;
++
++  notification = g_notification_new (_("Call interrupted"));
++  /* Translators: %s is the name or the number that the user was calling */
++  body = g_strdup_printf (_("Somebody called your other SIM card before %s answered."),
++                          STR_IS_NULL_OR_EMPTY (name) ? id : name);
++  g_notification_set_body (notification, body);
++  /* The same SIM card again. Without it, the usual way to choose one. */
++  if (origin && g_uuid_string_is_valid (origin))
++    g_notification_add_button_with_target (notification, _("Call Again"), "app.dial-tel",
++                                           "(ss)", id, origin);
++  else
++    g_notification_add_button_with_target (notification, _("Call Again"), "app.dial", "s", id);
++
++  g_free (self->yielded);
++  self->yielded = g_strdup (id);
++  g_application_send_notification (app, YIELDED_REF, notification);
++}
++
++
+ static void
+ forget_call (CallsNotifier *self, CuiCall *call)
+ {
+@@ -214,6 +252,13 @@ state_changed_cb (CallsNotifier *self,
+          !calls_ui_call_data_was_declined (CALLS_UI_CALL_DATA (call))))
+       notify (self, call);
+   }
++  if (new_state == CUI_CALL_STATE_DISCONNECTED) {
++    g_autoptr (CallsCall) source = NULL;
++
++    g_object_get (call, "call", &source, NULL);
++    if (calls_call_get_yielded (source))
++      notify_yielded (self, call);
++  }
+   forget_call (self, call);
+ }
+ 
+@@ -230,6 +275,12 @@ on_number_known (CallsNotifier *self, GParamSpec *pspec, CallsCall *call)
+   /* Calling the number back ends the reminders for it. */
+   if (self->reminder && !calls_call_get_inbound (call))
+     calls_callback_reminder_resolve_number (self->reminder, number);
++
++  /* The user calls the same number again, or it called back. */
++  if (self->yielded && calls_number_is_same (self->yielded, number)) {
++    g_clear_pointer (&self->yielded, g_free);
++    g_application_withdraw_notification (g_application_get_default (), YIELDED_REF);
++  }
+ }
+ 
+ 
+@@ -312,6 +363,7 @@ calls_notifier_dispose (GObject *object)
+   g_clear_object (&self->reminder);
+   g_clear_object (&self->settings);
+   g_clear_pointer (&self->reminded, g_hash_table_unref);
++  g_clear_pointer (&self->yielded, g_free);
+ 
+   G_OBJECT_CLASS (calls_notifier_parent_class)->dispose (object);
+ }
+diff --git a/tests/test-e2e-notify.c b/tests/test-e2e-notify.c
+index de281b9..fe5e694 100644
+--- a/tests/test-e2e-notify.c
++++ b/tests/test-e2e-notify.c
+@@ -7,6 +7,8 @@
+  *    withdraws the prompt and sends nothing;
+  *  - a missed call: the reminder comes after the set delay, the "Call back"
+  *    button of the notification dials the number and ends the reminders.
++ *  - an unanswered call ends because somebody calls the other SIM card: a
++ *    notification says so and calls again.
+  * The caller has an own colour, which the call screen shows. Later an empty
+  * speed dial digit suggests the number that was called back.
+  */
+@@ -100,6 +102,9 @@ static const char notifications_xml[] =
+   "</interface>"
+   "<interface name='" CALL_IFACE "'>"
+   "<method name='SendDtmf'><arg type='s' direction='in'/></method>"
++  "<property name='Number' type='s' access='read'/>"
++  "<property name='Direction' type='i' access='read'/>"
++  "<property name='State' type='i' access='read'/>"
+   "</interface></node>";
+ 
+ 
+@@ -115,11 +120,19 @@ on_modem_call (GDBusConnection *c, const char *sender, const char *path, const c
+ }
+ 
+ 
++static GVariant *on_modem_property (GDBusConnection *c, const char *sender, const char *path,
++                                    const char *iface, const char *name, GError **error,
++                                    gpointer data);
++
++
+ static void
+ start_server (void)
+ {
+   static const GDBusInterfaceVTable notify = { .method_call = on_server_call };
+-  static const GDBusInterfaceVTable modem = { .method_call = on_modem_call };
++  static const GDBusInterfaceVTable modem = {
++    .method_call = on_modem_call,
++    .get_property = on_modem_property,
++  };
+   g_autoptr (GError) error = NULL;
+   g_autoptr (GDBusNodeInfo) node = g_dbus_node_info_new_for_xml (notifications_xml, &error);
+ 
+@@ -170,24 +183,50 @@ press (Shown *s, const char *label)
+ }
+ 
+ 
+-static CallsMMCall *
+-modem_call (const char *number)
++/* What GetAll tells about the call on CALL_PATH */
++static struct {
++  const char *number;
++  MMCallState state;
++} modem_line;
++
++
++static GVariant *
++on_modem_property (GDBusConnection *c, const char *sender, const char *path, const char *iface,
++                   const char *name, GError **error, gpointer data)
++{
++  if (g_str_equal (name, "Number"))
++    return g_variant_new_string (modem_line.number);
++  if (g_str_equal (name, "Direction"))
++    return g_variant_new_int32 (MM_CALL_DIRECTION_OUTGOING);
++  g_assert_cmpstr (name, ==, "State");
++  return g_variant_new_int32 (modem_line.state);
++}
++
++
++static void
++on_modem_proxy (GObject *source, GAsyncResult *result, gpointer proxy)
+ {
+   g_autoptr (GError) error = NULL;
+-  MMCall *proxy = g_initable_new (MM_TYPE_CALL, NULL, &error,
+-                                  "g-connection", server.bus,
+-                                  "g-name", g_dbus_connection_get_unique_name (server.bus),
+-                                  "g-object-path", CALL_PATH,
+-                                  "g-interface-name", CALL_IFACE,
+-                                  "g-flags", G_DBUS_PROXY_FLAGS_DO_NOT_LOAD_PROPERTIES, NULL);
+-  CallsMMCall *call;
+ 
++  *(GObject **) proxy = g_async_initable_new_finish (G_ASYNC_INITABLE (source), result, &error);
+   g_assert_no_error (error);
+-  g_dbus_proxy_set_cached_property (G_DBUS_PROXY (proxy), "Number", g_variant_new_string (number));
+-  g_dbus_proxy_set_cached_property (G_DBUS_PROXY (proxy), "State",
+-                                    g_variant_new_int32 (MM_CALL_STATE_ACTIVE));
+-  g_dbus_proxy_set_cached_property (G_DBUS_PROXY (proxy), "Direction",
+-                                    g_variant_new_int32 (MM_CALL_DIRECTION_OUTGOING));
++}
++
++
++static CallsMMCall *
++modem_call (const char *number, MMCallState state)
++{
++  MMCall *proxy = NULL;
++  CallsMMCall *call;
++
++  modem_line.number = number;
++  modem_line.state = state;
++  g_async_initable_new_async (MM_TYPE_CALL, G_PRIORITY_DEFAULT, NULL, on_modem_proxy, &proxy,
++                              "g-connection", server.bus,
++                              "g-name", g_dbus_connection_get_unique_name (server.bus),
++                              "g-object-path", CALL_PATH,
++                              "g-interface-name", CALL_IFACE, NULL);
++  WAIT_UNTIL (proxy, 5);
+   call = calls_mm_call_new (proxy);
+   g_object_unref (proxy);
+   return call;
+@@ -216,7 +255,7 @@ check_prompt (void)
+ 
+   /* What the dial pad does for "+4930555;34"; the call appears in the modem. */
+   calls_post_dial_expect ("+4930555", ";34");
+-  call = modem_call ("+4930555");
++  call = modem_call ("+4930555", MM_CALL_STATE_ACTIVE);
+   g_signal_emit_by_name (origin, "call-added", call);
+ 
+   WAIT_UNTIL ((s = find_shown ("Waiting to send tones", 0)), 10);
+@@ -234,7 +273,7 @@ check_prompt (void)
+   seen = server.shown->len;
+   g_string_truncate (server.tones, 0);
+   calls_post_dial_expect ("+4930666", ";78");
+-  other = modem_call ("+4930666");
++  other = modem_call ("+4930666", MM_CALL_STATE_ACTIVE);
+   g_signal_emit_by_name (origin, "call-added", other);
+   WAIT_UNTIL (find_shown ("Waiting to send tones", seen), 10);
+   s = find_shown ("Waiting to send tones", seen);
+@@ -297,7 +336,7 @@ check_reminder (void)
+   /* The user calls the number in another way. The modem service tells the
+    * number after the call: no more reminders. */
+   n_missed = server.shown->len;
+-  late = modem_call ("");
++  late = modem_call ("", MM_CALL_STATE_RINGING_OUT);
+   g_signal_emit_by_name (first_origin (), "call-added", late);
+   calls_call_set_id (CALLS_CALL (late), "0987654321");
+   calls_call_set_state (CALLS_CALL (late), CALLS_CALL_STATE_DISCONNECTED);
+@@ -355,10 +394,62 @@ check_suggestions (void)
+ }
+ 
+ 
++/* The service ends the call: the cause first, then the state. */
++static void
++end_modem_call (gboolean yielded)
++{
++  GVariantBuilder changed;
++
++  g_variant_builder_init (&changed, G_VARIANT_TYPE_VARDICT);
++  g_variant_builder_add (&changed, "{sv}", "A22xYielded", g_variant_new_boolean (yielded));
++  g_dbus_connection_emit_signal (server.bus, NULL, CALL_PATH, "org.freedesktop.DBus.Properties",
++                                 "PropertiesChanged",
++                                 g_variant_new ("(sa{sv}as)", CALL_IFACE, &changed, NULL), NULL);
++  g_dbus_connection_emit_signal (server.bus, NULL, CALL_PATH, CALL_IFACE, "StateChanged",
++                                 g_variant_new ("(iiu)", MM_CALL_STATE_RINGING_OUT,
++                                                MM_CALL_STATE_TERMINATED,
++                                                MM_CALL_STATE_REASON_TERMINATED), NULL);
++}
++
++
++static void
++check_yielded (void)
++{
++  CallsOrigin *origin = first_origin ();
++
++  for (guint yielded = 0; yielded < 2; yielded++) {
++    g_autoptr (CallsMMCall) call = modem_call ("+4930444", MM_CALL_STATE_RINGING_OUT);
++    guint seen = server.shown->len;
++    guint closed = server.closed->len;
++    Shown *s;
++
++    g_signal_emit_by_name (origin, "call-added", call);
++    end_modem_call (yielded);
++    WAIT_UNTIL (calls_call_get_state (CALLS_CALL (call)) == CALLS_CALL_STATE_DISCONNECTED, 5);
++    g_signal_emit_by_name (origin, "call-removed", call, "");
++    if (!yielded) {
++      e2e_pump (1);
++      g_assert_cmpuint (server.shown->len, ==, seen);   /* an ordinary end */
++      continue;
++    }
++
++    WAIT_UNTIL ((s = find_shown ("Call interrupted", seen)), 10);
++    g_assert_cmpstr (s->body, ==,
++                     "Somebody called your other SIM card before +4930444 answered.");
++    press (s, "Call Again");
++    WAIT_UNTIL (e2e_calls_to ("+4930444") == 1, 10);
++    WAIT_UNTIL (server.closed->len > closed, 5);
++    g_assert_cmpuint (g_array_index (server.closed, guint32, server.closed->len - 1), ==, s->id);
++    e2e_hang_up_all ();
++  }
++}
++
++
+ static void
+ scenario (GApplication *app)
+ {
+   check_prompt ();
++  check_yielded ();
+   check_reminder ();
+   check_suggestions ();
+ }

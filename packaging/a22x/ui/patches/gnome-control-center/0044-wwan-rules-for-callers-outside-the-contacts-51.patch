@@ -1,0 +1,289 @@
+Description: wwan: Rules for callers outside the contacts, pay phones and lost numbers
+ Three more kinds of rules, for calls only. Rejecting works now, so the label
+ no longer says that such a call still rings. An older service refuses the
+ new kinds, and the dialog shows them as unavailable.
+Group: 3
+Forwarded: no
+Last-Update: 2026-12-23
+---
+diff --git a/panels/wwan/cc-wwan-incoming-rules.c b/panels/wwan/cc-wwan-incoming-rules.c
+index 944b943c78442687bd2b5df24ce615bab4db36bd..d511b48f02495a41dd96fabc57c49764eaeb12d5 100644
+--- a/panels/wwan/cc-wwan-incoming-rules.c
++++ b/panels/wwan/cc-wwan-incoming-rules.c
+@@ -81,9 +81,16 @@ enum {
+     KIND_ENDS,
+     KIND_CONTAINS,
+     KIND_PHRASE,
+-    KIND_WITHHELD
++    /* From here on a rule has no text and decides about calls only. */
++    KIND_WITHHELD,
++    KIND_UNAVAILABLE,
++    KIND_PAYPHONE,
++    KIND_STRANGER,
++    N_KINDS
+ };
+-static const char *const new_kinds[] = { "address", "starts", "ends", "contains", "phrase", "withheld", NULL };
++static const char *const new_kinds[] = { "address",  "starts",      "ends",     "contains", "phrase",
++                                         "withheld", "unavailable", "payphone", "stranger", NULL };
++G_STATIC_ASSERT (G_N_ELEMENTS (new_kinds) == N_KINDS + 1);
+ static const char *const voice_values[] = { "", "ring", "silence", "reject", NULL };
+ static const char *const sms_values[] = { "", "notify", "filter", NULL };
+ 
+@@ -111,17 +118,13 @@ rule_kind_title (const char *kind)
+         return _("Unknown number");
+     if (g_str_equal (kind, "unavailable"))
+         return _("Unavailable number");
++    if (g_str_equal (kind, "payphone"))
++        return _("Pay phone");
++    if (g_str_equal (kind, "stranger"))
++        return _("Not in contacts");
+     return NULL;
+ }
+ 
+-/* The service keeps this choice, but nothing confirms yet that a call was
+- * really refused. Say what happens now instead of promising it. */
+-static const char *
+-reject_title (void)
+-{
+-    return _("Reject calls (saved, still rings)");
+-}
+-
+ /* A rule for part of a sender or for words, not for one exact sender. */
+ static gboolean
+ rule_kind_is_pattern (const char *kind)
+@@ -285,9 +288,9 @@ editor_new_value (CcWwanRulesDialog *self, RuleEdit *edit, guint kind)
+     const char *row_kind, *value, *voice, *sms;
+     GVariantIter iter;
+ 
+-    if (!self->rows || kind > KIND_WITHHELD || (self->refused & (1u << kind)))
++    if (!self->rows || kind >= N_KINDS || (self->refused & (1u << kind)))
+         return NULL;
+-    if (kind == KIND_WITHHELD)
++    if (kind >= KIND_WITHHELD)
+         result = g_strdup ("");
+     else if (kind == KIND_ADDRESS)
+         result = valid_number (text) ? g_strdup (text) : NULL;
+@@ -316,13 +319,13 @@ editor_valid (CcWwanRulesDialog *self, RuleEdit *edit)
+         return FALSE;
+     if (edit->original)
+         return call || sms;
+-    if (!(kind != KIND_PHRASE && call) && !(kind != KIND_WITHHELD && sms))
++    if (!(kind != KIND_PHRASE && call) && !(kind < KIND_WITHHELD && sms))
+         return FALSE;
+     value = editor_new_value (self, edit, kind);
+     return value != NULL;
+ }
+ 
+-/* A phrase never decides about a call. A hidden caller never sends an SMS. */
++/* A phrase never decides about a call. Without a text a rule is for callers only. */
+ static void
+ editor_kind_changed (CcWwanRulesDialog *self)
+ {
+@@ -334,11 +337,11 @@ editor_kind_changed (CcWwanRulesDialog *self)
+         return;
+     edit = g_object_get_data (G_OBJECT (self->editor), "edit");
+     kind = adw_combo_row_get_selected (edit->kind);
+-    if (kind > KIND_WITHHELD)
++    if (kind >= N_KINDS)
+         return;
+-    gtk_widget_set_visible (GTK_WIDGET (edit->number), kind != KIND_WITHHELD);
++    gtk_widget_set_visible (GTK_WIDGET (edit->number), kind < KIND_WITHHELD);
+     gtk_widget_set_visible (GTK_WIDGET (edit->voice), kind != KIND_PHRASE);
+-    gtk_widget_set_visible (GTK_WIDGET (edit->sms), kind != KIND_WITHHELD);
++    gtk_widget_set_visible (GTK_WIDGET (edit->sms), kind < KIND_WITHHELD);
+     adw_entry_row_set_input_purpose (edit->number,
+                                      kind == KIND_ADDRESS ? GTK_INPUT_PURPOSE_PHONE : GTK_INPUT_PURPOSE_FREE_FORM);
+     adw_preferences_row_set_title (
+@@ -352,6 +355,12 @@ editor_kind_changed (CcWwanRulesDialog *self)
+         body = _("Enter whole words. Upper and lower case do not matter. Filtered SMS stay in the conversation.");
+     else if (kind == KIND_WITHHELD)
+         body = _("For calls whose caller hides the number.");
++    else if (kind == KIND_UNAVAILABLE)
++        body = _("For calls whose number the network could not get.");
++    else if (kind == KIND_PAYPHONE)
++        body = _("For calls from a public telephone, if the network says so.");
++    else if (kind == KIND_STRANGER)
++        body = _("For callers whose number is not in your contacts. While the contacts are not read yet, everybody rings.");
+     else
+         body = _("Enter part of the number or name as shown, including any +. Short text matches many senders.");
+     adw_alert_dialog_set_body (self->editor, body);
+@@ -382,7 +391,7 @@ editor_response (AdwAlertDialog *dialog, const char *response, CcWwanRulesDialog
+ 
+     if (edit->original) {
+         g_variant_get (edit->original, "(&s&s&s&s)", &kind, &value, &voice, &sms);
+-    } else if (adw_combo_row_get_selected (edit->kind) <= KIND_WITHHELD) {
++    } else if (adw_combo_row_get_selected (edit->kind) < N_KINDS) {
+         guint selected = adw_combo_row_get_selected (edit->kind);
+ 
+         kind = new_kinds[selected];
+@@ -396,7 +405,7 @@ editor_response (AdwAlertDialog *dialog, const char *response, CcWwanRulesDialog
+         /* A choice made before the kind changed must not travel along. */
+         voice =
+             edit->voice && !g_str_equal (kind, "phrase") ? voice_values[adw_combo_row_get_selected (edit->voice)] : "";
+-        sms = edit->sms && !g_str_equal (kind, "withheld") ? sms_values[adw_combo_row_get_selected (edit->sms)] : "";
++        sms = edit->sms && !rule_kind_title (kind) ? sms_values[adw_combo_row_get_selected (edit->sms)] : "";
+     } else {
+         return;
+     }
+@@ -425,7 +434,7 @@ rule_edit (GtkWidget *row, CcWwanRulesDialog *self)
+     GVariant *entry = g_object_get_data (G_OBJECT (row), "entry");
+     const char *kind = "address", *value = "", *voice = "", *sms = "";
+     const char *inherit = self->scope ? _("Use shared rule") : _("Use app default");
+-    const char *calls[] = { inherit, _("Allow ringing"), _("Silence calls"), reject_title (), NULL };
++    const char *calls[] = { inherit, _("Allow ringing"), _("Silence calls"), _("Reject calls"), NULL };
+     const char *messages[] = { inherit, _("Allow notifications"), _("Filter SMS"), NULL };
+     AdwPreferencesGroup *group;
+     AdwAlertDialog *dialog;
+@@ -454,16 +463,13 @@ rule_edit (GtkWidget *row, CcWwanRulesDialog *self)
+         adw_alert_dialog_set_body_use_markup (dialog, FALSE);
+         adw_alert_dialog_set_body (dialog, body ? body : *value ? value : rule_kind_title (kind));
+     } else {
+-        const char *kinds[] = { _("Exact number"),
+-                                  _("Starts with"),
+-                                    _("Ends with"),
+-                                      _("Contains"),
+-                                        _("Phrase in SMS"),
+-                                          _("Hidden number"),
+-                                            NULL };
++        const char *kinds[N_KINDS + 1] = { NULL };
+         g_auto(GStrv) unsupported = g_new0 (char *, G_N_ELEMENTS (new_kinds) + 1);
+ 
++        kinds[KIND_ADDRESS] = _("Exact number");
+         for (guint i = 0, n = 0; new_kinds[i]; i++) {
++            if (i != KIND_ADDRESS)
++                kinds[i] = i < KIND_WITHHELD ? pattern_title (new_kinds[i]) : rule_kind_title (new_kinds[i]);
+             if (self->refused & (1u << i))
+                 /* Translators: a kind of rule which the mobile service does not support. */
+                 kinds[i] = unsupported[n++] = g_strdup_printf (_("%s (unavailable)"), kinds[i]);
+@@ -504,7 +510,7 @@ static void
+ rules_show_page (CcWwanRulesDialog *self)
+ {
+     guint count = self->rows ? g_variant_n_children (self->rows) : 0;
+-    const char *calls[] = { NULL, _("Allow ringing"), _("Silence calls"), reject_title () };
++    const char *calls[] = { NULL, _("Allow ringing"), _("Silence calls"), _("Reject calls") };
+     const char *messages[] = { NULL, _("Allow notifications"), _("Filter SMS")};
+ 
+     while (gtk_widget_get_first_child (GTK_WIDGET (self->list)))
+@@ -739,7 +745,7 @@ rule_refused (CcWwanRulesDialog *self, RuleRequest *request, GDBusMessage *messa
+         return FALSE;
+     error = g_dbus_message_get_error_name (message);
+     g_variant_get_child (request->change, 0, "&s", &kind);
+-    if (!error || !g_str_has_suffix (error, ".InvalidArgs") || !rule_kind_is_pattern (kind))
++    if (!error || !g_str_has_suffix (error, ".InvalidArgs") || g_str_equal (kind, "address"))
+         return FALSE;
+     self->refused |= 1u << action_index (new_kinds, kind);
+     return TRUE;
+@@ -1054,7 +1060,8 @@ cc_wwan_rules_dialog_init (CcWwanRulesDialog *self)
+ 
+     adw_preferences_group_set_title (rules, _("Calls and SMS"));
+     adw_preferences_group_set_description (
+-        rules, _("A rule never deletes a call or SMS. Rejecting is only saved for now: such a call still rings."));
++        rules, _("A rule never deletes a call or SMS. A rejected caller hears Busy and stays in the list of calls. "
++                 "For two days after an emergency call everybody rings."));
+     self->add = rule_button ("list-add-symbolic", _("Add Rule"));
+     gtk_widget_set_valign (self->add, GTK_ALIGN_START);
+     gtk_widget_set_size_request (self->add, 40, 40);
+diff --git a/po/de.po b/po/de.po
+index 3fb1e4e45da45be3a37f72c4ff7aeb084d6a9f5d..1a25f76a416c4e3b8eb32a70d8a42a8291ae42c4 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -9487,8 +9487,8 @@ msgstr "Regel hinzufügen"
+ 
+ #: panels/wwan/cc-wwan-incoming-rules.c:285
+ #: panels/wwan/cc-wwan-incoming-rules.c:316
+-msgid "Reject calls (saved, still rings)"
+-msgstr "Anrufe abweisen (gespeichert, klingelt noch)"
++msgid "Reject calls"
++msgstr "Anrufe abweisen"
+ 
+ #: panels/wwan/cc-wwan-incoming-rules.c:287
+ msgid "Enter a new number using digits and an optional leading +."
+@@ -9582,9 +9582,9 @@ msgstr "Anrufe und SMS"
+ 
+ #: panels/wwan/cc-wwan-incoming-rules.c:829
+ msgid ""
+-"A rule never deletes a call or SMS. Rejecting is only saved for now: such a "
+-"call still rings."
+-msgstr "Eine Regel löscht nie einen Anruf oder eine SMS. Abweisen wird vorerst nur gespeichert: Ein solcher Anruf klingelt weiterhin."
++"A rule never deletes a call or SMS. A rejected caller hears Busy and stays in "
++"the list of calls. For two days after an emergency call everybody rings."
++msgstr "Eine Regel löscht nie einen Anruf oder eine SMS. Ein abgewiesener Anrufer hört das Besetztzeichen und bleibt in der Anrufliste. Zwei Tage nach einem Notruf klingelt es bei allen."
+ 
+ #: panels/wwan/cc-wwan-incoming-rules.c:846
+ msgid "Previous Rules"
+@@ -13711,3 +13711,23 @@
+ #: panels/wwan/cc-wwan-device-page.c
+ msgid "Ready over Wi-Fi."
+ msgstr "Bereit über WLAN."
++
++#: panels/wwan/cc-wwan-incoming-rules.c
++msgid "Pay phone"
++msgstr "Telefonzelle"
++
++#: panels/wwan/cc-wwan-incoming-rules.c
++msgid "Not in contacts"
++msgstr "Nicht in Kontakten"
++
++#: panels/wwan/cc-wwan-incoming-rules.c
++msgid "For calls whose number the network could not get."
++msgstr "Für Anrufe, deren Nummer das Netz nicht ermitteln konnte."
++
++#: panels/wwan/cc-wwan-incoming-rules.c
++msgid "For calls from a public telephone, if the network says so."
++msgstr "Für Anrufe aus einer Telefonzelle, wenn das Netz dies meldet."
++
++#: panels/wwan/cc-wwan-incoming-rules.c
++msgid "For callers whose number is not in your contacts. While the contacts are not read yet, everybody rings."
++msgstr "Für Anrufer, deren Nummer nicht in Ihren Kontakten steht. Solange die Kontakte noch nicht gelesen sind, klingelt es bei allen."
+diff --git a/po/uk.po b/po/uk.po
+index d9069fa570babad4c0147f1f019af202bc795ead..b62948b689f126b2376f1bdb700ca87ea6775566 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -10579,8 +10579,8 @@ msgstr "Додати правило"
+ 
+ #: panels/wwan/cc-wwan-incoming-rules.c:285
+ #: panels/wwan/cc-wwan-incoming-rules.c:316
+-msgid "Reject calls (saved, still rings)"
+-msgstr "Відхиляти виклики (збережено, але ще дзвонить)"
++msgid "Reject calls"
++msgstr "Відхиляти виклики"
+ 
+ #: panels/wwan/cc-wwan-incoming-rules.c:287
+ msgid "Enter a new number using digits and an optional leading +."
+@@ -10668,9 +10668,9 @@ msgstr "Виклики й SMS"
+ 
+ #: panels/wwan/cc-wwan-incoming-rules.c:829
+ msgid ""
+-"A rule never deletes a call or SMS. Rejecting is only saved for now: such a "
+-"call still rings."
+-msgstr "Правило ніколи не видаляє виклик чи SMS. Відхилення поки лише зберігається: такий виклик усе ще дзвонить."
++"A rule never deletes a call or SMS. A rejected caller hears Busy and stays in "
++"the list of calls. For two days after an emergency call everybody rings."
++msgstr "Правило ніколи не видаляє виклик чи SMS. Відхилений абонент чує «зайнято» і лишається в списку викликів. Два дні після екстреного виклику дзвонять усі."
+ 
+ #: panels/wwan/cc-wwan-incoming-rules.c:846
+ msgid "Previous Rules"
+@@ -15148,3 +15148,23 @@
+ #: panels/wwan/cc-wwan-device-page.c
+ msgid "Ready over Wi-Fi."
+ msgstr "Працюють через Wi-Fi."
++
++#: panels/wwan/cc-wwan-incoming-rules.c
++msgid "Pay phone"
++msgstr "Таксофон"
++
++#: panels/wwan/cc-wwan-incoming-rules.c
++msgid "Not in contacts"
++msgstr "Немає в контактах"
++
++#: panels/wwan/cc-wwan-incoming-rules.c
++msgid "For calls whose number the network could not get."
++msgstr "Для викликів, номер яких мережа не змогла отримати."
++
++#: panels/wwan/cc-wwan-incoming-rules.c
++msgid "For calls from a public telephone, if the network says so."
++msgstr "Для викликів із таксофона, якщо мережа про це повідомляє."
++
++#: panels/wwan/cc-wwan-incoming-rules.c
++msgid "For callers whose number is not in your contacts. While the contacts are not read yet, everybody rings."
++msgstr "Для абонентів, номера яких немає у ваших контактах. Поки контакти ще не прочитано, дзвонять усі."

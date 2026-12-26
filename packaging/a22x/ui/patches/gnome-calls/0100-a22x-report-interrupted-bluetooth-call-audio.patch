@@ -1,0 +1,562 @@
+diff --git a/subprojects/libcall-ui/po/uk.po b/subprojects/libcall-ui/po/uk.po
+index 347173b146b6d699356d58c77ee62497740a904b..37a72cd66ad28af171cbeb2b55de384b0fb20ff4 100644
+--- a/subprojects/libcall-ui/po/uk.po
++++ b/subprojects/libcall-ui/po/uk.po
+@@ -195,6 +195,10 @@ msgstr "З’єднання"
+ msgid "Disconnect Bluetooth audio"
+ msgstr "Вимкнути звук через Bluetooth"
+
++#: src/cui-a22x-audio.inc:266
++msgid "Interrupted"
++msgstr "Перервано"
++
+ #: src/cui-a22x-audio.inc:233
+ msgid "Failed"
+ msgstr "Помилка"
+diff --git a/subprojects/libcall-ui/src/cui-a22x-audio.inc b/subprojects/libcall-ui/src/cui-a22x-audio.inc
+index 213a996e4be6abc34b882ce7b0ed23a17bfdbecd..66d09ef806e9146d2ee7b497988fc9ec9edf0407 100644
+--- a/subprojects/libcall-ui/src/cui-a22x-audio.inc
++++ b/subprojects/libcall-ui/src/cui-a22x-audio.inc
+@@ -200,7 +200,7 @@ update_audio_route (CuiCallDisplay *self)
+ {
+   gboolean requested = FALSE, active = FALSE, blocked = FALSE;
+   gboolean speaker = FALSE, mute = FALSE;
+-  gboolean available, single, enabled, controls;
++  gboolean available, single, enabled, controls, connected, releasing;
+   const char *label, *hint;
+   GtkWidget *button = GTK_WIDGET (self->audio_route);
+
+@@ -216,6 +216,7 @@ update_audio_route (CuiCallDisplay *self)
+               audio_boolean (self->audio_proxy, "BluetoothBlocked", &blocked);
+   controls = audio_controls_current (self) && controls;
+   single = available && controls && only_active_call (self);
++  connected = single && requested && active && !blocked && !speaker;
+   enabled = single && !blocked && !self->bt_pending && (!active || requested);
+
+   /* Never send SetSpeaker in response to the controller clearing Speaker.
+@@ -228,7 +229,17 @@ update_audio_route (CuiCallDisplay *self)
+   gtk_toggle_button_set_active (self->speaker, controls && speaker);
+   gtk_toggle_button_set_active (self->mute, controls && mute);
+
+-  if (self->bt_requested && !requested && single && !speaker && !self->bt_pending)
++  /* A dropped route differs from a request that never carried audio.
++   * Forget confirmation on an explicit stop, new request or loss of focus. */
++  releasing = self->bt_releasing || (self->audio_pending & AUDIO_CONTROL_SPEAKER);
++  if (!single || blocked || speaker || releasing)
++    self->bt_had_audio = FALSE;
++  else if (connected || (requested && !self->bt_requested))
++    self->bt_had_audio = connected;
++
++  if (!single || blocked || speaker || !requested)
++    self->bt_releasing = FALSE;
++  if (self->bt_requested && !requested && single && !speaker && !self->bt_pending && !releasing)
+     self->bt_failed = TRUE;
+   if (!single || blocked || (requested && !self->bt_requested) ||
+       (speaker && !self->audio_speaker))
+@@ -248,14 +259,17 @@ update_audio_route (CuiCallDisplay *self)
+   } else if (self->bt_pending) {
+     label = self->bt_wanted ? _("Connecting") : _("Stopping");
+     hint = _("Waiting for the audio controller");
++  } else if (connected) {
++    label = _("Connected");
++    hint = _("Disconnect Bluetooth audio");
++  } else if (self->bt_had_audio && !active) {
++    label = _("Interrupted");
++    hint = requested ? _("Cancel Bluetooth audio") : _("Use Bluetooth audio");
+   } else if (self->bt_failed || (active && !requested)) {
+     label = _("Failed");
+     hint = _("Bluetooth audio request failed");
+-  } else if (active) {
+-    label = _("Connected");
+-    hint = _("Disconnect Bluetooth audio");
+   } else if (requested) {
+-    label = _("Connecting");
++    label = speaker ? _("Bluetooth") : _("Connecting");
+     hint = _("Cancel Bluetooth audio");
+   } else {
+     label = _("Bluetooth");
+@@ -269,8 +283,11 @@ update_audio_route (CuiCallDisplay *self)
+   gtk_accessible_update_property (GTK_ACCESSIBLE (button),
+                                   GTK_ACCESSIBLE_PROPERTY_LABEL, hint,
+                                   GTK_ACCESSIBLE_PROPERTY_DESCRIPTION, label, -1);
+-  gtk_toggle_button_set_active (self->audio_route,
+-                                single && requested && active && !blocked && !speaker);
++  gtk_toggle_button_set_active (self->audio_route, connected);
++  /* The first inactive value need not emit GtkToggleButton::toggled. */
++  gtk_accessible_update_state (GTK_ACCESSIBLE (button), GTK_ACCESSIBLE_STATE_PRESSED,
++                               connected ? GTK_ACCESSIBLE_TRISTATE_TRUE :
++                               GTK_ACCESSIBLE_TRISTATE_FALSE, -1);
+   gtk_widget_set_sensitive (button, enabled);
+   self->audio_syncing = FALSE;
+   if (self->audio_actions) {
+@@ -352,6 +369,8 @@ route_finished_cb (GObject      *source,
+     g_variant_get (reply, "(b)", &accepted);
+   self->bt_pending = FALSE;
+   self->bt_failed = !accepted;
++  if (!accepted)
++    self->bt_releasing = FALSE;
+   /* SetBluetooth returning true confirms the request, never the audio. */
+   update_audio_route (self);
+ }
+@@ -372,6 +391,9 @@ audio_route_toggled_cb (GtkToggleButton *button,
+
+   g_variant_get_child (self->audio_identity, 0, "&s", &owner);
+   self->bt_wanted = !self->bt_requested;
++  self->bt_had_audio = FALSE;
++  /* A successful stop reply can precede the properties that clear audio. */
++  self->bt_releasing = !self->bt_wanted;
+   self->bt_pending = TRUE;
+   self->bt_failed = FALSE;
+   update_audio_route (self);
+diff --git a/subprojects/libcall-ui/src/cui-call-display.c b/subprojects/libcall-ui/src/cui-call-display.c
+index 9f3512c7b8900c8e4494b9b136cfae89f786ece7..fcaa50e77feeb68d5ff0124f40a503a09d65330c 100644
+--- a/subprojects/libcall-ui/src/cui-call-display.c
++++ b/subprojects/libcall-ui/src/cui-call-display.c
+@@ -77,6 +77,8 @@ struct _CuiCallDisplay {
+   gboolean                bt_wanted;
+   gboolean                bt_failed;
+   gboolean                bt_requested;
++  gboolean                bt_had_audio;
++  gboolean                bt_releasing;
+   gboolean                audio_speaker;
+   GtkToggleButton        *hold;
+   GAction                *hold_action;
+diff --git a/tests/meson.build b/tests/meson.build
+index ac596cf1e4356817635a106479be60ce4730d7fd..64292be37d8575f32756515c429b0017d0a525b1 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -72,6 +72,17 @@ tests = [
+   ['util', ['test-util.c']],
+ ]
+
++audio_route = executable(
++  'audio-route',
++  ['test-audio-route.c', 'mock-call.c'],
++  link_args: test_link_args,
++  pie: true,
++  link_with: [calls_vala, libcalls],
++  dependencies: calls_deps + [dependency('fontconfig')],
++  include_directories: [calls_includes],
++)
++test('audio-route', audio_route, env: test_env, depends: compiled)
++
+ dialpad_width = executable(
+   'dialpad-width',
+   'test-dialpad-width.c',
+diff --git a/tests/test-audio-route.c b/tests/test-audio-route.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..7dd774a2075caba5bcc8d386370b35f3f75f55e2
+--- /dev/null
++++ b/tests/test-audio-route.c
+@@ -0,0 +1,411 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++
++#include "calls-ui-call-data.h"
++#include "mock-call.h"
++
++#include <call-ui.h>
++#include <fontconfig/fontconfig.h>
++
++#define MM "org.freedesktop.ModemManager1"
++#define ROOT "/org/freedesktop/ModemManager1"
++#define MODEM ROOT "/Modem/Test"
++#define CALL ROOT "/Call/Test"
++#define OTHER_MODEM ROOT "/Modem/Other"
++#define OTHER_CALL ROOT "/Call/Other"
++#define AUDIO "org.a22x.CallAudio"
++#define RELAY "org.mobian_project.CallAudio"
++
++typedef struct {
++  guint stops;
++  guint starts;
++  guint speakers;
++} Commands;
++
++static const char xml[] =
++  "<node>"
++  " <interface name='" MM ".Modem.Voice'>"
++  "  <property name='Calls' type='ao' access='read'/>"
++  " </interface>"
++  " <interface name='" AUDIO "'>"
++  "  <property name='Speaker' type='b' access='read'/>"
++  "  <property name='Mute' type='b' access='read'/>"
++  "  <property name='BluetoothRequested' type='b' access='read'/>"
++  "  <property name='BluetoothActive' type='b' access='read'/>"
++  "  <property name='BluetoothBlocked' type='b' access='read'/>"
++  "  <method name='SetBluetooth'><arg type='b'/><arg type='b' direction='out'/></method>"
++  "  <method name='SetMute'><arg type='b'/><arg type='b' direction='out'/></method>"
++  "  <method name='SetSpeaker'><arg type='b'/><arg type='b' direction='out'/></method>"
++  " </interface>"
++  " <interface name='" RELAY "'>"
++  "  <method name='SelectMode'><arg type='u'/><arg type='b' direction='out'/></method>"
++  " </interface>"
++  "</node>";
++
++
++static GVariant *
++on_property (GDBusConnection *bus,
++             const char      *sender,
++             const char      *path,
++             const char      *iface,
++             const char      *name,
++             GError         **error,
++             gpointer         data)
++{
++  const char *calls[] = { g_str_equal (path, MODEM) ? CALL : OTHER_CALL, NULL };
++
++  if (g_str_equal (name, "Calls"))
++    return g_variant_new_objv (calls, -1);
++
++  return g_variant_new_boolean (g_str_equal (name, "Mute"));
++}
++
++
++enum {
++  REQUESTED = 1u << 0,
++  ACTIVE = 1u << 1,
++  SPEAKER = 1u << 2,
++  BLOCKED = 1u << 3,
++  CHECKED = 1u << 4,
++  DISABLED = 1u << 5,
++};
++
++
++static void
++publish (GDBusConnection *bus,
++         guint            flags)
++{
++  GVariantBuilder changes;
++
++  g_variant_builder_init (&changes, G_VARIANT_TYPE_VARDICT);
++  g_variant_builder_add (&changes, "{sv}", "BluetoothRequested",
++                         g_variant_new_boolean (flags & REQUESTED));
++  g_variant_builder_add (&changes, "{sv}", "BluetoothActive",
++                         g_variant_new_boolean (flags & ACTIVE));
++  g_variant_builder_add (&changes, "{sv}", "Speaker", g_variant_new_boolean (flags & SPEAKER));
++  g_variant_builder_add (&changes, "{sv}", "BluetoothBlocked",
++                         g_variant_new_boolean (flags & BLOCKED));
++  g_assert_true (g_dbus_connection_emit_signal (bus, NULL, ROOT, "org.freedesktop.DBus.Properties",
++                                                "PropertiesChanged",
++                                                g_variant_new ("(sa{sv}as)", AUDIO, &changes, NULL),
++                                                NULL));
++}
++
++
++static void
++on_method (GDBusConnection       *bus,
++           const char            *sender,
++           const char            *path,
++           const char            *iface,
++           const char            *method,
++           GVariant              *parameters,
++           GDBusMethodInvocation *invocation,
++           gpointer               data)
++{
++  Commands *commands = data;
++  gboolean accepted = TRUE;
++
++  if (g_str_equal (iface, AUDIO)) {
++    gboolean on;
++
++    g_variant_get (parameters, "(b)", &on);
++    if (g_str_equal (method, "SetSpeaker")) {
++      g_assert_true (on);
++      commands->speakers++;
++      /* The controller drops Bluetooth before publishing Speaker. */
++      publish (bus, 0);
++      publish (bus, SPEAKER);
++    } else {
++      g_assert_cmpstr (method, ==, "SetBluetooth");
++      if (on) {
++        commands->starts++;
++        accepted = FALSE;
++      } else if (++commands->stops == 1) {
++        /* The second stop changes the route after the reply. */
++        publish (bus, 0);
++      }
++    }
++  } else {
++    g_assert_cmpstr (method, ==, "SelectMode");
++  }
++  g_dbus_method_invocation_return_value (invocation, g_variant_new ("(b)", accepted));
++}
++
++
++static void
++own_name (GDBusConnection *bus,
++          const char      *name)
++{
++  g_autoptr (GVariant) reply = NULL;
++  g_autoptr (GError) error = NULL;
++  guint result;
++
++  reply = g_dbus_connection_call_sync (bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
++                                       "org.freedesktop.DBus", "RequestName",
++                                       g_variant_new ("(su)", name, 0u), G_VARIANT_TYPE ("(u)"),
++                                       G_DBUS_CALL_FLAGS_NONE, 3000, NULL, &error);
++  g_assert_no_error (error);
++  g_variant_get (reply, "(u)", &result);
++  g_assert_cmpuint (result, ==, 1);
++}
++
++
++static gboolean
++on_timeout (gpointer data)
++{
++  gboolean *expired = data;
++
++  *expired = TRUE;
++  return G_SOURCE_REMOVE;
++}
++
++
++static GtkToggleButton *
++get_button (CuiCallDisplay *display,
++            const char     *name)
++{
++  return GTK_TOGGLE_BUTTON (gtk_widget_get_template_child (GTK_WIDGET (display),
++                                                           CUI_TYPE_CALL_DISPLAY, name));
++}
++
++
++static void
++check_route (CuiCallDisplay *display,
++             const char     *label,
++             const char     *hint,
++             guint           flags)
++{
++  gboolean requested = !!(flags & REQUESTED);
++  gboolean connected = !!(flags & CHECKED);
++  gboolean speaker = !!(flags & SPEAKER);
++  gboolean enabled = !(flags & DISABLED);
++  CuiCall *call = cui_call_display_get_call (display);
++  GActionGroup *actions = g_object_get_data (G_OBJECT (call), "cui-audio-actions");
++  GtkWidget *button = GTK_WIDGET (get_button (display, "audio_route"));
++  GtkLabel *caption;
++  g_autoptr (GVariant) state = NULL;
++  g_autoptr (GVariant) expected = NULL;
++  gboolean expired = FALSE;
++  guint timeout;
++
++  caption = GTK_LABEL (gtk_widget_get_template_child (GTK_WIDGET (display),
++                                                      CUI_TYPE_CALL_DISPLAY, "audio_route_label"));
++  expected = g_variant_ref_sink (g_variant_new ("(bbbss)", TRUE, requested, connected, label,
++                                                hint));
++  timeout = g_timeout_add_seconds (3, on_timeout, &expired);
++  while (!expired) {
++    g_clear_pointer (&state, g_variant_unref);
++    state = g_action_group_get_action_state (actions, "bluetooth");
++    if (g_variant_equal (state, expected) &&
++        gtk_toggle_button_get_active (get_button (display, "speaker")) == speaker &&
++        g_action_group_get_action_enabled (actions, "bluetooth") == enabled)
++      break;
++    g_main_context_iteration (NULL, TRUE);
++  }
++  if (!expired)
++    g_source_remove (timeout);
++
++  g_assert_cmpstr (gtk_label_get_text (caption), ==, label);
++  g_assert_cmpstr (gtk_widget_get_tooltip_text (button), ==, hint);
++  gtk_test_accessible_assert_property (button, GTK_ACCESSIBLE_PROPERTY_LABEL, hint);
++  gtk_test_accessible_assert_property (button, GTK_ACCESSIBLE_PROPERTY_DESCRIPTION, label);
++  gtk_test_accessible_assert_state (button, GTK_ACCESSIBLE_STATE_PRESSED,
++                                    connected ? GTK_ACCESSIBLE_TRISTATE_TRUE :
++                                    GTK_ACCESSIBLE_TRISTATE_FALSE);
++  g_assert_cmpint (gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (button)), ==, connected);
++  g_assert_cmpint (gtk_widget_is_sensitive (button), ==, enabled);
++  g_assert_cmpvariant (state, expected);
++  g_assert_cmpint (g_action_group_get_action_enabled (actions, "bluetooth"), ==, enabled);
++  g_assert_cmpint (gtk_toggle_button_get_active (get_button (display, "speaker")), ==, speaker);
++  g_assert_cmpint (gtk_toggle_button_get_active (get_button (display, "mute")), ==,
++                   cui_call_get_state (call) == CUI_CALL_STATE_ACTIVE);
++  g_assert_false (expired);
++}
++
++
++static CallsCall *
++new_call (GDBusConnection *bus,
++          const char      *modem,
++          const char      *path)
++{
++  CallsCall *call;
++  GVariant *identity;
++
++  call = g_object_new (CALLS_TYPE_MOCK_CALL, "inbound", TRUE, "id", "fixture",
++                       "call-type", CALLS_CALL_TYPE_CELLULAR, NULL);
++  identity = g_variant_new ("(soo)", g_dbus_connection_get_unique_name (bus), modem, path);
++  g_object_set_data_full (G_OBJECT (call), "calls-a22x-audio", g_variant_ref_sink (identity),
++                          (GDestroyNotify) g_variant_unref);
++  calls_call_answer (call);
++
++  return call;
++}
++
++
++static void
++test_audio_route (void)
++{
++  static const GDBusInterfaceVTable vtable = { .get_property = on_property,
++                                               .method_call = on_method };
++  const char *paths[] = { MODEM, ROOT, "/org/mobian_project/CallAudio", OTHER_MODEM };
++  g_autoptr (GDBusConnection) bus = NULL;
++  g_autoptr (GDBusNodeInfo) node = NULL;
++  g_autoptr (GError) error = NULL;
++  g_autoptr (CallsCall) call = NULL;
++  g_autoptr (CallsUiCallData) ui = NULL;
++  g_autoptr (CuiCallDisplay) display = NULL;
++  g_autoptr (CallsCall) other = NULL;
++  g_autoptr (CallsUiCallData) replacement = NULL;
++  GActionGroup *actions;
++  guint ids[G_N_ELEMENTS (paths)];
++  Commands commands = { 0 };
++
++  bus = g_bus_get_sync (G_BUS_TYPE_SYSTEM, NULL, &error);
++  g_assert_no_error (error);
++  node = g_dbus_node_info_new_for_xml (xml, &error);
++  g_assert_no_error (error);
++  for (guint i = 0; i < G_N_ELEMENTS (paths); i++) {
++    GDBusInterfaceInfo *info = node->interfaces[g_str_equal (paths[i], OTHER_MODEM) ? 0 : i];
++
++    ids[i] = g_dbus_connection_register_object (bus, paths[i], info,
++                                                &vtable, &commands, NULL, &error);
++    g_assert_no_error (error);
++  }
++  own_name (bus, MM);
++  own_name (bus, RELAY);
++
++  call = new_call (bus, MODEM, CALL);
++  ui = calls_ui_call_data_new (call, "fixture");
++  actions = g_object_get_data (G_OBJECT (ui), "cui-audio-actions");
++  display = g_object_ref_sink (cui_call_display_new (CUI_CALL (ui)));
++  check_route (display, "Bluetooth", "Use Bluetooth audio", 0);
++
++  publish (bus, REQUESTED);
++  check_route (display, "Connecting", "Cancel Bluetooth audio", REQUESTED);
++  publish (bus, REQUESTED | ACTIVE);
++  check_route (display, "Connected", "Disconnect Bluetooth audio", REQUESTED | CHECKED);
++
++  /* Speaker can arrive before the stale Bluetooth flags are cleared. */
++  publish (bus, REQUESTED | ACTIVE | SPEAKER);
++  check_route (display, "Bluetooth", "Cancel Bluetooth audio", REQUESTED | SPEAKER);
++  publish (bus, SPEAKER);
++  check_route (display, "Bluetooth", "Use Bluetooth audio", SPEAKER);
++
++  /* A request that never became active still fails normally. */
++  publish (bus, REQUESTED);
++  check_route (display, "Connecting", "Cancel Bluetooth audio", REQUESTED);
++  publish (bus, 0);
++  check_route (display, "Failed", "Bluetooth audio request failed", 0);
++
++  /* Both split and simultaneous loss of request and confirmation. */
++  publish (bus, REQUESTED | ACTIVE);
++  check_route (display, "Connected", "Disconnect Bluetooth audio", REQUESTED | CHECKED);
++  publish (bus, REQUESTED);
++  check_route (display, "Interrupted", "Cancel Bluetooth audio", REQUESTED);
++  publish (bus, 0);
++  check_route (display, "Interrupted", "Use Bluetooth audio", 0);
++  publish (bus, REQUESTED);
++  check_route (display, "Connecting", "Cancel Bluetooth audio", REQUESTED);
++  publish (bus, REQUESTED | ACTIVE);
++  check_route (display, "Connected", "Disconnect Bluetooth audio", REQUESTED | CHECKED);
++  publish (bus, 0);
++  check_route (display, "Interrupted", "Use Bluetooth audio", 0);
++  publish (bus, BLOCKED);
++  check_route (display, "Blocked", "Bluetooth audio release was not confirmed", DISABLED);
++  publish (bus, 0);
++  check_route (display, "Bluetooth", "Use Bluetooth audio", 0);
++  g_assert_cmpuint (commands.stops, ==, 0);
++  g_assert_cmpuint (commands.starts, ==, 0);
++  g_assert_cmpuint (commands.speakers, ==, 0);
++
++  publish (bus, REQUESTED | ACTIVE);
++  check_route (display, "Connected", "Disconnect Bluetooth audio", REQUESTED | CHECKED);
++  g_action_group_activate_action (actions, "bluetooth", g_variant_new_boolean (FALSE));
++  check_route (display, "Bluetooth", "Use Bluetooth audio", 0);
++  g_assert_cmpuint (commands.stops, ==, 1);
++
++  /* The stop reply can arrive before the corresponding property update. */
++  publish (bus, REQUESTED | ACTIVE);
++  check_route (display, "Connected", "Disconnect Bluetooth audio", REQUESTED | CHECKED);
++  g_signal_emit_by_name (get_button (display, "audio_route"), "clicked");
++  check_route (display, "Stopping", "Waiting for the audio controller",
++               REQUESTED | CHECKED | DISABLED);
++  check_route (display, "Connected", "Disconnect Bluetooth audio", REQUESTED | CHECKED);
++  g_assert_cmpuint (commands.stops, ==, 2);
++  publish (bus, 0);
++  check_route (display, "Bluetooth", "Use Bluetooth audio", 0);
++
++  /* Speaker selection deliberately takes the route away from Bluetooth. */
++  publish (bus, REQUESTED | ACTIVE);
++  check_route (display, "Connected", "Disconnect Bluetooth audio", REQUESTED | CHECKED);
++  g_signal_emit_by_name (get_button (display, "speaker"), "clicked");
++  check_route (display, "Bluetooth", "Use Bluetooth audio", SPEAKER);
++  g_assert_cmpuint (commands.speakers, ==, 1);
++
++  /* Hold and a change of line must both clear the previous status. */
++  publish (bus, REQUESTED | ACTIVE);
++  check_route (display, "Connected", "Disconnect Bluetooth audio", REQUESTED | CHECKED);
++  calls_call_set_state (call, CALLS_CALL_STATE_HELD);
++  publish (bus, 0);
++  check_route (display, "Bluetooth", "Bluetooth requires one active call", DISABLED);
++  calls_call_set_state (call, CALLS_CALL_STATE_ACTIVE);
++  check_route (display, "Bluetooth", "Use Bluetooth audio", 0);
++  publish (bus, REQUESTED | ACTIVE);
++  check_route (display, "Connected", "Disconnect Bluetooth audio", REQUESTED | CHECKED);
++  publish (bus, 0);
++  check_route (display, "Interrupted", "Use Bluetooth audio", 0);
++  other = new_call (bus, OTHER_MODEM, OTHER_CALL);
++  replacement = calls_ui_call_data_new (other, "other");
++  cui_call_display_set_call (display, CUI_CALL (replacement));
++  check_route (display, "Bluetooth", "Use Bluetooth audio", 0);
++  g_assert_false (g_action_group_has_action (actions, "bluetooth"));
++  publish (bus, REQUESTED | ACTIVE);
++  check_route (display, "Connected", "Disconnect Bluetooth audio", REQUESTED | CHECKED);
++  publish (bus, 0);
++  check_route (display, "Interrupted", "Use Bluetooth audio", 0);
++
++  /* A fresh, rejected attempt is distinct from the original interruption. */
++  g_signal_emit_by_name (get_button (display, "audio_route"), "clicked");
++  check_route (display, "Failed", "Bluetooth audio request failed", 0);
++  g_assert_cmpuint (commands.starts, ==, 1);
++  g_assert_cmpuint (commands.stops, ==, 2);
++  g_assert_cmpuint (commands.speakers, ==, 1);
++
++  cui_call_display_set_call (display, NULL);
++  for (guint i = 0; i < G_N_ELEMENTS (paths); i++)
++    g_assert_true (g_dbus_connection_unregister_object (bus, ids[i]));
++}
++
++
++int
++main (int argc, char **argv)
++{
++  g_autoptr (GTestDBus) sandbox = g_test_dbus_new (G_TEST_DBUS_NONE);
++  g_autofree char *display = g_strdup (g_getenv ("DISPLAY"));
++  g_autofree char *runtime = g_strdup (g_getenv ("XDG_RUNTIME_DIR"));
++  int status;
++
++  g_test_init (&argc, &argv, NULL);
++
++  /* Use an empty, private bus for both the system and session APIs. */
++  g_test_dbus_up (sandbox);
++  g_assert_true (g_setenv ("DBUS_SYSTEM_BUS_ADDRESS", g_test_dbus_get_bus_address (sandbox), TRUE));
++
++  /* Test the GTK widget and its accessibility tree without opening a GPU. */
++  g_assert_true (g_setenv ("GTK_A11Y", "test", TRUE));
++  g_assert_true (g_setenv ("GDK_DISABLE", "gl,vulkan", TRUE));
++  if (display)
++    g_assert_true (g_setenv ("DISPLAY", display, TRUE));
++  if (runtime)
++    g_assert_true (g_setenv ("XDG_RUNTIME_DIR", runtime, TRUE));
++  gtk_init ();
++  cui_init (TRUE);
++  g_test_add_func ("/Calls/audio/route", test_audio_route);
++  status = g_test_run ();
++  cui_uninit ();
++  g_test_dbus_down (sandbox);
++
++  /* Release the process-wide font cache initialized by GTK. */
++  FcFini ();
++
++  return status;
++}

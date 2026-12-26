@@ -1,0 +1,779 @@
+From dda2ffdf6f8d6640be23be71951065d883a504e1 Mon Sep 17 00:00:00 2001
+From: Dodaskot <86083703+Dodaskot@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 06:24:01 +0100
+Subject: [PATCH] calls: speed dial from the dial pad
+
+A long press on the digits 2 to 9 dials the number stored for the digit.
+The numbers live in the speed-dial setting. Short and emergency numbers
+and USSD codes are refused. Also build the text of a launcher shortcut
+for a number and rank dialled numbers as suggestions for new entries.
+---
+ data/org.gnome.Calls.gschema.xml |   5 +
+ po/POTFILES.in                   |   1 +
+ po/de.po                         |  16 ++
+ po/uk.po                         |  16 ++
+ src/calls-new-call-box.c         |  27 +++
+ src/calls-speed-dial.c           | 352 +++++++++++++++++++++++++++++++
+ src/calls-speed-dial.h           |  41 ++++
+ src/meson.build                  |   1 +
+ src/ui/new-call-box.ui           |   2 +
+ tests/meson.build                |   1 +
+ tests/test-speed-dial.c          | 176 ++++++++++++++++
+ 11 files changed, 638 insertions(+)
+ create mode 100644 src/calls-speed-dial.c
+ create mode 100644 src/calls-speed-dial.h
+ create mode 100644 tests/test-speed-dial.c
+
+diff --git a/data/org.gnome.Calls.gschema.xml b/data/org.gnome.Calls.gschema.xml
+index 7a94a19..ee7ac78 100644
+--- a/data/org.gnome.Calls.gschema.xml
++++ b/data/org.gnome.Calls.gschema.xml
+@@ -19,6 +19,11 @@
+       <summary>Local salt for the voice subscription preference</summary>
+     </key>
+ 
++    <key name="speed-dial" type="a{ss}">
++      <default>{}</default>
++      <summary>Speed dial numbers</summary>
++      <description>Maps the dial pad digits 2 to 9 to the telephone number that a long press on the digit dials. Short and emergency numbers are not accepted.</description>
++    </key>
+     <key name="country-code" type="s">
+       <default>''</default>
+       <summary>The country code as reported by the modem</summary>
+diff --git a/po/POTFILES.in b/po/POTFILES.in
+index bcf17c3..adb699d 100644
+--- a/po/POTFILES.in
++++ b/po/POTFILES.in
+@@ -14,6 +14,7 @@ src/calls-contacts-row.c
+ src/calls-emergency-call-types.c
+ src/calls-main-window.c
+ src/calls-notifier.c
++src/calls-speed-dial.c
+ src/calls-sms-reply.c
+ src/ui/account-overview.ui
+ src/ui/call-record-row.ui
+diff --git a/po/de.po b/po/de.po
+index 548786a..7933fdf 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -794,3 +794,19 @@ msgstr "„%s“ jetzt senden?"
+ #: src/calls-manager.c
+ msgid "Send"
+ msgstr "Senden"
++
++#: src/calls-speed-dial.c
++msgid "Not a telephone number"
++msgstr "Keine Telefonnummer"
++
++#: src/calls-speed-dial.c
++msgid "Service codes cannot be speed dial entries"
++msgstr "Dienstcodes können keine Kurzwahlziele sein"
++
++#: src/calls-speed-dial.c
++msgid "Short and emergency numbers cannot be speed dial entries"
++msgstr "Kurz- und Notrufnummern können keine Kurzwahlziele sein"
++
++#: src/calls-speed-dial.c
++msgid "Speed dial uses the digits 2 to 9"
++msgstr "Kurzwahl verwendet die Ziffern 2 bis 9"
+diff --git a/po/uk.po b/po/uk.po
+index d55d7c4..4e7a3fd 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -934,3 +934,19 @@ msgstr "Надіслати «%s» зараз?"
+ #: src/calls-manager.c
+ msgid "Send"
+ msgstr "Надіслати"
++
++#: src/calls-speed-dial.c
++msgid "Not a telephone number"
++msgstr "Це не телефонний номер"
++
++#: src/calls-speed-dial.c
++msgid "Service codes cannot be speed dial entries"
++msgstr "Службові коди не можна призначити для швидкого набору"
++
++#: src/calls-speed-dial.c
++msgid "Short and emergency numbers cannot be speed dial entries"
++msgstr "Короткі й екстрені номери не можна призначити для швидкого набору"
++
++#: src/calls-speed-dial.c
++msgid "Speed dial uses the digits 2 to 9"
++msgstr "Швидкий набір використовує цифри від 2 до 9"
+diff --git a/src/calls-new-call-box.c b/src/calls-new-call-box.c
+index c23529c..9911631 100644
+--- a/src/calls-new-call-box.c
++++ b/src/calls-new-call-box.c
+@@ -32,6 +32,7 @@
+ #include "calls-new-call-box-private.h"
+ #include "calls-post-dial.h"
+ #include "calls-settings.h"
++#include "calls-speed-dial.h"
+ #include "calls-ussd.h"
+ #include "calls-util.h"
+ #include "mobile-line-authority.h"
+@@ -436,6 +437,31 @@ dialpad_dialed_cb (CuiDialpad      *dialpad,
+ }
+ 
+ 
++/* Long press on a digit dials its speed dial entry, but only while nothing is
++ * typed: with a number in progress the press must not start a call. */
++static void
++dialpad_digit_long_pressed_cb (CallsNewCallBox *self,
++                               guint            digit,
++                               CuiDialpad      *dialpad)
++{
++  g_autoptr (CallsSpeedDial) speed_dial = NULL;
++  g_autofree char *number = NULL;
++
++  if (!self->preferences || *cui_dialpad_get_number (dialpad)) {
++    gtk_widget_error_bell (GTK_WIDGET (self));
++    return;
++  }
++
++  speed_dial = calls_speed_dial_new (self->preferences);
++  number = calls_speed_dial_get (speed_dial, (char) digit);
++  if (!number) {
++    gtk_widget_error_bell (GTK_WIDGET (self));
++    return;
++  }
++  dialpad_dialed_cb (dialpad, number, self);
++}
++
++
+ static void
+ dial_result_clicked_cb (CallsNewCallBox *self)
+ {
+@@ -658,6 +684,7 @@ calls_new_call_box_class_init (CallsNewCallBoxClass *klass)
+   gtk_widget_class_bind_template_callback (widget_class, address_changed_cb);
+   gtk_widget_class_bind_template_child (widget_class, CallsNewCallBox, result);
+   gtk_widget_class_bind_template_callback (widget_class, dialpad_dialed_cb);
++  gtk_widget_class_bind_template_callback (widget_class, dialpad_digit_long_pressed_cb);
+   gtk_widget_class_bind_template_callback (widget_class, dial_result_clicked_cb);
+   gtk_widget_class_bind_template_callback (widget_class, notify_selected_index_cb);
+   gtk_widget_class_bind_template_callback (widget_class, voice_default_changed_cb);
+diff --git a/src/calls-speed-dial.c b/src/calls-speed-dial.c
+new file mode 100644
+index 0000000..5df8dbd
+--- /dev/null
++++ b/src/calls-speed-dial.c
+@@ -0,0 +1,352 @@
++/*
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#include "calls-speed-dial.h"
++#include "calls-util.h"
++
++#include <glib/gi18n.h>
++#include <string.h>
++
++#define SETTING "speed-dial"
++#define MAX_NUMBER_LEN 32
++
++G_DEFINE_QUARK (calls-speed-dial-error-quark, calls_speed_dial_error)
++
++struct _CallsSpeedDial {
++  GObject    parent_instance;
++  GSettings *settings;
++};
++
++G_DEFINE_TYPE (CallsSpeedDial, calls_speed_dial, G_TYPE_OBJECT)
++
++
++static void
++calls_speed_dial_dispose (GObject *object)
++{
++  CallsSpeedDial *self = CALLS_SPEED_DIAL (object);
++
++  g_clear_object (&self->settings);
++  G_OBJECT_CLASS (calls_speed_dial_parent_class)->dispose (object);
++}
++
++
++static void
++calls_speed_dial_class_init (CallsSpeedDialClass *klass)
++{
++  G_OBJECT_CLASS (klass)->dispose = calls_speed_dial_dispose;
++}
++
++
++static void
++calls_speed_dial_init (CallsSpeedDial *self)
++{
++}
++
++
++CallsSpeedDial *
++calls_speed_dial_new (GSettings *settings)
++{
++  CallsSpeedDial *self;
++
++  g_return_val_if_fail (G_IS_SETTINGS (settings), NULL);
++  self = g_object_new (CALLS_TYPE_SPEED_DIAL, NULL);
++  self->settings = g_object_ref (settings);
++  return self;
++}
++
++
++static gboolean
++digit_ok (char digit)
++{
++  return digit >= '2' && digit <= '9';
++}
++
++
++/**
++ * calls_speed_dial_number_valid:
++ *
++ * A speed dial number is a telephone number of at least four digits:
++ * digits, a leading '+', '*' and '#' only. Short codes (emergency and
++ * service numbers) and USSD strings are never stored.
++ */
++gboolean
++calls_speed_dial_number_valid (const char *number, GError **error)
++{
++  guint digits = 0;
++
++  if (!number || !*number || strlen (number) > MAX_NUMBER_LEN) {
++    g_set_error_literal (error, CALLS_SPEED_DIAL_ERROR, CALLS_SPEED_DIAL_ERROR_BAD_NUMBER,
++                         _("Not a telephone number"));
++    return FALSE;
++  }
++  for (const char *p = number; *p; p++) {
++    if (g_ascii_isdigit (*p))
++      digits++;
++    else if (!((*p == '+' && p == number) || *p == '*' || *p == '#')) {
++      g_set_error_literal (error, CALLS_SPEED_DIAL_ERROR, CALLS_SPEED_DIAL_ERROR_BAD_NUMBER,
++                           _("Not a telephone number"));
++      return FALSE;
++    }
++  }
++  if (calls_number_is_ussd (number)) {
++    g_set_error_literal (error, CALLS_SPEED_DIAL_ERROR, CALLS_SPEED_DIAL_ERROR_BAD_NUMBER,
++                         _("Service codes cannot be speed dial entries"));
++    return FALSE;
++  }
++  if (digits < 4) {
++    g_set_error_literal (error, CALLS_SPEED_DIAL_ERROR, CALLS_SPEED_DIAL_ERROR_SHORT_CODE,
++                         _("Short and emergency numbers cannot be speed dial entries"));
++    return FALSE;
++  }
++  return TRUE;
++}
++
++
++static GVariant *
++read_all (CallsSpeedDial *self)
++{
++  return g_settings_get_value (self->settings, SETTING);
++}
++
++
++char *
++calls_speed_dial_get (CallsSpeedDial *self, char digit)
++{
++  g_autoptr (GVariant) all = NULL;
++  char key[2] = { digit, 0 };
++  const char *value = NULL;
++
++  g_return_val_if_fail (CALLS_IS_SPEED_DIAL (self), NULL);
++  if (!digit_ok (digit))
++    return NULL;
++
++  all = read_all (self);
++  if (g_variant_lookup (all, key, "&s", &value) && value && *value &&
++      calls_speed_dial_number_valid (value, NULL))
++    return g_strdup (value);
++  return NULL;
++}
++
++
++static void
++store (CallsSpeedDial *self, char digit, const char *number)
++{
++  g_autoptr (GVariant) all = read_all (self);
++  GVariantBuilder b;
++  GVariantIter iter;
++  const char *k, *v;
++  char key[2] = { digit, 0 };
++
++  g_variant_builder_init (&b, G_VARIANT_TYPE ("a{ss}"));
++  g_variant_iter_init (&iter, all);
++  while (g_variant_iter_next (&iter, "{&s&s}", &k, &v)) {
++    if (strlen (k) == 1 && digit_ok (*k) && *k != digit)
++      g_variant_builder_add (&b, "{ss}", k, v);
++  }
++  if (number)
++    g_variant_builder_add (&b, "{ss}", key, number);
++  g_settings_set_value (self->settings, SETTING, g_variant_builder_end (&b));
++}
++
++
++gboolean
++calls_speed_dial_set (CallsSpeedDial *self, char digit, const char *number, GError **error)
++{
++  g_return_val_if_fail (CALLS_IS_SPEED_DIAL (self), FALSE);
++
++  if (!digit_ok (digit)) {
++    g_set_error_literal (error, CALLS_SPEED_DIAL_ERROR, CALLS_SPEED_DIAL_ERROR_BAD_DIGIT,
++                         _("Speed dial uses the digits 2 to 9"));
++    return FALSE;
++  }
++  if (!calls_speed_dial_number_valid (number, error))
++    return FALSE;
++
++  store (self, digit, number);
++  return TRUE;
++}
++
++
++void
++calls_speed_dial_clear (CallsSpeedDial *self, char digit)
++{
++  g_return_if_fail (CALLS_IS_SPEED_DIAL (self));
++  if (digit_ok (digit))
++    store (self, digit, NULL);
++}
++
++
++/** Returns: the assigned digits in ascending order, e.g. "358" */
++char *
++calls_speed_dial_assigned (CallsSpeedDial *self)
++{
++  GString *out = g_string_new (NULL);
++
++  g_return_val_if_fail (CALLS_IS_SPEED_DIAL (self), NULL);
++  for (char d = '2'; d <= '9'; d++) {
++    g_autofree char *n = calls_speed_dial_get (self, d);
++
++    if (n)
++      g_string_append_c (out, d);
++  }
++  return g_string_free (out, FALSE);
++}
++
++
++/** Returns: the lowest unassigned digit, or '\0' if all eight are used */
++static char
++calls_speed_dial_free_digit_char (CallsSpeedDial *self)
++{
++  for (char d = '2'; d <= '9'; d++) {
++    g_autofree char *n = calls_speed_dial_get (self, d);
++
++    if (!n)
++      return d;
++  }
++  return '\0';
++}
++
++
++char *
++calls_speed_dial_free_digit (CallsSpeedDial *self)
++{
++  char d = calls_speed_dial_free_digit_char (self);
++
++  return d ? g_strdup_printf ("%c", d) : NULL;
++}
++
++
++typedef struct { char *number; guint count; guint first; } Cand;
++
++static int
++cmp_cand (gconstpointer a, gconstpointer b)
++{
++  const Cand *x = a, *y = b;
++
++  if (x->count != y->count)
++    return x->count > y->count ? -1 : 1;
++  return x->first < y->first ? -1 : x->first > y->first;
++}
++
++
++/**
++ * calls_speed_dial_suggest:
++ * @history: (array zero-terminated=1): dialled numbers, most recent first
++ * @max: how many to return
++ *
++ * Suggestions for new speed dial entries: the most frequently called numbers
++ * that are valid and not yet assigned, ties broken by recency.
++ *
++ * Returns: (transfer full): a %NULL-terminated vector
++ */
++char **
++calls_speed_dial_suggest (CallsSpeedDial *self, const char * const *history, guint max)
++{
++  GArray *cands = g_array_new (FALSE, TRUE, sizeof (Cand));
++  GPtrArray *out = g_ptr_array_new ();
++
++  g_return_val_if_fail (CALLS_IS_SPEED_DIAL (self), NULL);
++
++  for (guint i = 0; history && history[i]; i++) {
++    gboolean found = FALSE;
++    Cand c;
++
++    if (!calls_speed_dial_number_valid (history[i], NULL))
++      continue;
++    for (guint j = 0; j < cands->len; j++) {
++      Cand *e = &g_array_index (cands, Cand, j);
++
++      if (!strcmp (e->number, history[i])) {
++        e->count++;
++        found = TRUE;
++        break;
++      }
++    }
++    if (!found) {
++      c.number = g_strdup (history[i]);
++      c.count = 1;
++      c.first = i;
++      g_array_append_val (cands, c);
++    }
++  }
++  g_array_sort (cands, cmp_cand);
++
++  for (guint j = 0; j < cands->len && out->len < max; j++) {
++    Cand *e = &g_array_index (cands, Cand, j);
++    gboolean assigned = FALSE;
++
++    for (char d = '2'; d <= '9'; d++) {
++      g_autofree char *n = calls_speed_dial_get (self, d);
++
++      if (n && !strcmp (n, e->number))
++        assigned = TRUE;
++    }
++    if (!assigned)
++      g_ptr_array_add (out, g_strdup (e->number));
++  }
++  for (guint j = 0; j < cands->len; j++)
++    g_free (g_array_index (cands, Cand, j).number);
++  g_array_free (cands, TRUE);
++  g_ptr_array_add (out, NULL);
++  return (char **) g_ptr_array_free (out, FALSE);
++}
++
++
++static char *
++escape_exec_arg (const char *s)
++{
++  GString *out = g_string_new ("\"");
++
++  for (; *s; s++) {
++    /* Desktop Entry: reserved characters inside a quoted argument */
++    if (strchr ("\"`$\\", *s))
++      g_string_append (out, "\\\\");
++    g_string_append_c (out, *s);
++  }
++  g_string_append_c (out, '"');
++  return g_string_free (out, FALSE);
++}
++
++
++/**
++ * calls_speed_dial_desktop_entry:
++ * @name: label of the shortcut
++ * @number: number to call
++ *
++ * The text of a .desktop file that starts a call to @number, for a launcher
++ * shortcut on the home screen. Returns %NULL if @number is not valid or
++ * @name is empty.
++ */
++char *
++calls_speed_dial_desktop_entry (const char *name, const char *number)
++{
++  g_autofree char *clean = NULL;
++  g_autofree char *arg = NULL;
++  g_autofree char *exec = NULL;
++  GString *label;
++
++  if (!name || !*name || !calls_speed_dial_number_valid (number, NULL))
++    return NULL;
++
++  label = g_string_new (NULL);
++  for (const char *p = name; *p; p++) {
++    /* No control characters or line breaks in a key=value file */
++    if ((guchar) *p < 0x20 || *p == 0x7f)
++      g_string_append_c (label, ' ');
++    else if (*p == '\\')
++      g_string_append (label, "\\\\");
++    else
++      g_string_append_c (label, *p);
++  }
++  clean = g_string_free (label, FALSE);
++
++  /* '%' starts a field code in Exec, '#' stays literal. */
++  arg = g_strdup_printf ("--dial=%s", number);
++  exec = escape_exec_arg (arg);
++  return g_strdup_printf ("[Desktop Entry]\nType=Application\nName=%s\n"
++                          "Exec=gnome-calls %s\nIcon=call-start-symbolic\n"
++                          "Terminal=false\nNoDisplay=true\n"
++                          "Categories=Telephony;\nX-GNOME-Calls-Shortcut=true\n",
++                          clean, exec);
++}
+diff --git a/src/calls-speed-dial.h b/src/calls-speed-dial.h
+new file mode 100644
+index 0000000..9c601c0
+--- /dev/null
++++ b/src/calls-speed-dial.h
+@@ -0,0 +1,41 @@
++/*
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * Speed dial: digits 2 to 9 of the dial pad map to numbers. A long press
++ * on the digit dials the number. The data lives in the org.gnome.Calls
++ * "speed-dial" setting, no modem or provider is involved.
++ */
++
++#pragma once
++
++#include <gio/gio.h>
++
++G_BEGIN_DECLS
++
++#define CALLS_SPEED_DIAL_ERROR (calls_speed_dial_error_quark ())
++GQuark calls_speed_dial_error_quark (void);
++
++typedef enum {
++  CALLS_SPEED_DIAL_ERROR_BAD_DIGIT,
++  CALLS_SPEED_DIAL_ERROR_BAD_NUMBER,
++  CALLS_SPEED_DIAL_ERROR_SHORT_CODE,
++} CallsSpeedDialError;
++
++#define CALLS_TYPE_SPEED_DIAL (calls_speed_dial_get_type ())
++G_DECLARE_FINAL_TYPE (CallsSpeedDial, calls_speed_dial, CALLS, SPEED_DIAL, GObject)
++
++CallsSpeedDial *calls_speed_dial_new      (GSettings *settings);
++char           *calls_speed_dial_get      (CallsSpeedDial *self, char digit);
++gboolean        calls_speed_dial_set      (CallsSpeedDial *self, char digit,
++                                           const char *number, GError **error);
++void            calls_speed_dial_clear    (CallsSpeedDial *self, char digit);
++char           *calls_speed_dial_assigned (CallsSpeedDial *self);
++char           *calls_speed_dial_free_digit (CallsSpeedDial *self);
++char          **calls_speed_dial_suggest  (CallsSpeedDial *self,
++                                           const char * const *history,
++                                           guint max);
++
++gboolean        calls_speed_dial_number_valid (const char *number, GError **error);
++char           *calls_speed_dial_desktop_entry (const char *name, const char *number);
++
++G_END_DECLS
+diff --git a/src/meson.build b/src/meson.build
+index 64d19ac..cc398be 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -124,6 +124,7 @@ calls_sources = files(
+   'calls-service-providers.c',
+   'calls-settings.c',
+   'calls-sms-reply.c',
++  'calls-speed-dial.c',
+   'calls-ui-call-data.c',
+   'calls-ussd.c',
+   'calls-util.c',
+diff --git a/src/ui/new-call-box.ui b/src/ui/new-call-box.ui
+index 661ad51..45478a0 100644
+--- a/src/ui/new-call-box.ui
++++ b/src/ui/new-call-box.ui
+@@ -70,7 +70,9 @@
+                       <object class="CuiDialpad" id="dialpad">
+                         <property name="visible" bind-source="CallsNewCallBox" bind-property="numeric-input-only" bind-flags="sync-create"/>
+                         <property name="pause-keys">True</property>
++                        <property name="long-press-digits">True</property>
+                         <signal name="dialed" handler="dialpad_dialed_cb"/>
++                        <signal name="digit-long-pressed" handler="dialpad_digit_long_pressed_cb" swapped="yes"/>
+                       </object>
+                     </child>
+                     <child>
+diff --git a/tests/meson.build b/tests/meson.build
+index 9b2a002..26a55e4 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -116,6 +116,7 @@ tests = [
+   ],
+   ['post-dial', ['test-post-dial.c']],
+   ['ringer', ['mock-call.c', 'test-ringer.c'], {'extra_link_with': libfeedback}],
++  ['speed-dial', ['test-speed-dial.c']],
+   ['service-providers', ['test-service-providers.c']],
+   ['settings', ['test-settings.c']],
+   ['ui-call', ['test-ui-call.c', 'mock-call.c']],
+diff --git a/tests/test-speed-dial.c b/tests/test-speed-dial.c
+new file mode 100644
+index 0000000..6221bd2
+--- /dev/null
++++ b/tests/test-speed-dial.c
+@@ -0,0 +1,176 @@
++/*
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#include "calls-speed-dial.h"
++
++#include <glib.h>
++
++static void
++test_set_get (void)
++{
++  g_autoptr (GSettings) settings = g_settings_new ("org.gnome.Calls");
++  g_autoptr (CallsSpeedDial) sd = calls_speed_dial_new (settings);
++  g_autoptr (GError) error = NULL;
++  g_autofree char *n = NULL;
++  g_autofree char *assigned = NULL;
++
++  g_settings_reset (settings, "speed-dial");
++  g_assert_null (calls_speed_dial_get (sd, '2'));
++
++  g_assert_true (calls_speed_dial_set (sd, '2', "+49301234567", &error));
++  g_assert_no_error (error);
++  g_assert_true (calls_speed_dial_set (sd, '8', "0301234567", &error));
++  n = calls_speed_dial_get (sd, '2');
++  g_assert_cmpstr (n, ==, "+49301234567");
++  g_free (n);
++
++  /* Replace and keep the others. */
++  g_assert_true (calls_speed_dial_set (sd, '2', "0401234567", &error));
++  n = calls_speed_dial_get (sd, '2');
++  g_assert_cmpstr (n, ==, "0401234567");
++  g_free (n);
++  n = calls_speed_dial_get (sd, '8');
++  g_assert_cmpstr (n, ==, "0301234567");
++  assigned = calls_speed_dial_assigned (sd);
++  g_assert_cmpstr (assigned, ==, "28");
++
++  calls_speed_dial_clear (sd, '2');
++  g_assert_null (calls_speed_dial_get (sd, '2'));
++  g_free (n);
++  n = calls_speed_dial_get (sd, '8');
++  g_assert_cmpstr (n, ==, "0301234567");
++
++  g_settings_reset (settings, "speed-dial");
++}
++
++
++static void
++test_rejects (void)
++{
++  g_autoptr (GSettings) settings = g_settings_new ("org.gnome.Calls");
++  g_autoptr (CallsSpeedDial) sd = calls_speed_dial_new (settings);
++  GError *error = NULL;
++
++  g_settings_reset (settings, "speed-dial");
++
++  /* 0 and 1 are not available, nor is anything but a digit. */
++  g_assert_false (calls_speed_dial_set (sd, '1', "0301234567", &error));
++  g_assert_error (error, CALLS_SPEED_DIAL_ERROR, CALLS_SPEED_DIAL_ERROR_BAD_DIGIT);
++  g_clear_error (&error);
++  g_assert_false (calls_speed_dial_set (sd, 'a', "0301234567", &error));
++  g_clear_error (&error);
++
++  /* emergency and service short codes, USSD, junk */
++  g_assert_false (calls_speed_dial_set (sd, '3', "112", &error));
++  g_assert_error (error, CALLS_SPEED_DIAL_ERROR, CALLS_SPEED_DIAL_ERROR_SHORT_CODE);
++  g_clear_error (&error);
++  g_assert_false (calls_speed_dial_set (sd, '3', "911", &error));
++  g_clear_error (&error);
++  g_assert_false (calls_speed_dial_set (sd, '3', "*100#", &error));
++  g_assert_error (error, CALLS_SPEED_DIAL_ERROR, CALLS_SPEED_DIAL_ERROR_BAD_NUMBER);
++  g_clear_error (&error);
++  g_assert_false (calls_speed_dial_set (sd, '3', "030 123", &error));
++  g_clear_error (&error);
++  g_assert_false (calls_speed_dial_set (sd, '3', "0301234567,1", &error));
++  g_clear_error (&error);
++  g_assert_false (calls_speed_dial_set (sd, '3', "", &error));
++  g_clear_error (&error);
++  g_assert_false (calls_speed_dial_set (sd, '3', NULL, &error));
++  g_clear_error (&error);
++  g_assert_false (calls_speed_dial_set (sd, '3', "03012+34567", &error));
++  g_clear_error (&error);
++
++  g_assert_null (calls_speed_dial_get (sd, '3'));
++
++  /* A tampered stored value is never returned. */
++  g_settings_set (settings, "speed-dial", "a{ss}", NULL);
++  {
++    GVariantBuilder b;
++
++    g_variant_builder_init (&b, G_VARIANT_TYPE ("a{ss}"));
++    g_variant_builder_add (&b, "{ss}", "4", "112");
++    g_variant_builder_add (&b, "{ss}", "5", "*100#");
++    g_variant_builder_add (&b, "{ss}", "x", "0301234567");
++    g_settings_set_value (settings, "speed-dial", g_variant_builder_end (&b));
++  }
++  g_assert_null (calls_speed_dial_get (sd, '4'));
++  g_assert_null (calls_speed_dial_get (sd, '5'));
++  g_assert_null (calls_speed_dial_get (sd, 'x'));
++  g_settings_reset (settings, "speed-dial");
++}
++
++
++static void
++test_suggest (void)
++{
++  g_autoptr (GSettings) settings = g_settings_new ("org.gnome.Calls");
++  g_autoptr (CallsSpeedDial) sd = calls_speed_dial_new (settings);
++  const char *history[] = {
++    "0301111111", "0302222222", "0302222222", "112", "0303333333",
++    "0301111111", "0302222222", "*100#", "0304444444", NULL
++  };
++  g_auto (GStrv) s = NULL;
++  g_auto (GStrv) none = NULL;
++
++  g_settings_reset (settings, "speed-dial");
++  s = calls_speed_dial_suggest (sd, history, 3);
++  g_assert_cmpuint (g_strv_length (s), ==, 3);
++  g_assert_cmpstr (s[0], ==, "0302222222");   /* 3 calls */
++  g_assert_cmpstr (s[1], ==, "0301111111");   /* 2 calls */
++  g_assert_cmpstr (s[2], ==, "0303333333");   /* 1 call, most recent of the ties */
++
++  /* Assigned numbers are not suggested again. */
++  g_assert_true (calls_speed_dial_set (sd, '2', "0302222222", NULL));
++  g_strfreev (g_steal_pointer (&s));
++  s = calls_speed_dial_suggest (sd, history, 2);
++  g_assert_cmpstr (s[0], ==, "0301111111");
++  g_assert_cmpstr (s[1], ==, "0303333333");
++
++  none = calls_speed_dial_suggest (sd, NULL, 5);
++  g_assert_cmpuint (g_strv_length (none), ==, 0);
++  g_settings_reset (settings, "speed-dial");
++}
++
++
++static void
++test_desktop_entry (void)
++{
++  g_autofree char *e = calls_speed_dial_desktop_entry ("Anna", "+49301234567");
++  g_autofree char *e2 = calls_speed_dial_desktop_entry ("A\nExec=evil\n", "0301234567");
++  g_autoptr (GKeyFile) kf = g_key_file_new ();
++  g_autofree char *exec = NULL;
++
++  g_assert_nonnull (e);
++  g_assert_true (g_key_file_load_from_data (kf, e, -1, G_KEY_FILE_NONE, NULL));
++  exec = g_key_file_get_string (kf, "Desktop Entry", "Exec", NULL);
++  g_assert_cmpstr (exec, ==, "gnome-calls \"--dial=+49301234567\"");
++
++  /* A name cannot inject new keys. */
++  g_assert_nonnull (e2);
++  {
++    g_autoptr (GKeyFile) kf2 = g_key_file_new ();
++    g_autofree char *x = NULL;
++
++    g_assert_true (g_key_file_load_from_data (kf2, e2, -1, G_KEY_FILE_NONE, NULL));
++    x = g_key_file_get_string (kf2, "Desktop Entry", "Exec", NULL);
++    g_assert_cmpstr (x, ==, "gnome-calls \"--dial=0301234567\"");
++  }
++
++  g_assert_null (calls_speed_dial_desktop_entry ("", "0301234567"));
++  g_assert_null (calls_speed_dial_desktop_entry ("x", "112"));
++  g_assert_null (calls_speed_dial_desktop_entry ("x", "0301234567\" evil"));
++  g_assert_null (calls_speed_dial_desktop_entry (NULL, "0301234567"));
++}
++
++
++int
++main (int argc, char **argv)
++{
++  g_test_init (&argc, &argv, NULL);
++  g_test_add_func ("/Calls/SpeedDial/set-get", test_set_get);
++  g_test_add_func ("/Calls/SpeedDial/rejects", test_rejects);
++  g_test_add_func ("/Calls/SpeedDial/suggest", test_suggest);
++  g_test_add_func ("/Calls/SpeedDial/desktop-entry", test_desktop_entry);
++  return g_test_run ();
++}

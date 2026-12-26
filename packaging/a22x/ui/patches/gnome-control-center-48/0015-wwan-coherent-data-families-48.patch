@@ -1,0 +1,587 @@
+Description: Validate WWAN data preferences across IPv4 and IPv6
+ Reject ambiguous or stale family policy before changing an APN.
+ Opt in to IPv6-only preferences at build time only when paired
+ with a service that implements A22X_NM_DUAL_FAMILY_V1.
+Forwarded: no
+Last-Update: 2026-12-21
+---
+diff --git a/panels/wwan/cc-wwan-data-preference.inc b/panels/wwan/cc-wwan-data-preference.inc
+index cff2e224fecdd5c8cb7baf7bc32efb30254b2de1..49930d536549b302b5915d6fc1a4036698083686 100644
+--- a/panels/wwan/cc-wwan-data-preference.inc
++++ b/panels/wwan/cc-wwan-data-preference.inc
+@@ -59,7 +59,7 @@ data_change_current (DataChange *change, CcWwanPanel *self)
+ {
+     guint primaries = 0, expected = 0;
+
+-    if (!self || !self->devices || !self->nm_client ||
++    if (!self || !self->devices || !self->nm_client || invalid_data_policy (self) ||
+         g_strcmp0 (change->owner, nm_client_get_dbus_name_owner (self->nm_client)))
+         return FALSE;
+     for (guint i = 0; i < change->entries->len; i++) {
+@@ -177,7 +177,7 @@ cc_wwan_data_item_activate_cb (CcWwanPanel *self, CcWwanDevice *device)
+     if (self->updating_data || self->changing_data || device == self->data_device)
+         return;
+     n_items = g_list_model_get_n_items (G_LIST_MODEL (self->data_devices));
+-    if (!device || n_items < 2 ||
++    if (!device || n_items < 2 || invalid_data_policy (self) ||
+         wwan_model_get_item_index (G_LIST_MODEL (self->data_devices), device) < 0 ||
+         !nm_client_get_dbus_name_owner (self->nm_client)) {
+         cc_wwan_panel_update_data_selection (self);
+diff --git a/panels/wwan/cc-wwan-data.c b/panels/wwan/cc-wwan-data.c
+index 518f67d48bf8a930b9f61f0e683dde5fe79c36b4..398d843df2b822fa82ec352cc0dc38ca023e8685 100644
+--- a/panels/wwan/cc-wwan-data.c
++++ b/panels/wwan/cc-wwan-data.c
+@@ -353,25 +353,52 @@ family_enabled (NMSettingIPConfig *ip)
+ {
+     const char *method = ip ? nm_setting_ip_config_get_method (ip) : NULL;
+
+-    return method && *method && !g_str_equal (method, "disabled") && !g_str_equal (method, "ignore");
++    return method && (g_str_equal (method, "auto") || g_str_equal (method, "manual")) &&
++           !nm_setting_ip_config_get_never_default (ip);
+ }
+
+-/* The data service consumes the exact IPv4 metric. Never infer a
+- * preference from IPv6 alone, a disabled family or conflicting metrics. */
++/* Interpret a saved preference, never infer connectivity. An inactive high
++ * can still be selected by an older reader. Do not repair it implicitly. */
+ static gint64
+ profile_metric (NMConnection *connection)
+ {
+-    NMSettingIPConfig *ip4 = nm_connection_get_setting_ip4_config (connection);
+-    NMSettingIPConfig *ip6 = nm_connection_get_setting_ip6_config (connection);
+-    gint64 metric;
++    NMSettingIPConfig *families[] = { nm_connection_get_setting_ip4_config (connection),
++                                      nm_connection_get_setting_ip6_config (connection) };
++    gint64 chosen = -1;
+
+-    if (!family_enabled (ip4))
+-        return -1;
+-    metric = nm_setting_ip_config_get_route_metric (ip4);
+-    if ((metric != CC_WWAN_ROUTE_PRIORITY_HIGH && metric != CC_WWAN_ROUTE_PRIORITY_LOW) ||
+-        (family_enabled (ip6) && nm_setting_ip_config_get_route_metric (ip6) != metric))
++    for (guint i = 0; i < G_N_ELEMENTS (families); i++) {
++        NMSettingIPConfig *ip = families[i];
++        const char *method;
++        gint64 metric;
++
++        if (!ip)
++            continue;
++        method = nm_setting_ip_config_get_method (ip);
++        metric = nm_setting_ip_config_get_route_metric (ip);
++        if (method && (g_str_equal (method, "disabled") || g_str_equal (method, "ignore"))) {
++            if (metric == CC_WWAN_ROUTE_PRIORITY_HIGH)
++                return -1;
++            continue;
++        }
++        if (!family_enabled (ip) ||
++            (metric != CC_WWAN_ROUTE_PRIORITY_HIGH && metric != CC_WWAN_ROUTE_PRIORITY_LOW) ||
++            (chosen != -1 && chosen != metric))
++            return -1;
++        chosen = metric;
++    }
++    return chosen;
++}
++
++/* The legacy service reads only IPv4. A package may opt in only if the
++ * installed service enforces the same dual-family contract. */
++static gint64
++compatible_metric (NMConnection *connection)
++{
++#if !defined (A22X_NM_DUAL_FAMILY_V1) || A22X_NM_DUAL_FAMILY_V1 != 1
++    if (!family_enabled (nm_connection_get_setting_ip4_config (connection)))
+         return -1;
+-    return metric;
++#endif
++    return profile_metric (connection);
+ }
+
+ gboolean
+@@ -381,8 +408,8 @@ cc_wwan_data_profile_is_low (NMRemoteConnection *profile)
+     NMSettingIPConfig *ip4 = nm_connection_get_setting_ip4_config (connection);
+     NMSettingIPConfig *ip6 = nm_connection_get_setting_ip6_config (connection);
+
+-    return profile_metric (connection) == CC_WWAN_ROUTE_PRIORITY_LOW &&
+-           nm_setting_ip_config_get_dns_priority (ip4) == CC_WWAN_DNS_PRIORITY_LOW &&
++    return compatible_metric (connection) == CC_WWAN_ROUTE_PRIORITY_LOW &&
++           (!family_enabled (ip4) || nm_setting_ip_config_get_dns_priority (ip4) == CC_WWAN_DNS_PRIORITY_LOW) &&
+            (!family_enabled (ip6) || nm_setting_ip_config_get_dns_priority (ip6) == CC_WWAN_DNS_PRIORITY_LOW);
+ }
+
+@@ -488,7 +515,7 @@ cc_wwan_data_get_priority_profile (CcWwanData *self)
+         return NULL;
+     profiles = cc_wwan_data_dup_bound_profiles (self);
+     for (guint i = 0; i < profiles->len; i++)
+-        if (profile_metric (NM_CONNECTION (profiles->pdata[i])) < 0)
++        if (compatible_metric (NM_CONNECTION (profiles->pdata[i])) < 0)
+             return NULL;
+     return profile;
+ }
+@@ -499,6 +526,7 @@ same_family (NMSettingIPConfig *parsed, NMSettingIPConfig *stored)
+     if (!parsed || !stored)
+         return parsed == stored;
+     return !g_strcmp0 (nm_setting_ip_config_get_method (parsed), nm_setting_ip_config_get_method (stored)) &&
++           nm_setting_ip_config_get_never_default (parsed) == nm_setting_ip_config_get_never_default (stored) &&
+            nm_setting_ip_config_get_route_metric (parsed) == nm_setting_ip_config_get_route_metric (stored) &&
+            nm_setting_ip_config_get_dns_priority (parsed) == nm_setting_ip_config_get_dns_priority (stored);
+ }
+@@ -513,7 +541,7 @@ same_binding (NMConnection *parsed, NMConnection *stored)
+     NMSettingConnection *ca = parsed ? nm_connection_get_setting_connection (parsed) : NULL;
+     NMSettingConnection *cb = nm_connection_get_setting_connection (stored);
+
+-    return a && b && ca && cb && profile_metric (parsed) >= 0 &&
++    return a && b && ca && cb && compatible_metric (parsed) >= 0 &&
+            !g_strcmp0 (nm_connection_get_uuid (parsed), nm_connection_get_uuid (stored)) &&
+            !g_strcmp0 (nm_setting_connection_get_connection_type (ca), nm_setting_connection_get_connection_type (cb)) &&
+            !g_strcmp0 (nm_setting_connection_get_interface_name (ca), nm_setting_connection_get_interface_name (cb)) &&
+@@ -537,11 +565,10 @@ cc_wwan_data_priority_conflict (CcWwanData *data, gboolean listed)
+
+     for (guint i = 0; profiles && i < profiles->len; i++) {
+         NMConnection *profile = NM_CONNECTION (profiles->pdata[i]);
+-        NMSettingIPConfig *ip = nm_connection_get_setting_ip4_config (profile);
+         NMSettingConnection *setting = nm_connection_get_setting_connection (profile);
+
+-        if (profiles->pdata[i] != primary && ip && matches_profile (data, profile) &&
+-            nm_setting_ip_config_get_route_metric (ip) == CC_WWAN_ROUTE_PRIORITY_HIGH &&
++        if (profiles->pdata[i] != primary && matches_profile (data, profile) &&
++            compatible_metric (profile) == CC_WWAN_ROUTE_PRIORITY_HIGH &&
+             (!primary || nm_setting_connection_get_autoconnect (setting) ||
+              cc_wwan_data_get_priority (data) != CC_WWAN_APN_PRIORITY_HIGH))
+             return TRUE;
+@@ -549,52 +576,104 @@ cc_wwan_data_priority_conflict (CcWwanData *data, gboolean listed)
+     return FALSE;
+ }
+
++/* A malformed profile can belong to a hidden or disabled line. It must
++ * veto an implicit fallback as well as an explicit write to the other line. */
++gboolean
++cc_wwan_data_has_invalid_family (CcWwanData *data)
++{
++    const GPtrArray *profiles = nm_client_get_connections (data->nm_client);
++
++    for (guint i = 0; profiles && i < profiles->len; i++) {
++        NMConnection *profile = NM_CONNECTION (profiles->pdata[i]);
++
++        if (matches_profile (data, profile) && compatible_metric (profile) < 0)
++            return TRUE;
++    }
++    return FALSE;
++}
++
++/* Before libnm can normalize or drop fields, reject duplicate dictionary
++ * keys and malformed route policy. Keep all other values verbatim. */
++static gboolean
++valid_wire_settings (GVariant *settings)
++{
++    g_autoptr(GHashTable) sections = g_hash_table_new (g_str_hash, g_str_equal);
++    GVariantIter groups;
++    GVariant *section;
++    const char *name;
++
++    g_variant_iter_init (&groups, settings);
++    while (g_variant_iter_next (&groups, "{&s@a{sv}}", &name, &section)) {
++        g_autoptr(GVariant) owned = section;
++        g_autoptr(GHashTable) fields = g_hash_table_new (g_str_hash, g_str_equal);
++        gboolean family = g_str_equal (name, "ipv4") || g_str_equal (name, "ipv6");
++        GVariantIter props;
++        const char *key;
++        GVariant *value;
++
++        if (!g_hash_table_add (sections, (gpointer) name))
++            return FALSE;
++        g_variant_iter_init (&props, owned);
++        while (g_variant_iter_next (&props, "{&sv}", &key, &value)) {
++            g_autoptr(GVariant) field = value;
++
++            if (!g_hash_table_add (fields, (gpointer) key))
++                return FALSE;
++            if (family &&
++                ((g_str_equal (key, "method") && !g_variant_is_of_type (field, G_VARIANT_TYPE_STRING)) ||
++                 (g_str_equal (key, "route-metric") && !g_variant_is_of_type (field, G_VARIANT_TYPE_INT64)) ||
++                 (g_str_equal (key, "never-default") && !g_variant_is_of_type (field, G_VARIANT_TYPE_BOOLEAN)) ||
++                 (g_str_equal (key, "dns-priority") && !g_variant_is_of_type (field, G_VARIANT_TYPE_INT32))))
++                return FALSE;
++        }
++    }
++    return TRUE;
++}
++
+ /* Change only route and DNS preferences. Retain unknown fields verbatim. */
+ GVariant *
+ cc_wwan_data_build_priority (NMRemoteConnection *profile, GVariant *settings, gboolean preferred)
+ {
+-  g_autoptr(NMConnection) parsed = nm_simple_connection_new_from_dbus (settings, NULL);
+-  NMConnection *stored = NM_CONNECTION (profile);
+-  GVariantBuilder out;
+-  GVariantIter iter;
+-  GVariant *section;
+-  const gchar *name;
+-  gboolean has_ipv4 = FALSE;
++    g_autoptr(NMConnection) parsed = NULL;
++    NMConnection *stored = NM_CONNECTION (profile);
++    GVariantBuilder out;
++    GVariantIter iter;
++    GVariant *section;
++    const gchar *name;
++    gboolean changed = FALSE;
+
+-  if (!same_binding (parsed, stored))
+-    return NULL;
+-  g_variant_builder_init (&out, G_VARIANT_TYPE ("a{sa{sv}}"));
+-  g_variant_iter_init (&iter, settings);
+-  while (g_variant_iter_next (&iter, "{&s@a{sv}}", &name, &section))
+-    {
+-      const char *method = NULL;
+-
+-      if ((g_str_equal (name, "ipv4") || g_str_equal (name, "ipv6"))
+-          && g_variant_lookup (section, "method", "&s", &method) && !g_str_equal (method, "disabled")
+-          && !g_str_equal (method, "ignore"))
+-        {
+-          GVariantDict values;
+-
+-          has_ipv4 |= g_str_equal (name, "ipv4");
+-          g_variant_dict_init (&values, section);
+-          g_variant_unref (section);
+-          g_variant_dict_insert (
+-              &values, "route-metric", "x",
+-              (gint64)(preferred ? CC_WWAN_ROUTE_PRIORITY_HIGH : CC_WWAN_ROUTE_PRIORITY_LOW));
+-          g_variant_dict_insert (&values, "dns-priority", "i",
+-                                 preferred ? CC_WWAN_DNS_PRIORITY_HIGH : CC_WWAN_DNS_PRIORITY_LOW);
+-          section = g_variant_dict_end (&values);
++    if (!valid_wire_settings (settings))
++        return NULL;
++    /* Verify with libnm, then restore the wire shape: normalization would
++     * fabricate an auto section with metric -1 for a missing family. */
++    parsed = nm_simple_connection_new_from_dbus (settings, NULL);
++    if (!parsed || !nm_connection_replace_settings (parsed, settings, NULL) || !same_binding (parsed, stored))
++        return NULL;
++    g_variant_builder_init (&out, G_VARIANT_TYPE ("a{sa{sv}}"));
++    g_variant_iter_init (&iter, settings);
++    while (g_variant_iter_next (&iter, "{&s@a{sv}}", &name, &section)) {
++        if ((g_str_equal (name, "ipv4") && family_enabled (nm_connection_get_setting_ip4_config (parsed))) ||
++            (g_str_equal (name, "ipv6") && family_enabled (nm_connection_get_setting_ip6_config (parsed)))) {
++            GVariantDict values;
++
++            changed = TRUE;
++            g_variant_dict_init (&values, section);
++            g_variant_unref (section);
++            g_variant_dict_insert (&values, "route-metric", "x",
++                                   (gint64) (preferred ? CC_WWAN_ROUTE_PRIORITY_HIGH : CC_WWAN_ROUTE_PRIORITY_LOW));
++            g_variant_dict_insert (&values, "dns-priority", "i",
++                                   preferred ? CC_WWAN_DNS_PRIORITY_HIGH : CC_WWAN_DNS_PRIORITY_LOW);
++            section = g_variant_dict_end (&values);
+         }
+-      g_variant_take_ref (section);
+-      g_variant_builder_add (&out, "{s@a{sv}}", name, section);
+-      g_variant_unref (section);
++        g_variant_take_ref (section);
++        g_variant_builder_add (&out, "{s@a{sv}}", name, section);
++        g_variant_unref (section);
+     }
+-  if (!has_ipv4)
+-    {
+-      g_variant_builder_clear (&out);
+-      return NULL;
++    if (!changed) {
++        g_variant_builder_clear (&out);
++        return NULL;
+     }
+-  return g_variant_ref_sink (g_variant_builder_end (&out));
++    return g_variant_ref_sink (g_variant_builder_end (&out));
+ }
+
+ static void
+@@ -660,7 +739,6 @@ wwan_data_update_apn_list (CcWwanData *self)
+           if (!self->default_apn && chosen && apn->remote_connection == chosen)
+             {
+               NMSettingConnection *connection_setting;
+-              NMSettingIPConfig *ip_setting;
+               NMSettingGsm *setting;
+               NMConnection *connection;
+
+@@ -674,11 +752,7 @@ wwan_data_update_apn_list (CcWwanData *self)
+                   self->home_only = nm_setting_gsm_get_home_only (setting);
+                   self->data_enabled = nm_setting_connection_get_autoconnect (connection_setting);
+
+-                  /* If any of the APN has a high priority, the device have high priority */
+-                  ip_setting = nm_connection_get_setting_ip4_config (connection);
+-                  if (ip_setting
+-                      && nm_setting_ip_config_get_route_metric (ip_setting) == CC_WWAN_ROUTE_PRIORITY_HIGH)
+-                    self->priority = CC_WWAN_APN_PRIORITY_HIGH;
++                  self->priority = cc_wwan_data_get_priority (self);
+                 }
+             }
+         }
+@@ -701,18 +775,15 @@ wwan_data_rechoose (CcWwanData *self)
+     NMConnection *connection = NM_CONNECTION (chosen);
+     NMSettingConnection *setting;
+     NMSettingGsm *gsm;
+-    NMSettingIPConfig *ip;
+
+     if (apn->remote_connection != chosen)
+       continue;
+     setting = nm_connection_get_setting_connection (connection);
+     gsm = nm_connection_get_setting_gsm (connection);
+-    ip = nm_connection_get_setting_ip4_config (connection);
+     self->default_apn = apn;
+     self->home_only = gsm ? nm_setting_gsm_get_home_only (gsm) : self->home_only;
+     self->data_enabled = setting && nm_setting_connection_get_autoconnect (setting);
+-    self->priority = ip && nm_setting_ip_config_get_route_metric (ip) == CC_WWAN_ROUTE_PRIORITY_HIGH
+-              ? CC_WWAN_APN_PRIORITY_HIGH : CC_WWAN_APN_PRIORITY_LOW;
++    self->priority = cc_wwan_data_get_priority (self);
+     return;
+   }
+ }
+@@ -969,6 +1040,25 @@ wwan_data_apn_is_new (CcWwanDataApn *apn)
+   return apn->remote_connection == NULL;
+ }
+
++/* Only creating an APN or explicitly moving a default APN sets its
++ * priority. Editing an existing APN or toggling data must preserve both
++ * families, including custom DNS and disabled-section settings. */
++static void
++set_apn_priority (NMConnection *connection, gboolean preferred)
++{
++    NMSettingIPConfig *families[] = { nm_connection_get_setting_ip4_config (connection),
++                                      nm_connection_get_setting_ip6_config (connection) };
++
++    for (guint i = 0; i < G_N_ELEMENTS (families); i++) {
++        if (family_enabled (families[i]))
++            g_object_set (families[i],
++                          NM_SETTING_IP_CONFIG_DNS_PRIORITY,
++                          preferred ? CC_WWAN_DNS_PRIORITY_HIGH : CC_WWAN_DNS_PRIORITY_LOW,
++                          NM_SETTING_IP_CONFIG_ROUTE_METRIC,
++                          (gint64) (preferred ? CC_WWAN_ROUTE_PRIORITY_HIGH : CC_WWAN_ROUTE_PRIORITY_LOW), NULL);
++    }
++}
++
+ static void
+ wwan_data_update_apn (CcWwanData    *self,
+                       CcWwanDataApn *apn,
+@@ -976,7 +1066,6 @@ wwan_data_update_apn (CcWwanData    *self,
+ {
+   NMSetting *setting;
+   const gchar *name, *username, *password, *apn_name;
+-  gint dns_priority, route_metric;
+
+   setting = NM_SETTING (nm_connection_get_setting_connection (connection));
+
+@@ -990,24 +1079,6 @@ wwan_data_update_apn (CcWwanData    *self,
+                 NM_SETTING_GSM_HOME_ONLY, self->home_only,
+                 NULL);
+
+-  setting = NM_SETTING (nm_connection_get_setting_ip4_config (connection));
+-  if (self->priority == CC_WWAN_APN_PRIORITY_HIGH &&
+-      self->default_apn == apn)
+-    {
+-      dns_priority = CC_WWAN_DNS_PRIORITY_HIGH;
+-      route_metric = CC_WWAN_ROUTE_PRIORITY_HIGH;
+-    }
+-  else
+-    {
+-      dns_priority = CC_WWAN_DNS_PRIORITY_LOW;
+-      route_metric = CC_WWAN_ROUTE_PRIORITY_LOW;
+-    }
+-
+-  g_object_set (setting,
+-                NM_SETTING_IP_CONFIG_DNS_PRIORITY, dns_priority,
+-                NM_SETTING_IP_CONFIG_ROUTE_METRIC, (gint64)route_metric,
+-                NULL);
+-
+   if (apn->access_method && !apn->remote_connection)
+     {
+       name = nma_mobile_access_method_get_name (apn->access_method);
+@@ -1156,6 +1227,15 @@ cc_wwan_data_save_apn (CcWwanData          *self,
+   wwan_data_update_apn (self, apn, connection);
+   if (wwan_data_apn_is_new (apn))
+     {
++      g_autoptr(GError) error = NULL;
++
++      /* Apply the same defaults NM would add on creation. Never normalize
++       * a saved profile in place or enable an explicitly disabled family. */
++      if (!nm_connection_normalize (connection, NULL, NULL, &error)) {
++          g_task_return_error (task, g_steal_pointer (&error));
++          return;
++      }
++      set_apn_priority (connection, self->default_apn == apn && self->priority == CC_WWAN_APN_PRIORITY_HIGH);
+       nm_client_add_connection_async (self->nm_client, apn->nm_connection,
+                                       TRUE, cancellable,
+                                       cc_wwan_data_new_connection_added_cb,
+@@ -1307,6 +1387,18 @@ cc_wwan_data_save_settings (CcWwanData          *self,
+
+   task = g_task_new (self, cancellable, callback, user_data);
+
++  /* Validate both sides before modifying either profile. */
++  if ((self->default_apn->remote_connection &&
++       compatible_metric (NM_CONNECTION (self->default_apn->remote_connection)) < 0) ||
++      (self->old_default_apn && self->old_default_apn->remote_connection &&
++       compatible_metric (NM_CONNECTION (self->old_default_apn->remote_connection)) < 0)) {
++      g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_INVALID_DATA, "Ambiguous mobile data preference");
++      return;
++  }
++  if (self->old_default_apn && self->default_apn->remote_connection)
++      set_apn_priority (NM_CONNECTION (self->default_apn->remote_connection),
++                        self->priority == CC_WWAN_APN_PRIORITY_HIGH);
++
+   /* Reset old settings to default value */
+   if (self->old_default_apn && self->old_default_apn->remote_connection)
+     {
+@@ -1318,11 +1410,7 @@ cc_wwan_data_save_settings (CcWwanData          *self,
+                     NM_SETTING_GSM_SIM_ID, NULL,
+                     NULL);
+
+-      setting = NM_SETTING (nm_connection_get_setting_ip4_config (connection));
+-      g_object_set (setting,
+-                    NM_SETTING_IP_CONFIG_DNS_PRIORITY, CC_WWAN_DNS_PRIORITY_LOW,
+-                    NM_SETTING_IP_CONFIG_ROUTE_METRIC, (gint64)CC_WWAN_ROUTE_PRIORITY_LOW,
+-                    NULL);
++      set_apn_priority (connection, FALSE);
+
+       setting = NM_SETTING (nm_connection_get_setting_connection (connection));
+       g_object_set (G_OBJECT (setting),
+@@ -1433,8 +1521,10 @@ cc_wwan_data_set_default_apn (CcWwanData    *self,
+   g_return_val_if_fail (CC_IS_WWAN_DATA (self), FALSE);
+   g_return_val_if_fail (CC_IS_WWAN_DATA_APN (apn), FALSE);
+
+-  if (self->default_apn == apn)
+-    return FALSE;
++  if (self->default_apn == apn ||
++      (apn->remote_connection && compatible_metric (NM_CONNECTION (apn->remote_connection)) < 0) ||
++      (self->default_apn && self->default_apn->remote_connection && !cc_wwan_data_get_priority_profile (self)))
++      return FALSE;
+
+   /*
+    * APNs are bound to the SIM, not the modem device.
+@@ -1857,7 +1947,7 @@ cc_wwan_data_get_priority (CcWwanData *self)
+   if (!apn || !apn->remote_connection)
+     return CC_WWAN_APN_PRIORITY_LOW;
+
+-  return profile_metric (NM_CONNECTION (apn->remote_connection)) == CC_WWAN_ROUTE_PRIORITY_HIGH
++  return compatible_metric (NM_CONNECTION (apn->remote_connection)) == CC_WWAN_ROUTE_PRIORITY_HIGH
+         ? CC_WWAN_APN_PRIORITY_HIGH : CC_WWAN_APN_PRIORITY_LOW;
+ }
+
+diff --git a/panels/wwan/cc-wwan-data.h b/panels/wwan/cc-wwan-data.h
+index 081d6a74b99ff98ae2796b5dbc987b890263e782..1228683ee17fb5cd36962c7cea1b3f8f0f710935 100644
+--- a/panels/wwan/cc-wwan-data.h
++++ b/panels/wwan/cc-wwan-data.h
+@@ -90,6 +90,7 @@ gint           cc_wwan_data_get_priority     (CcWwanData    *self);
+ void           cc_wwan_data_set_priority     (CcWwanData    *self,
+                                               int            priority);
+
++gboolean cc_wwan_data_has_invalid_family (CcWwanData *self);
+ gboolean cc_wwan_data_priority_conflict (CcWwanData *self, gboolean listed);
+ NMRemoteConnection *cc_wwan_data_get_priority_profile (CcWwanData *self);
+ GPtrArray *cc_wwan_data_dup_bound_profiles (CcWwanData *self);
+diff --git a/panels/wwan/cc-wwan-device-page.c b/panels/wwan/cc-wwan-device-page.c
+index c61db50472594b81eeca7adbfde0b3923f535402..26a4c606d9f833b4139b4b71ddc6086d87e77824 100644
+--- a/panels/wwan/cc-wwan-device-page.c
++++ b/panels/wwan/cc-wwan-device-page.c
+@@ -393,6 +393,12 @@ wwan_data_settings_changed_cb (CcWwanDevicePage *self,
+       return;
+     }
+
++  /* A synchronous refusal can queue another notify::active after
++   * the signal handler is unblocked. Never save a no-op as a disconnect. */
++  if (data_row == self->data_enable_row &&
++      adw_switch_row_get_active (data_row) == cc_wwan_data_get_enabled (self->wwan_data))
++      return;
++
+   /* The default APN may have been removed or rebound since the
+    * previous refresh. A stale switch must never write through it. */
+   if (data_row == self->data_enable_row && cc_wwan_data_get_default_apn (self->wwan_data) &&
+@@ -409,13 +415,14 @@ wwan_data_settings_changed_cb (CcWwanDevicePage *self,
+     {
+       gboolean handled = FALSE;
+
++      /* The panel may now reject a request synchronously. */
++      self->asking_data_line = TRUE;
++      gtk_widget_set_sensitive (GTK_WIDGET (self->data_enable_row), FALSE);
+       g_signal_emit (self, signals[REQUEST_DATA_LINE], 0, &handled);
+       if (handled)
+-        {
+-          self->asking_data_line = TRUE;
+-          gtk_widget_set_sensitive (GTK_WIDGET (self->data_enable_row), FALSE);
+           return;
+-        }
++      self->asking_data_line = FALSE;
++      gtk_widget_set_sensitive (GTK_WIDGET (self->data_enable_row), TRUE);
+     }
+
+   wwan_data_settings_apply (self, data_row);
+diff --git a/panels/wwan/cc-wwan-panel.c b/panels/wwan/cc-wwan-panel.c
+index 38ef2a612d07fde6f6ddfb6d9d824c5d0a4f2065..d4936c116ce7876f9609e6c43e5f903592570c27 100644
+--- a/panels/wwan/cc-wwan-panel.c
++++ b/panels/wwan/cc-wwan-panel.c
+@@ -445,6 +445,21 @@ current_data (CcWwanPanel *self, CcWwanDevice *device)
+   return data;
+ }
+
++static gboolean
++invalid_data_policy (CcWwanPanel *self)
++{
++    if (!self->devices)
++        return TRUE;
++    for (guint i = 0; i < g_list_model_get_n_items (G_LIST_MODEL (self->devices)); i++) {
++        g_autoptr(CcWwanDevice) device = g_list_model_get_item (G_LIST_MODEL (self->devices), i);
++        CcWwanData *data = cc_wwan_device_get_data (device);
++
++        if (data && cc_wwan_data_has_invalid_family (data))
++            return TRUE;
++    }
++    return FALSE;
++}
++
+ static void
+ cc_wwan_panel_update_data_selection (CcWwanPanel *self)
+ {
+@@ -543,7 +558,7 @@ static void
+ cc_wwan_panel_update_data_connections (CcWwanPanel *self)
+ {
+   g_autoptr(GtkStringObject) prompt = gtk_string_object_new (_("Choose a line"));
+-  gboolean tied = FALSE;
++  gboolean tied = FALSE, invalid;
+   guint n_items;
+
+   if (!self->devices || self->updating_data)
+@@ -577,11 +592,14 @@ cc_wwan_panel_update_data_connections (CcWwanPanel *self)
+       g_list_store_append (self->data_devices, device);
+       g_list_store_append (self->data_devices_name_list, row);
+     }
+-  if (tied)
+-    self->data_device = NULL;
++  invalid = invalid_data_policy (self);
++  if (invalid)
++      g_clear_weak_pointer (&self->pending_data_device);
++  if (tied || invalid)
++      self->data_device = NULL;
+   cc_wwan_panel_update_data_selection (self);
+   gtk_widget_set_visible (GTK_WIDGET (self->data_sim_select_listbox),
+-                          g_list_model_get_n_items (G_LIST_MODEL (self->data_devices)) > 1);
++                          !invalid && g_list_model_get_n_items (G_LIST_MODEL (self->data_devices)) > 1);
+   self->updating_data = FALSE;
+
+   if (self->pending_data_device && !self->changing_data &&
+@@ -627,7 +645,8 @@ data_line_response_cb (AdwAlertDialog *dialog,
+   CcWwanData *data = cc_wwan_device_get_data (device);
+   NMRemoteConnection *profile = g_object_get_data (G_OBJECT (dialog), "profile");
+   guint64 *version = g_object_get_data (G_OBJECT (dialog), "profile-version");
+-  gboolean accepted = g_strcmp0 (response, "switch") == 0 && cc_wwan_device_page_get_device (page) == device &&
++  gboolean accepted = !invalid_data_policy (self) && g_strcmp0 (response, "switch") == 0 &&
++                      cc_wwan_device_page_get_device (page) == device &&
+                       data && data == g_object_get_data (G_OBJECT (dialog), "data") &&
+                       profile && profile == cc_wwan_data_get_priority_profile (data) &&
+                       version && *version == nm_remote_connection_get_version_id (profile) &&
+@@ -659,6 +678,13 @@ wwan_panel_data_line_requested_cb (CcWwanPanel      *self,
+   NMRemoteConnection *profile;
+   guint64 *version;
+
++  /* An unavailable peer must not turn a requested switch into a
++   * direct activation on the remaining line. */
++  if (invalid_data_policy (self)) {
++      cc_wwan_device_page_finish_data_line (page, FALSE);
++      return TRUE;
++  }
++
+   /* Ask also when this line's data is off: it is then not yet a choice,
+    * but turning it on must still move the data preference. */
+   if (self->updating_data || self->changing_data || device == self->data_device

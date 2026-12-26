@@ -1,0 +1,60 @@
+From: a22x <a22x@localhost>
+Subject: [PATCH] wwan: say when a SIM has the data in place of another one
+
+With only one card in the phone the service lets it carry the internet
+although the other SIM is chosen for mobile data. Say so under the switch.
+The choice is shown and stored as before.
+---
+diff -U1 -rN a/panels/wwan/cc-wwan-device-page.c b/panels/wwan/cc-wwan-device-page.c
+--- a/panels/wwan/cc-wwan-device-page.c
++++ b/panels/wwan/cc-wwan-device-page.c
+@@ -475,2 +475,3 @@
+     g_object_set (self->network_mode_row, "subtitle", pending ? pending : "", NULL);
++    adw_action_row_set_subtitle (ADW_ACTION_ROW (self->data_enable_row), cc_wwan_data_text (state));
+     if (!state)
+diff -U1 -rN a/panels/wwan/cc-wwan-line-state.h b/panels/wwan/cc-wwan-line-state.h
+--- a/panels/wwan/cc-wwan-line-state.h
++++ b/panels/wwan/cc-wwan-line-state.h
+@@ -32,2 +32,3 @@
+     gboolean sms_known, sms_ready;
++    gboolean stand_in; /* has the data only while the chosen SIM is not in the phone */
+     CcWwanStateEvent events[CC_WWAN_STATE_EVENTS];
+@@ -99,2 +100,4 @@
+     state->sms_known = g_variant_lookup (fields, "sms_ready", "b", &state->sms_ready);
++    if (g_variant_lookup (fields, "internet", "&s", &name))
++        state->stand_in = g_str_equal (name, "stand-in");
+     if (g_variant_lookup (fields, "events", "a(st)", &events))
+diff -U1 -rN a/panels/wwan/cc-wwan-line-state-text.h b/panels/wwan/cc-wwan-line-state-text.h
+--- a/panels/wwan/cc-wwan-line-state-text.h
++++ b/panels/wwan/cc-wwan-line-state-text.h
+@@ -172,2 +172,10 @@
+ 
++/* The usual words, unless the line has the data in place of another one. */
++static inline const char *
++cc_wwan_data_text (const CcWwanLineState *state)
++{
++    return state && state->stand_in ? _("Temporarily over this SIM, because the SIM chosen for mobile data is not in the phone")
++                                    : _("Access data using mobile network");
++}
++
+ static inline const char *
+diff -U1 -rN a/po/de.po b/po/de.po
+--- a/po/de.po
++++ b/po/de.po
+@@ -9188,2 +9188,6 @@
+ 
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "Temporarily over this SIM, because the SIM chosen for mobile data is not in the phone"
++msgstr "Vorübergehend über diese SIM, weil die für mobile Daten gewählte SIM nicht im Telefon ist"
++
+ #: panels/wwan/cc-wwan-device-page.blp:63
+diff -U1 -rN a/po/uk.po b/po/uk.po
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -10274,2 +10274,6 @@
+ 
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "Temporarily over this SIM, because the SIM chosen for mobile data is not in the phone"
++msgstr "Тимчасово через цю SIM, бо SIM, вибраної для мобільних даних, немає в телефоні"
++
+ #: panels/wwan/cc-wwan-device-page.blp:63

@@ -1,0 +1,982 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 10:51:16 +0100
+Subject: [PATCH] mm: Decline a caller whom a rule refuses, and say why in the
+ history
+
+The service refuses such a caller by itself where it can. It cannot when the
+number follows the first ring (2G and 3G) or during a conversation on the same
+SIM card. Until now the phone rang then. The call is now declined like by its
+button and never heard. An answered call, a late or an unclear answer of the
+service, and a call which the user already declined stay as they were.
+
+The list of calls names the rule: not in contacts, hidden number, no number,
+pay phone (history version 6, one more column).
+
+Matrix: FILTER-04, FILTER-05. Group: 3
+---
+ plugins/provider/mm/calls-mm-call.c       |  44 ++++++++
+ plugins/provider/mm/calls-mm-call.h       |   1 +
+ plugins/provider/mm/calls-mm-incoming.inc |  21 +++-
+ po/de.po                                  |  20 ++++
+ po/uk.po                                  |  16 +++
+ src/calls-call-record-row.c               |   8 +-
+ src/calls-call-record.c                   |  29 ++++-
+ src/calls-call.c                          |  39 +++++++
+ src/calls-call.h                          |   3 +
+ src/calls-record-store.c                  |  47 +++++++--
+ src/calls-util.c                          |  29 +++++
+ src/calls-util.h                          |   1 +
+ tests/test-e2e-look.c                     |  35 +++++++
+ tests/test-mm-quiet.c                     | 122 ++++++++++++++++++++--
+ tests/test-record-store.c                 |  47 +++++++++
+ 15 files changed, 443 insertions(+), 19 deletions(-)
+
+diff --git a/plugins/provider/mm/calls-mm-call.c b/plugins/provider/mm/calls-mm-call.c
+index 1dcc1ff..a45c7c0 100644
+--- a/plugins/provider/mm/calls-mm-call.c
++++ b/plugins/provider/mm/calls-mm-call.c
+@@ -39,6 +39,7 @@ struct _CallsMMCall {
+   char   *disconnect_reason;
+   char    *owner;
+   guint64  incoming_request;
++  gboolean refused; /* by a rule of the user, not by a press */
+   gboolean decline_pending;
+   gboolean decline_accepted;
+   gboolean has_decline_hint;
+@@ -299,6 +300,9 @@ incoming_result (CallsMMCall *self)
+ 
+   if (!owner || g_strcmp0 (owner, self->owner))
+     return CALLS_INCOMING_DISPOSITION_UNKNOWN;
++  /* Nobody heard this caller, whoever ended the call first. */
++  if (self->refused)
++    return CALLS_INCOMING_DISPOSITION_BLOCKED;
+   if (self->local_decline)
+     return CALLS_INCOMING_DISPOSITION_DECLINED;
+   if (self->decline_pending)
+@@ -438,6 +442,9 @@ operation_cb (MMCall                      *mm_call,
+ 
+     data->self->decline_pending = FALSE;
+     data->self->decline_accepted = ok;
++    /* The caller is still there, silent and on the screen. */
++    if (!ok && calls_call_get_state (call) == CALLS_CALL_STATE_INCOMING)
++      data->self->refused = FALSE;
+     if (calls_call_get_incoming_disposition (call) == CALLS_INCOMING_DISPOSITION_PENDING)
+       calls_call_set_incoming_disposition (call, incoming_result (data->self));
+   }
+@@ -480,6 +487,29 @@ DEFINE_OPERATION (accept, calls_mm_call_answer, "accepting");
+ DEFINE_OPERATION (hangup, calls_mm_call_hang_up, "hanging up");
+ 
+ 
++/**
++ * calls_mm_call_refuse:
++ * @self: an incoming call
++ *
++ * End the call for a rule of the user. An answered or ended call stays as it is.
++ */
++static void learn_block_reason (CallsMMCall *self);
++
++void
++calls_mm_call_refuse (CallsMMCall *self)
++{
++  g_return_if_fail (CALLS_IS_MM_CALL (self));
++
++  if (calls_call_get_state (CALLS_CALL (self)) != CALLS_CALL_STATE_INCOMING ||
++      self->incoming_request)
++    return;
++
++  self->refused = TRUE;
++  learn_block_reason (self);
++  calls_call_hang_up (CALLS_CALL (self));
++}
++
++
+ static void
+ calls_mm_call_send_dtmf_tone (CallsCall *call, char key)
+ {
+@@ -537,6 +567,18 @@ blocked (MMCall *mm_call)
+ }
+ 
+ 
++/* Which rule it was. Older services do not tell. */
++static void
++learn_block_reason (CallsMMCall *self)
++{
++  g_autoptr (GVariant) reason =
++    g_dbus_proxy_get_cached_property (G_DBUS_PROXY (self->mm_call), "A22xBlockReason");
++
++  if (reason && g_variant_is_of_type (reason, G_VARIANT_TYPE_STRING))
++    calls_call_set_block_reason (CALLS_CALL (self), g_variant_get_string (reason, NULL));
++}
++
++
+ /* The service could not present this caller, for example because of a
+  * conversation on the other SIM, and has confirmed that the attempt is over.
+  * Other calls that are first seen after their end keep an unknown outcome. */
+@@ -588,6 +630,8 @@ constructed (GObject *object)
+                                           on_call_notice, self, NULL);
+   }
+   self->has_decline_hint = hint != NULL;
++  if (blocked (self->mm_call))
++    learn_block_reason (self);
+   /* Disappearing objects without a terminal report have no known outcome. */
+   calls_call_set_incoming_disposition (CALLS_CALL (self), blocked (self->mm_call) ?
+                                        CALLS_INCOMING_DISPOSITION_BLOCKED :
+diff --git a/plugins/provider/mm/calls-mm-call.h b/plugins/provider/mm/calls-mm-call.h
+index 35ad7e4..1a1769a 100644
+--- a/plugins/provider/mm/calls-mm-call.h
++++ b/plugins/provider/mm/calls-mm-call.h
+@@ -38,6 +38,7 @@ G_DECLARE_FINAL_TYPE (CallsMMCall, calls_mm_call, CALLS, MM_CALL, CallsCall)
+ CallsMMCall *calls_mm_call_new                   (MMCall *mm_call);
+ const char  *calls_mm_call_get_object_path       (CallsMMCall *call);
+ const char  *calls_mm_call_get_disconnect_reason (CallsMMCall *call);
++void         calls_mm_call_refuse                (CallsMMCall *self);
+ 
+ G_END_DECLS
+ 
+diff --git a/plugins/provider/mm/calls-mm-incoming.inc b/plugins/provider/mm/calls-mm-incoming.inc
+index 468f5f8..52fc71d 100644
+--- a/plugins/provider/mm/calls-mm-incoming.inc
++++ b/plugins/provider/mm/calls-mm-incoming.inc
+@@ -12,6 +12,7 @@ typedef struct {
+   gint64        expires;
+   guint         timeout;
+   gboolean      confirmed;
++  gboolean      refuse;
+ } AlertRead;
+ 
+ static void alert_refresh (CallsMMOrigin *self, CallsCall *call);
+@@ -172,6 +173,20 @@ alert_owner_checked (GObject      *object,
+ }
+ 
+ 
++/* The service refuses such a caller by itself where it can. It cannot when
++ * the number follows the first ring, or during a conversation on the same
++ * SIM card. Then the call is declined here, exactly like by its button. */
++static void
++alert_apply (GSimpleAction *alert,
++             CallsCall     *call,
++             gboolean       refuse)
++{
++  alert_finish (alert, TRUE);
++  if (refuse)
++    calls_mm_call_refuse (CALLS_MM_CALL (call));
++}
++
++
+ static void
+ alert_decided (GObject      *object,
+                GAsyncResult *result,
+@@ -188,7 +203,6 @@ alert_decided (GObject      *object,
+   if (!read || g_cancellable_is_cancelled (read->cancel))
+     return;
+ 
+-  /* A reject is never a request to silence, answer or hang up here. */
+   if (!self || !body ||
+       g_dbus_message_get_message_type (reply) != G_DBUS_MESSAGE_TYPE_METHOD_RETURN ||
+       g_strcmp0 (g_dbus_message_get_sender (reply), self->owner) ||
+@@ -198,7 +212,8 @@ alert_decided (GObject      *object,
+   }
+ 
+   g_variant_get (body, "(&s)", &decision);
+-  if (!g_str_equal (decision, "silence")) {
++  read->refuse = g_str_equal (decision, "reject");
++  if (!read->refuse && !g_str_equal (decision, "silence")) {
+     alert_finish (alert, FALSE);
+     return;
+   }
+@@ -244,7 +259,7 @@ alert_refresh (CallsMMOrigin *self,
+     if (read->epoch != epoch)
+       g_cancellable_cancel (read->cancel);
+     else if (read->confirmed)
+-      alert_finish (alert, TRUE);
++      alert_apply (alert, call, read->refuse);
+     return;
+   }
+ 
+diff --git a/po/de.po b/po/de.po
+index 8e6391c..d5aac8d 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -763,6 +763,26 @@ msgstr "Der Anruf wurde übergeben"
+ #~ msgid "Add call"
+ #~ msgstr "Anruf hinzufügen"
+ 
++#: src/calls-util.c
++msgid "Blocked"
++msgstr "Blockiert"
++
++#: src/calls-util.c
++msgid "Blocked: not in contacts"
++msgstr "Blockiert: nicht in Kontakten"
++
++#: src/calls-util.c
++msgid "Blocked: hidden number"
++msgstr "Blockiert: Nummer unterdrückt"
++
++#: src/calls-util.c
++msgid "Blocked: no number"
++msgstr "Blockiert: keine Nummer"
++
++#: src/calls-util.c
++msgid "Blocked: pay phone"
++msgstr "Blockiert: Telefonzelle"
++
+ #~ msgid "Hold"
+ #~ msgstr "Halten"
+ 
+diff --git a/po/uk.po b/po/uk.po
+index ca7b581..0c99ab8 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -790,6 +790,22 @@ msgstr "Додати дзвінок"
+ msgid "Blocked"
+ msgstr "Заблоковано"
+ 
++#: src/calls-util.c
++msgid "Blocked: not in contacts"
++msgstr "Заблоковано: немає в контактах"
++
++#: src/calls-util.c
++msgid "Blocked: hidden number"
++msgstr "Заблоковано: прихований номер"
++
++#: src/calls-util.c
++msgid "Blocked: no number"
++msgstr "Заблоковано: номера немає"
++
++#: src/calls-util.c
++msgid "Blocked: pay phone"
++msgstr "Заблоковано: таксофон"
++
+ msgid "Bluetooth"
+ msgstr "Bluetooth"
+ 
+diff --git a/src/calls-call-record-row.c b/src/calls-call-record-row.c
+index b6c3623..68c8d03 100644
+--- a/src/calls-call-record-row.c
++++ b/src/calls-call-record-row.c
+@@ -475,6 +475,7 @@ update_line_text (CallsCallRecordRow *self)
+   const char *separator;
+   const char *line;
+   const char *mark = NULL;
++  g_autofree char *reason = NULL;
+   gboolean forwarded;
+   gboolean blocked;
+ 
+@@ -482,6 +483,7 @@ update_line_text (CallsCallRecordRow *self)
+                 "line-label", &line_label,
+                 "forwarded", &forwarded,
+                 "blocked", &blocked,
++                "block-reason", &reason,
+                 NULL);
+ 
+   separator = line_label ? strstr (line_label, " · ") : NULL;
+@@ -489,13 +491,17 @@ update_line_text (CallsCallRecordRow *self)
+     short_label = g_strndup (line_label, separator - line_label);
+   line = short_label ?: line_label ?: "";
+   if (blocked)
+-    mark = _("Blocked");
++    mark = calls_block_reason_get_label (reason);
+   else if (forwarded)
+     /* Translators: a call in the history which another number forwarded to this phone. */
+     mark = _("Forwarded");
+   if (mark)
+     text = *line ? g_strdup_printf ("%s · %s", line, mark) : g_strdup (mark);
+ 
++  /* The reason is the only answer to "why did the phone not ring". */
++  gtk_label_set_wrap (self->line_label, blocked);
++  gtk_label_set_wrap_mode (self->line_label, PANGO_WRAP_WORD_CHAR);
++  gtk_label_set_lines (self->line_label, blocked ? 4 : -1);
+   gtk_label_set_text (self->line_label, text ?: line);
+   gtk_widget_set_tooltip_text (GTK_WIDGET (self->line_label), line_label);
+   gtk_widget_set_visible (GTK_WIDGET (self->line_label), *(text ?: line) != '\0');
+diff --git a/src/calls-call-record.c b/src/calls-call-record.c
+index d844c17..06728f6 100644
+--- a/src/calls-call-record.c
++++ b/src/calls-call-record.c
+@@ -40,6 +40,7 @@ struct _CallsCallRecord {
+   char       *line_label;
+   gboolean    forwarded;
+   gboolean    blocked;
++  char       *block_reason;
+   gboolean    complete;
+ };
+ 
+@@ -59,6 +60,7 @@ enum {
+   PROP_LINE_LABEL,
+   PROP_FORWARDED,
+   PROP_BLOCKED,
++  PROP_BLOCK_REASON,
+   PROP_LAST_PROP,
+ };
+ static GParamSpec *props[PROP_LAST_PROP];
+@@ -124,6 +126,10 @@ get_property (GObject    *object,
+     g_value_set_boolean (value, self->blocked);
+     break;
+ 
++  case PROP_BLOCK_REASON:
++    g_value_set_string (value, self->block_reason);
++    break;
++
+   default:
+     G_OBJECT_WARN_INVALID_PROPERTY_ID (object, property_id, pspec);
+     break;
+@@ -201,7 +207,15 @@ set_property (GObject      *object,
+     break;
+ 
+   case PROP_BLOCKED:
+-    self->blocked = g_value_get_boolean (value);
++    if (self->blocked != g_value_get_boolean (value)) {
++      self->blocked = g_value_get_boolean (value);
++      g_object_notify_by_pspec (object, props[PROP_BLOCKED]);
++    }
++    break;
++
++  case PROP_BLOCK_REASON:
++    g_free (self->block_reason);
++    self->block_reason = g_value_dup_string (value);
+     break;
+ 
+   default:
+@@ -223,6 +237,7 @@ finalize (GObject *object)
+   g_free (self->protocol);
+   g_free (self->line_id);
+   g_free (self->line_label);
++  g_free (self->block_reason);
+ 
+   G_OBJECT_CLASS (calls_call_record_parent_class)->finalize (object);
+ }
+@@ -347,10 +362,17 @@ calls_call_record_class_init (CallsCallRecordClass *klass)
+ 
+   props[PROP_BLOCKED] =
+     g_param_spec_boolean ("blocked", "Blocked", "Whether a rule of the user refused the caller",
+-                          FALSE, G_PARAM_READWRITE | G_PARAM_CONSTRUCT | G_PARAM_STATIC_STRINGS);
++                          FALSE, G_PARAM_READWRITE | G_PARAM_CONSTRUCT |
++                          G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS);
+   g_object_class_install_property (object_class, PROP_BLOCKED, props[PROP_BLOCKED]);
+   gom_resource_class_set_property_new_in_version (resource_class, "blocked", 5);
+ 
++  props[PROP_BLOCK_REASON] =
++    g_param_spec_string ("block-reason", "Block reason", "The rule that refused the caller",
++                         NULL, G_PARAM_READWRITE | G_PARAM_CONSTRUCT | G_PARAM_STATIC_STRINGS);
++  g_object_class_install_property (object_class, PROP_BLOCK_REASON, props[PROP_BLOCK_REASON]);
++  gom_resource_class_set_property_new_in_version (resource_class, "block-reason", 6);
++
+ 
+   /*
+    * NB: ANY ADDITIONS TO THIS LIST REQUIRE AN INCREASE IN
+@@ -424,6 +446,9 @@ calls_call_record_migrate (GomRepository *repository,
+   case 5:
+     return ensure_column (adapter, "blocked",
+                           "ALTER TABLE calls ADD COLUMN blocked INTEGER DEFAULT 0", error);
++  case 6:
++    return ensure_column (adapter, "block-reason",
++                          "ALTER TABLE calls ADD COLUMN 'block-reason' TEXT", error);
+   default:
+     g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+                  "Unsupported call history migration %u", version);
+diff --git a/src/calls-call.c b/src/calls-call.c
+index 4f5bfe7..1ad7941 100644
+--- a/src/calls-call.c
++++ b/src/calls-call.c
+@@ -75,6 +75,7 @@ typedef struct {
+   char          *name;
+   CallsCallState state;
+   CallsIncomingDisposition disposition;
++  char          *block_reason;
+   gboolean       inbound;
+   gboolean       forwarded;
+   gboolean       hd;
+@@ -221,6 +222,7 @@ calls_call_dispose (GObject *object)
+   CallsCallPrivate *priv = calls_call_get_instance_private (CALLS_CALL (object));
+ 
+   g_clear_pointer (&priv->id, g_free);
++  g_clear_pointer (&priv->block_reason, g_free);
+   g_clear_pointer (&priv->name, g_free);
+ 
+   G_OBJECT_CLASS (calls_call_parent_class)->dispose (object);
+@@ -545,6 +547,43 @@ calls_call_set_incoming_disposition (CallsCall               *self,
+ }
+ 
+ 
++/**
++ * calls_call_get_block_reason:
++ * @self: a #CallsCall
++ *
++ * Returns: (nullable): which rule refused a blocked caller, or %NULL if the
++ * provider did not tell
++ */
++const char *
++calls_call_get_block_reason (CallsCall *self)
++{
++  CallsCallPrivate *priv = calls_call_get_instance_private (self);
++
++  g_return_val_if_fail (CALLS_IS_CALL (self), NULL);
++
++  return priv->block_reason;
++}
++
++
++/**
++ * calls_call_set_block_reason:
++ * @self: a #CallsCall
++ * @reason: (nullable): the rule, see calls_block_reason_get_label()
++ *
++ * Set the reason before the disposition %CALLS_INCOMING_DISPOSITION_BLOCKED.
++ */
++void
++calls_call_set_block_reason (CallsCall  *self,
++                             const char *reason)
++{
++  CallsCallPrivate *priv = calls_call_get_instance_private (self);
++
++  g_return_if_fail (CALLS_IS_CALL (self));
++
++  g_set_str (&priv->block_reason, reason && *reason ? reason : NULL);
++}
++
++
+ /**
+  * calls_call_get_forwarded: (attributes org.gtk.Method.get_property=forwarded)
+  * @self: a #CallsCall
+diff --git a/src/calls-call.h b/src/calls-call.h
+index ff8cfd7..4eee06c 100644
+--- a/src/calls-call.h
++++ b/src/calls-call.h
+@@ -99,6 +99,9 @@ void           calls_call_set_name               (CallsCall  *self,
+ CallsIncomingDisposition calls_call_get_incoming_disposition (CallsCall *self);
+ void                     calls_call_set_incoming_disposition (CallsCall                *self,
+                                                                CallsIncomingDisposition  disposition);
++const char    *calls_call_get_block_reason       (CallsCall *self);
++void           calls_call_set_block_reason       (CallsCall  *self,
++                                                  const char *reason);
+ gboolean       calls_call_get_forwarded          (CallsCall *self);
+ void           calls_call_mark_forwarded         (CallsCall *self);
+ gboolean       calls_call_get_yielded            (CallsCall *self);
+diff --git a/src/calls-record-store.c b/src/calls-record-store.c
+index 99cfbf6..9cbbca9 100644
+--- a/src/calls-record-store.c
++++ b/src/calls-record-store.c
+@@ -39,7 +39,7 @@
+ 
+ 
+ #define RECORD_STORE_FILENAME "records.db"
+-#define RECORD_STORE_VERSION  5
++#define RECORD_STORE_VERSION  6
+ 
+ enum {
+   SIGNAL_DB_DONE,
+@@ -503,6 +503,8 @@ struct CallsRecordCallData {
+   GDateTime        *answered;
+   GDateTime        *end;
+   gboolean          forwarded;
++  gboolean          blocked;
++  char             *block_reason;
+ };
+ 
+ 
+@@ -536,8 +538,10 @@ apply_pending_stamps (GObject                    *source,
+     g_object_set (source, "end", data->end, NULL);
+   if (data->forwarded)
+     g_object_set (source, "forwarded", TRUE, NULL);
++  if (data->blocked)
++    g_object_set (source, "block-reason", data->block_reason, "blocked", TRUE, NULL);
+ 
+-  return data->answered != NULL || data->end != NULL || data->forwarded;
++  return data->answered != NULL || data->end != NULL || data->forwarded || data->blocked;
+ }
+ 
+ 
+@@ -546,6 +550,7 @@ finish_write (struct CallsRecordCallData *data)
+ {
+   g_clear_pointer (&data->answered, g_date_time_unref);
+   g_clear_pointer (&data->end, g_date_time_unref);
++  g_clear_pointer (&data->block_reason, g_free);
+   g_clear_object (&data->call);
+   data->self->busy--;
+   g_object_unref (data->self);
+@@ -610,13 +615,38 @@ record_call_save_cb (GObject      *source,
+ 
+ 
+ static gboolean
+-is_blocked (CallsUiCallData *data)
++is_blocked (CallsUiCallData *data,
++            char           **reason)
+ {
+   g_autoptr (CallsCall) call = NULL;
+ 
+   g_object_get (data, "call", &call, NULL);
+-  return call &&
+-         calls_call_get_incoming_disposition (call) == CALLS_INCOMING_DISPOSITION_BLOCKED;
++  if (!call || calls_call_get_incoming_disposition (call) != CALLS_INCOMING_DISPOSITION_BLOCKED)
++    return FALSE;
++  *reason = g_strdup (calls_call_get_block_reason (call));
++  return TRUE;
++}
++
++
++/* A call can also be refused after its record was made, when its number
++ * followed the first ring. Goes before the time of the end. */
++static void
++mark_blocked (CallsRecordStore *self,
++              CallsCallRecord  *record,
++              CallsUiCallData  *call)
++{
++  struct CallsRecordCallData *pending = g_object_get_data (G_OBJECT (record), "calls-writing");
++  g_autofree char *reason = NULL;
++
++  if (!is_blocked (call, &reason))
++    return;
++
++  if (pending) {
++    pending->blocked = TRUE;
++    g_set_str (&pending->block_reason, reason);
++  } else {
++    g_object_set (record, "block-reason", reason, "blocked", TRUE, NULL);
++  }
+ }
+ 
+ 
+@@ -632,6 +662,8 @@ record_call (CallsRecordStore *self,
+   CuiCallState state;
+   gboolean inbound;
+   g_autofree char *protocol = NULL;
++  g_autofree char *block_reason = NULL;
++  gboolean blocked;
+ 
+   const char *line_id = calls_ui_call_data_get_origin_id (call);
+   g_autofree char *line_label = NULL;
+@@ -657,6 +689,7 @@ record_call (CallsRecordStore *self,
+   if (!end && state == CUI_CALL_STATE_DISCONNECTED)
+     end = g_date_time_new_now_utc ();
+ 
++  blocked = is_blocked (call, &block_reason);
+   record = g_object_new (CALLS_TYPE_CALL_RECORD,
+                          "repository", self->repository,
+                          "target", cui_call_get_id (CUI_CALL (call)),
+@@ -665,7 +698,8 @@ record_call (CallsRecordStore *self,
+                          "line-id", line_id,
+                          "line-label", line_label,
+                          "forwarded", calls_ui_call_data_get_forwarded (call),
+-                         "blocked", is_blocked (call),
++                         "blocked", blocked,
++                         "block-reason", block_reason,
+                          "start", start,
+                          "answered", answered,
+                          "end", end,
+@@ -839,6 +873,7 @@ state_changed_cb (CallsRecordStore *self,
+       break;
+ 
+     case ENDED:
++      mark_blocked (self, record, call);
+       stamp_call (self, record, "end");
+       break;
+ 
+diff --git a/src/calls-util.c b/src/calls-util.c
+index 4636b84..38bfde8 100644
+--- a/src/calls-util.c
++++ b/src/calls-util.c
+@@ -24,6 +24,7 @@
+ 
+ #include "calls-util.h"
+ 
++#include <glib/gi18n.h>
+ #include <string.h>
+ #include <sys/socket.h>
+ #include <netdb.h>
+@@ -413,3 +414,31 @@ calls_number_is_same (const char *a, const char *b)
+   ly = strlen (y);
+   return MIN (lx, ly) >= 7 && g_str_has_suffix (lx > ly ? x : y, lx > ly ? y : x);
+ }
++
++
++/**
++ * calls_block_reason_get_label:
++ * @reason: (nullable): which rule refused a caller, as the service names it
++ *
++ * Returns: (transfer none): the words for the list of calls
++ */
++const char *
++calls_block_reason_get_label (const char *reason)
++{
++  static const struct {
++    const char *reason, *label;
++  } labels[] = {
++    /* Translators: a call which a rule of the user refused, with the kind of
++     * the rule. These stand behind the name of the SIM card in a narrow list. */
++    { "stranger", N_("Blocked: not in contacts") },
++    { "withheld", N_("Blocked: hidden number") },
++    { "unavailable", N_("Blocked: no number") },
++    { "unknown", N_("Blocked: no number") },
++    { "payphone", N_("Blocked: pay phone") },
++  };
++
++  for (guint i = 0; i < G_N_ELEMENTS (labels); i++)
++    if (!g_strcmp0 (reason, labels[i].reason))
++      return _(labels[i].label);
++  return _("Blocked");
++}
+diff --git a/src/calls-util.h b/src/calls-util.h
+index 000d0f6..333f9bc 100644
+--- a/src/calls-util.h
++++ b/src/calls-util.h
+@@ -97,6 +97,7 @@ gboolean    calls_date_time_is_same_year (GDateTime  *a,
+                                            GDateTime *b);
+ gboolean    calls_number_is_ussd         (const char *number);
+ char       *calls_number_digits          (const char *number);
++const char *calls_block_reason_get_label (const char *reason);
+ gboolean    calls_number_is_same         (const char *a,
+                                           const char *b);
+ gboolean    calls_search_matches         (const char *name,
+diff --git a/tests/test-e2e-look.c b/tests/test-e2e-look.c
+index 52bdc2b..4657d5e 100644
+--- a/tests/test-e2e-look.c
++++ b/tests/test-e2e-look.c
+@@ -12,6 +12,7 @@
+ #include "calls-contacts-row.h"
+ #include "calls-origin.h"
+ #include "calls-speed-dial-ui.h"
++#include "calls-util.h"
+ #include "folks-stand-in.h"
+ 
+ #include <adwaita.h>
+@@ -20,6 +21,7 @@
+ #include <string.h>
+ #include <unistd.h>
+ 
++static const char *const reasons[] = { "stranger", "withheld", "unavailable", "payphone", "number" };
+ static const char *language;
+ static StandInStore *book;
+ 
+@@ -52,6 +54,13 @@ is_number (GtkWidget *w, gconstpointer unused)
+ }
+ 
+ 
++static gboolean
++is_text (GtkWidget *w, gconstpointer text)
++{
++  return GTK_IS_LABEL (w) && !g_strcmp0 (gtk_label_get_text (GTK_LABEL (w)), text);
++}
++
++
+ static void
+ look (const char *name)
+ {
+@@ -76,6 +85,13 @@ look (const char *name)
+       g_error ("%s in %s needs %d px and has %d, large text: %d", name, language, minimum,
+                gtk_widget_get_width (window), large);
+ 
++    for (guint r = 0; g_str_equal (name, "blocked") && r < G_N_ELEMENTS (reasons); r++) {
++      GtkWidget *label = e2e_find (is_text, calls_block_reason_get_label (reasons[r]));
++
++      if (!label || pango_layout_is_ellipsized (gtk_label_get_layout (GTK_LABEL (label))))
++        g_error ("%s in %s cannot be read, large text: %d", reasons[r], language, large);
++    }
++
+     if (dir) {
+       g_autofree char *path = g_strdup_printf ("%s/%s-%s%s%s.png", dir, name, language,
+                                                large ? "-large" : "", dark ? "-dark" : "");
+@@ -147,6 +163,23 @@ scenario (GApplication *app)
+     e2e_hang_up_all ();
+   }
+ 
++  /* what the list of calls says about callers whom a rule refused */
++  for (guint i = 0; i < G_N_ELEMENTS (reasons); i++) {
++    g_autoptr (GList) calls = NULL;
++    g_autoptr (CallsCall) call = NULL;
++
++    calls_origin_dial (origin, "+4915550000099");
++    WAIT_UNTIL (e2e_calls_to ("+4915550000099") == 1, 10);
++    calls = calls_manager_get_calls (calls_manager_get_default ());
++    g_object_get (calls->data, "call", &call, NULL);
++    calls_call_set_block_reason (call, reasons[i]);
++    calls_call_set_incoming_disposition (call, CALLS_INCOMING_DISPOSITION_BLOCKED);
++    e2e_hang_up_all ();
++    WAIT_UNTIL (e2e_find (is_text, calls_block_reason_get_label (reasons[i])), 10);
++  }
++  show_page ("recent");
++  look ("blocked");
++
+   show_page ("contacts");
+   WAIT_UNTIL (e2e_find (is_contact, NULL) && e2e_find (is_number, NULL), 10);
+   look ("contacts");
+@@ -180,6 +213,8 @@ scenario (GApplication *app)
+     g_assert_cmpint (g_str_equal (dgettext ("calls", "Favourites"), "Favourites"), ==, english);
+     g_assert_cmpint (g_str_equal (dgettext ("calls", "Call interrupted"), "Call interrupted"), ==,
+                      english);
++    g_assert_cmpint (g_str_equal (calls_block_reason_get_label ("stranger"),
++                                  "Blocked: not in contacts"), ==, english);
+   }
+ }
+ 
+diff --git a/tests/test-mm-quiet.c b/tests/test-mm-quiet.c
+index 4ca6bb6..ed074bc 100644
+--- a/tests/test-mm-quiet.c
++++ b/tests/test-mm-quiet.c
+@@ -1,5 +1,6 @@
+ /* SPDX-License-Identifier: GPL-3.0-or-later */
+-/* Real MM proxies, Calls UI and ringer. No dial, answer or hang-up.
++/* Real MM proxies, Calls UI and ringer. No dial or answer, and a hang-up only
++ * for a caller whom a rule refuses.
+  * Feedback starts and stops use the project's test double. */
+ #include "calls-manager.h"
+ #include "calls-mm-origin.h"
+@@ -44,6 +45,10 @@ typedef enum {
+   RETIRED,
+   RECHECK_LINE,
+   TARGET_CHANGED,
++  REJECT_WAITING,
++  REJECT_ANSWERED,
++  REJECT_LATE,
++  REJECT_FAILS,
+ } Scenario;
+ 
+ typedef struct {
+@@ -59,6 +64,8 @@ typedef struct {
+   GDBusMethodInvocation *decision;
+   gboolean               announce;
+   guint requests;
++  guint hangups;
++  guint deletions;
+   guint audible;
+   guint changed;
+ } Line;
+@@ -300,6 +307,41 @@ set_owner (GDBusConnection *bus,
+ }
+ 
+ 
++static gboolean
++on_delete (MmGdbusModemVoice     *voice,
++           GDBusMethodInvocation *invocation,
++           const char            *path,
++           Line                  *line)
++{
++  g_assert_cmpstr (path, ==, line->path);
++  line->deletions++;
++  mm_gdbus_modem_voice_complete_delete_call (voice, invocation);
++  return TRUE;
++}
++
++
++static gboolean
++on_hangup (MmGdbusCall           *item,
++           GDBusMethodInvocation *invocation,
++           Fixture               *f)
++{
++  int before = mm_gdbus_call_get_state (item);
++
++  f->lines[0].hangups++;
++  if (f->scenario == REJECT_FAILS) {
++    g_dbus_method_invocation_return_dbus_error (invocation, "org.example.Refused", "Not now");
++    return TRUE;
++  }
++  mm_gdbus_call_complete_hangup (item, invocation);
++  mm_gdbus_call_set_state (item, MM_CALL_STATE_TERMINATED);
++  mm_gdbus_call_set_state_reason (item, MM_CALL_STATE_REASON_TERMINATED);
++  g_dbus_interface_skeleton_flush (G_DBUS_INTERFACE_SKELETON (item));
++  mm_gdbus_call_emit_state_changed (item, before, MM_CALL_STATE_TERMINATED,
++                                    MM_CALL_STATE_REASON_TERMINATED);
++  return TRUE;
++}
++
++
+ static void
+ export_line (Fixture                  *f,
+              GDBusObjectManagerServer *server,
+@@ -333,8 +375,11 @@ export_line (Fixture                  *f,
+   mm_gdbus_call_set_direction (line->item, f->scenario == OUTGOING ?
+                                MM_CALL_DIRECTION_OUTGOING : MM_CALL_DIRECTION_INCOMING);
+   mm_gdbus_call_set_state (line->item, f->scenario == OUTGOING ? MM_CALL_STATE_DIALING :
+-                           f->scenario == WAITING ? MM_CALL_STATE_WAITING :
++                           f->scenario == WAITING || f->scenario == REJECT_WAITING ?
++                           MM_CALL_STATE_WAITING :
+                            MM_CALL_STATE_RINGING_IN);
++  g_signal_connect (line->item, "handle-hangup", G_CALLBACK (on_hangup), f);
++  g_signal_connect (line->voice, "handle-delete-call", G_CALLBACK (on_delete), line);
+   g_dbus_interface_skeleton_export (G_DBUS_INTERFACE_SKELETON (line->card), f->service,
+                                     line->sim, &error);
+   g_assert_no_error (error);
+@@ -358,6 +403,20 @@ publish_roster (Line *line)
+ }
+ 
+ 
++/* The caller is gone, was never heard, and the history knows why. */
++static void
++check_refused (Line *line)
++{
++  g_autoptr (CallsCall) call = NULL;
++
++  WAIT_FOR (cui_call_get_state (CUI_CALL (line->ui)) == CUI_CALL_STATE_DISCONNECTED);
++  g_object_get (line->ui, "call", &call, NULL);
++  g_assert_cmpint (calls_call_get_incoming_disposition (call), ==,
++                   CALLS_INCOMING_DISPOSITION_BLOCKED);
++  g_assert_cmpuint (line->hangups, ==, 1);
++}
++
++
+ static void
+ show (Line    *line,
+       gboolean delay_roster)
+@@ -559,11 +618,49 @@ exercise (Fixture     *f,
+       sound = TRUE;
+       break;
+ 
+-    case NORMAL:
+     case REJECT:
++    case REJECT_WAITING:
++      respond (a, "reject");
++      check_refused (a);
++      break;
++
++    case REJECT_ANSWERED:
++      /* The user was faster. A conversation is never ended by a rule. */
++      mm_gdbus_call_set_state (a->item, MM_CALL_STATE_ACTIVE);
++      g_dbus_interface_skeleton_flush (G_DBUS_INTERFACE_SKELETON (a->item));
++      mm_gdbus_call_emit_state_changed (a->item, MM_CALL_STATE_RINGING_IN,
++                                        MM_CALL_STATE_ACTIVE, MM_CALL_STATE_REASON_UNKNOWN);
++      WAIT_FOR (cui_call_get_state (CUI_CALL (a->ui)) == CUI_CALL_STATE_ACTIVE);
++      respond (a, "reject");
++      break;
++
++    case REJECT_LATE:
++      WAIT_FOR (f->rings);
++      respond (a, "reject");
++      sound = TRUE;
++      break;
++
++    case REJECT_FAILS:
++      g_test_expect_message ("CallsMMCall", G_LOG_LEVEL_WARNING, "Error hanging up*");
++      respond (a, "reject");
++      WAIT_FOR (a->hangups);
++      drain (60);
++      g_test_assert_expected_messages ();
++      g_assert_cmpint (cui_call_get_state (CUI_CALL (a->ui)), ==, CUI_CALL_STATE_INCOMING);
++      mm_gdbus_call_set_state (a->item, MM_CALL_STATE_TERMINATED);
++      mm_gdbus_call_emit_state_changed (a->item, MM_CALL_STATE_RINGING_IN,
++                                        MM_CALL_STATE_TERMINATED, MM_CALL_STATE_REASON_TERMINATED);
++      WAIT_FOR (cui_call_get_state (CUI_CALL (a->ui)) == CUI_CALL_STATE_DISCONNECTED);
++      g_object_get (a->ui, "call", &call, NULL);
++      g_assert_cmpint (calls_call_get_incoming_disposition (call), ==,
++                       CALLS_INCOMING_DISPOSITION_MISSED);
++      silent = TRUE;
++      break;
++
++    case NORMAL:
+     case MALFORMED:
+     case UNSUPPORTED:
+-      respond (a, scenario == NORMAL ? "ring" : scenario == REJECT ? "reject" :
++      respond (a, scenario == NORMAL ? "ring" :
+                scenario == MALFORMED ? "filter" : NULL);
+       sound = TRUE;
+       break;
+@@ -587,7 +684,8 @@ exercise (Fixture     *f,
+   /* A still-pending read would be released by the deadline. */
+   drain (silent || b->ui ? 550 : 80);
+   g_assert_cmpuint (f->rings, ==, sound ? 1 : 0);
+-  g_assert_cmpint (calls_ui_call_data_get_silenced (a->ui), ==, silent);
++  if (!a->hangups)
++    g_assert_cmpint (calls_ui_call_data_get_silenced (a->ui), ==, silent);
+   g_assert_cmpuint (a->audible, ==, sound && !silent ? 1 : 0);
+   if (silent)
+     g_assert_cmpuint (a->changed, ==, 0);
+@@ -704,7 +802,13 @@ run_scenario (gconstpointer data)
+   g_dbus_connection_remove_filter (client, observer);
+   g_assert_true (g_dbus_connection_close_sync (client, NULL, NULL));
+   g_assert_true (g_dbus_connection_close_sync (service, NULL, NULL));
+-  g_assert_cmpint (g_atomic_int_get (&writes), ==, 0);
++  /* Only the hang-up of a refused caller has left the program. */
++  g_assert_cmpint (g_atomic_int_get (&writes), ==, f.lines[0].hangups + f.lines[0].deletions);
++  if (!f.lines[0].hangups)
++    g_assert_cmpuint (f.lines[0].deletions, ==, 0);
++  g_assert_cmpuint (f.lines[0].hangups, ==,
++                    scenario == REJECT || scenario == REJECT_WAITING || scenario == REJECT_FAILS);
++  g_atomic_int_set (&writes, 0);
+   g_source_remove (timeout);
+ }
+ 
+@@ -723,7 +827,11 @@ main (int argc, char **argv)
+ 
+   CHECK ("delayed-silence", SILENT);
+   CHECK ("ring", NORMAL);
+-  CHECK ("reject-is-not-silence", REJECT);
++  CHECK ("reject", REJECT);
++  CHECK ("reject-waiting", REJECT_WAITING);
++  CHECK ("reject-after-answer", REJECT_ANSWERED);
++  CHECK ("reject-too-late", REJECT_LATE);
++  CHECK ("reject-not-possible", REJECT_FAILS);
+   CHECK ("wrong-decision", MALFORMED);
+   CHECK ("no-decision-extension", UNSUPPORTED);
+   CHECK ("no-line-extension", UNAVAILABLE);
+diff --git a/tests/test-record-store.c b/tests/test-record-store.c
+index 6b33b39..34c51e5 100644
+--- a/tests/test-record-store.c
++++ b/tests/test-record-store.c
+@@ -536,6 +536,48 @@ test_blocked (void)
+ }
+ 
+ 
++/* A rule can refuse a caller after the record was made. The mark and the
++ * reason come with the end, also when the first write is still running. */
++static void
++test_blocked_later (gconstpointer data)
++{
++  gboolean saved = GPOINTER_TO_INT (data);
++  CallsManager *manager = calls_manager_get_default ();
++  g_autoptr (CallsRecordStore) store = calls_record_store_new ();
++  CallsMockCall *mock = new_incoming_call ();
++  CallsUiCallData *ui;
++
++  wait_for_store (store);
++  calls_call_set_id (CALLS_CALL (mock), "0004");
++  ui = calls_ui_call_data_new (CALLS_CALL (mock), "mock-west");
++  g_signal_emit_by_name (manager, "ui-call-added", ui);
++  if (saved)
++    wait_for_store (store);
++  calls_call_set_block_reason (CALLS_CALL (mock), "stranger");
++  calls_call_set_incoming_disposition (CALLS_CALL (mock), CALLS_INCOMING_DISPOSITION_BLOCKED);
++  calls_call_hang_up (CALLS_CALL (mock));
++  g_signal_emit_by_name (manager, "ui-call-removed", ui);
++  wait_for_store (store);
++  g_object_unref (ui);
++  g_object_unref (mock);
++
++  for (guint pass = 0; pass < 2; pass++) {
++    g_autoptr (CallsCallRecord) record = NULL;
++    g_autoptr (GDateTime) end = NULL;
++    g_autofree char *reason = NULL;
++
++    if (!store)
++      store = calls_record_store_new ();
++    g_assert_true (record_mark (store, "0004", "blocked"));
++    record = g_list_model_get_item (calls_record_store_get_list_model (store), 0);
++    g_object_get (record, "block-reason", &reason, "end", &end, NULL);
++    g_assert_cmpstr (reason, ==, "stranger");
++    g_assert_nonnull (end);
++    g_clear_object (&store);
++  }
++}
++
++
+ static void
+ test_forwarded_outgoing (void)
+ {
+@@ -576,6 +618,7 @@ test_previous_version (void)
+   for (guint pass = 0; pass < 2; pass++) {
+     store = calls_record_store_new ();
+     g_assert_false (record_mark (store, "0002", "forwarded"));
++    g_assert_false (record_mark (store, "0002", "blocked"));
+     g_assert_cmpuint (g_list_model_get_n_items (calls_record_store_get_list_model (store)), ==, 1);
+     g_clear_object (&store);
+   }
+@@ -623,6 +666,10 @@ main (int argc, char **argv)
+   }
+   g_test_add_func ("/Calls/record-store/forwarded-outgoing", test_forwarded_outgoing);
+   g_test_add_func ("/Calls/record-store/blocked", test_blocked);
++  g_test_add_data_func ("/Calls/record-store/blocked-while-saving", GINT_TO_POINTER (FALSE),
++                        test_blocked_later);
++  g_test_add_data_func ("/Calls/record-store/blocked-later", GINT_TO_POINTER (TRUE),
++                        test_blocked_later);
+   g_test_add_func ("/Calls/record-store/previous-version", test_previous_version);
+ 
+   for (guint i = 0; i < 16; i++) {

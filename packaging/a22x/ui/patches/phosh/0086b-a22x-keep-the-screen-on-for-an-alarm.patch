@@ -1,0 +1,286 @@
+From c33ee3efa22ba724e360fc274034672b84e2fb20 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Fri, 25 Dec 2026 17:05:54 +0100
+Subject: [PATCH] a22x: keep the screen on for an alarm against the power
+ daemon
+
+An alarm rang for a minute on a locked phone, and the screen went off after 15
+seconds. The shell knows that an alarm keeps the screen on, but it was not the
+shell which turned it off. gsd-power gives a screen that it has turned off
+itself 15 seconds when somebody asks for light, and then it is dark again. The
+phone wakes a little before an alarm, dark, and that is just the time in which
+the daemon turns the screen off itself.
+
+While a call, an alarm or the list of emergency contacts keeps the locked
+screen on, and for the time that it gets afterwards, the wish of another
+program for darkness counts no longer. The power key does as before, and the
+shell turns the screen off itself in the end.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/locked-timeout.c        |  34 +++++++++++
+ src/locked-timeout.h        |   1 +
+ src/monitor-manager.c       |   6 ++
+ src/screen-saver-manager.c  |   5 +-
+ tests/test-locked-timeout.c | 110 ++++++++++++++++++++++++++++++++++++
+ 5 files changed, 155 insertions(+), 1 deletion(-)
+
+diff --git a/src/locked-timeout.c b/src/locked-timeout.c
+index e824981..f93419e 100644
+--- a/src/locked-timeout.c
++++ b/src/locked-timeout.c
+@@ -36,6 +36,10 @@
+  * It waits as long as a call rings or is in progress, the list of emergency
+  * contacts is open or an alarm rings, and gives the full time afterwards. The
+  * screen of an unlocked phone is not its business.
++ *
++ * The power daemon has a rule of its own: a screen which it was asked to turn
++ * on goes off after 15 seconds, whatever is on it. See
++ * phosh_locked_timeout_holds().
+  */
+ 
+ enum {
+@@ -54,6 +58,9 @@ struct _PhoshLockedTimeout {
+   gint64                           expired;   /* when the screen was to go off, or 0 */
+ };
+ 
++/* When a call, an alarm, ... was last seen. There is one screen. */
++static gint64 last_held;
++
+ G_DEFINE_TYPE (PhoshLockedTimeout, phosh_locked_timeout, G_TYPE_OBJECT)
+ 
+ 
+@@ -196,9 +203,11 @@ on_tick (gpointer data)
+ 
+   if (is_held ()) {
+     self->held = TRUE;
++    last_held = g_get_monotonic_time ();
+   } else if (self->held) {
+     /* The full time after a call, an alarm, ... */
+     self->held = FALSE;
++    last_held = g_get_monotonic_time ();
+     arm (self);
+   } else if (self->expired &&
+              g_get_monotonic_time () - self->expired > OFF_SECONDS * G_TIME_SPAN_SECOND) {
+@@ -294,6 +303,31 @@ phosh_locked_timeout_restart (PhoshLockedTimeout *self)
+ }
+ 
+ 
++/**
++ * phosh_locked_timeout_holds:
++ *
++ * Returns: %TRUE while a call, an alarm or the list of emergency contacts
++ *   keeps the screen of a locked phone on, and for the time that it gets
++ *   afterwards. Another program may not turn it off then. The user can, with
++ *   the power key.
++ */
++gboolean
++phosh_locked_timeout_holds (void)
++{
++  PhoshShellStateFlags state = phosh_shell_get_state (phosh_shell_get_default ());
++  g_autoptr (GSettings) settings = NULL;
++
++  if (!(state & PHOSH_STATE_LOCKED) || (state & PHOSH_STATE_BLANKED))
++    return FALSE;
++  if (is_held ())
++    return TRUE;
++  if (!last_held)
++    return FALSE;
++  settings = g_settings_new (SETTINGS);
++  return g_get_monotonic_time () - last_held < g_settings_get_uint (settings, KEY) * G_TIME_SPAN_SECOND;
++}
++
++
+ PhoshLockedTimeout *
+ phosh_locked_timeout_new (void)
+ {
+diff --git a/src/locked-timeout.h b/src/locked-timeout.h
+index f9f6b90..b51f258 100644
+--- a/src/locked-timeout.h
++++ b/src/locked-timeout.h
+@@ -15,5 +15,6 @@ G_DECLARE_FINAL_TYPE (PhoshLockedTimeout, phosh_locked_timeout, PHOSH, LOCKED_TI
+ 
+ PhoshLockedTimeout *phosh_locked_timeout_new     (void);
+ void                phosh_locked_timeout_restart (PhoshLockedTimeout *self);
++gboolean            phosh_locked_timeout_holds   (void);
+ 
+ G_END_DECLS
+diff --git a/src/monitor-manager.c b/src/monitor-manager.c
+index 8deea79..248c2ff 100644
+--- a/src/monitor-manager.c
++++ b/src/monitor-manager.c
+@@ -11,6 +11,7 @@
+ 
+ #define G_LOG_DOMAIN "phosh-monitor-manager"
+ 
++#include "locked-timeout.h"
+ #include "monitor-manager.h"
+ #include "monitor/head-priv.h"
+ #include "monitor/monitor.h"
+@@ -890,6 +891,11 @@ power_save_mode_changed_cb (PhoshMonitorManager *self,
+     ps_mode = PHOSH_MONITOR_POWER_SAVE_MODE_ON;
+     break;
+   default:
++    /* The power daemon does not know what is on the locked screen. */
++    if (phosh_locked_timeout_holds ()) {
++      g_debug ("The locked screen stays on");
++      return;
++    }
+     ps_mode = PHOSH_MONITOR_POWER_SAVE_MODE_OFF;
+     break;
+   }
+diff --git a/src/screen-saver-manager.c b/src/screen-saver-manager.c
+index ae9ed3a..78e20bf 100644
+--- a/src/screen-saver-manager.c
++++ b/src/screen-saver-manager.c
+@@ -379,7 +379,10 @@ handle_set_active (PhoshDBusScreenSaver  *skeleton,
+   g_return_val_if_fail (PHOSH_IS_LOCKSCREEN_MANAGER (self->lockscreen_manager), FALSE);
+ 
+   g_debug ("DBus call SetActive: %d, lock-enabled: %d", active, self->lock_enabled);
+-  screen_saver_set_active (self, active, self->lock_enabled);
++  if (active && phosh_locked_timeout_holds ())
++    g_debug ("The locked screen stays on");
++  else
++    screen_saver_set_active (self, active, self->lock_enabled);
+ 
+   phosh_dbus_screen_saver_complete_set_active (skeleton, invocation);
+ 
+diff --git a/tests/test-locked-timeout.c b/tests/test-locked-timeout.c
+index 7950443..f21fff7 100644
+--- a/tests/test-locked-timeout.c
++++ b/tests/test-locked-timeout.c
+@@ -130,10 +130,39 @@ light (gpointer unused)
+ }
+ 
+ 
++/* 0 is on, 3 is off. The daemon writes it only when it changes its mind. */
++static void
++set_power_save (gpointer mode)
++{
++  g_dbus_connection_call (bus, "org.gnome.Mutter.DisplayConfig", "/org/gnome/Mutter/DisplayConfig",
++                          "org.freedesktop.DBus.Properties", "Set",
++                          g_variant_new ("(ssv)", "org.gnome.Mutter.DisplayConfig", "PowerSaveMode",
++                                         g_variant_new_int32 (GPOINTER_TO_INT (mode))),
++                          NULL, G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL, NULL);
++}
++
++
++/* gsd-power has turned the screen off itself, and somebody asks for light: it
++ * gives some seconds, and then it is dark again, whatever is on the screen. */
++#define DAEMON_SECONDS 2
++static gboolean daemon_forgets;
++
++static void
++on_forgotten (gpointer unused)
++{
++  set_power_save (GINT_TO_POINTER (3));
++}
++
++
+ static void
+ on_wake_up (GDBusConnection *connection, const char *sender, const char *path, const char *iface,
+             const char *signal, GVariant *params, gpointer unused)
+ {
++  if (daemon_forgets) {
++    set_power_save (GINT_TO_POINTER (0));
++    g_timeout_add_seconds_once (DAEMON_SECONDS, on_forgotten, NULL);
++    return;
++  }
+   light (NULL);
+ }
+ 
+@@ -467,6 +496,86 @@ test_held (Fixture *fixture, gconstpointer unused)
+ }
+ 
+ 
++/* The very call of the alarm service of the phone */
++static guint
++ring (guint old, const char *category, guint8 urgency)
++{
++  g_autoptr (GError) err = NULL;
++  g_autoptr (GVariant) reply = NULL;
++  GVariantBuilder hints = G_VARIANT_BUILDER_INIT (G_VARIANT_TYPE_VARDICT);
++  const char *actions[] = { "app.stop-alarm::1", "Stop", "app.snooze-alarm::1", "Snooze", NULL };
++  guint id;
++
++  g_variant_builder_add (&hints, "{sv}", "urgency", g_variant_new_byte (urgency));
++  g_variant_builder_add (&hints, "{sv}", "desktop-entry", g_variant_new_string ("org.gnome.clocks"));
++  g_variant_builder_add (&hints, "{sv}", "category", g_variant_new_string (category));
++  g_variant_builder_add (&hints, "{sv}", "suppress-sound", g_variant_new_boolean (TRUE));
++  g_variant_builder_add (&hints, "{sv}", "resident", g_variant_new_boolean (TRUE));
++  reply = g_dbus_connection_call_sync (bus, "org.freedesktop.Notifications", "/org/freedesktop/Notifications",
++                                       "org.freedesktop.Notifications", "Notify",
++                                       g_variant_new ("(susss^asa{sv}i)", "a22x-alarm", old, "org.gnome.clocks",
++                                                      "07:00", "Synthetic", actions, &hints, 0),
++                                       G_VARIANT_TYPE ("(u)"), G_DBUS_CALL_FLAGS_NONE, -1, NULL, &err);
++  g_assert_no_error (err);
++  g_variant_get (reply, "(u)", &id);
++  return id;
++}
++
++
++static void
++close_notification (gpointer id)
++{
++  phosh_notify_manager_close_notification_by_id (phosh_notify_manager_get_default (), GPOINTER_TO_INT (id),
++                                                 PHOSH_NOTIFICATION_REASON_CLOSED);
++}
++
++
++static void
++ask_dark (gpointer unused)
++{
++  g_dbus_connection_call (bus, "org.gnome.ScreenSaver", "/org/gnome/ScreenSaver",
++                          "org.gnome.ScreenSaver", "SetActive", g_variant_new ("(b)", TRUE),
++                          NULL, G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL, NULL);
++}
++
++
++static void
++test_alarm_service (Fixture *fixture, gconstpointer unused)
++{
++  gint64 ended;
++  guint id, second;
++
++  begin (fixture);
++  go_dark ();
++  daemon_forgets = TRUE;
++  in_shell (set_power_save, GINT_TO_POINTER (3));
++  /* Twice: the daemon turns it off again and again. */
++  for (guint i = 0; i < 2; i++) {
++    id = ring (0, "x-a22x.alarm", 2);
++    wait_for (TRUE, LATE);
++    stays_on (3 * DELAY * 1000);
++    /* Another one at the same time, and the first one is stopped. */
++    second = ring (0, "x-a22x.alarm", 2);
++    in_shell (close_notification, GUINT_TO_POINTER (id));
++    stays_on (2 * DELAY * 1000);
++    /* The daemon may ask in its other way, too. */
++    in_shell (ask_dark, NULL);
++    stays_on (1000);
++    in_shell (close_notification, GUINT_TO_POINTER (second));
++    ended = now_ms ();
++    /* A missed one lights nothing and holds nothing. */
++    ring (0, "x-a22x.missed", 1);
++    expect_off (ended);
++  }
++  /* What does not ring goes off when the daemon wants it. */
++  in_shell (notify, "im.received");
++  wait_for (TRUE, LATE);
++  wait_for (FALSE, LATE);
++  daemon_forgets = FALSE;
++  end ();
++}
++
++
+ /* Every key and touch begins the time again, for example in the passcode. */
+ static void
+ test_touch (Fixture *fixture, gconstpointer unused)
+@@ -575,6 +684,7 @@ main (int argc, char *argv[])
+   ADD (same_moment, phosh_test_full_shell_setup);
+   ADD (calls, phosh_test_full_shell_setup);
+   ADD (held, phosh_test_full_shell_setup);
++  ADD (alarm_service, phosh_test_full_shell_setup);
+   ADD (touch, phosh_test_full_shell_setup);
+   ADD (never, phosh_test_full_shell_setup);
+   ADD (music, phosh_test_full_shell_setup);

@@ -1,0 +1,408 @@
+--- a/po/POTFILES.in
++++ b/po/POTFILES.in
+@@ -273,6 +273,7 @@
+ panels/wellbeing/cc-screen-time-statistics-row.c
+ panels/wellbeing/cc-wellbeing-panel.blp
+ panels/wellbeing/gnome-wellbeing-panel.desktop.in
++panels/wwan/a22x-line-style.h
+ panels/wwan/cc-wwan-apn-dialog.blp
+ panels/wwan/cc-wwan-apn-dialog.c
+ panels/wwan/cc-wwan-apn-fit.h
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -13823,3 +13823,7 @@
+ #: panels/wwan/cc-wwan-switch-watch.h
+ msgid "The SIM did not take over mobile data. The previous line may still be in use."
+ msgstr "SIM не перейняла мобільний інтернет. Можливо, ще використовується попередня лінія."
++
++#: panels/wwan/a22x-line-style.h
++msgid "Brown"
++msgstr "Коричневий"
+--- a/panels/wwan/a22x-line-switcher.h
++++ b/panels/wwan/a22x-line-switcher.h
+@@ -0,0 +1,48 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * One button of the line switcher: above, the drawn colour mark and the SIM
++ * name; below, the operator. Every label is ellipsized with a small minimum
++ * width, so no text can make the page wider than its window. */
++#pragma once
++
++#include <gtk/gtk.h>
++#include "a22x-line-dot.h"
++
++#define LINE_SWITCH_MIN_CHARS 4
++#define LINE_SWITCH_MAX_CHARS 16
++
++static inline GtkWidget *
++line_switch_label (const char *text, gboolean dim)
++{
++  GtkWidget *label = gtk_label_new (text);
++
++  gtk_label_set_ellipsize (GTK_LABEL (label), PANGO_ELLIPSIZE_END);
++  gtk_label_set_width_chars (GTK_LABEL (label), LINE_SWITCH_MIN_CHARS);
++  gtk_label_set_max_width_chars (GTK_LABEL (label), LINE_SWITCH_MAX_CHARS);
++  gtk_label_set_xalign (GTK_LABEL (label), 0.0);
++  if (dim) {
++    gtk_widget_add_css_class (label, "dim-label");
++    gtk_widget_add_css_class (label, "caption");
++  }
++  return label;
++}
++
++/* @top: "SIM 1" or the user's name. @color: 0 for none. @operator_name: may be NULL.
++ * @full: the complete text for the tooltip and the accessible label. */
++static inline GtkWidget *
++line_switch_button_new (const char *top_text, guint color, const char *operator_name, const char *full)
++{
++  GtkWidget *button = gtk_toggle_button_new (), *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 2);
++  GtkWidget *top = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 6);
++
++  if (color)
++    gtk_box_append (GTK_BOX (top), a22x_line_dot_new (color));
++  gtk_box_append (GTK_BOX (top), line_switch_label (top_text, FALSE));
++  gtk_box_append (GTK_BOX (box), top);
++  /* A blank line keeps both buttons at one height while the operator is unknown. */
++  gtk_box_append (GTK_BOX (box), line_switch_label (operator_name && *operator_name ? operator_name : "\xc2\xa0", TRUE));
++  gtk_button_set_child (GTK_BUTTON (button), box);
++  gtk_widget_set_hexpand (button, TRUE);
++  gtk_widget_set_tooltip_text (button, full);
++  gtk_accessible_update_property (GTK_ACCESSIBLE (button), GTK_ACCESSIBLE_PROPERTY_LABEL, full, -1);
++  return button;
++}
+--- a/panels/wwan/cc-wwan-line-switcher.inc
++++ b/panels/wwan/cc-wwan-line-switcher.inc
+@@ -0,0 +1,70 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * The line switcher: one button per line, two rows. Above: the drawn colour
++ * mark and "SIM 1" (or the user's name). Below: the operator. Every label is
++ * ellipsized and has a small fixed minimum, so no text can widen the page. The
++ * full text is in the tooltip and the accessible label. */
++
++static void
++line_switch_toggled (GtkToggleButton *button, GtkWidget *page)
++{
++    GtkStack *stack = GTK_STACK (gtk_widget_get_parent (page));
++
++    if (gtk_toggle_button_get_active (button) && gtk_stack_get_visible_child (stack) != page)
++        gtk_stack_set_visible_child (stack, page);
++}
++
++static void
++line_switcher_sync (CcWwanPanel *self)
++{
++    GtkWidget *shown = gtk_stack_get_visible_child (self->devices_stack);
++
++    for (GtkWidget *button = gtk_widget_get_first_child (GTK_WIDGET (self->devices_switcher)); button;
++         button = gtk_widget_get_next_sibling (button))
++        gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (button), g_object_get_data (G_OBJECT (button), "page") == shown);
++}
++
++static void
++line_switcher_rebuild (CcWwanPanel *self)
++{
++    GtkToggleButton *group = NULL;
++    GtkWidget *child;
++
++    if (!self->devices)
++        return;
++    while ((child = gtk_widget_get_first_child (GTK_WIDGET (self->devices_switcher))))
++        gtk_box_remove (self->devices_switcher, child);
++    for (child = gtk_widget_get_first_child (GTK_WIDGET (self->devices_stack)); child;
++         child = gtk_widget_get_next_sibling (child)) {
++        CcWwanDevice *device = cc_wwan_device_page_get_device (CC_WWAN_DEVICE_PAGE (child));
++        g_autofree char *full = line_label (self, device);
++        GSettings *styles = NULL;
++        guint slot = line_display_slot (self, device, &styles);
++        g_autofree char *sim = slot ? g_strdup_printf (_("SIM %u"), slot) : NULL;
++        g_autofree char *name = slot ? a22x_slot_name (styles, slot) : NULL;
++        const char *operator_name = slot ? line_operator (device) : NULL;
++        GtkWidget *button = line_switch_button_new (name ? name : (sim ? sim : full),
++                                                    slot ? a22x_slot_color (styles, slot) : 0, operator_name, full);
++
++        g_object_set_data (G_OBJECT (button), "page", child);
++        if (group)
++            gtk_toggle_button_set_group (GTK_TOGGLE_BUTTON (button), group);
++        else
++            group = GTK_TOGGLE_BUTTON (button);
++        g_signal_connect (button, "toggled", G_CALLBACK (line_switch_toggled), child);
++        gtk_box_append (self->devices_switcher, button);
++    }
++    line_switcher_sync (self);
++}
++
++static void
++line_switcher_pages_changed (CcWwanPanel *self)
++{
++    line_switcher_rebuild (self);
++}
++
++static void
++line_switcher_visible_changed (CcWwanPanel *self)
++{
++    if (self->devices)
++        line_switcher_sync (self);
++}
+--- a/panels/wwan/a22x-line-dot.h
++++ b/panels/wwan/a22x-line-dot.h
+@@ -0,0 +1,109 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * A colour mark that does not depend on any font: a circle drawn with Cairo,
++ * with the colour name always shown as text next to it. */
++#pragma once
++
++#include <gtk/gtk.h>
++#include "a22x-line-style.h"
++
++static void
++a22x_line_dot_draw (GtkDrawingArea *area, cairo_t *cr, int width, int height, gpointer data)
++{
++  guint color = GPOINTER_TO_UINT (g_object_get_data (G_OBJECT (area), "a22x-dot")) ;
++  GdkRGBA fg;
++  double r = MIN (width, height) / 2.0 - 1.0;
++  double red, green, blue;
++
++  gtk_widget_get_color (GTK_WIDGET (area), &fg);
++  cairo_arc (cr, width / 2.0, height / 2.0, r, 0, 2 * G_PI);
++  if (a22x_color_rgb (color, &red, &green, &blue)) {
++    cairo_set_source_rgb (cr, red, green, blue);
++    cairo_fill_preserve (cr);
++  }
++  /* The outline follows the text colour: it keeps the mark visible on light,
++   * dark and high-contrast backgrounds, and shows "Automatic" as an empty ring. */
++  gdk_cairo_set_source_rgba (cr, &fg);
++  cairo_set_line_width (cr, 1.5);
++  cairo_stroke (cr);
++}
++
++static inline void
++a22x_line_dot_set_color (GtkWidget *dot, guint color)
++{
++  g_object_set_data (G_OBJECT (dot), "a22x-dot", GUINT_TO_POINTER (color));
++  gtk_widget_queue_draw (dot);
++}
++
++static inline GtkWidget *
++a22x_line_dot_new (guint color)
++{
++  GtkWidget *dot = gtk_drawing_area_new ();
++
++  gtk_drawing_area_set_content_width (GTK_DRAWING_AREA (dot), 16);
++  gtk_drawing_area_set_content_height (GTK_DRAWING_AREA (dot), 16);
++  gtk_drawing_area_set_draw_func (GTK_DRAWING_AREA (dot), a22x_line_dot_draw, NULL, NULL);
++  gtk_widget_set_valign (dot, GTK_ALIGN_CENTER);
++  /* The colour is named in the text beside it. */
++  gtk_accessible_update_state (GTK_ACCESSIBLE (dot), GTK_ACCESSIBLE_STATE_HIDDEN, TRUE, -1);
++  a22x_line_dot_set_color (dot, color);
++  return dot;
++}
++
++/* A list item with a dot and a label. The colour comes from the item's
++ * "a22x-color" data, stored as colour + 1 (no data: no dot). */
++static void
++a22x_dot_setup (GtkSignalListItemFactory *factory, GtkListItem *item, gpointer data)
++{
++  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
++  GtkWidget *label = gtk_label_new (NULL);
++
++  gtk_label_set_xalign (GTK_LABEL (label), 0.0);
++  /* A long name must not push the list past the edge of its dialog. */
++  gtk_label_set_ellipsize (GTK_LABEL (label), PANGO_ELLIPSIZE_END);
++  gtk_label_set_max_width_chars (GTK_LABEL (label), 24);
++  gtk_widget_set_hexpand (label, TRUE);
++  gtk_box_append (GTK_BOX (box), a22x_line_dot_new (0));
++  gtk_box_append (GTK_BOX (box), label);
++  gtk_list_item_set_child (item, box);
++}
++
++static void
++a22x_dot_bind (GtkSignalListItemFactory *factory, GtkListItem *item, gpointer data)
++{
++  GtkWidget *box = gtk_list_item_get_child (item);
++  GtkWidget *dot = gtk_widget_get_first_child (box);
++  GtkWidget *label = gtk_widget_get_last_child (box);
++  GObject *object = gtk_list_item_get_item (item);
++  guint stored = object ? GPOINTER_TO_UINT (g_object_get_data (object, "a22x-color")) : 0;
++  const char *text = GTK_IS_STRING_OBJECT (object) ? gtk_string_object_get_string (GTK_STRING_OBJECT (object)) : "";
++
++  gtk_label_set_text (GTK_LABEL (label), text);
++  gtk_widget_set_visible (dot, stored != 0);
++  a22x_line_dot_set_color (dot, stored ? stored - 1 : 0);
++}
++
++static inline GtkListItemFactory *
++a22x_dot_factory_new (void)
++{
++  GtkListItemFactory *factory = gtk_signal_list_item_factory_new ();
++
++  g_signal_connect (factory, "setup", G_CALLBACK (a22x_dot_setup), NULL);
++  g_signal_connect (factory, "bind", G_CALLBACK (a22x_dot_bind), NULL);
++  return factory;
++}
++
++/* The seven colour choices: "Automatic" (an empty ring) and six filled circles. */
++static inline GListModel *
++a22x_color_model_new (void)
++{
++  GListStore *store = g_list_store_new (GTK_TYPE_STRING_OBJECT);
++
++  for (guint color = 0; color <= 6; color++) {
++    GtkStringObject *item = gtk_string_object_new (a22x_color_name (color));
++
++    g_object_set_data (G_OBJECT (item), "a22x-color", GUINT_TO_POINTER (color + 1));
++    g_list_store_append (store, item);
++    g_object_unref (item);
++  }
++  return G_LIST_MODEL (store);
++}
+--- a/panels/wwan/cc-wwan-panel.c
++++ b/panels/wwan/cc-wwan-panel.c
+@@ -31,6 +31,8 @@
+ 
+ #include "cc-wwan-data.h"
+ #include "cc-wwan-device-page.h"
++#include "a22x-line-dot.h"
++#include "a22x-line-switcher.h"
+ #include "cc-wwan-call-guard.h"
+ #include "cc-wwan-switch-watch.h"
+ #include "cc-wwan-device.h"
+@@ -71,7 +73,7 @@
+     CcWwanDevice *switch_watch_device;
+     guint relabel_id;
+     GtkStack *devices_stack;
+-    GtkStackSwitcher *devices_switcher;
++    GtkBox *devices_switcher;
+     GtkSwitch *enable_switch;
+     GtkStack *main_stack;
+     GtkRevealer *multi_device_revealer;
+@@ -870,6 +872,7 @@
+ 
+ static void refresh_devices (CcWwanPanel *self);
+ #include "cc-wwan-line-style.inc"
++#include "cc-wwan-line-switcher.inc"
+ 
+ static void
+ refresh_devices (CcWwanPanel *self)
+@@ -886,6 +889,7 @@
+         cc_wwan_device_page_set_line_label (page, label);
+         gtk_stack_page_set_title (gtk_stack_get_page (self->devices_stack, child), label);
+     }
++    line_switcher_rebuild (self);
+     cc_wwan_panel_update_data_connections (self);
+     cc_wwan_panel_update_view (self);
+ }
+@@ -1306,6 +1310,10 @@
+     g_resources_register (cc_wwan_get_resource ());
+ 
+     gtk_widget_init_template (GTK_WIDGET (self));
++    g_signal_connect_object (self->devices_stack, "notify::visible-child", G_CALLBACK (line_switcher_visible_changed), self,
++                             G_CONNECT_SWAPPED);
++    g_signal_connect_object (gtk_stack_get_pages (self->devices_stack), "items-changed",
++                             G_CALLBACK (line_switcher_pages_changed), self, G_CONNECT_SWAPPED);
+     line_styles_init (self);
+ 
+     self->cancellable = g_cancellable_new ();
+--- a/panels/wwan/cc-wwan-device-page.c
++++ b/panels/wwan/cc-wwan-device-page.c
+@@ -722,10 +722,27 @@
+     gtk_widget_class_bind_template_callback (widget_class, wwan_advanced_settings_activated_cb);
+ }
+ 
++/* A short value beside a title, like "Disabled", must stay readable. Only the rows of this
++ * page get a minimum width; the shared row is not changed for other panels. */
++static void
++keep_value_readable (GtkWidget *widget)
++{
++    if (GTK_IS_LABEL (widget) && gtk_widget_has_css_class (widget, "dim-label") &&
++        gtk_label_get_ellipsize (GTK_LABEL (widget)) == PANGO_ELLIPSIZE_END) {
++        gtk_label_set_width_chars (GTK_LABEL (widget), 9);
++        gtk_label_set_max_width_chars (GTK_LABEL (widget), 24);
++    }
++    for (GtkWidget *child = gtk_widget_get_first_child (widget); child; child = gtk_widget_get_next_sibling (child))
++        keep_value_readable (child);
++}
++
+ static void
+ cc_wwan_device_page_init (CcWwanDevicePage *self)
+ {
+     gtk_widget_init_template (GTK_WIDGET (self));
++    keep_value_readable (GTK_WIDGET (self->network_mode_row));
++    keep_value_readable (GTK_WIDGET (self->network_name_row));
++    keep_value_readable (GTK_WIDGET (self->sim_lock_row));
+ 
+     self->cancellable = g_cancellable_new ();
+ }
+--- a/panels/wwan/cc-wwan-panel.blp
++++ b/panels/wwan/cc-wwan-panel.blp
+@@ -96,15 +96,20 @@
+ 
+                         Adw.ComboRow data_list_row {
+                           title: _("Data Connection");
+-                          subtitle: _("SIM card used for internet");
++                          use-subtitle: true;
+                           notify::selected-item => $wwan_data_list_selected_sim_changed_cb(template);
+                         }
+                       }
+ 
+-                      StackSwitcher devices_switcher {
+-                        stack: devices_stack;
++                      Box devices_switcher {
++                        homogeneous: true;
++                        spacing: 6;
+                         hexpand: true;
+-                        halign: center;
++                        margin-bottom: 12;
++
++                        styles [
++                          "linked",
++                        ]
+                       }
+                     };
+                   }
+--- a/panels/wwan/a22x-line-style.h
++++ b/panels/wwan/a22x-line-style.h
+@@ -2,6 +2,7 @@
+ #pragma once
+ 
+ #include <gio/gio.h>
++#include <glib/gi18n.h>
+ 
+ /* A label describes a physical tray position, never a subscription. It is
+  * never a lookup key, an authorization, a number, or a routing preference.
+@@ -72,6 +73,37 @@
+   return value <= 6 ? value : 0;
+ }
+ 
++/* The palette of the colour marks, as RGB 0..1. Zero is "Automatic": no fill. */
++static inline gboolean
++a22x_color_rgb (guint color, double *red, double *green, double *blue)
++{
++  static const double palette[][3] = {
++    {0.0, 0.0, 0.0}, {0.21, 0.52, 0.89}, {0.15, 0.64, 0.41},
++    {0.90, 0.38, 0.0}, {0.88, 0.11, 0.14}, {0.57, 0.25, 0.67}, {0.60, 0.42, 0.27},
++  };
++
++  if (color < 1 || color > 6)
++    return FALSE;
++  *red = palette[color][0];
++  *green = palette[color][1];
++  *blue = palette[color][2];
++  return TRUE;
++}
++
++static inline const char *
++a22x_color_name (guint color)
++{
++  switch (color) {
++  case 1: return _("Blue");
++  case 2: return _("Green");
++  case 3: return _("Orange");
++  case 4: return _("Red");
++  case 5: return _("Purple");
++  case 6: return _("Brown");
++  default: return _("Automatic");
++  }
++}
++
+ /* Plain text travels through both the accessible label and notifications.
+  * Always keep a numeric slot next to its optional colour. */
+ static inline char *

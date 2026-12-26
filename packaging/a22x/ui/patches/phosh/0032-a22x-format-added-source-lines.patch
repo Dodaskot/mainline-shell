@@ -1,0 +1,606 @@
+Description: Apply Phosh whitespace rules to new C lines only
+Forwarded: no
+Last-Update: 2026-12-21
+---
+diff --git a/src/call-notification.c b/src/call-notification.c
+index 5e62e7248088d0064ceb106c7edc9fc6d9031102..48ba42b48c2dcbcbf57e9d93b99141c4c58873ec 100644
+--- a/src/call-notification.c
++++ b/src/call-notification.c
+@@ -343,7 +343,8 @@ add_response (GtkBox *box, PhoshCall *call, GVariant *review, const char *label,
+
+   gtk_widget_set_size_request (button, -1, 48);
+   gtk_style_context_add_class (gtk_widget_get_style_context (button), answer ?
+-                               GTK_STYLE_CLASS_SUGGESTED_ACTION : GTK_STYLE_CLASS_DESTRUCTIVE_ACTION);
++                               GTK_STYLE_CLASS_SUGGESTED_ACTION :
++                               GTK_STYLE_CLASS_DESTRUCTIVE_ACTION);
+   g_object_set_data_full (G_OBJECT (button), "review", g_variant_ref (review),
+                           (GDestroyNotify) g_variant_unref);
+   g_object_set_data (G_OBJECT (button), "answer", GINT_TO_POINTER (answer));
+diff --git a/src/call.c b/src/call.c
+index dade78077453d7454de3a1938ec32d703731dd48..4732bc86fb763ccf79aba1b4bf4af6a560902e6b 100644
+--- a/src/call.c
++++ b/src/call.c
+@@ -56,8 +56,8 @@ typedef struct _PhoshCall {
+   PhoshDBusCallsCall *proxy; /* DBus proxy to a single call on gnome-calls' DBus service */
+   GCancellable       *cancel;
+   GVariant           *review;
+-  char               *origin_label;
+-  char               *audio_owner;
++  char *origin_label;
++  char *audio_owner;
+   CuiCallState        reported_state;
+
+   GLoadableIcon      *avatar_icon;
+@@ -314,11 +314,11 @@ phosh_call_dup_review (PhoshCall *self)
+  *   callback will run.
+  */
+ gboolean
+-phosh_call_respond (PhoshCall           *self,
+-                    GVariant            *shown,
+-                    gboolean             answer,
+-                    GAsyncReadyCallback  callback,
+-                    gpointer             data)
++phosh_call_respond (PhoshCall          *self,
++                    GVariant           *shown,
++                    gboolean            answer,
++                    GAsyncReadyCallback callback,
++                    gpointer            data)
+ {
+   g_autoptr (GVariant) current = phosh_call_dup_review (self);
+   GDBusProxy *proxy;
+@@ -600,10 +600,10 @@ phosh_call_class_init (PhoshCallClass *klass)
+    * The decision for an incoming call changed or was revoked.
+    */
+   signals[REVIEW_CHANGED] = g_signal_new ("review-changed",
+-                                         G_TYPE_FROM_CLASS (klass),
+-                                         G_SIGNAL_RUN_LAST,
+-                                         0, NULL, NULL, NULL,
+-                                         G_TYPE_NONE, 0);
++                                          G_TYPE_FROM_CLASS (klass),
++                                          G_SIGNAL_RUN_LAST,
++                                          0, NULL, NULL, NULL,
++                                          G_TYPE_NONE, 0);
+
+   g_object_class_override_property (object_class,
+                                     PROP_AVATAR_ICON,
+diff --git a/src/call.h b/src/call.h
+index 89cf1f9c3d65a962c9d718fb391f90478d5a1451..95226b2b7c6d1f1c9934f5f203bf80138181b856 100644
+--- a/src/call.h
++++ b/src/call.h
+@@ -17,15 +17,15 @@ G_DECLARE_FINAL_TYPE (PhoshCall, phosh_call, PHOSH, CALL, GObject)
+
+ PhoshCall * phosh_call_new                (PhoshDBusCallsCall *proxy);
+
+-char      * phosh_call_dup_origin_label   (PhoshCall *self);
+-
+-const char * phosh_call_get_path           (PhoshCall *self);
+-void         phosh_call_retire             (PhoshCall *self);
+-GVariant   * phosh_call_dup_review         (PhoshCall *self);
+-gboolean     phosh_call_respond            (PhoshCall           *self,
+-                                            GVariant            *shown,
+-                                            gboolean             answer,
+-                                            GAsyncReadyCallback  callback,
+-                                            gpointer             data);
++char *      phosh_call_dup_origin_label   (PhoshCall *self);
++
++const char *phosh_call_get_path           (PhoshCall *self);
++void        phosh_call_retire             (PhoshCall *self);
++GVariant *  phosh_call_dup_review         (PhoshCall *self);
++gboolean    phosh_call_respond            (PhoshCall          *self,
++                                           GVariant           *shown,
++                                           gboolean            answer,
++                                           GAsyncReadyCallback callback,
++                                           gpointer            data);
+
+ G_END_DECLS
+diff --git a/src/layout-manager.c b/src/layout-manager.c
+index 5ae8b7d8805c1ed6db66e701f32cba781357396e..17b6fa85b4990358a9461bc787d9eda80eabcbad 100644
+--- a/src/layout-manager.c
++++ b/src/layout-manager.c
+@@ -48,7 +48,7 @@ struct _PhoshLayoutManager {
+   guint                       clock_box_shift;
+   guint                       corner_shift;
+   guint                       network_box_shift;
+-  GdkRectangle                top_bar_cutout;
++  GdkRectangle  top_bar_cutout;
+   guint                       indicators_box_shift;
+
+   PhoshMonitor               *builtin;
+@@ -158,7 +158,7 @@ get_clock_pos (PhoshLayoutManager *self, guint *clock_box_shift, GdkRectangle *t
+                      ((self->builtin->width / scale) - notch.x - notch.width));
+     if (MIN (overlap_left, overlap_right) <= 0) {
+       clock_pos = overlap_left < overlap_right ? PHOSH_LAYOUT_CLOCK_POS_LEFT :
+-        PHOSH_LAYOUT_CLOCK_POS_RIGHT;
++                  PHOSH_LAYOUT_CLOCK_POS_RIGHT;
+       break;
+     }
+
+diff --git a/src/layout-manager.h b/src/layout-manager.h
+index 6b668e1cf7cfb0e0d268fe790c128d474aa081cf..1b5ae95f409c46fabb93d301ca40aeb8e2307a75 100644
+--- a/src/layout-manager.h
++++ b/src/layout-manager.h
+@@ -21,9 +21,9 @@ G_DECLARE_FINAL_TYPE (PhoshLayoutManager, phosh_layout_manager, PHOSH, LAYOUT_MA
+ PhoshLayoutManager          *phosh_layout_manager_new (void);
+ PhoshLayoutClockPosition     phosh_layout_manager_get_clock_pos        (PhoshLayoutManager *self);
+ guint                        phosh_layout_manager_get_clock_box_shift  (PhoshLayoutManager *self);
+-void                         phosh_layout_manager_get_top_bar_cutout   (PhoshLayoutManager *self,
+-                                                                        guint *left,
+-                                                                        guint *right);
++void  phosh_layout_manager_get_top_bar_cutout   (PhoshLayoutManager *self,
++                                                 guint              *left,
++                                                 guint              *right);
+ void                         phosh_layout_manager_get_box_shifts       (PhoshLayoutManager *self,
+                                                                         guint *network_shift,
+                                                                         guint *indicators_shift,
+diff --git a/src/proximity.c b/src/proximity.c
+index 340ac1ee7d34713ae3a04656e7ee1cb64171f63c..c5a4af0a1cdee889f03f740c8d445e0d1c9f708a 100644
+--- a/src/proximity.c
++++ b/src/proximity.c
+@@ -55,14 +55,14 @@ typedef struct _PhoshProximity {
+
+   GCancellable *cancel;
+
+-  GDBusProxy *audio;
+-  PhoshDBusCallsCall *route_call;
+-  AudioRoute audio_route;
++  GDBusProxy              *audio;
++  PhoshDBusCallsCall      *route_call;
++  AudioRoute               audio_route;
+   char *audio_owner;
+-  gboolean has_bt_route;
+-  gboolean changed_owner;
+-  AudioRoute pending_route;
+-  guint64 route_serial;
++  gboolean                 has_bt_route;
++  gboolean                 changed_owner;
++  AudioRoute               pending_route;
++  guint64                  route_serial;
+ } PhoshProximity;
+
+ G_DEFINE_TYPE (PhoshProximity, phosh_proximity, G_TYPE_OBJECT);
+@@ -96,8 +96,8 @@ hide_fader (PhoshProximity *self)
+
+
+ typedef struct {
+-  GWeakRef view;
+-  guint64 serial;
++  GWeakRef   view;
++  guint64    serial;
+   AudioRoute route;
+ } AudioQuery;
+
+@@ -107,7 +107,7 @@ read_audio_route (PhoshProximity *self, GVariant *reply)
+ {
+   enum { SPEAKER, MUTE, REQUESTED, ACTIVE, BLOCKED, LAST_FIELD };
+   const char *names[LAST_FIELD] = { "Speaker", "Mute", "BluetoothRequested",
+-                                   "BluetoothActive", "BluetoothBlocked" };
++                                    "BluetoothActive", "BluetoothBlocked" };
+   gboolean state[LAST_FIELD] = { FALSE };
+   guint present = 0;
+
+@@ -115,7 +115,7 @@ read_audio_route (PhoshProximity *self, GVariant *reply)
+     g_autoptr (GVariant) value = NULL;
+
+     value = reply ? g_variant_lookup_value (reply, names[i], NULL) :
+-                    g_dbus_proxy_get_cached_property (self->audio, names[i]);
++            g_dbus_proxy_get_cached_property (self->audio, names[i]);
+     if (!value)
+       continue;
+
+diff --git a/src/top-panel.c b/src/top-panel.c
+index 09b47e1cececde3ca52fa6ebdcc71b9ff5fb2b72..9889c3b746011ec8a358aec19bb390c4d1dc913d 100644
+--- a/src/top-panel.c
++++ b/src/top-panel.c
+@@ -92,8 +92,8 @@ typedef struct _PhoshTopPanel {
+
+   GtkWidget *top_bar_bin;
+   GtkWidget *box_top_bar;
+-  GtkWidget *box_network;
+-  PhoshWWanInfo *wwaninfo;
++  GtkWidget           *box_network;
++  PhoshWWanInfo       *wwaninfo;
+   guint fit_bar_id;
+   GtkWidget *lbl_clock;      /* top-bar clock */
+   GtkWidget *lbl_lang;
+@@ -1130,7 +1130,8 @@ fit_top_bar (gpointer data)
+   phosh_layout_manager_get_top_bar_cutout (layout, &left, &right);
+
+   /* Leave overflow handling and priorities to PhoshStatusIconsBox. */
+-  if (right && gtk_widget_translate_coordinates (gtk_widget_get_parent (icons), bar, 0, 0, &x, NULL))
++  if (right && gtk_widget_translate_coordinates (gtk_widget_get_parent (icons), bar, 0, 0, &x,
++                                                 NULL))
+     offset = MAX (0, (int) right - x);
+   gtk_widget_set_margin_start (icons, offset);
+
+diff --git a/src/wwan-info.c b/src/wwan-info.c
+index c5bf6decbd81f6d5226fb9f1fd3f17cb2319236f..e769df1354885b84acb5a62455ebb896526381af 100644
+--- a/src/wwan-info.c
++++ b/src/wwan-info.c
+@@ -44,12 +44,12 @@ struct _PhoshWWanInfo
+   gboolean         present;
+   gboolean         enabled;
+   gboolean         show_detail;
+-  gboolean         compact;
++  gboolean        compact;
+
+-  GtkWidget       *details;
+-  GtkWidget       *access_tec;
++  GtkWidget      *details;
++  GtkWidget      *access_tec;
+   /* One box with an icon and a label per shown extra modem */
+-  GPtrArray       *extra_boxes;
++  GPtrArray      *extra_boxes;
+ };
+
+ G_DEFINE_TYPE (PhoshWWanInfo, phosh_wwan_info, PHOSH_TYPE_STATUS_ICON)
+@@ -372,7 +372,8 @@ update_icon_data(PhoshWWanInfo *self, GParamSpec *psepc, PhoshWWan *wwan)
+
+     if (self->compact && self->show_detail) {
+       for (guint i = promote_extra ? 1 : 0; i <= extras->len; i++) {
+-        PhoshWWanInfoExtra *line = i ? &g_array_index (extras, PhoshWWanInfoExtra, i - 1) : &primary;
++        PhoshWWanInfoExtra *line = i ? &g_array_index (extras, PhoshWWanInfoExtra,
++                                                       i - 1) : &primary;
+
+         if (text->len)
+           g_string_append_c (text, '\n');
+diff --git a/src/wwan-info.h b/src/wwan-info.h
+index 67c393c0a2ec0c2f92fc93f806db581c61f4c0dc..e1248188c07012b9a1a259720876a115f72bdff4 100644
+--- a/src/wwan-info.h
++++ b/src/wwan-info.h
+@@ -19,6 +19,6 @@ GtkWidget * phosh_wwan_info_new (void);
+ void        phosh_wwan_info_set_show_detail (PhoshWWanInfo *self, gboolean show);
+ gboolean    phosh_wwan_info_get_show_detail (PhoshWWanInfo *self);
+
+-void        phosh_wwan_info_set_available_width (PhoshWWanInfo *self, int width);
++void phosh_wwan_info_set_available_width (PhoshWWanInfo *self, int width);
+
+ G_END_DECLS
+diff --git a/src/wwan/phosh-wwan-lines.c b/src/wwan/phosh-wwan-lines.c
+index 5d95dd2be1f77c412d3fc420b86d0856a4dd2f72..2e25bc4c1e9554aa52aeb223eba1736355a90966 100644
+--- a/src/wwan/phosh-wwan-lines.c
++++ b/src/wwan/phosh-wwan-lines.c
+@@ -59,12 +59,12 @@ phosh_wwan_lines_get_n_extra (PhoshWWanLines *self)
+  * Returns: Current display state or %PHOSH_WWAN_LINE_STATE_ABSENT.
+  */
+ PhoshWWanLineState
+-phosh_wwan_lines_get_line (PhoshWWanLines  *self,
+-                           guint            index,
+-                           guint           *quality,
+-                           const char     **access_tec,
+-                           const char     **operator_name,
+-                           gboolean        *roaming)
++phosh_wwan_lines_get_line (PhoshWWanLines *self,
++                           guint           index,
++                           guint          *quality,
++                           const char    **access_tec,
++                           const char    **operator_name,
++                           gboolean       *roaming)
+ {
+   PhoshWWanLinesInterface *iface;
+
+diff --git a/src/wwan/phosh-wwan-mm.c b/src/wwan/phosh-wwan-mm.c
+index dfc18dc98cfbbdc431f2ae53f8b9072ab39d64f3..1bf922d3afa511f502dff40abcb0fca833304072 100644
+--- a/src/wwan/phosh-wwan-mm.c
++++ b/src/wwan/phosh-wwan-mm.c
+@@ -73,8 +73,8 @@ typedef struct _PhoshWWanMM {
+   GListStore                     *cbms;
+
+   /* All other modems with a Modem interface, in display order */
+-  GPtrArray                      *extra_modems;
+-  gboolean                        data_stale;
++  GPtrArray            *extra_modems;
++  gboolean              data_stale;
+ } PhoshWWanMM;
+
+
+@@ -784,7 +784,8 @@ on_mm_interface_properties_changed (PhoshWWanMM      *self,
+     g_autoptr (GVariant) slot = g_variant_lookup_value (changed, "PrimarySimSlot", NULL);
+
+     /* The display order depends on it */
+-    if (slot || (invalidated && g_strv_contains ((const char *const *) invalidated, "PrimarySimSlot"))) {
++    if (slot || (invalidated && g_strv_contains ((const char *const *) invalidated,
++                                                 "PrimarySimSlot"))) {
+       phosh_wwan_mm_sync_modems (self, NULL);
+       return;
+     }
+@@ -799,7 +800,8 @@ on_mm_interface_properties_changed (PhoshWWanMM      *self,
+ static void
+ on_mm_name_owner_changed (PhoshWWanMM *self, GParamSpec *pspec, MMManager *manager)
+ {
+-  g_autofree char *owner = g_dbus_object_manager_client_get_name_owner (G_DBUS_OBJECT_MANAGER_CLIENT (manager));
++  g_autofree char *owner =
++    g_dbus_object_manager_client_get_name_owner (G_DBUS_OBJECT_MANAGER_CLIENT (manager));
+
+   /* A replacement service may recycle both the path and the port. */
+   if (!owner)
+@@ -1054,12 +1056,12 @@ get_n_extra (PhoshWWanLines *lines)
+
+
+ static PhoshWWanLineState
+-get_line (PhoshWWanLines  *lines,
+-          guint            index,
+-          guint           *quality,
+-          const char     **access_tec,
+-          const char     **operator_name,
+-          gboolean        *roaming)
++get_line (PhoshWWanLines *lines,
++          guint           index,
++          guint          *quality,
++          const char    **access_tec,
++          const char    **operator_name,
++          gboolean       *roaming)
+ {
+   PhoshWWanMMExtraState state;
+
+@@ -1259,11 +1261,11 @@ phosh_wwan_mm_get_n_extra_modems (PhoshWWanMM *self)
+  *    modem has no SIM or doesn't exist
+  */
+ PhoshWWanMMExtraState
+-phosh_wwan_mm_get_extra_modem (PhoshWWanMM  *self,
+-                               guint         index,
+-                               guint        *quality,
+-                               const char  **access_tec,
+-                               const char  **operator_name)
++phosh_wwan_mm_get_extra_modem (PhoshWWanMM *self,
++                               guint        index,
++                               guint       *quality,
++                               const char **access_tec,
++                               const char **operator_name)
+ {
+   gboolean roaming;
+
+@@ -1285,12 +1287,12 @@ phosh_wwan_mm_get_extra_modem (PhoshWWanMM  *self,
+  * Returns: Cached registration and measurement state for one display entry.
+  */
+ PhoshWWanMMExtraState
+-phosh_wwan_mm_get_line (PhoshWWanMM  *self,
+-                        guint         index,
+-                        guint        *quality,
+-                        const char  **access_tec,
+-                        const char  **operator_name,
+-                        gboolean     *roaming)
++phosh_wwan_mm_get_line (PhoshWWanMM *self,
++                        guint        index,
++                        guint       *quality,
++                        const char **access_tec,
++                        const char **operator_name,
++                        gboolean    *roaming)
+ {
+   g_autoptr (GVariant) registration = NULL;
+   MMObject *object;
+@@ -1304,7 +1306,8 @@ phosh_wwan_mm_get_line (PhoshWWanMM  *self,
+   guint value;
+
+   g_return_val_if_fail (PHOSH_IS_WWAN_MM (self), PHOSH_WWAN_MM_EXTRA_STATE_ABSENT);
+-  g_return_val_if_fail (quality && access_tec && operator_name && roaming, PHOSH_WWAN_MM_EXTRA_STATE_ABSENT);
++  g_return_val_if_fail (quality && access_tec && operator_name && roaming,
++                        PHOSH_WWAN_MM_EXTRA_STATE_ABSENT);
+
+   *quality = 0;
+   *access_tec = NULL;
+diff --git a/src/wwan/phosh-wwan-mm.h b/src/wwan/phosh-wwan-mm.h
+index 7f7f6af6c739faef6ec1bfbb8d5c5ae8467f94ba..ac1787bedddc24168bcea57f5972c63b9f3d4dbd 100644
+--- a/src/wwan/phosh-wwan-mm.h
++++ b/src/wwan/phosh-wwan-mm.h
+@@ -37,18 +37,18 @@ typedef enum {
+   PHOSH_WWAN_MM_EXTRA_STATE_REGISTERED,
+ } PhoshWWanMMExtraState;
+
+-guint                 phosh_wwan_mm_get_n_extra_modems (PhoshWWanMM  *self);
+-PhoshWWanMMExtraState phosh_wwan_mm_get_extra_modem    (PhoshWWanMM  *self,
+-                                                        guint         index,
+-                                                        guint        *quality,
+-                                                        const char  **access_tec,
+-                                                        const char  **operator_name);
+-
+-PhoshWWanMMExtraState phosh_wwan_mm_get_line           (PhoshWWanMM  *self,
+-                                                        guint         index,
+-                                                        guint        *quality,
+-                                                        const char  **access_tec,
+-                                                        const char  **operator_name,
+-                                                        gboolean     *roaming);
++guint                 phosh_wwan_mm_get_n_extra_modems (PhoshWWanMM *self);
++PhoshWWanMMExtraState phosh_wwan_mm_get_extra_modem    (PhoshWWanMM *self,
++                                                        guint        index,
++                                                        guint       *quality,
++                                                        const char **access_tec,
++                                                        const char **operator_name);
++
++PhoshWWanMMExtraState phosh_wwan_mm_get_line           (PhoshWWanMM *self,
++                                                        guint        index,
++                                                        guint       *quality,
++                                                        const char **access_tec,
++                                                        const char **operator_name,
++                                                        gboolean    *roaming);
+
+ G_END_DECLS
+diff --git a/src/wwan/wwan-manager.c b/src/wwan/wwan-manager.c
+index 763b578bd79f3575ffcfcdfbc866f7a391f5fb9e..758a0a3a6ebf53087cbf979575dfaab814a6e693 100644
+--- a/src/wwan/wwan-manager.c
++++ b/src/wwan/wwan-manager.c
+@@ -53,13 +53,13 @@ typedef struct _PhoshWWanManagerPrivate {
+   gboolean            has_data;
+   char               *last_uuid;
+
+-  GPtrArray          *watched;
++  GPtrArray *watched;
+   NMActiveConnection *data_connection;
+-  gboolean            device_known;
+-  char               *active_udi;
+-  char               *active_port;
+-  guint               nm_properties;
+-  guint               validate_idle;
++  gboolean   device_known;
++  char      *active_udi;
++  char      *active_port;
++  guint      nm_properties;
++  guint      validate_idle;
+ } PhoshWWanManagerPrivate;
+
+ G_DEFINE_TYPE_WITH_PRIVATE (PhoshWWanManager, phosh_wwan_manager, G_TYPE_OBJECT);
+@@ -367,7 +367,8 @@ read_active_device (NMClient *client, NMDevice **device)
+     if (!bound || bound->len != 1)
+       return FALSE;
+     active = g_ptr_array_index (bound, 0);
+-    if (!NM_IS_DEVICE_MODEM (active) || nm_device_get_device_type (active) != NM_DEVICE_TYPE_MODEM ||
++    if (!NM_IS_DEVICE_MODEM (active) ||
++        nm_device_get_device_type (active) != NM_DEVICE_TYPE_MODEM ||
+         !nm_device_get_managed (active) ||
+         nm_device_get_state (active) != NM_DEVICE_STATE_ACTIVATED ||
+         nm_device_get_active_connection (active) != conn ||
+@@ -445,7 +446,7 @@ update_active_device (PhoshWWanManager *self)
+ }
+
+
+-#if NM_CHECK_VERSION(1,22,0)
++#if NM_CHECK_VERSION (1,22,0)
+ typedef struct {
+   const char *name;
+   const char *type;
+@@ -627,7 +628,7 @@ on_nm_client_ready (GObject *obj, GAsyncResult *res, gpointer data)
+
+   priv->nmclient = g_object_ref (nmclient);
+   priv->watched = g_ptr_array_new_with_free_func (g_object_unref);
+-#if NM_CHECK_VERSION(1,22,0)
++#if NM_CHECK_VERSION (1,22,0)
+   priv->nm_properties =
+     g_dbus_connection_signal_subscribe (nm_client_get_dbus_connection (nmclient),
+                                         NM_DBUS_SERVICE, "org.freedesktop.DBus.Properties",
+@@ -686,7 +687,7 @@ phosh_wwan_manager_dispose (GObject *object)
+
+   g_clear_object (&priv->active);
+
+-#if NM_CHECK_VERSION(1,22,0)
++#if NM_CHECK_VERSION (1,22,0)
+   if (priv->nm_properties) {
+     g_dbus_connection_signal_unsubscribe (nm_client_get_dbus_connection (priv->nmclient),
+                                           priv->nm_properties);
+@@ -819,9 +820,9 @@ phosh_wwan_manager_set_enabled (PhoshWWanManager *self, gboolean enabled)
+  *   (both strings %NULL), %FALSE if unresolved.
+  */
+ gboolean
+-phosh_wwan_manager_get_active_device (PhoshWWanManager  *self,
+-                                       const char       **udi,
+-                                       const char       **port)
++phosh_wwan_manager_get_active_device (PhoshWWanManager *self,
++                                      const char      **udi,
++                                      const char      **port)
+ {
+   PhoshWWanManagerPrivate *priv;
+
+diff --git a/tests/test-ofono-strength.c b/tests/test-ofono-strength.c
+index 7980d1cd2b5c4114d02422d88a293b23edca04a9..741e754b363ed80fa603a54c67225965c1a5187b 100644
+--- a/tests/test-ofono-strength.c
++++ b/tests/test-ofono-strength.c
+@@ -18,7 +18,8 @@ on_modems (PhoshDBusOfonoManager *manager, GDBusMethodInvocation *invocation, gp
+
+   g_variant_builder_init (&modems, G_VARIANT_TYPE ("a(oa{sv})"));
+   g_variant_builder_add (&modems, "(oa{sv})", MODEM_PATH, NULL);
+-  phosh_dbus_ofono_manager_complete_get_modems (manager, invocation, g_variant_builder_end (&modems));
++  phosh_dbus_ofono_manager_complete_get_modems (manager, invocation,
++                                                g_variant_builder_end (&modems));
+
+   return TRUE;
+ }
+@@ -31,7 +32,8 @@ on_card (PhoshDBusOfonoSimManager *card, GDBusMethodInvocation *invocation, gpoi
+
+   g_variant_builder_init (&props, G_VARIANT_TYPE_VARDICT);
+   g_variant_builder_add (&props, "{sv}", "Present", g_variant_new_boolean (TRUE));
+-  phosh_dbus_ofono_sim_manager_complete_get_properties (card, invocation, g_variant_builder_end (&props));
++  phosh_dbus_ofono_sim_manager_complete_get_properties (card, invocation,
++                                                        g_variant_builder_end (&props));
+
+   return TRUE;
+ }
+@@ -39,8 +41,8 @@ on_card (PhoshDBusOfonoSimManager *card, GDBusMethodInvocation *invocation, gpoi
+
+ static gboolean
+ on_network (PhoshDBusOfonoNetworkRegistration *net,
+-            GDBusMethodInvocation            *invocation,
+-            gpointer                          user_data)
++            GDBusMethodInvocation             *invocation,
++            gpointer                           user_data)
+ {
+   GVariantBuilder props;
+
+@@ -48,7 +50,7 @@ on_network (PhoshDBusOfonoNetworkRegistration *net,
+   g_variant_builder_add (&props, "{sv}", "Strength", g_variant_new_byte (42));
+   g_variant_builder_add (&props, "{sv}", "Name", g_variant_new_string ("Initial"));
+   phosh_dbus_ofono_network_registration_complete_get_properties (net, invocation,
+-                                                                  g_variant_builder_end (&props));
++                                                                 g_variant_builder_end (&props));
+
+   return TRUE;
+ }
+@@ -86,7 +88,8 @@ send_quality (PhoshDBusOfonoNetworkRegistration *net, PhoshWWan *radio, GVariant
+   /* A second signal from the same object acknowledges even unchanged values. */
+   const char *marker = g_strcmp0 (phosh_wwan_get_operator (radio), "Blue") == 0 ? "Green" : "Blue";
+   g_autoptr (GVariant) strength = g_variant_ref_sink (g_variant_new_variant (value));
+-  g_autoptr (GVariant) name = g_variant_ref_sink (g_variant_new_variant (g_variant_new_string (marker)));
++  g_autoptr (GVariant) name =
++    g_variant_ref_sink (g_variant_new_variant (g_variant_new_string (marker)));
+
+   phosh_dbus_ofono_network_registration_emit_property_changed (net, "Strength", strength);
+   phosh_dbus_ofono_network_registration_emit_property_changed (net, "Name", name);
+diff --git a/tests/test-wwan-lines.c b/tests/test-wwan-lines.c
+index 77688ac8446c7ec81c4abf39c718bc281813614b..ffee333d69444c415cd6df9ff2b5d9b979528d60 100644
+--- a/tests/test-wwan-lines.c
++++ b/tests/test-wwan-lines.c
+@@ -10,7 +10,7 @@
+ #include "wwan/wwan-manager.h"
+
+ typedef struct {
+-  PhoshWWanManager parent;
++  PhoshWWanManager   parent;
+   guint count;
+   PhoshWWanLineState states[2];
+   guint visiting;
+@@ -21,8 +21,8 @@ typedef TestRadioClass TestRichClass;
+
+ static void basic_iface (PhoshWWanInterface *iface);
+ static void rich_iface (PhoshWWanLinesInterface *iface);
+-GType test_radio_get_type (void);
+-GType test_rich_get_type (void);
++GType       test_radio_get_type (void);
++GType       test_rich_get_type (void);
+
+ G_DEFINE_TYPE_WITH_CODE (TestRadio, test_radio, PHOSH_TYPE_WWAN_MANAGER,
+                          G_IMPLEMENT_INTERFACE (PHOSH_TYPE_WWAN, basic_iface))
+@@ -157,12 +157,12 @@ extra_count (PhoshWWanLines *provider)
+
+
+ static PhoshWWanLineState
+-test_line (PhoshWWanLines  *provider,
+-           guint            index,
+-           guint           *quality,
+-           const char     **access,
+-           const char     **operator_name,
+-           gboolean        *roaming)
++test_line (PhoshWWanLines *provider,
++           guint           index,
++           guint          *quality,
++           const char    **access,
++           const char    **operator_name,
++           gboolean       *roaming)
+ {
+   TestRadio *radio = (TestRadio *) provider;
+   PhoshWWanLineState state;
+@@ -322,15 +322,15 @@ test_signal (void)
+
+
+ typedef struct {
+-  TestRich           parent;
++  TestRich parent;
+   PhoshWWanDataState data;
+-  guint              index;
++  guint    index;
+ } TestData;
+
+ typedef TestRichClass TestDataClass;
+
+ static void data_iface (PhoshWWanLinesInterface *iface);
+-GType test_data_get_type (void);
++GType       test_data_get_type (void);
+
+ G_DEFINE_TYPE_WITH_CODE (TestData, test_data, test_rich_get_type (),
+                          G_IMPLEMENT_INTERFACE (PHOSH_TYPE_WWAN_LINES, data_iface))

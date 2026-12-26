@@ -1,0 +1,73 @@
+diff --git a/plugins/provider/tests/test-sip.c b/plugins/provider/tests/test-sip.c
+--- a/plugins/provider/tests/test-sip.c
++++ b/plugins/provider/tests/test-sip.c
+@@ -257,6 +257,31 @@
+ }
+
+
++static void
++on_early_answer (CallsOrigin *origin,
++                 CallsCall   *call,
++                 gpointer     user_data)
++{
++  gboolean accept = GPOINTER_TO_INT (user_data);
++
++  g_assert_cmpint (calls_call_get_state (call), ==, CALLS_CALL_STATE_INCOMING);
++  g_object_ref (call);
++  if (accept)
++    g_signal_connect (call, "state-changed", G_CALLBACK (on_state_changed_cb), user_data);
++  else
++    g_signal_connect (call, "notify::state", G_CALLBACK (on_autoreject_state_changed), NULL);
++
++  /* call-added runs before the state event carrying the remote offer.
++   * Another answer must coalesce, and a rejection must cancel it. */
++  calls_call_answer (call);
++  g_assert_cmpint (calls_call_get_state (call), ==, CALLS_CALL_STATE_INCOMING);
++  if (accept)
++    calls_call_answer (call);
++  else
++    calls_call_hang_up (call);
++}
++
++
+ static gboolean
+ on_outgoing_call_cb (CallsOrigin *origin,
+                      CallsCall   *call,
+@@ -282,6 +307,7 @@
+   g_autofree gchar *address_alice = NULL;
+   g_autofree gchar *address_bob = NULL;
+   gulong handler_alice, handler_bob;
++  gboolean early = GPOINTER_TO_INT (user_data);
+
+   g_object_get (fixture->origin_alice,
+                 "local-port", &local_port_alice,
+@@ -302,7 +328,8 @@
+   handler_alice =
+     g_signal_connect (fixture->origin_alice,
+                       "call-added",
+-                      G_CALLBACK (on_incoming_call_autoreject_cb),
++                      early ? G_CALLBACK (on_early_answer)
++                            : G_CALLBACK (on_incoming_call_autoreject_cb),
+                       NULL);
+
+   calls_origin_dial (CALLS_ORIGIN (fixture->origin_bob), address_alice);
+@@ -328,7 +355,8 @@
+   handler_bob =
+     g_signal_connect (fixture->origin_bob,
+                       "call-added",
+-                      G_CALLBACK (on_incoming_call_autoaccept_cb),
++                      early ? G_CALLBACK (on_early_answer)
++                            : G_CALLBACK (on_incoming_call_autoaccept_cb),
+                       GINT_TO_POINTER (TRUE));
+
+   calls_origin_dial (CALLS_ORIGIN (fixture->origin_alice), address_bob);
+@@ -465,6 +493,9 @@
+   g_test_add ("/Calls/SIP/calls_direct_call", SipFixture, NULL,
+               setup_sip_origins, test_sip_call_direct_calls, tear_down_sip_origins);
+
++  g_test_add ("/Calls/SIP/calls_early_answer", SipFixture, GINT_TO_POINTER (TRUE),
++              setup_sip_origins, test_sip_call_direct_calls, tear_down_sip_origins);
++
+   ret = g_test_run ();
+
+   gst_deinit ();

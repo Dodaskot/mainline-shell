@@ -1,0 +1,653 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 00:22:03 +0100
+Subject: [PATCH] tests: run the prompt and the missed-call reminder through
+ notifications
+
+The real application with a stand-in notification server, a stand-in audio
+daemon and a stand-in modem call on a private bus: the prompt of a ';'
+sequence and its button send the keys with SendDtmf, a hang up withdraws it;
+the reminder comes after the delay and "Call back" dials and ends it.
+---
+ tests/e2e-app.h         | 267 +++++++++++++++++++++++++++++++++
+ tests/meson.build       |  24 +++
+ tests/test-e2e-notify.c | 321 ++++++++++++++++++++++++++++++++++++++++
+ 3 files changed, 612 insertions(+)
+ create mode 100644 tests/e2e-app.h
+ create mode 100644 tests/test-e2e-notify.c
+
+diff --git a/tests/e2e-app.h b/tests/e2e-app.h
+new file mode 100644
+index 0000000..1b899c0
+--- /dev/null
++++ b/tests/e2e-app.h
+@@ -0,0 +1,267 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * What the tests share that run the whole application on a private session
++ * bus: stand-in audio and feedback daemons, and ways to wait for and find widgets.
++ */
++
++#pragma once
++
++#include "calls-application.h"
++#include "calls-manager.h"
++
++#include <gtk/gtk.h>
++
++#define WAIT_UNTIL(cond, seconds)                                        \
++  G_STMT_START {                                                         \
++    gint64 limit_ = g_get_monotonic_time () + (gint64) (seconds) * G_TIME_SPAN_SECOND; \
++    while (!(cond)) {                                                    \
++      g_assert_cmpint (g_get_monotonic_time (), <, limit_);             \
++      g_main_context_iteration (NULL, FALSE);                            \
++      g_usleep (2000);                                                   \
++    }                                                                    \
++  } G_STMT_END
++
++
++/* Let the application work for a while in which something must not happen. */
++G_GNUC_UNUSED static void
++e2e_pump (double seconds)
++{
++  gint64 until = g_get_monotonic_time () + (gint64) (seconds * G_TIME_SPAN_SECOND);
++
++  while (g_get_monotonic_time () < until) {
++    g_main_context_iteration (NULL, FALSE);
++    g_usleep (2000);
++  }
++}
++
++
++G_GNUC_UNUSED static void
++e2e_own_name (GDBusConnection *bus, const char *name)
++{
++  g_autoptr (GError) error = NULL;
++  g_autoptr (GVariant) owned =
++    g_dbus_connection_call_sync (bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
++                                 "org.freedesktop.DBus", "RequestName",
++                                 g_variant_new ("(su)", name, 4u),
++                                 G_VARIANT_TYPE ("(u)"), 0, -1, NULL, &error);
++
++  g_assert_no_error (error);
++}
++
++
++static void
++e2e_on_audio_call (GDBusConnection *c, const char *sender, const char *path, const char *iface,
++                   const char *method, GVariant *params, GDBusMethodInvocation *inv, gpointer data)
++{
++  g_dbus_method_invocation_return_value (inv, g_variant_new ("(b)", TRUE));
++}
++
++
++static void
++e2e_on_feedback_call (GDBusConnection *c, const char *sender, const char *path, const char *iface,
++                      const char *method, GVariant *params, GDBusMethodInvocation *inv, gpointer data)
++{
++  static guint32 id;
++
++  g_dbus_method_invocation_return_value (inv, g_str_equal (method, "TriggerFeedback") ?
++                                         g_variant_new ("(u)", ++id) : NULL);
++}
++
++
++static GVariant *
++e2e_on_feedback_property (GDBusConnection *c, const char *sender, const char *path,
++                          const char *iface, const char *name, GError **error, gpointer data)
++{
++  return g_variant_new_string ("full");
++}
++
++
++static void
++e2e_export (GDBusConnection *bus, const char *name, const char *path, const char *xml,
++            const GDBusInterfaceVTable *table)
++{
++  g_autoptr (GError) error = NULL;
++  g_autoptr (GDBusNodeInfo) node = g_dbus_node_info_new_for_xml (xml, &error);
++
++  g_assert_no_error (error);
++  g_assert_cmpuint (g_dbus_connection_register_object (bus, path, node->interfaces[0], table,
++                                                       NULL, NULL, &error), >, 0);
++  e2e_own_name (bus, name);
++}
++
++
++static gpointer
++e2e_daemons (gpointer ready)
++{
++  static const char audio_xml[] =
++    "<node><interface name='org.mobian_project.CallAudio'>"
++    "<method name='SelectMode'><arg type='u' direction='in'/><arg type='b' direction='out'/></method>"
++    "<method name='EnableSpeaker'><arg type='b' direction='in'/><arg type='b' direction='out'/></method>"
++    "<method name='MuteMic'><arg type='b' direction='in'/><arg type='b' direction='out'/></method>"
++    "</interface></node>";
++  static const char feedback_xml[] =
++    "<node><interface name='org.sigxcpu.Feedback'>"
++    "<method name='TriggerFeedback'><arg type='s' direction='in'/><arg type='s' direction='in'/>"
++    "<arg type='a{sv}' direction='in'/><arg type='i' direction='in'/>"
++    "<arg type='u' direction='out'/></method>"
++    "<method name='EndFeedback'><arg type='u' direction='in'/></method>"
++    "<property name='Profile' type='s' access='read'/>"
++    "<signal name='FeedbackEnded'><arg type='u'/><arg type='u'/></signal>"
++    "</interface></node>";
++  static const GDBusInterfaceVTable audio = { .method_call = e2e_on_audio_call };
++  static const GDBusInterfaceVTable feedback = {
++    .method_call = e2e_on_feedback_call,
++    .get_property = e2e_on_feedback_property,
++  };
++  g_autoptr (GMainContext) context = g_main_context_new ();
++  g_autoptr (GMainLoop) loop = g_main_loop_new (context, FALSE);
++  g_autoptr (GDBusConnection) bus = NULL;
++  g_autoptr (GError) error = NULL;
++
++  g_main_context_push_thread_default (context);
++  bus = g_dbus_connection_new_for_address_sync (g_getenv ("DBUS_SESSION_BUS_ADDRESS"),
++                                                G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT |
++                                                G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION,
++                                                NULL, NULL, &error);
++  g_assert_no_error (error);
++  e2e_export (bus, "org.mobian_project.CallAudio", "/org/mobian_project/CallAudio", audio_xml, &audio);
++  e2e_export (bus, "org.sigxcpu.Feedback", "/org/sigxcpu/Feedback", feedback_xml, &feedback);
++  g_async_queue_push (ready, GINT_TO_POINTER (TRUE));
++  g_async_queue_unref (ready);
++  g_main_loop_run (loop);
++  return NULL;
++}
++
++
++/* The audio daemon switches modes for a call, the feedback daemon rings. The
++ * application waits for their first answers, so they need a thread. */
++G_GNUC_UNUSED static void
++e2e_start_daemons (void)
++{
++  g_autoptr (GAsyncQueue) ready = g_async_queue_new ();
++  g_autoptr (GThread) thread = g_thread_new ("daemons", e2e_daemons, g_async_queue_ref (ready));
++
++  g_async_queue_pop (ready);
++}
++
++
++typedef gboolean (*E2eMatch) (GtkWidget *widget, gconstpointer data);
++
++static GtkWidget *
++e2e_find_below (GtkWidget *w, E2eMatch match, gconstpointer data)
++{
++  if (match (w, data))
++    return w;
++  for (GtkWidget *c = gtk_widget_get_first_child (w); c; c = gtk_widget_get_next_sibling (c)) {
++    GtkWidget *found = e2e_find_below (c, match, data);
++
++    if (found)
++      return found;
++  }
++  return NULL;
++}
++
++
++/* The first match in any window. Dialogs are part of their window. */
++G_GNUC_UNUSED static GtkWidget *
++e2e_find (E2eMatch match, gconstpointer data)
++{
++  GListModel *windows = gtk_window_get_toplevels ();
++
++  for (guint i = 0; i < g_list_model_get_n_items (windows); i++) {
++    g_autoptr (GtkWidget) w = g_list_model_get_item (windows, i);
++    GtkWidget *found = e2e_find_below (w, match, data);
++
++    if (found)
++      return found;
++  }
++  return NULL;
++}
++
++
++/* How many calls to this number are being made now. */
++G_GNUC_UNUSED static guint
++e2e_calls_to (const char *number)
++{
++  g_autoptr (GList) calls = calls_manager_get_calls (calls_manager_get_default ());
++  guint n = 0;
++
++  for (GList *i = calls; i; i = i->next) {
++    g_autoptr (CallsCall) call = NULL;
++
++    g_object_get (i->data, "call", &call, NULL);
++    n += !calls_call_get_inbound (call) && g_strcmp0 (calls_call_get_id (call), number) == 0 &&
++         calls_call_get_state (call) != CALLS_CALL_STATE_DISCONNECTED;
++  }
++  return n;
++}
++
++
++G_GNUC_UNUSED static void
++e2e_hang_up_all (void)
++{
++  g_autoptr (GList) calls = calls_manager_get_calls (calls_manager_get_default ());
++
++  for (GList *i = calls; i; i = i->next) {
++    g_autoptr (CallsCall) call = NULL;
++
++    g_object_get (i->data, "call", &call, NULL);
++    if (calls_call_get_state (call) != CALLS_CALL_STATE_DISCONNECTED)
++      calls_call_hang_up (call);
++  }
++  WAIT_UNTIL (({ g_autoptr (GList) left = calls_manager_get_calls (calls_manager_get_default ());
++                 left == NULL; }), 10);
++}
++
++
++static struct {
++  void (*scenario) (GApplication *app);
++} e2e;
++
++
++static gboolean
++e2e_when_ready (gpointer app)
++{
++  if (g_list_model_get_n_items (calls_manager_get_origins (calls_manager_get_default ())) == 0)
++    return G_SOURCE_CONTINUE;
++  e2e.scenario (app);
++  g_application_quit (app);
++  return G_SOURCE_REMOVE;
++}
++
++
++/* Runs the application with the dummy provider until @scenario returns. */
++G_GNUC_UNUSED static void
++e2e_run (void (*scenario) (GApplication *app))
++{
++  g_autoptr (GSettings) settings = g_settings_new ("org.gnome.Calls");
++  const char *plugins[] = { "dummy", NULL };
++  char *args[] = { "test", NULL };
++  g_autoptr (CallsApplication) app = NULL;
++
++  g_assert_true (g_setenv ("CALLS_RECORD_DIR", g_get_user_data_dir (), TRUE));
++  g_assert_cmpint (g_mkdir_with_parents (g_get_user_data_dir (), 0700), ==, 0);
++  g_assert_true (g_settings_set_strv (settings, "autoload-plugins", plugins));
++  app = calls_application_new ();
++  e2e.scenario = scenario;
++  g_timeout_add (100, e2e_when_ready, app);
++  g_assert_cmpint (g_application_run (G_APPLICATION (app), 1, args), ==, 0);
++}
++
++
++/* Before g_test_init: the private bus stands in for the system bus, too. */
++G_GNUC_UNUSED static void
++e2e_init (int *argc, char ***argv)
++{
++  const char *const *system_dirs = g_get_system_data_dirs ();
++  g_autoptr (GPtrArray) dirs = g_ptr_array_new_with_free_func (g_free);
++
++  for (guint i = 0; system_dirs[i]; i++)
++    g_ptr_array_add (dirs, g_build_filename (system_dirs[i], "mime", NULL));
++  g_ptr_array_add (dirs, NULL);
++  g_content_type_set_mime_dirs ((const char *const *) dirs->pdata);
++
++  g_assert_true (g_setenv ("DBUS_SYSTEM_BUS_ADDRESS", g_getenv ("DBUS_SESSION_BUS_ADDRESS"), TRUE));
++  g_assert_true (g_setenv ("GNOTIFICATION_BACKEND", "freedesktop", TRUE));
++  g_test_init (argc, argv, G_TEST_OPTION_ISOLATE_DIRS, NULL);
++}
+diff --git a/tests/meson.build b/tests/meson.build
+index 326bae1..8832926 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -242,6 +242,30 @@ accent_test = executable(
+ )
+ test('accent', accent_test, env: test_env, depends: [compiled])
+ 
++e2e_notify = executable(
++  'e2e-notify',
++  'test-e2e-notify.c',
++  '../plugins/provider/mm/calls-mm-call.c',
++  calls_resources,
++  c_args: ['-DFOR_TESTING'],
++  link_args: test_link_args,
++  pie: true,
++  link_with: [calls_vala, libcalls],
++  dependencies: calls_deps + mm_deps,
++  include_directories: [
++    calls_includes,
++    include_directories('../plugins/provider/mm'),
++  ],
++)
++test(
++  'e2e-notify',
++  find_program('dbus-run-session'),
++  args: e2e_notify.full_path(),
++  env: test_env,
++  depends: [e2e_notify, compiled],
++  timeout: 300,
++)
++
+ mm_call_test = executable(
+   'mm-call',
+   'test-mm-call.c',
+diff --git a/tests/test-e2e-notify.c b/tests/test-e2e-notify.c
+new file mode 100644
+index 0000000..4361fc5
+--- /dev/null
++++ b/tests/test-e2e-notify.c
+@@ -0,0 +1,321 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * The notification paths of two features, through the real application on a
++ * private session bus with a stand-in notification server:
++ *  - a ';' in the dialled string: the prompt appears, its button sends the
++ *    remaining keys to the (stand-in) modem call with SendDtmf, hanging up
++ *    withdraws the prompt and sends nothing;
++ *  - a missed call: the reminder comes after the set delay, the "Call back"
++ *    button of the notification dials the number and ends the reminders.
++ */
++
++#include "e2e-app.h"
++#include "calls-mm-call.h"
++#include "calls-origin.h"
++#include "calls-post-dial.h"
++#include "calls-ui-call-data.h"
++
++#include <signal.h>
++#include <string.h>
++#include <unistd.h>
++
++#define CALL_PATH "/org/gnome/Calls/Test"
++#define CALL_IFACE "org.freedesktop.ModemManager1.Call"
++
++typedef struct {
++  guint32  id;
++  char    *summary;
++  char    *body;
++  char   **actions;    /* key, label, key, label … */
++} Shown;
++
++static struct {
++  GDBusConnection *bus;
++  GPtrArray       *shown;     /* every Notify */
++  GArray          *closed;    /* ids given to CloseNotification */
++  GString         *tones;     /* SendDtmf of the stand-in modem */
++  guint32          next_id;
++} server;
++
++
++static void
++shown_free (Shown *s)
++{
++  g_free (s->summary);
++  g_free (s->body);
++  g_strfreev (s->actions);
++  g_free (s);
++}
++
++
++static void
++on_server_call (GDBusConnection *c, const char *sender, const char *path, const char *iface,
++                const char *method, GVariant *params, GDBusMethodInvocation *inv, gpointer data)
++{
++  if (g_str_equal (method, "Notify")) {
++    Shown *s = g_new0 (Shown, 1);
++    guint32 replaces;
++
++    g_variant_get_child (params, 1, "u", &replaces);
++    g_variant_get_child (params, 3, "s", &s->summary);
++    g_variant_get_child (params, 4, "s", &s->body);
++    g_variant_get_child (params, 5, "^as", &s->actions);
++    s->id = replaces ? replaces : ++server.next_id;
++    g_ptr_array_add (server.shown, s);
++    g_dbus_method_invocation_return_value (inv, g_variant_new ("(u)", s->id));
++  } else if (g_str_equal (method, "CloseNotification")) {
++    guint32 id;
++
++    g_variant_get (params, "(u)", &id);
++    g_array_append_val (server.closed, id);
++    g_dbus_method_invocation_return_value (inv, NULL);
++  } else if (g_str_equal (method, "GetCapabilities")) {
++    const char *caps[] = { "body", "actions", "persistence", NULL };
++
++    g_dbus_method_invocation_return_value (inv, g_variant_new ("(^as)", caps));
++  } else {
++    g_dbus_method_invocation_return_value (inv, g_variant_new ("(ssss)", "stand-in", "a22x",
++                                                               "1", "1.2"));
++  }
++}
++
++
++static const char notifications_xml[] =
++  "<node><interface name='org.freedesktop.Notifications'>"
++  "<method name='Notify'><arg type='s' direction='in'/><arg type='u' direction='in'/>"
++  "<arg type='s' direction='in'/><arg type='s' direction='in'/><arg type='s' direction='in'/>"
++  "<arg type='as' direction='in'/><arg type='a{sv}' direction='in'/><arg type='i' direction='in'/>"
++  "<arg type='u' direction='out'/></method>"
++  "<method name='CloseNotification'><arg type='u' direction='in'/></method>"
++  "<method name='GetCapabilities'><arg type='as' direction='out'/></method>"
++  "<method name='GetServerInformation'><arg type='s' direction='out'/><arg type='s' direction='out'/>"
++  "<arg type='s' direction='out'/><arg type='s' direction='out'/></method>"
++  "<signal name='ActionInvoked'><arg type='u'/><arg type='s'/></signal>"
++  "<signal name='NotificationClosed'><arg type='u'/><arg type='u'/></signal>"
++  "</interface>"
++  "<interface name='" CALL_IFACE "'>"
++  "<method name='SendDtmf'><arg type='s' direction='in'/></method>"
++  "</interface></node>";
++
++
++static void
++on_modem_call (GDBusConnection *c, const char *sender, const char *path, const char *iface,
++               const char *method, GVariant *params, GDBusMethodInvocation *inv, gpointer data)
++{
++  const char *tone;
++
++  g_variant_get (params, "(&s)", &tone);
++  g_string_append (server.tones, tone);
++  g_dbus_method_invocation_return_value (inv, NULL);
++}
++
++
++static void
++start_server (void)
++{
++  static const GDBusInterfaceVTable notify = { .method_call = on_server_call };
++  static const GDBusInterfaceVTable modem = { .method_call = on_modem_call };
++  g_autoptr (GError) error = NULL;
++  g_autoptr (GDBusNodeInfo) node = g_dbus_node_info_new_for_xml (notifications_xml, &error);
++
++  g_assert_no_error (error);
++  server.bus = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, &error);
++  g_assert_no_error (error);
++  server.shown = g_ptr_array_new_with_free_func ((GDestroyNotify) shown_free);
++  server.closed = g_array_new (FALSE, FALSE, sizeof (guint32));
++  server.tones = g_string_new (NULL);
++  g_assert_cmpuint (g_dbus_connection_register_object (server.bus, "/org/freedesktop/Notifications",
++                                                       node->interfaces[0], &notify,
++                                                       NULL, NULL, &error), >, 0);
++  g_assert_cmpuint (g_dbus_connection_register_object (server.bus, CALL_PATH, node->interfaces[1],
++                                                       &modem, NULL, NULL, &error), >, 0);
++  e2e_own_name (server.bus, "org.freedesktop.Notifications");
++  e2e_start_daemons ();
++}
++
++
++static Shown *
++find_shown (const char *summary, guint from)
++{
++  for (guint i = from; i < server.shown->len; i++) {
++    Shown *s = g_ptr_array_index (server.shown, i);
++
++    if (g_str_equal (s->summary, summary))
++      return s;
++  }
++  return NULL;
++}
++
++
++/* Press the notification button with this label, as the notification area does. */
++static void
++press (Shown *s, const char *label)
++{
++  for (guint i = 0; s->actions && s->actions[i] && s->actions[i + 1]; i += 2) {
++    if (g_str_equal (s->actions[i + 1], label)) {
++      g_assert_true (g_dbus_connection_emit_signal (server.bus, NULL,
++                                                    "/org/freedesktop/Notifications",
++                                                    "org.freedesktop.Notifications", "ActionInvoked",
++                                                    g_variant_new ("(us)", s->id, s->actions[i]),
++                                                    NULL));
++      return;
++    }
++  }
++  g_error ("no button %s", label);
++}
++
++
++static CallsMMCall *
++modem_call (const char *number)
++{
++  g_autoptr (GError) error = NULL;
++  MMCall *proxy = g_initable_new (MM_TYPE_CALL, NULL, &error,
++                                  "g-connection", server.bus,
++                                  "g-name", g_dbus_connection_get_unique_name (server.bus),
++                                  "g-object-path", CALL_PATH,
++                                  "g-interface-name", CALL_IFACE,
++                                  "g-flags", G_DBUS_PROXY_FLAGS_DO_NOT_LOAD_PROPERTIES, NULL);
++  CallsMMCall *call;
++
++  g_assert_no_error (error);
++  g_dbus_proxy_set_cached_property (G_DBUS_PROXY (proxy), "Number", g_variant_new_string (number));
++  g_dbus_proxy_set_cached_property (G_DBUS_PROXY (proxy), "State",
++                                    g_variant_new_int32 (MM_CALL_STATE_ACTIVE));
++  g_dbus_proxy_set_cached_property (G_DBUS_PROXY (proxy), "Direction",
++                                    g_variant_new_int32 (MM_CALL_DIRECTION_OUTGOING));
++  call = calls_mm_call_new (proxy);
++  g_object_unref (proxy);
++  return call;
++}
++
++
++static CallsOrigin *
++first_origin (void)
++{
++  g_autoptr (CallsOrigin) origin =
++    g_list_model_get_item (calls_manager_get_origins (calls_manager_get_default ()), 0);
++
++  g_assert_nonnull (origin);
++  return origin;   /* the manager keeps it */
++}
++
++
++static void
++check_prompt (void)
++{
++  CallsOrigin *origin = first_origin ();
++  g_autoptr (CallsMMCall) call = NULL;
++  g_autoptr (CallsMMCall) other = NULL;
++  Shown *s;
++  guint seen;
++
++  /* What the dial pad does for "+4930555;34"; the call appears in the modem. */
++  calls_post_dial_expect ("+4930555", ";34");
++  call = modem_call ("+4930555");
++  g_signal_emit_by_name (origin, "call-added", call);
++
++  WAIT_UNTIL ((s = find_shown ("Waiting to send tones", 0)), 10);
++  g_assert_nonnull (strstr (s->body, "34"));
++  g_assert_cmpstr (server.tones->str, ==, "");   /* nothing before the button */
++
++  press (s, "Send");
++  WAIT_UNTIL (server.tones->len == 2, 10);
++  g_assert_cmpstr (server.tones->str, ==, "34");
++  WAIT_UNTIL (server.closed->len >= 1, 5);        /* the prompt is withdrawn */
++  calls_call_set_state (CALLS_CALL (call), CALLS_CALL_STATE_DISCONNECTED);
++  g_signal_emit_by_name (origin, "call-removed", call, "");
++
++  /* a call that ends while it waits takes its prompt and its keys with it */
++  seen = server.shown->len;
++  g_string_truncate (server.tones, 0);
++  calls_post_dial_expect ("+4930666", ";78");
++  other = modem_call ("+4930666");
++  g_signal_emit_by_name (origin, "call-added", other);
++  WAIT_UNTIL (find_shown ("Waiting to send tones", seen), 10);
++  s = find_shown ("Waiting to send tones", seen);
++  e2e_pump (0.2);                                 /* the application learns the id */
++  calls_call_set_state (CALLS_CALL (other), CALLS_CALL_STATE_DISCONNECTED);
++  WAIT_UNTIL (server.closed->len >= 2, 5);
++  press (s, "Send");                              /* a late tap changes nothing */
++  e2e_pump (2);
++  g_assert_cmpstr (server.tones->str, ==, "");
++  g_signal_emit_by_name (origin, "call-removed", other, "");
++}
++
++
++static void
++check_reminder (void)
++{
++  g_autoptr (GSettings) settings = g_settings_new ("org.gnome.Calls");
++  Shown *missed, *reminder;
++  guint seen, n_missed;
++  g_autoptr (GList) calls = NULL;
++
++  g_settings_set_uint (settings, "missed-call-reminder-minutes", 1);
++  seen = server.shown->len;
++
++  /* the dummy provider rings on SIGUSR1, with the number 0987654321 */
++  g_assert_cmpint (kill (getpid (), SIGUSR1), ==, 0);
++  WAIT_UNTIL (({ g_autoptr (GList) l = calls_manager_get_calls (calls_manager_get_default ());
++                 l != NULL; }), 10);
++  calls = calls_manager_get_calls (calls_manager_get_default ());
++  g_assert_cmpuint (g_list_length (calls), ==, 1);
++  {
++    g_autoptr (CallsCall) incoming = NULL;
++
++    g_object_get (calls->data, "call", &incoming, NULL);
++    calls_call_hang_up (incoming);                 /* the caller gives up */
++  }
++  WAIT_UNTIL (find_shown ("Missed call", seen), 10);
++  missed = find_shown ("Missed call", seen);
++  n_missed = server.shown->len;
++  g_assert_nonnull (strstr (missed->body, "0987654321"));
++
++  /* nothing before the delay, the reminder after it, replacing the first */
++  WAIT_UNTIL (find_shown ("Reminder: missed call", n_missed), 75);
++  reminder = find_shown ("Reminder: missed call", n_missed);
++  g_assert_cmpuint (reminder->id, ==, missed->id);
++
++  /* "Call back" dials the number: no more reminders */
++  n_missed = server.shown->len;
++  press (reminder, "Call back");
++  WAIT_UNTIL (({ g_autoptr (GList) l = calls_manager_get_calls (calls_manager_get_default ());
++                 gboolean out = FALSE;
++
++                 for (GList *i = l; i; i = i->next) {
++                   g_autoptr (CallsCall) c = NULL;
++
++                   g_object_get (i->data, "call", &c, NULL);
++                   out |= !calls_call_get_inbound (c) &&
++                          g_str_has_suffix (calls_call_get_id (c), "0987654321");
++                 }
++                 out; }), 15);
++  e2e_pump (70);
++  g_assert_null (find_shown ("Reminder: missed call", n_missed));
++  g_settings_reset (settings, "missed-call-reminder-minutes");
++}
++
++
++static void
++scenario (GApplication *app)
++{
++  check_prompt ();
++  check_reminder ();
++}
++
++
++static void
++test_notifications (void)
++{
++  start_server ();
++  e2e_run (scenario);
++}
++
++
++int
++main (int argc, char **argv)
++{
++  e2e_init (&argc, &argv);
++  g_test_add_func ("/Calls/e2e/notifications", test_notifications);
++  return g_test_run ();
++}

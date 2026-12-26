@@ -1,0 +1,212 @@
+From d6f0453b1e5d3c429f68ab0f55ada37ddb589dd2 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Thu, 24 Dec 2026 21:57:53 +0100
+Subject: [PATCH] a22x: the emergency button also when the phone starts locked
+
+A phone locks before most of the shell is there. The page with the passcode looked
+for the action once, did not find it, and never had the button. The shell tells
+now when one of its actions comes, changes or goes, and the page follows it, also
+when Calls starts again.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/lockscreen.c           | 30 +++++++++++++++++++-----
+ src/shell.c                | 11 +++++++++
+ tests/test-lockscreen.c    | 47 ++++++++++++++++++++++++++++++++------
+ tests/testlib-full-shell.c |  3 +++
+ tests/testlib-full-shell.h |  1 +
+ 5 files changed, 79 insertions(+), 13 deletions(-)
+
+diff --git a/src/lockscreen.c b/src/lockscreen.c
+index d7d1308..7e7c65b 100644
+--- a/src/lockscreen.c
++++ b/src/lockscreen.c
+@@ -1061,12 +1061,27 @@ phosh_lockscreen_add_background (PhoshLockscreen *self)
+ }
+ 
+ 
++#define EMERGENCY_ACTION "emergency.toggle-menu"
++
+ /* It opens the menu, and only a number which is dialed there makes a call. */
+ static void
+ on_emergency_clicked (PhoshLockscreen *self)
+ {
+   g_action_group_activate_action (G_ACTION_GROUP (phosh_shell_get_default ()),
+-                                  "emergency.toggle-menu", NULL);
++                                  EMERGENCY_ACTION, NULL);
++}
++
++
++/* Only while Calls can take an emergency call */
++static void
++update_emergency_button (PhoshLockscreen *self)
++{
++  PhoshLockscreenPrivate *priv = phosh_lockscreen_get_instance_private (self);
++  GActionGroup *shell = G_ACTION_GROUP (phosh_shell_get_default ());
++
++  gtk_widget_set_visible (priv->btn_emergency,
++                          g_action_group_has_action (shell, EMERGENCY_ACTION) &&
++                          g_action_group_get_action_enabled (shell, EMERGENCY_ACTION));
+ }
+ 
+ 
+@@ -1079,7 +1094,6 @@ phosh_lockscreen_constructed (GObject *object)
+   const char *active;
+   PhoshNotifyManager *manager;
+   PhoshOskManager *osk_manager;
+-  GAction *emergency;
+   PhoshShell *shell;
+   g_autoptr (GSettings) plugin_settings = NULL;
+   g_auto (GStrv) plugins = NULL;
+@@ -1172,10 +1186,14 @@ phosh_lockscreen_constructed (GObject *object)
+                           priv->btn_keyboard, "sensitive",
+                           G_BINDING_SYNC_CREATE);
+ 
+-  /* Only while Calls can take an emergency call */
+-  emergency = g_action_map_lookup_action (G_ACTION_MAP (shell), "emergency.toggle-menu");
+-  if (emergency)
+-    g_object_bind_property (emergency, "enabled", priv->btn_emergency, "visible", G_BINDING_SYNC_CREATE);
++  /* The phone starts locked: this page is there before the action is. */
++  g_signal_connect_object (shell, "action-added::" EMERGENCY_ACTION,
++                           G_CALLBACK (update_emergency_button), self, G_CONNECT_SWAPPED);
++  g_signal_connect_object (shell, "action-enabled-changed::" EMERGENCY_ACTION,
++                           G_CALLBACK (update_emergency_button), self, G_CONNECT_SWAPPED);
++  g_signal_connect_object (shell, "action-removed::" EMERGENCY_ACTION,
++                           G_CALLBACK (update_emergency_button), self, G_CONNECT_SWAPPED);
++  update_emergency_button (self);
+ 
+   priv->lockscreen_settings = g_settings_new ("mobi.phosh.shell.lockscreen");
+   g_settings_bind (priv->lockscreen_settings, "shuffle-keypad",
+diff --git a/src/shell.c b/src/shell.c
+index 6e722eb..4a80515 100644
+--- a/src/shell.c
++++ b/src/shell.c
+@@ -1546,6 +1546,17 @@ phosh_shell_init (PhoshShell *self)
+   priv->style_manager = phosh_style_manager_new ();
+   priv->shell_state = PHOSH_STATE_SETTINGS;
+   priv->action_map = g_simple_action_group_new ();
++  /* Who looks at our actions has to hear of the later ones too. */
++  g_signal_connect_object (priv->action_map, "action-added",
++                           G_CALLBACK (g_action_group_action_added), self, G_CONNECT_SWAPPED);
++  g_signal_connect_object (priv->action_map, "action-removed",
++                           G_CALLBACK (g_action_group_action_removed), self, G_CONNECT_SWAPPED);
++  g_signal_connect_object (priv->action_map, "action-enabled-changed",
++                           G_CALLBACK (g_action_group_action_enabled_changed), self,
++                           G_CONNECT_SWAPPED);
++  g_signal_connect_object (priv->action_map, "action-state-changed",
++                           G_CALLBACK (g_action_group_action_state_changed), self,
++                           G_CONNECT_SWAPPED);
+   priv->settings = g_settings_new ("mobi.phosh.shell");
+ 
+   /* We bind this early since a wl_display_roundtrip () would make us miss
+diff --git a/tests/test-lockscreen.c b/tests/test-lockscreen.c
+index 6f265df..c8d4c1a 100644
+--- a/tests/test-lockscreen.c
++++ b/tests/test-lockscreen.c
+@@ -31,6 +31,14 @@ fixture_setup (Fixture *fixture, gconstpointer cfg)
+ }
+ 
+ 
++static void
++fixture_setup_locked (Fixture *fixture, gconstpointer cfg)
++{
++  fixture->base.start_locked = TRUE;
++  fixture_setup (fixture, cfg);
++}
++
++
+ static void
+ fixture_teardown (Fixture *fixture, gconstpointer unused)
+ {
+@@ -257,6 +265,19 @@ on_call (PhoshDBusEmergencyCalls *skel, GDBusMethodInvocation *invocation, const
+ }
+ 
+ 
++static void
++wait_for_button (Fixture *fixture, gboolean wanted)
++{
++  gboolean there = !wanted;
++
++  for (guint i = 0; i < 100 && there != wanted; i++) {
++    g_usleep (50000);
++    in_shell (fixture, look_for_button, &there);
++  }
++  g_assert_cmpint (there, ==, wanted);
++}
++
++
+ static void
+ test_phosh_lockscreen_emergency (Fixture *fixture, gconstpointer unused)
+ {
+@@ -272,8 +293,10 @@ test_phosh_lockscreen_emergency (Fixture *fixture, gconstpointer unused)
+   g_settings_set_boolean (settings, "enabled", TRUE);
+   g_assert_nonnull (g_async_queue_timeout_pop (fixture->base.queue, POP_TIMEOUT));
+   waiter = phosh_test_wait_for_shell_state_new (phosh_shell_get_default ());
+-  g_idle_add_once (lock_shell, fixture);
+-  g_assert_nonnull (g_async_queue_timeout_pop (fixture->base.queue, POP_TIMEOUT));
++  if (!fixture->base.start_locked) {
++    g_idle_add_once (lock_shell, fixture);
++    g_assert_nonnull (g_async_queue_timeout_pop (fixture->base.queue, POP_TIMEOUT));
++  }
+   phosh_test_wait_for_shell_state_wait (waiter, PHOSH_STATE_LOCKED, TRUE, WAIT_TIMEOUT);
+ 
+   /* Without Calls nobody could take the call. */
+@@ -283,11 +306,15 @@ test_phosh_lockscreen_emergency (Fixture *fixture, gconstpointer unused)
+   calls = phosh_test_emergency_calls_mock_new ();
+   g_signal_connect (calls->skel, "handle-call-emergency-contact", G_CALLBACK (on_call), called);
+   phosh_test_emergency_calls_mock_export (calls);
+-  for (guint i = 0; i < 100 && !there; i++) {
+-    g_usleep (50000);
+-    in_shell (fixture, look_for_button, &there);
+-  }
+-  g_assert_true (there);
++  wait_for_button (fixture, TRUE);
++
++  /* Calls goes and starts again, and this page stays all the time. */
++  phosh_test_emergency_calls_mock_dispose (calls);
++  wait_for_button (fixture, FALSE);
++  calls = phosh_test_emergency_calls_mock_new ();
++  g_signal_connect (calls->skel, "handle-call-emergency-contact", G_CALLBACK (on_call), called);
++  phosh_test_emergency_calls_mock_export (calls);
++  wait_for_button (fixture, TRUE);
+   g_usleep (300000);
+   in_shell (fixture, check_place, NULL);
+ 
+@@ -326,5 +353,11 @@ main (int argc, char *argv[])
+               fixture_setup,
+               test_phosh_lockscreen_emergency,
+               fixture_teardown);
++  g_test_add ("/phosh/lockscreen/emergency-start-locked",
++              Fixture,
++              cfg,
++              fixture_setup_locked,
++              test_phosh_lockscreen_emergency,
++              fixture_teardown);
+   return g_test_run ();
+ }
+diff --git a/tests/testlib-full-shell.c b/tests/testlib-full-shell.c
+index e8324b7..3253d7f 100644
+--- a/tests/testlib-full-shell.c
++++ b/tests/testlib-full-shell.c
+@@ -78,6 +78,9 @@ phosh_test_full_shell_thread (gpointer data)
+   shell = phosh_shell_new ();
+   phosh_shell_set_default (shell);
+   phosh_wall_clock_set_default (PHOSH_WALL_CLOCK (wall_clock));
++  /* As on a phone: before most of the shell is there */
++  if (fixture->start_locked)
++    phosh_shell_set_locked (shell, TRUE);
+ 
+   gtk_css_provider_load_from_resource (provider,
+                                        "/mobi/phosh/tests/screenshot-no-anim-overrides.css");
+diff --git a/tests/testlib-full-shell.h b/tests/testlib-full-shell.h
+index af01dcf..e657fcb 100644
+--- a/tests/testlib-full-shell.h
++++ b/tests/testlib-full-shell.h
+@@ -17,6 +17,7 @@ typedef struct _PhoshTestFullShellFixture {
+   GTestDBus                *bus;
+   GStrv                     log_domains;
+   char                     *tmpdir;
++  gboolean start_locked;  /* lock before the shell has started */
+ } PhoshTestFullShellFixture;
+ 
+ 

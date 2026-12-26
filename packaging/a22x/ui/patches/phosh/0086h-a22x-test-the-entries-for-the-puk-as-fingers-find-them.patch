@@ -1,0 +1,130 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Dodaskot <86083703+Dodaskot@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 00:43:09 +0100
+Subject: [PATCH] a22x: test the entries for the PUK as fingers find them
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ tests/test-sim-unlock.c | 99 +++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 99 insertions(+)
+
+diff --git a/tests/test-sim-unlock.c b/tests/test-sim-unlock.c
+index f51f251..107d04b 100644
+--- a/tests/test-sim-unlock.c
++++ b/tests/test-sim-unlock.c
+@@ -589,6 +589,104 @@ test_last_puk (void)
+ }
+ 
+ 
++static int
++top_of (GtkWidget *widget)
++{
++  int y;
++
++  g_assert_true (gtk_widget_translate_coordinates (widget, shown, 0, 0, NULL, &y));
++  return y;
++}
++
++
++/* Whether the end of the text about the tries can be seen without scrolling */
++static gboolean
++tries_in_sight (void)
++{
++  GtkWidget *hint = lookup (GTK_TYPE_LABEL, "tries left");
++  GtkWidget *scroller = gtk_widget_get_ancestor (hint, GTK_TYPE_SCROLLED_WINDOW);
++
++  return gtk_widget_get_allocated_height (hint) > 1 &&
++         top_of (hint) + gtk_widget_get_allocated_height (hint) <=
++         top_of (scroller) + gtk_widget_get_allocated_height (scroller);
++}
++
++
++/* The window gets its height in a second step, and an emulator needs a second for the first. */
++static void
++settle (void)
++{
++  drain (300);
++  WAIT_FOR (tries_in_sight ());
++  drain (300);
++  g_assert_true (tries_in_sight ());
++}
++
++
++/* The entries of a PUK, as fingers find them */
++static void
++test_entries (void)
++{
++  const char *const names[] = { "PUK", "New PIN", "Repeat the New PIN" };
++  Fixture f = { 0 };
++  GtkWidget *lead, *next, *key;
++  int next_top, key_top;
++
++  begin (&f, CARD (WITH_PUK), CARD (OPEN));
++  WAIT_FOR (says ("SIM 1: Enter the PUK"));
++
++  /* No input method. To turn it off when an entry has the focus is the end of the shell on Wayland. */
++  for (guint i = 0; i < G_N_ELEMENTS (names); i++) {
++    g_autofree char *module = NULL;
++
++    g_object_get (lookup (GTK_TYPE_ENTRY, names[i]), "im-module", &module, NULL);
++    g_assert_cmpstr (module, ==, "gtk-im-context-none");
++  }
++
++  /* All of the text is in sight, also in a language which needs more of it. */
++  lead = lookup (GTK_TYPE_LABEL, "Too many wrong PINs");
++  gtk_label_set_label (GTK_LABEL (lead), "Die PIN wurde zu oft falsch eingegeben. Geben Sie die PUK "
++                       "des Anbieters ein, dann eine neue PIN mit 4 bis 8 Ziffern.");
++  settle ();
++
++  /* Nothing moves because the new PINs differ. */
++  next = lookup (GTK_TYPE_ENTRY, "New PIN");
++  key = lookup (GTK_TYPE_BUTTON, "5");
++  next_top = top_of (next);
++  key_top = top_of (key);
++  type_in ("New PIN", "2468");
++  type_in ("Repeat the New PIN", "9");
++  drain (300);
++  g_assert_true (says ("The new PINs are not the same"));
++  g_assert_cmpint (top_of (next), ==, next_top);
++  g_assert_cmpint (top_of (key), ==, key_top);
++
++  /* A touch between the dots does not leave the cursor there. */
++  gtk_editable_set_position (GTK_EDITABLE (next), 2);
++  type_in ("New PIN", "7");
++  g_assert_cmpstr (typed ("New PIN"), ==, "24687");
++  end (&f);
++
++  /* Nor does anything move with the first digit after a wrong PUK. */
++  begin (&f, CARD (WITH_PUK), CARD (OPEN));
++  WAIT_FOR (says ("SIM 1: Enter the PUK"));
++  type_puk ("00000000");
++  click ("Unlock");
++  WAIT_FOR (says ("Wrong PUK") && says ("9 tries left"));
++  settle ();
++  next = lookup (GTK_TYPE_ENTRY, "New PIN");
++  key = lookup (GTK_TYPE_BUTTON, "5");
++  next_top = top_of (next);
++  key_top = top_of (key);
++  type_in ("PUK", "1");
++  settle ();
++  g_assert_false (says ("Wrong PUK"));
++  g_assert_cmpint (top_of (next), ==, next_top);
++  g_assert_cmpint (top_of (key), ==, key_top);
++  end (&f);
++}
++
++
+ /* A PUK without a clear answer may have cost a try. */
+ static void
+ test_doubt (void)
+@@ -783,6 +881,7 @@ main (int argc, char *argv[])
+   g_test_add_func ("/phosh/sim-unlock/slots", test_slots);
+   g_test_add_func ("/phosh/sim-unlock/refused", test_refused);
+   g_test_add_func ("/phosh/sim-unlock/last-puk", test_last_puk);
++  g_test_add_func ("/phosh/sim-unlock/entries", test_entries);
+   g_test_add_func ("/phosh/sim-unlock/doubt", test_doubt);
+   g_test_add_func ("/phosh/sim-unlock/return", test_return);
+   g_test_add_func ("/phosh/sim-unlock/other-card", test_other_card);
+-- 
+2.56.1
+

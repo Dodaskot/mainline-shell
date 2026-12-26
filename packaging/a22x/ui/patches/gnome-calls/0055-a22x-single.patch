@@ -1,0 +1,104 @@
+--- a/src/calls-new-call-box.c
++++ b/src/calls-new-call-box.c
+@@ -78,6 +78,7 @@
+   GMenu              *line_menu;
+   GSimpleActionGroup *line_actions;
+   GSimpleAction      *voice_line_action;
++  GSimpleAction      *show_line_action;
+   AdwDialog          *chooser;
+
+   gboolean      numeric_input_only;
+@@ -296,6 +297,51 @@
+
+
+ static void
++show_line_changed (GSimpleAction   *action,
++                   GVariant        *state,
++                   CallsNewCallBox *self)
++{
++  if (self->rebuilding || !g_action_get_enabled (G_ACTION (action)))
++    return;
++
++  /* This menu item only reveals the existing choice. It must not turn
++   * the remaining modem into a selected line or change a preference. */
++  gtk_widget_set_visible (GTK_WIDGET (self->origin_list_box), g_variant_get_boolean (state));
++  g_simple_action_set_state (action, state);
++  if (g_variant_get_boolean (state)) {
++    GtkWidget *parent = gtk_widget_get_parent (GTK_WIDGET (self));
++
++    if (ADW_IS_VIEW_STACK (parent))
++      adw_view_stack_set_visible_child (ADW_VIEW_STACK (parent), GTK_WIDGET (self));
++    gtk_widget_grab_focus (GTK_WIDGET (self->origin_list));
++  }
++}
++
++
++static void
++sync_line_controls (CallsNewCallBox *self,
++                    gboolean         single,
++                    gboolean         visible)
++{
++  GtkWidget *mail = GTK_WIDGET (self->mailbox);
++  GtkWidget *after = single ? GTK_WIDGET (self->dialpad) : GTK_WIDGET (self->origin_list_box);
++  GtkBox *content = GTK_BOX (gtk_widget_get_parent (mail));
++
++  g_simple_action_set_enabled (self->show_line_action, single);
++  if (single) {
++    g_autoptr (GVariant) state = g_action_get_state (G_ACTION (self->show_line_action));
++
++    visible = g_variant_get_boolean (state);
++  } else {
++    g_simple_action_set_state (self->show_line_action, g_variant_new_boolean (FALSE));
++  }
++  gtk_widget_set_visible (GTK_WIDGET (self->origin_list_box), visible);
++  if (gtk_widget_get_prev_sibling (mail) != after)
++    gtk_box_reorder_child_after (content, mail, after);
++}
++
++
++static void
+ rebuild_line_menu (CallsNewCallBox *self,
+                    guint            count,
+                    guint            preferred,
+@@ -307,6 +353,8 @@
+
+   g_menu_remove_all (self->line_menu);
+   if (count < 2 || !self->choices) {
++    if (g_action_get_enabled (G_ACTION (self->show_line_action)))
++      g_menu_append (self->line_menu, _("Calling line"), "line.show-selector");
+     g_simple_action_set_state (self->voice_line_action, g_variant_new_string (""));
+     return;
+   }
+@@ -480,8 +528,10 @@
+   adw_combo_row_set_model (self->origin_list, G_LIST_MODEL (names));
+   adw_combo_row_set_selected (self->origin_list, index);
+   sync_voice_default (self);
+-  gtk_widget_set_visible (GTK_WIDGET (self->origin_list_box),
+-                          count > 1 || (count && (!index || self->explicit_choice || *key)));
++  /* Never conceal a lost choice or an unavailable saved preference. */
++  sync_line_controls (self, self->defaults && count == 1 && !self->needs_choice &&
++                      (g_str_equal (key, LINE_ASK) || matches == 1),
++                      count > 1 || (count && (!index || self->explicit_choice || *key)));
+   gtk_widget_set_sensitive (GTK_WIDGET (self->dialpad), count > 0);
+   rebuild_line_menu (self, count, use_default ? preferred : 0, use_default ? matches : 0);
+   mail_update (self);
+@@ -534,6 +584,11 @@
+   g_signal_connect_object (self->voice_line_action, "activate",
+                            G_CALLBACK (voice_line_activated_cb), self, G_CONNECT_SWAPPED);
+   g_action_map_add_action (G_ACTION_MAP (self->line_actions), G_ACTION (self->voice_line_action));
++  self->show_line_action = g_simple_action_new_stateful ("show-selector", NULL,
++                                                         g_variant_new_boolean (FALSE));
++  g_signal_connect_object (self->show_line_action, "change-state",
++                           G_CALLBACK (show_line_changed), self, 0);
++  g_action_map_add_action (G_ACTION_MAP (self->line_actions), G_ACTION (self->show_line_action));
+
+   g_signal_connect_object (origins,
+                            "items-changed",
+@@ -567,6 +622,7 @@
+   g_clear_object (&self->defaults);
+   g_clear_object (&self->line_menu);
+   g_clear_object (&self->voice_line_action);
++  g_clear_object (&self->show_line_action);
+   g_clear_object (&self->line_actions);
+   g_clear_object (&self->selected);
+   g_clear_object (&self->session_default);

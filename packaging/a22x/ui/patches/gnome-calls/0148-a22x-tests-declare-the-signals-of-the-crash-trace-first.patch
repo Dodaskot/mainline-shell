@@ -1,0 +1,21 @@
+Subject: [PATCH] tests: declare the signals of the crash trace first
+
+The project builds with -Wdeclaration-after-statement.
+---
+--- a/tests/crash-trace.h
++++ b/tests/crash-trace.h
+@@ -30,12 +30,12 @@
+ crash_trace_install (void)
+ {
+ #ifndef __SANITIZE_ADDRESS__
++  /* The sanitizers print better traces and own these signals. */
++  static const int signals[] = { SIGSEGV, SIGBUS, SIGFPE };
+   void *warm[1];
+ 
+   /* The first call may allocate; do it now, not inside the handler. */
+   (void) backtrace (warm, 1);
+-  /* The sanitizers print better traces and own these signals. */
+-  static const int signals[] = { SIGSEGV, SIGBUS, SIGFPE };
+   for (guint i = 0; i < G_N_ELEMENTS (signals); i++)
+     signal (signals[i], crash_trace_handler);
+ #endif

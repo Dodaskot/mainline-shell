@@ -1,0 +1,346 @@
+From 2a70638c2d78284b6d4a0e13689c50c7aa33260f Mon Sep 17 00:00:00 2001
+From: Dodaskot <86083703+Dodaskot@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 06:24:01 +0100
+Subject: [PATCH] call-ui: announce and read out the call state
+
+Add cui_call_describe() and a spoken duration. CuiCallDisplay sets the
+accessible description, announces it to screen readers when the state
+changes and repeats it on Ctrl+R.
+---
+ subprojects/libcall-ui/po/de.po               | 35 +++++++++
+ subprojects/libcall-ui/po/uk.po               | 41 +++++++++++
+ subprojects/libcall-ui/src/cui-call-display.c | 41 +++++++++++
+ subprojects/libcall-ui/src/cui-call.c         | 72 +++++++++++++++++++
+ subprojects/libcall-ui/src/cui-call.h         |  2 +
+ subprojects/libcall-ui/tests/meson.build      |  2 +-
+ subprojects/libcall-ui/tests/test-call.c      | 43 +++++++++++
+ 7 files changed, 235 insertions(+), 1 deletion(-)
+
+diff --git a/subprojects/libcall-ui/po/de.po b/subprojects/libcall-ui/po/de.po
+index 81ba752..f7b5b2c 100644
+--- a/subprojects/libcall-ui/po/de.po
++++ b/subprojects/libcall-ui/po/de.po
+@@ -142,3 +142,38 @@ msgstr "Dieser Anruf ist verschlüsselt"
+ 
+ #~ msgid "Key pad"
+ #~ msgstr "Nummernblock"
++
++#: src/cui-call.c
++msgid "%u hour"
++msgid_plural "%u hours"
++msgstr[0] "%u Stunde"
++msgstr[1] "%u Stunden"
++
++#: src/cui-call.c
++msgid "%u minute"
++msgid_plural "%u minutes"
++msgstr[0] "%u Minute"
++msgstr[1] "%u Minuten"
++
++#: src/cui-call.c
++msgid "%u second"
++msgid_plural "%u seconds"
++msgstr[0] "%u Sekunde"
++msgstr[1] "%u Sekunden"
++
++#: src/cui-call.c
++msgctxt "duration"
++msgid "%s %s"
++msgstr "%s %s"
++
++#: src/cui-call.c
++msgid "Unknown caller"
++msgstr "Unbekannter Anrufer"
++
++#: src/cui-call.c
++msgid "%s. %s. %s"
++msgstr "%s. %s. %s"
++
++#: src/cui-call.c
++msgid "%s. %s"
++msgstr "%s. %s"
+diff --git a/subprojects/libcall-ui/po/uk.po b/subprojects/libcall-ui/po/uk.po
+index 37a72cd..bc7b4ae 100644
+--- a/subprojects/libcall-ui/po/uk.po
++++ b/subprojects/libcall-ui/po/uk.po
+@@ -214,3 +214,44 @@ msgstr "Увімкнути звук через Bluetooth"
+ #: src/cui-a22x-audio.inc:231
+ msgid "Waiting for the audio controller"
+ msgstr "Очікуємо на відповідь контролера звуку"
++
++#: src/cui-call.c
++msgid "%u hour"
++msgid_plural "%u hours"
++msgstr[0] "%u година"
++msgstr[1] "%u години"
++msgstr[2] "%u годин"
++msgstr[3] "%u година"
++
++#: src/cui-call.c
++msgid "%u minute"
++msgid_plural "%u minutes"
++msgstr[0] "%u хвилина"
++msgstr[1] "%u хвилини"
++msgstr[2] "%u хвилин"
++msgstr[3] "%u хвилина"
++
++#: src/cui-call.c
++msgid "%u second"
++msgid_plural "%u seconds"
++msgstr[0] "%u секунда"
++msgstr[1] "%u секунди"
++msgstr[2] "%u секунд"
++msgstr[3] "%u секунда"
++
++#: src/cui-call.c
++msgctxt "duration"
++msgid "%s %s"
++msgstr "%s %s"
++
++#: src/cui-call.c
++msgid "Unknown caller"
++msgstr "Невідомий абонент"
++
++#: src/cui-call.c
++msgid "%s. %s. %s"
++msgstr "%s. %s. %s"
++
++#: src/cui-call.c
++msgid "%s. %s"
++msgstr "%s. %s"
+diff --git a/subprojects/libcall-ui/src/cui-call-display.c b/subprojects/libcall-ui/src/cui-call-display.c
+index fcaa50e..9877951 100644
+--- a/subprojects/libcall-ui/src/cui-call-display.c
++++ b/subprojects/libcall-ui/src/cui-call-display.c
+@@ -446,6 +446,37 @@ set_pretty_time (CuiCallDisplay *self)
+ }
+ 
+ 
++/* Say who is calling and in which state. A screen reader gets the text
++ * as an announcement; the Ctrl+R shortcut repeats it on demand. */
++static void
++announce_call (CuiCallDisplay *self)
++{
++  g_autofree char *text = NULL;
++
++  if (!self->call)
++    return;
++
++  text = cui_call_describe (self->call);
++  gtk_accessible_update_property (GTK_ACCESSIBLE (self),
++                                  GTK_ACCESSIBLE_PROPERTY_DESCRIPTION, text,
++                                  -1);
++#if GTK_CHECK_VERSION (4, 14, 0)
++  gtk_accessible_announce (GTK_ACCESSIBLE (self), text,
++                           GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_MEDIUM);
++#endif
++}
++
++
++static gboolean
++read_state_shortcut_cb (GtkWidget *widget,
++                        GVariant  *args,
++                        gpointer   user_data)
++{
++  announce_call (CUI_CALL_DISPLAY (widget));
++  return TRUE;
++}
++
++
+ static void
+ on_call_state_changed (CuiCallDisplay *self,
+                        GParamSpec     *psepc,
+@@ -545,6 +576,8 @@ G_GNUC_END_IGNORE_DEPRECATIONS
+   default:
+     g_warn_if_reached ();
+   }
++
++  announce_call (self);
+ }
+ 
+ 
+@@ -851,8 +884,16 @@ cui_call_display_class_init (CuiCallDisplayClass *klass)
+ static void
+ cui_call_display_init (CuiCallDisplay *self)
+ {
++  GtkEventController *shortcuts;
++
+   gtk_widget_init_template (GTK_WIDGET (self));
+ 
++  shortcuts = gtk_shortcut_controller_new ();
++  gtk_shortcut_controller_add_shortcut (GTK_SHORTCUT_CONTROLLER (shortcuts),
++                                        gtk_shortcut_new (gtk_keyval_trigger_new (GDK_KEY_r, GDK_CONTROL_MASK),
++                                                          gtk_callback_action_new (read_state_shortcut_cb, NULL, NULL)));
++  gtk_widget_add_controller (GTK_WIDGET (self), shortcuts);
++
+   g_signal_connect (gtk_editable_get_delegate (GTK_EDITABLE (self->keypad_entry)),
+                             "insert-text",
+                             G_CALLBACK (insert_text_cb),
+diff --git a/subprojects/libcall-ui/src/cui-call.c b/subprojects/libcall-ui/src/cui-call.c
+index 25413e5..ec8c232 100644
+--- a/subprojects/libcall-ui/src/cui-call.c
++++ b/subprojects/libcall-ui/src/cui-call.c
+@@ -399,3 +399,75 @@ cui_call_format_duration (double duration)
+ #undef HOUR
+ #undef MINUTE
+ }
++
++
++/**
++ * cui_call_format_duration_spoken:
++ * @duration: The call duration in seconds
++ *
++ * Formats the duration for reading aloud, e.g. "2 minutes 5 seconds".
++ *
++ * Returns: (transfer full): The call duration as text
++ */
++char *
++cui_call_format_duration_spoken (double duration)
++{
++  guint total = duration > 0 ? (guint) duration : 0;
++  guint hours = total / 3600, minutes = (total % 3600) / 60, seconds = total % 60;
++  g_autofree char *h = NULL, *m = NULL, *sec = NULL;
++
++  if (hours) {
++    h = g_strdup_printf (ngettext ("%u hour", "%u hours", hours), hours);
++    m = g_strdup_printf (ngettext ("%u minute", "%u minutes", minutes), minutes);
++    /* Translators: hours and minutes of a call, e.g. "1 hour 5 minutes" */
++    return g_strdup_printf (C_("duration", "%s %s"), h, m);
++  }
++
++  m = g_strdup_printf (ngettext ("%u minute", "%u minutes", minutes), minutes);
++  sec = g_strdup_printf (ngettext ("%u second", "%u seconds", seconds), seconds);
++  if (!minutes)
++    return g_steal_pointer (&sec);
++
++  /* Translators: minutes and seconds of a call, e.g. "2 minutes 5 seconds" */
++  return g_strdup_printf (C_("duration", "%s %s"), m, sec);
++}
++
++
++/**
++ * cui_call_describe:
++ * @call: A call
++ *
++ * Sentence for screen readers and for reading the call state aloud: the
++ * peer, the state, and for a running or held call how long it lasted.
++ *
++ * Returns: (transfer full): The description
++ */
++char *
++cui_call_describe (CuiCall *call)
++{
++  CuiCallState state;
++  const char *name;
++  g_autofree char *spoken = NULL;
++
++  g_return_val_if_fail (CUI_IS_CALL (call), NULL);
++
++  state = cui_call_get_state (call);
++  name = cui_call_get_display_name (call);
++  if (!name || !*name)
++    name = cui_call_get_id (call);
++  if (!name || !*name)
++    name = _("Unknown caller");
++
++  if (state == CUI_CALL_STATE_ACTIVE || state == CUI_CALL_STATE_HELD) {
++    double t = cui_call_get_active_time (call);
++
++    if (t >= 1.0) {
++      spoken = cui_call_format_duration_spoken (t);
++      /* Translators: 1st %s is the caller, 2nd the call state, 3rd the duration */
++      return g_strdup_printf (_("%s. %s. %s"), name, cui_call_state_to_string (state), spoken);
++    }
++  }
++
++  /* Translators: 1st %s is the caller, 2nd the call state */
++  return g_strdup_printf (_("%s. %s"), name, cui_call_state_to_string (state));
++}
+diff --git a/subprojects/libcall-ui/src/cui-call.h b/subprojects/libcall-ui/src/cui-call.h
+index 9bd1acb..7a3c824 100644
+--- a/subprojects/libcall-ui/src/cui-call.h
++++ b/subprojects/libcall-ui/src/cui-call.h
+@@ -88,3 +88,5 @@ void          cui_call_send_dtmf (CuiCall *self, const gchar *dtmf);
+ const char   *cui_call_state_to_string  (CuiCallState state);
+ const char   *cui_call_type_to_string   (CuiCallType type);
+ char         *cui_call_format_duration  (double duration);
++char         *cui_call_format_duration_spoken (double duration);
++char         *cui_call_describe         (CuiCall *call);
+diff --git a/subprojects/libcall-ui/tests/meson.build b/subprojects/libcall-ui/tests/meson.build
+index 32e8ce2..0fba90c 100644
+--- a/subprojects/libcall-ui/tests/meson.build
++++ b/subprojects/libcall-ui/tests/meson.build
+@@ -42,7 +42,7 @@ keypad_test = executable('keypad', keypad_test_sources,
+                dependencies : libcall_ui_dep,
+                include_directories : [src_inc, tests_inc]
+ )
+-call_test = executable('call', 'test-call.c',
++call_test = executable('call', ['test-call.c', 'dummy-call.c', 'dummy-call.h'],
+                call_ui_resources,
+                pie: true,
+                link_with : call_ui_lib,
+diff --git a/subprojects/libcall-ui/tests/test-call.c b/subprojects/libcall-ui/tests/test-call.c
+index b3b7ff7..de04c01 100644
+--- a/subprojects/libcall-ui/tests/test-call.c
++++ b/subprojects/libcall-ui/tests/test-call.c
+@@ -1,3 +1,5 @@
++#include "dummy-call.h"
++
+ #include <call-ui.h>
+ 
+ static void
+@@ -23,6 +25,46 @@ test_utils (void)
+ }
+ 
+ 
++static void
++test_spoken_and_describe (void)
++{
++  g_autofree char *s = NULL;
++  g_autofree char *d = NULL;
++  CuiDummyCall *call = cui_dummy_call_new ();
++
++  s = cui_call_format_duration_spoken (0);
++  g_assert_cmpstr (s, ==, "0 seconds");
++  g_free (g_steal_pointer (&s));
++  s = cui_call_format_duration_spoken (1);
++  g_assert_cmpstr (s, ==, "1 second");
++  g_free (g_steal_pointer (&s));
++  s = cui_call_format_duration_spoken (125.9);
++  g_assert_cmpstr (s, ==, "2 minutes 5 seconds");
++  g_free (g_steal_pointer (&s));
++  s = cui_call_format_duration_spoken (3660);
++  g_assert_cmpstr (s, ==, "1 hour 1 minute");
++  g_free (g_steal_pointer (&s));
++  s = cui_call_format_duration_spoken (-5);
++  g_assert_cmpstr (s, ==, "0 seconds");
++
++  d = cui_call_describe (CUI_CALL (call));
++  g_assert_cmpstr (d, ==, "John Doe. Incoming call");
++  g_free (g_steal_pointer (&d));
++
++  cui_dummy_call_set_display_name (call, NULL);
++  cui_dummy_call_set_id (call, "+4930123");
++  d = cui_call_describe (CUI_CALL (call));
++  g_assert_cmpstr (d, ==, "+4930123. Incoming call");
++  g_free (g_steal_pointer (&d));
++
++  cui_dummy_call_set_id (call, NULL);
++  d = cui_call_describe (CUI_CALL (call));
++  g_assert_cmpstr (d, ==, "Unknown caller. Incoming call");
++
++  g_object_unref (call);
++}
++
++
+ int
+ main (int   argc,
+       char *argv[])
+@@ -32,6 +74,7 @@ main (int   argc,
+   g_test_init (&argc, &argv, NULL);
+ 
+   g_test_add_func ("/CallUI/utils", test_utils);
++  g_test_add_func ("/CallUI/spoken-and-describe", test_spoken_and_describe);
+ 
+   retval = g_test_run ();
+ 

@@ -1,0 +1,114 @@
+From 691002a134e0037b3bf74a2dc3084380c11a5432 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 00:36:16 +0100
+Subject: [PATCH 3/3] mm: Show a binary SMS as a data message, not as the
+ sender's words
+
+A received 8-bit data SMS was shown as a message text built by the service. It now reads as a localised note that the data cannot be shown.
+---
+ po/de.po                   |  3 +++
+ po/uk.po                   |  3 +++
+ src/mm/chatty-mm-account.c | 18 +++++++++++++++++-
+ tests/mm-account.c         | 21 +++++++++++++++++++++
+ 4 files changed, 44 insertions(+), 1 deletion(-)
+
+diff --git a/po/de.po b/po/de.po
+index 2dbdd0d..462b9ed 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -2259,3 +2259,6 @@ msgstr "SMS an %s wurde vielleicht nicht gesendet"
+ 
+ msgid "Check with the recipient before sending it again."
+ msgstr "Vor erneutem Senden beim Empfänger nachfragen."
++
++msgid "Data message that cannot be shown"
++msgstr "Datennachricht, die nicht angezeigt werden kann"
+diff --git a/po/uk.po b/po/uk.po
+index 487f02b..5117169 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -2287,3 +2287,6 @@ msgstr "SMS до %s, можливо, не надіслано"
+ 
+ msgid "Check with the recipient before sending it again."
+ msgstr "Перш ніж надсилати повторно, уточніть у одержувача."
++
++msgid "Data message that cannot be shown"
++msgstr "Повідомлення з даними, які неможливо показати"
+diff --git a/src/mm/chatty-mm-account.c b/src/mm/chatty-mm-account.c
+index 83e17c8..f385e6a 100644
+--- a/src/mm/chatty-mm-account.c
++++ b/src/mm/chatty-mm-account.c
+@@ -1470,6 +1470,22 @@ mm_mark_received_sms (ChattyMessage *message,
+     g_object_set_data (G_OBJECT (message), CHATTY_FLASH_SMS_KEY, GINT_TO_POINTER (1));
+ }
+ 
++/* A binary (8-bit data) message has no words of its sender. Say so in the
++ * user's language instead of showing whatever placeholder the service gave. */
++static const char *
++sms_display_text (MMSms *sms)
++{
++  gsize data_len = 0;
++
++  if (mm_sms_get_pdu_type (sms) == MM_SMS_PDU_TYPE_DELIVER) {
++    mm_sms_get_data (sms, &data_len);
++    if (data_len)
++      return _("Data message that cannot be shown");
++  }
++
++  return mm_sms_get_text (sms);
++}
++
+ /* A national number from a SIM means a number of that SIM's country. With
+  * two SIMs the single global setting is only the fallback. */
+ static const char *
+@@ -1511,7 +1527,7 @@ mm_account_add_sms (ChattyMmAccount *self,
+   g_assert (CHATTY_IS_MM_ACCOUNT (self));
+   g_assert (MM_IS_SMS (sms));
+ 
+-  msg = mm_sms_get_text (sms);
++  msg = sms_display_text (sms);
+   if (!msg || !mm_sms_get_number (sms) || !*mm_sms_get_number (sms) ||
+       !mm_sms_current (self, device, sms) || g_hash_table_contains (device->processed, path))
+     return FALSE;
+diff --git a/tests/mm-account.c b/tests/mm-account.c
+index ffa9ad9..5336963 100644
+--- a/tests/mm-account.c
++++ b/tests/mm-account.c
+@@ -219,6 +219,26 @@ test_sms_submission_status (void)
+   }
+ }
+ 
++static void set_sms_class (MMSms *sms,
++                           guint  pdu_type,
++                           gint   sms_class);
++
++static void
++test_sms_binary_text (void)
++{
++  g_autoptr (MMSms) sms = new_report ();
++
++  set_sms_class (sms, MM_SMS_PDU_TYPE_DELIVER, -1);
++  g_dbus_proxy_set_cached_property (G_DBUS_PROXY (sms), "Text",
++                                    g_variant_new_string ("[2 bytes of binary data]"));
++  g_assert_cmpstr (sms_display_text (sms), ==, "[2 bytes of binary data]");
++  g_dbus_proxy_set_cached_property (G_DBUS_PROXY (sms), "Data",
++                                    g_variant_new_fixed_array (G_VARIANT_TYPE_BYTE, "ab", 2, 1));
++  g_assert_cmpstr (sms_display_text (sms), ==, "Data message that cannot be shown");
++  set_sms_class (sms, MM_SMS_PDU_TYPE_SUBMIT, -1);
++  g_assert_cmpstr (sms_display_text (sms), ==, "[2 bytes of binary data]");
++}
++
+ /* The same national number on lines of different countries is not one
+  * address, and a line without a SIM uses the configured country. */
+ static void
+@@ -395,6 +415,7 @@ main (int   argc,
+   g_test_add_func ("/mm/account/receipt-size", test_sms_single_part);
+ 
+   g_test_add_func ("/mm/account/submission-status", test_sms_submission_status);
++  g_test_add_func ("/mm/account/binary-text", test_sms_binary_text);
+   g_test_add_func ("/mm/account/line-country", test_sms_line_country);
+   g_test_add_func ("/mm/account/report-status", test_sms_report_status);
+   g_test_add_func ("/mm/account/report-wrong-line", test_sms_report_wrong_line);
+-- 
+2.56.1
+

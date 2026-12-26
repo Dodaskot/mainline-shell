@@ -1,0 +1,447 @@
+diff --git a/src/call-notification.c b/src/call-notification.c
+index 48ba42b48c2dcbcbf57e9d93b99141c4c58873ec..ac1e15a9fc4afe4837db5de165bef277d28d7d70 100644
+--- a/src/call-notification.c
++++ b/src/call-notification.c
+@@ -50,16 +50,11 @@ struct _PhoshCallNotification {
+ G_DEFINE_TYPE (PhoshCallNotification, phosh_call_notification, GTK_TYPE_LIST_BOX_ROW)
+
+
+-static void
+-on_caller_info_changed (PhoshCallNotification *self, GParamSpec *pspec, PhoshCall *call)
++/* Keep the state independent of contact, address, line and duration. It is
++ * also the only call detail used in screen reader announcements. */
++const char *
++phosh_call_notification_get_state_text (PhoshCall *call)
+ {
+-  const char *caller, *caller_detail;
+-  const char *display_name = cui_call_get_display_name (CUI_CALL (call));
+-  const char *id = cui_call_get_id (CUI_CALL (call));
+-
+-  g_autofree char *line = phosh_call_dup_origin_label (call);
+-  g_autofree char *detail = NULL;
+-
+   g_autoptr (GVariant) review = phosh_call_dup_review (call);
+   const char *state = cui_call_state_to_string (cui_call_get_state (CUI_CALL (call)));
+
+@@ -73,6 +68,25 @@ on_caller_info_changed (PhoshCallNotification *self, GParamSpec *pspec, PhoshCal
+     else if (!g_str_equal (mode, "ring"))
+       state = _("Waiting for call status");
+   }
++
++  return state;
++}
++
++
++static void
++on_caller_info_changed (PhoshCallNotification *self, GParamSpec *pspec, PhoshCall *call)
++{
++  const char *caller, *caller_detail;
++  const char *display_name = cui_call_get_display_name (CUI_CALL (call));
++  const char *id = cui_call_get_id (CUI_CALL (call));
++
++  g_autofree char *line = phosh_call_dup_origin_label (call);
++  g_autofree char *detail = NULL;
++  AtkObject *accessible = gtk_widget_get_accessible (GTK_WIDGET (self));
++  const char *state = phosh_call_notification_get_state_text (call);
++
++  if (g_strcmp0 (atk_object_get_name (accessible), state))
++    atk_object_set_name (accessible, state);
+   gtk_label_set_text (self->call_state, state);
+
+   if (gm_str_is_null_or_empty (display_name)) {
+diff --git a/src/call-notification.h b/src/call-notification.h
+index 5d3fc604e754b49e4be22d4221b735f07a55276f..f4be243a74e92af4fcbcc526dbb4b93b776bbfeb 100644
+--- a/src/call-notification.h
++++ b/src/call-notification.h
+@@ -19,6 +19,7 @@ G_DECLARE_FINAL_TYPE (PhoshCallNotification, phosh_call_notification, PHOSH, CAL
+
+ PhoshCallNotification *phosh_call_notification_new               (PhoshCall *call);
+
++const char *phosh_call_notification_get_state_text (PhoshCall *call);
+ GtkWidget *phosh_call_notification_create_review (PhoshCall *call);
+
+ G_END_DECLS
+diff --git a/src/lockscreen.c b/src/lockscreen.c
+index 2be891051decc0463efd26f446ab812daa514f17..9ee66d4913277c2831de699761501887540bdbc7 100644
+--- a/src/lockscreen.c
++++ b/src/lockscreen.c
+@@ -126,6 +126,8 @@ typedef struct {
+   GtkLabel          *call_line;
+   GtkWidget         *review;
+   GtkWidget         *call_display;
++  PhoshCall         *announced_call; /* weak */
++  char *announced_state;
+
+   PhoshCallsManager *calls_manager;
+   char *active;              /* opaque handle to the active call */
+@@ -653,6 +655,58 @@ carousel_page_changed_cb (PhoshLockscreen *self,
+ }
+
+
++/* One announcement from the visible page, never from each copy of the
++ * notification. Read the selected object again after a deck transition. */
++static void
++update_call_announcement (PhoshLockscreen *self)
++{
++  PhoshLockscreenPrivate *priv = phosh_lockscreen_get_instance_private (self);
++  GtkWidget *page;
++  PhoshCall *call = NULL;
++  AtkObject *accessible;
++  const char *state;
++  g_autofree char *opening = NULL;
++
++  if (!priv->calls_manager || hdy_deck_get_transition_running (priv->deck))
++    return;
++
++  page = GTK_WIDGET (priv->box_call_display);
++  if (priv->active && gtk_widget_get_mapped (page) &&
++      hdy_deck_get_visible_child (priv->deck) == page &&
++      phosh_lockscreen_get_page (self) == PHOSH_LOCKSCREEN_PAGE_INFO)
++    call = phosh_calls_manager_get_call (priv->calls_manager, priv->active);
++
++  /* Only announce the end of a conversation that was actually shown. */
++  if (!call || (priv->announced_call != call &&
++                cui_call_get_state (CUI_CALL (call)) == CUI_CALL_STATE_DISCONNECTED)) {
++    g_clear_weak_pointer (&priv->announced_call);
++    g_clear_pointer (&priv->announced_state, g_free);
++    return;
++  }
++
++  state = phosh_call_notification_get_state_text (call);
++  if (priv->announced_call == call && g_strcmp0 (priv->announced_state, state) == 0)
++    return;
++
++  if (!priv->announced_state) {
++    /* Translators: Announced when opening the call screen. %s is the call state. */
++    opening = g_strdup_printf (_("Call screen. %s"), state);
++  }
++
++  g_set_weak_pointer (&priv->announced_call, call);
++  g_set_str (&priv->announced_state, state);
++  accessible = gtk_widget_get_accessible (page);
++#if ATK_CHECK_VERSION (2, 50, 0)
++  if (g_signal_lookup ("notification", ATK_TYPE_OBJECT)) {
++    g_signal_emit_by_name (accessible, "notification", opening ?: state, ATK_LIVE_POLITE);
++    return;
++  }
++#endif
++  if (g_signal_lookup ("announcement", ATK_TYPE_OBJECT))
++    g_signal_emit_by_name (accessible, "announcement", opening ?: state);
++}
++
++
+ static void
+ refresh_call_display (PhoshLockscreen *self, GParamSpec *unused, PhoshCall *call)
+ {
+@@ -686,6 +740,7 @@ refresh_call_display (PhoshLockscreen *self, GParamSpec *unused, PhoshCall *call
+     gtk_box_pack_start (priv->call_body, priv->review, FALSE, FALSE, 0);
+     gtk_widget_show (priv->review);
+   }
++  update_call_announcement (self);
+ }
+
+
+@@ -846,6 +901,7 @@ on_deck_visible_child_changed (PhoshLockscreen *self, GParamSpec *pspec, HdyDeck
+
+   hdy_deck_set_can_swipe_forward (deck, swipe_forward);
+   hdy_deck_set_can_swipe_back (deck, swipe_back);
++  update_call_announcement (self);
+ }
+
+
+@@ -860,6 +916,8 @@ on_deck_transition_running_changed (PhoshLockscreen *self)
+   if (hdy_deck_get_transition_running (priv->deck))
+     return;
+
++  update_call_announcement (self);
++
+   /* Otherwise we might see stale information */
+   /* See https://gitlab.gnome.org/World/Phosh/phosh/-/issues/922 */
+   gtk_widget_queue_draw (priv->lbl_clock);
+@@ -1038,6 +1096,12 @@ phosh_lockscreen_constructed (GObject *object)
+                            G_CONNECT_SWAPPED);
+   wall_clock_notify_cb (self, NULL, wall_clock);
+
++  g_signal_connect_swapped (self, "notify::page", G_CALLBACK (update_call_announcement), self);
++  g_signal_connect_object (priv->box_call_display, "map",
++                           G_CALLBACK (update_call_announcement), self, G_CONNECT_SWAPPED);
++  g_signal_connect_object (priv->box_call_display, "unmap",
++                           G_CALLBACK (update_call_announcement), self, G_CONNECT_SWAPPED);
++
+   g_signal_connect_object (priv->calls_manager,
+                            "call-added",
+                            G_CALLBACK (on_calls_call_added),
+@@ -1153,6 +1217,8 @@ phosh_lockscreen_dispose (GObject *object)
+
+     disconnect_call_display (self, call);
+   }
++  g_clear_weak_pointer (&priv->announced_call);
++  g_clear_pointer (&priv->announced_state, g_free);
+   g_clear_object (&priv->calls_manager);
+   g_clear_pointer (&priv->active, g_free);
+   g_clear_object (&priv->lockscreen_settings);
+diff --git a/tests/test-calls-manager.c b/tests/test-calls-manager.c
+index d800a6e490d00d4f7ed9f9633e28127f36760aea..58aa9d46bfec10f8b6ed418272ad1853aaa6ae56 100644
+--- a/tests/test-calls-manager.c
++++ b/tests/test-calls-manager.c
+@@ -351,10 +351,240 @@ check_call_page (gpointer data)
+ }
+
+
++typedef struct {
++  PhoshTestFullShellFixture *fixture;
++  CallsMock  *mock;
++  GtkWidget  *screen;
++  GtkWidget  *page;
++  GtkWidget  *info;
++  GtkListBox *list;
++  HdyDeck    *deck;
++  PhoshDBusCallsCall *first;
++  PhoshDBusCallsCall *second;
++  PhoshCall  *retired;
++  const char *expected;
++  guint       step;
++} AnnouncementTest;
++
++
++static void
++on_announcement (AtkObject *accessible, const char *text, AnnouncementTest *test)
++{
++  /* Check the whole message without printing potentially private data. */
++  g_assert_nonnull (test->expected);
++  g_assert_true (g_strcmp0 (text, test->expected) == 0);
++  test->expected = NULL;
++}
++
++
++#if ATK_CHECK_VERSION (2, 50, 0)
++static void
++on_notification (AtkObject *accessible, const char *text, int priority, AnnouncementTest *test)
++{
++  g_assert_cmpint (priority, ==, ATK_LIVE_POLITE);
++  on_announcement (accessible, text, test);
++}
++#endif
++
++
++static GtkWidget *
++call_page_child (AnnouncementTest *test, const char *name)
++{
++  return GTK_WIDGET (gtk_widget_get_template_child (test->screen, PHOSH_TYPE_LOCKSCREEN, name));
++}
++
++
++static gboolean
++check_announcements (gpointer data)
++{
++  AnnouncementTest *test = data;
++  PhoshShell *shell = phosh_shell_get_default ();
++  PhoshCallsManager *manager = phosh_shell_get_calls_manager (shell);
++  PhoshCall *first = phosh_calls_manager_get_call (manager, FIRST_CALL);
++  guint count = g_list_model_get_n_items (G_LIST_MODEL (manager));
++  GtkListBoxRow *row = test->list ? gtk_list_box_get_row_at_index (test->list, 0) : NULL;
++  const char *name =
++    row ? atk_object_get_name (gtk_widget_get_accessible (GTK_WIDGET (row))) : NULL;
++
++  if (test->deck && hdy_deck_get_transition_running (test->deck))
++    return G_SOURCE_CONTINUE;
++
++  switch (test->step) {
++  case 0: {
++    PhoshWayland *wl = phosh_wayland_get_default ();
++    AtkObject *accessible;
++
++    g_assert_cmpuint (count, ==, 0);
++    test->screen = phosh_lockscreen_new (PHOSH_TYPE_LOCKSCREEN,
++                                         phosh_wayland_get_zwlr_layer_shell_v1 (wl),
++                                         phosh_shell_get_primary_monitor (shell)->wl_output,
++                                         manager);
++    test->page = call_page_child (test, "box_call_display");
++    test->info = call_page_child (test, "box_info");
++    test->list = GTK_LIST_BOX (call_page_child (test, "list_calls"));
++    test->deck = HDY_DECK (call_page_child (test, "deck"));
++    hdy_deck_set_transition_duration (test->deck, 0);
++    accessible = gtk_widget_get_accessible (test->page);
++#if ATK_CHECK_VERSION (2, 50, 0)
++    if (g_signal_lookup ("notification", ATK_TYPE_OBJECT))
++      g_signal_connect (accessible, "notification", G_CALLBACK (on_notification), test);
++#endif
++    if (g_signal_lookup ("announcement", ATK_TYPE_OBJECT))
++      g_signal_connect (accessible, "announcement", G_CALLBACK (on_announcement), test);
++    test->mock = calls_mock_new ();
++    calls_mock_export (test->mock);
++    break;
++  }
++  case 1:
++    if (!phosh_calls_manager_get_present (manager) || !test->mock->bus_acquired)
++      return G_SOURCE_CONTINUE;
++    test->first = export_leg (test->mock, FIRST_CALL, PHOSH_CALL_STATE_INCOMING);
++    break;
++  case 2:
++    if (!first)
++      return G_SOURCE_CONTINUE;
++    g_assert_true (g_strcmp0 (name, "Incoming call") == 0);
++    g_assert_false (gtk_widget_get_mapped (test->page));
++    test->expected = "Call screen. Incoming call";
++    gtk_widget_show (test->screen);
++    break;
++  case 3: {
++    g_autofree char *contact = g_strnfill (256, 'x');
++
++    g_assert_true (gtk_widget_get_mapped (test->page));
++    g_assert_null (test->expected);
++    phosh_dbus_calls_call_set_display_name (test->first, contact);
++    phosh_dbus_calls_call_set_id (test->first, "private-address");
++    test->expected = "Call waiting";
++    phosh_dbus_calls_call_set_hints (test->first,
++                                     g_variant_new_parsed ("{'a22x-review': <('wait', '')>, "
++                                                           "'origin-label': <'private-line'>}"));
++    break;
++  }
++  case 4:
++    if (g_strcmp0 (name, "Call waiting"))
++      return G_SOURCE_CONTINUE;
++    g_assert_null (test->expected);
++    g_object_notify (G_OBJECT (first), "origin-label");
++    g_signal_emit_by_name (first, "review-changed");
++    test->expected = "Call active";
++    phosh_dbus_calls_call_set_state (test->first, PHOSH_CALL_STATE_ACTIVE);
++    break;
++  case 5:
++    if (cui_call_get_state (CUI_CALL (first)) != CUI_CALL_STATE_ACTIVE)
++      return G_SOURCE_CONTINUE;
++    g_assert_null (test->expected);
++    g_assert_true (g_strcmp0 (name, "Call active") == 0);
++    g_object_notify (G_OBJECT (first), "state");
++    g_object_notify (G_OBJECT (first), "display-name");
++    for (guint i = 0; i < 10; i++)
++      g_object_notify (G_OBJECT (first), "active-time");
++    test->expected = "Call held";
++    phosh_dbus_calls_call_set_state (test->first, PHOSH_CALL_STATE_HELD);
++    break;
++  case 6:
++    if (cui_call_get_state (CUI_CALL (first)) != CUI_CALL_STATE_HELD)
++      return G_SOURCE_CONTINUE;
++    g_assert_null (test->expected);
++    test->expected = "Call active";
++    phosh_dbus_calls_call_set_state (test->first, PHOSH_CALL_STATE_ACTIVE);
++    break;
++  case 7:
++    if (cui_call_get_state (CUI_CALL (first)) != CUI_CALL_STATE_ACTIVE)
++      return G_SOURCE_CONTINUE;
++    g_assert_null (test->expected);
++    hdy_deck_set_visible_child (test->deck, test->info);
++    phosh_dbus_calls_call_set_state (test->first, PHOSH_CALL_STATE_HELD);
++    break;
++  case 8:
++    if (cui_call_get_state (CUI_CALL (first)) != CUI_CALL_STATE_HELD)
++      return G_SOURCE_CONTINUE;
++    g_assert_true (g_strcmp0 (name, "Call held") == 0);
++    hdy_deck_set_transition_duration (test->deck, 100);
++    test->expected = "Call screen. Call held";
++    g_assert_true (gtk_widget_activate (GTK_WIDGET (row)));
++    break;
++  case 9:
++    g_assert_true (hdy_deck_get_visible_child (test->deck) == test->page);
++    g_assert_null (test->expected);
++    test->expected = "Call active";
++    test->second = export_leg (test->mock, SECOND_CALL, PHOSH_CALL_STATE_ACTIVE);
++    break;
++  case 10:
++    if (count != 2)
++      return G_SOURCE_CONTINUE;
++    g_assert_null (test->expected);
++    phosh_dbus_calls_call_set_hints (test->second,
++                                     g_variant_new_parsed ("{'origin-label': <'other-line'>}"));
++    phosh_dbus_calls_call_set_state (test->first, PHOSH_CALL_STATE_ACTIVE);
++    break;
++  case 11:
++    if (cui_call_get_state (CUI_CALL (first)) != CUI_CALL_STATE_ACTIVE)
++      return G_SOURCE_CONTINUE;
++    /* A different object with the same status still needs one event. */
++    test->retired = g_object_ref (phosh_calls_manager_get_call (manager, SECOND_CALL));
++    test->expected = "Call active";
++    g_dbus_object_manager_server_unexport (test->mock->object_manager, SECOND_CALL);
++    break;
++  case 12:
++    if (count != 1)
++      return G_SOURCE_CONTINUE;
++    g_assert_null (test->expected);
++    g_object_notify (G_OBJECT (test->retired), "state");
++    g_signal_emit_by_name (test->retired, "review-changed");
++    test->expected = "Call ended";
++    phosh_dbus_calls_call_set_state (test->first, PHOSH_CALL_STATE_DISCONNECTED);
++    break;
++  case 13:
++    if (cui_call_get_state (CUI_CALL (first)) != CUI_CALL_STATE_DISCONNECTED)
++      return G_SOURCE_CONTINUE;
++    g_assert_null (test->expected);
++    gtk_widget_hide (test->screen);
++    gtk_widget_show (test->screen);
++    g_dbus_object_manager_server_unexport (test->mock->object_manager, FIRST_CALL);
++    break;
++  case 14:
++    if (count)
++      return G_SOURCE_CONTINUE;
++    g_assert_true (hdy_deck_get_visible_child (test->deck) == test->info);
++    /* Reusing an object path does not revive its former proxy. */
++    g_clear_object (&test->second);
++    test->expected = "Call screen. Calling…";
++    test->second = export_leg (test->mock, SECOND_CALL, PHOSH_CALL_STATE_DIALING);
++    break;
++  case 15:
++    if (!count)
++      return G_SOURCE_CONTINUE;
++    g_assert_null (test->expected);
++    g_assert_true (phosh_calls_manager_get_call (manager, SECOND_CALL) != test->retired);
++    g_object_notify (G_OBJECT (test->retired), "state");
++    g_signal_emit_by_name (test->retired, "review-changed");
++    calls_mock_dispose (test->mock);
++    break;
++  case 16:
++    if (count || phosh_calls_manager_get_present (manager))
++      return G_SOURCE_CONTINUE;
++    g_assert_true (hdy_deck_get_visible_child (test->deck) == test->info);
++    g_signal_handlers_disconnect_by_data (gtk_widget_get_accessible (test->page), test);
++    gtk_widget_destroy (test->screen);
++    g_clear_object (&test->retired);
++    g_clear_object (&test->first);
++    g_clear_object (&test->second);
++    g_async_queue_push (test->fixture->queue, GINT_TO_POINTER (1));
++    return G_SOURCE_REMOVE;
++  default:
++    g_assert_not_reached ();
++  }
++  test->step++;
++  return G_SOURCE_CONTINUE;
++}
++
++
+ static void
+ test_call_page (gconstpointer cfg)
+ {
+   PhoshTestFullShellFixture fixture = { 0 };
++  AnnouncementTest announcements = { .fixture = &fixture };
+   DisplayTest test = { .fixture = &fixture,
+                        .late = g_str_has_suffix (g_test_get_path (), "/late") };
+
+@@ -369,7 +599,10 @@ test_call_page (gconstpointer cfg)
+
+   phosh_test_full_shell_setup (&fixture, cfg);
+   g_assert_nonnull (g_async_queue_timeout_pop (fixture.queue, POP_TIMEOUT));
+-  g_timeout_add (10, check_call_page, &test);
++  if (g_str_has_suffix (g_test_get_path (), "/accessibility"))
++    g_timeout_add (10, check_announcements, &announcements);
++  else
++    g_timeout_add (10, check_call_page, &test);
+   g_assert_nonnull (g_async_queue_timeout_pop (fixture.queue, POP_TIMEOUT));
+   phosh_test_full_shell_teardown (&fixture, NULL);
+ }
+@@ -390,5 +623,7 @@ main (int argc, char *argv[])
+   g_test_add_data_func ("/phosh/dbus/calls-manager/display/swap", cfg, test_call_page);
+   g_test_add_data_func ("/phosh/dbus/calls-manager/display/late", cfg, test_call_page);
+
++  g_test_add_data_func ("/phosh/dbus/calls-manager/accessibility", cfg, test_call_page);
++
+   return g_test_run ();
+ }

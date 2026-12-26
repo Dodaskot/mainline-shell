@@ -1,0 +1,195 @@
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -72,6 +72,25 @@
+   ['util', ['test-util.c']],
+ ]
+
++mobile_navigation = executable(
++  'mobile-navigation',
++  'test-mobile-navigation.c',
++  calls_resources,
++  c_args: ['-DFOR_TESTING'],
++  link_args: test_link_args,
++  pie: true,
++  link_with: [calls_vala, libcalls],
++  dependencies: calls_deps,
++  include_directories: [calls_includes],
++)
++test(
++  'mobile-navigation',
++  find_program('dbus-run-session'),
++  args: mobile_navigation.full_path(),
++  env: test_env,
++  depends: [mobile_navigation, compiled],
++)
++
+ mm_call_test = executable(
+   'mm-call',
+   'test-mm-call.c',
+--- /dev/null
++++ b/tests/test-mobile-navigation.c
+@@ -0,0 +1,164 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++
++#include "calls-application.h"
++#include "calls-main-window.h"
++
++typedef struct {
++  GtkApplication *app;
++  gint64          deadline;
++  guint           step;
++  guint           source_id;
++  gboolean        pressed;
++} TestNavigation;
++
++static const struct {
++  int          width;
++  guint        page;
++  const char  *name;
++} transitions[] = {
++  { 360, 1, "contacts" },
++  { 760, 2, "dial-pad" },
++  { 360, 0, "recent" },
++};
++
++
++static GtkWidget *
++find_switcher (GtkWidget *widget, AdwViewStack *stack)
++{
++  if (!gtk_widget_get_mapped (widget))
++    return NULL;
++
++  if (ADW_IS_VIEW_SWITCHER (widget) &&
++      adw_view_switcher_get_stack (ADW_VIEW_SWITCHER (widget)) == stack)
++    return widget;
++
++  for (GtkWidget *it = gtk_widget_get_first_child (widget); it; it = gtk_widget_get_next_sibling (it)) {
++    GtkWidget *found = find_switcher (it, stack);
++
++    if (found)
++      return found;
++  }
++
++  return NULL;
++}
++
++
++static gboolean
++check_navigation (gpointer data)
++{
++  TestNavigation *test = data;
++  GtkWidget *window = NULL;
++  AdwViewStack *stack;
++  GtkWidget *switcher;
++  GtkWidget *hit, *button;
++  graphene_rect_t rect;
++  const guint index = test->step;
++  const gboolean narrow = transitions[index].width == 360;
++  int width;
++
++  g_assert_cmpint (g_get_monotonic_time (), <, test->deadline);
++  for (GList *l = gtk_application_get_windows (test->app); l; l = l->next) {
++    if (CALLS_IS_MAIN_WINDOW (l->data))
++      window = l->data;
++  }
++  g_assert_nonnull (window);
++
++  if (!gtk_widget_get_visible (window)) {
++    g_object_set (gtk_settings_get_default (), "gtk-enable-animations", FALSE, NULL);
++    gtk_window_set_default_size (GTK_WINDOW (window), transitions[index].width, 640);
++    gtk_window_present (GTK_WINDOW (window));
++    return G_SOURCE_CONTINUE;
++  }
++
++  stack = ADW_VIEW_STACK (gtk_widget_get_template_child (window, CALLS_TYPE_MAIN_WINDOW, "main_stack"));
++  g_assert_true (ADW_IS_VIEW_STACK (stack));
++  switcher = find_switcher (window, stack);
++  width = gtk_widget_get_width (window);
++  if (!switcher || width < 320 || (narrow ? width > 400 : width < 600) ||
++      !gtk_widget_compute_bounds (switcher, window, &rect) || rect.size.width <= 0)
++    return G_SOURCE_CONTINUE;
++
++  if (test->pressed) {
++    if (g_strcmp0 (adw_view_stack_get_visible_child_name (stack), transitions[index].name))
++      return G_SOURCE_CONTINUE;
++    if (++test->step == G_N_ELEMENTS (transitions)) {
++      test->source_id = 0;
++      g_application_quit (G_APPLICATION (test->app));
++      return G_SOURCE_REMOVE;
++    }
++
++    test->pressed = FALSE;
++    gtk_window_set_default_size (GTK_WINDOW (window), transitions[test->step].width, 640);
++    return G_SOURCE_CONTINUE;
++  }
++
++  if (narrow) {
++    /* Keep room for longer translations by using the bottom bar's available width. */
++    g_assert_cmpfloat (rect.origin.y, >, gtk_widget_get_height (window) / 2);
++    g_assert_cmpfloat (rect.origin.x, <=, 8);
++    g_assert_cmpfloat (rect.origin.x + rect.size.width, >=, width - 8);
++  } else {
++    g_assert_cmpfloat (rect.origin.y, <, gtk_widget_get_height (window) / 2);
++  }
++
++  hit = gtk_widget_pick (window, rect.origin.x + rect.size.width * (2 * transitions[index].page + 1) / 6,
++                         rect.origin.y + rect.size.height / 2, GTK_PICK_DEFAULT);
++  g_assert_nonnull (hit);
++  button = gtk_widget_get_ancestor (hit, GTK_TYPE_TOGGLE_BUTTON);
++  g_assert_nonnull (button);
++  g_assert_true (gtk_widget_get_ancestor (button, ADW_TYPE_VIEW_SWITCHER) == switcher);
++  g_assert_true (gtk_widget_grab_focus (button));
++  g_assert_true (gtk_widget_activate (button));
++  test->pressed = TRUE;
++  return G_SOURCE_CONTINUE;
++}
++
++
++static void
++test_mobile_navigation (void)
++{
++  g_autoptr (GSettings) settings = NULL;
++  const char *empty[] = { NULL };
++  char *args[] = { "test", "--gapplication-service", NULL };
++  TestNavigation test = { 0 };
++  int status;
++
++  g_assert_cmpstr (g_getenv ("GSETTINGS_BACKEND"), ==, "memory");
++  g_assert_true (g_setenv ("XDG_CACHE_HOME", g_get_user_cache_dir (), TRUE));
++  g_assert_cmpint (g_mkdir_with_parents (g_get_user_cache_dir (), 0700), ==, 0);
++  g_assert_true (g_setenv ("CALLS_RECORD_DIR", g_get_user_data_dir (), TRUE));
++  g_assert_cmpint (g_mkdir_with_parents (g_get_user_data_dir (), 0700), ==, 0);
++  settings = g_settings_new ("org.gnome.Calls");
++  g_assert_true (g_settings_set_strv (settings, "autoload-plugins", empty));
++
++  test.app = GTK_APPLICATION (calls_application_new ());
++  test.deadline = g_get_monotonic_time () + 10 * G_TIME_SPAN_SECOND;
++  test.source_id = g_timeout_add (40, check_navigation, &test);
++  status = g_application_run (G_APPLICATION (test.app), 2, args);
++  g_clear_handle_id (&test.source_id, g_source_remove);
++  g_assert_cmpint (status, ==, 0);
++  g_assert_cmpuint (test.step, ==, G_N_ELEMENTS (transitions));
++  g_assert_finalize_object (test.app);
++}
++
++
++int
++main (int argc, char **argv)
++{
++  const char *address = g_getenv ("DBUS_SESSION_BUS_ADDRESS");
++  const char *const *system_dirs = g_get_system_data_dirs ();
++  g_autoptr (GPtrArray) dirs = g_ptr_array_new_with_free_func (g_free);
++
++  /* Keep the system SVG type definitions when GTest isolates our home directories. */
++  for (guint i = 0; system_dirs[i]; i++)
++    g_ptr_array_add (dirs, g_build_filename (system_dirs[i], "mime", NULL));
++  g_ptr_array_add (dirs, NULL);
++  g_content_type_set_mime_dirs ((const char *const *) dirs->pdata);
++
++  g_assert_nonnull (address);
++  g_assert_true (g_setenv ("DBUS_SYSTEM_BUS_ADDRESS", address, TRUE));
++  g_test_init (&argc, &argv, G_TEST_OPTION_ISOLATE_DIRS, NULL);
++  g_test_add_func ("/Calls/navigation/mobile", test_mobile_navigation);
++
++  return g_test_run ();
++}

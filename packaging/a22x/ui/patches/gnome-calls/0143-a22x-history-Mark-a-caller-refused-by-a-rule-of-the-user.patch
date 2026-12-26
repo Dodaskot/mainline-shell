@@ -1,0 +1,378 @@
+From 287e412d39daa811696d737fab4419b0bd0de8e3 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Tue, 22 Dec 2026 11:53:35 +0100
+Subject: [PATCH] history: Mark a caller refused by a rule of the user
+
+The service refuses a blocked caller before the phone rings and leaves the
+ended call with A22xBlocked. Keep that in the record, in a new column added
+to an existing history, and show "Blocked" next to the line. There is no
+missed-call notification for it.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ plugins/provider/mm/calls-mm-call.c | 19 ++++++++++-
+ src/calls-call-record-row.c         | 15 ++++++---
+ src/calls-call-record.c             | 19 +++++++++++
+ src/calls-call.h                    |  2 ++
+ src/calls-record-store.c            | 14 +++++++-
+ tests/test-mm-call.c                | 33 ++++++++++++++++++
+ tests/test-record-store.c           | 52 ++++++++++++++++++++++++-----
+ 7 files changed, 140 insertions(+), 14 deletions(-)
+
+diff --git a/plugins/provider/mm/calls-mm-call.c b/plugins/provider/mm/calls-mm-call.c
+index c143ee9..fe01ed8 100644
+--- a/plugins/provider/mm/calls-mm-call.c
++++ b/plugins/provider/mm/calls-mm-call.c
+@@ -492,6 +492,21 @@ set_property (GObject      *object,
+ }
+ 
+ 
++/* A rule of the user refused the caller. The phone never rang, and only the
++ * history tells about it. */
++static gboolean
++blocked (MMCall *mm_call)
++{
++  g_autoptr (GVariant) mark =
++    g_dbus_proxy_get_cached_property (G_DBUS_PROXY (mm_call), "A22xBlocked");
++
++  return mark && g_variant_is_of_type (mark, G_VARIANT_TYPE_BOOLEAN) &&
++         g_variant_get_boolean (mark) &&
++         mm_call_get_state (mm_call) == MM_CALL_STATE_TERMINATED &&
++         mm_call_get_direction (mm_call) == MM_CALL_DIRECTION_INCOMING;
++}
++
++
+ /* The service could not present this caller, for example because of a
+  * conversation on the other SIM, and has confirmed that the attempt is over.
+  * Other calls that are first seen after their end keep an unknown outcome. */
+@@ -537,7 +552,9 @@ constructed (GObject *object)
+   }
+   self->has_decline_hint = hint != NULL;
+   /* Disappearing objects without a terminal report have no known outcome. */
+-  calls_call_set_incoming_disposition (CALLS_CALL (self), ended_unseen (self->mm_call) ?
++  calls_call_set_incoming_disposition (CALLS_CALL (self), blocked (self->mm_call) ?
++                                       CALLS_INCOMING_DISPOSITION_BLOCKED :
++                                       ended_unseen (self->mm_call) ?
+                                        CALLS_INCOMING_DISPOSITION_MISSED :
+                                        CALLS_INCOMING_DISPOSITION_UNKNOWN);
+   g_signal_connect_object (gdbus_call, "g-properties-changed",
+diff --git a/src/calls-call-record-row.c b/src/calls-call-record-row.c
+index 1a9eb83..b6c3623 100644
+--- a/src/calls-call-record-row.c
++++ b/src/calls-call-record-row.c
+@@ -464,7 +464,8 @@ set_property (GObject      *object,
+ 
+ /* "SIM 1 · Operator" reads "SIM 1" in the list, like a dual-SIM call
+  * log. The tooltip keeps the complete label saved with the call. A call
+- * which another number forwarded says so on the same line. */
++ * which another number forwarded, or which a rule refused, says so on the
++ * same line. */
+ static void
+ update_line_text (CallsCallRecordRow *self)
+ {
+@@ -473,21 +474,27 @@ update_line_text (CallsCallRecordRow *self)
+   g_autofree char *text = NULL;
+   const char *separator;
+   const char *line;
++  const char *mark = NULL;
+   gboolean forwarded;
++  gboolean blocked;
+ 
+   g_object_get (self->record,
+                 "line-label", &line_label,
+                 "forwarded", &forwarded,
++                "blocked", &blocked,
+                 NULL);
+ 
+   separator = line_label ? strstr (line_label, " · ") : NULL;
+   if (separator)
+     short_label = g_strndup (line_label, separator - line_label);
+   line = short_label ?: line_label ?: "";
+-  if (forwarded) {
++  if (blocked)
++    mark = _("Blocked");
++  else if (forwarded)
+     /* Translators: a call in the history which another number forwarded to this phone. */
+-    text = *line ? g_strdup_printf ("%s · %s", line, _("Forwarded")) : g_strdup (_("Forwarded"));
+-  }
++    mark = _("Forwarded");
++  if (mark)
++    text = *line ? g_strdup_printf ("%s · %s", line, mark) : g_strdup (mark);
+ 
+   gtk_label_set_text (self->line_label, text ?: line);
+   gtk_widget_set_tooltip_text (GTK_WIDGET (self->line_label), line_label);
+diff --git a/src/calls-call-record.c b/src/calls-call-record.c
+index 27e278a..d844c17 100644
+--- a/src/calls-call-record.c
++++ b/src/calls-call-record.c
+@@ -39,6 +39,7 @@ struct _CallsCallRecord {
+   char       *line_id;
+   char       *line_label;
+   gboolean    forwarded;
++  gboolean    blocked;
+   gboolean    complete;
+ };
+ 
+@@ -57,6 +58,7 @@ enum {
+   PROP_LINE_ID,
+   PROP_LINE_LABEL,
+   PROP_FORWARDED,
++  PROP_BLOCKED,
+   PROP_LAST_PROP,
+ };
+ static GParamSpec *props[PROP_LAST_PROP];
+@@ -118,6 +120,10 @@ get_property (GObject    *object,
+     g_value_set_boolean (value, self->forwarded);
+     break;
+ 
++  case PROP_BLOCKED:
++    g_value_set_boolean (value, self->blocked);
++    break;
++
+   default:
+     G_OBJECT_WARN_INVALID_PROPERTY_ID (object, property_id, pspec);
+     break;
+@@ -194,6 +200,10 @@ set_property (GObject      *object,
+     }
+     break;
+ 
++  case PROP_BLOCKED:
++    self->blocked = g_value_get_boolean (value);
++    break;
++
+   default:
+     G_OBJECT_WARN_INVALID_PROPERTY_ID (object, property_id, pspec);
+     break;
+@@ -335,6 +345,12 @@ calls_call_record_class_init (CallsCallRecordClass *klass)
+   g_object_class_install_property (object_class, PROP_FORWARDED, props[PROP_FORWARDED]);
+   gom_resource_class_set_property_new_in_version (resource_class, "forwarded", 4);
+ 
++  props[PROP_BLOCKED] =
++    g_param_spec_boolean ("blocked", "Blocked", "Whether a rule of the user refused the caller",
++                          FALSE, G_PARAM_READWRITE | G_PARAM_CONSTRUCT | G_PARAM_STATIC_STRINGS);
++  g_object_class_install_property (object_class, PROP_BLOCKED, props[PROP_BLOCKED]);
++  gom_resource_class_set_property_new_in_version (resource_class, "blocked", 5);
++
+ 
+   /*
+    * NB: ANY ADDITIONS TO THIS LIST REQUIRE AN INCREASE IN
+@@ -405,6 +421,9 @@ calls_call_record_migrate (GomRepository *repository,
+   case 4:
+     return ensure_column (adapter, "forwarded",
+                           "ALTER TABLE calls ADD COLUMN forwarded INTEGER DEFAULT 0", error);
++  case 5:
++    return ensure_column (adapter, "blocked",
++                          "ALTER TABLE calls ADD COLUMN blocked INTEGER DEFAULT 0", error);
+   default:
+     g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+                  "Unsupported call history migration %u", version);
+diff --git a/src/calls-call.h b/src/calls-call.h
+index 4a797d2..cb13757 100644
+--- a/src/calls-call.h
++++ b/src/calls-call.h
+@@ -59,6 +59,7 @@ typedef enum {
+  * @CALLS_INCOMING_DISPOSITION_PENDING: Awaiting the matching release result
+  * @CALLS_INCOMING_DISPOSITION_MISSED: The incoming call ended unanswered
+  * @CALLS_INCOMING_DISPOSITION_DECLINED: A local decline was confirmed
++ * @CALLS_INCOMING_DISPOSITION_BLOCKED: A rule of the user refused the caller before it rang
+  */
+ typedef enum {
+   CALLS_INCOMING_DISPOSITION_DEFAULT,
+@@ -66,6 +67,7 @@ typedef enum {
+   CALLS_INCOMING_DISPOSITION_PENDING,
+   CALLS_INCOMING_DISPOSITION_MISSED,
+   CALLS_INCOMING_DISPOSITION_DECLINED,
++  CALLS_INCOMING_DISPOSITION_BLOCKED,
+ } CallsIncomingDisposition;
+ 
+ typedef enum {
+diff --git a/src/calls-record-store.c b/src/calls-record-store.c
+index 3ec34b0..99cfbf6 100644
+--- a/src/calls-record-store.c
++++ b/src/calls-record-store.c
+@@ -39,7 +39,7 @@
+ 
+ 
+ #define RECORD_STORE_FILENAME "records.db"
+-#define RECORD_STORE_VERSION  4
++#define RECORD_STORE_VERSION  5
+ 
+ enum {
+   SIGNAL_DB_DONE,
+@@ -609,6 +609,17 @@ record_call_save_cb (GObject      *source,
+ }
+ 
+ 
++static gboolean
++is_blocked (CallsUiCallData *data)
++{
++  g_autoptr (CallsCall) call = NULL;
++
++  g_object_get (data, "call", &call, NULL);
++  return call &&
++         calls_call_get_incoming_disposition (call) == CALLS_INCOMING_DISPOSITION_BLOCKED;
++}
++
++
+ static void
+ record_call (CallsRecordStore *self,
+              CallsUiCallData  *call)
+@@ -654,6 +665,7 @@ record_call (CallsRecordStore *self,
+                          "line-id", line_id,
+                          "line-label", line_label,
+                          "forwarded", calls_ui_call_data_get_forwarded (call),
++                         "blocked", is_blocked (call),
+                          "start", start,
+                          "answered", answered,
+                          "end", end,
+diff --git a/tests/test-mm-call.c b/tests/test-mm-call.c
+index 8f3090f..080861b 100644
+--- a/tests/test-mm-call.c
++++ b/tests/test-mm-call.c
+@@ -253,6 +253,38 @@ test_held_by_peer (gconstpointer data)
+   g_assert_cmpuint (count, ==, 3);
+ }
+ 
++/* Only an ended incoming call with the mark was refused by a rule. */
++static void
++test_blocked (gconstpointer data)
++{
++  static const struct {
++    gboolean             blocked, ended;
++    CallsIncomingDisposition expected;
++  } cases[] = {
++    { TRUE, TRUE, CALLS_INCOMING_DISPOSITION_BLOCKED },
++    { FALSE, TRUE, CALLS_INCOMING_DISPOSITION_UNKNOWN },
++    { TRUE, FALSE, CALLS_INCOMING_DISPOSITION_UNKNOWN },
++  };
++
++  for (guint i = 0; i < G_N_ELEMENTS (cases); i++) {
++    g_autoptr (MMCall) proxy = new_incoming_proxy (G_DBUS_CONNECTION (data));
++    g_autoptr (CallsMMCall) call = NULL;
++
++    g_dbus_proxy_set_cached_property (G_DBUS_PROXY (proxy), "A22xBlocked",
++                                      g_variant_new_boolean (cases[i].blocked));
++    g_dbus_proxy_set_cached_property (G_DBUS_PROXY (proxy), "A22xMissed",
++                                      g_variant_new_boolean (FALSE));
++    if (cases[i].ended) {
++      g_dbus_proxy_set_cached_property (G_DBUS_PROXY (proxy), "State",
++                                        g_variant_new_int32 (MM_CALL_STATE_TERMINATED));
++      g_dbus_proxy_set_cached_property (G_DBUS_PROXY (proxy), "StateReason",
++                                        g_variant_new_int32 (MM_CALL_STATE_REASON_TERMINATED));
++    }
++    call = calls_mm_call_new (proxy);
++    g_assert_cmpint (calls_call_get_incoming_disposition (CALLS_CALL (call)), ==, cases[i].expected);
++  }
++}
++
+ int
+ main (int argc, char **argv)
+ {
+@@ -274,6 +306,7 @@ main (int argc, char **argv)
+   g_test_add_data_func ("/Calls/MM/forwarded", bus, test_forwarded);
+   g_test_add_data_func ("/Calls/MM/notice", bus, test_notice);
+   g_test_add_data_func ("/Calls/MM/held-by-peer", bus, test_held_by_peer);
++  g_test_add_data_func ("/Calls/MM/blocked", bus, test_blocked);
+   result = g_test_run ();
+   g_dbus_connection_close_sync (bus, NULL, &error);
+   g_assert_no_error (error);
+diff --git a/tests/test-record-store.c b/tests/test-record-store.c
+index ec56122..6b33b39 100644
+--- a/tests/test-record-store.c
++++ b/tests/test-record-store.c
+@@ -429,8 +429,9 @@ test_open_failure (gconstpointer data)
+ 
+ 
+ static gboolean
+-record_forwarded (CallsRecordStore *store,
+-                  const char       *target)
++record_mark (CallsRecordStore *store,
++             const char       *target,
++             const char       *mark)
+ {
+   GListModel *model = calls_record_store_get_list_model (store);
+ 
+@@ -438,11 +439,11 @@ record_forwarded (CallsRecordStore *store,
+   for (guint i = 0; i < g_list_model_get_n_items (model); i++) {
+     g_autoptr (CallsCallRecord) record = g_list_model_get_item (model, i);
+     g_autofree char *value = NULL;
+-    gboolean forwarded;
++    gboolean marked;
+ 
+-    g_object_get (record, "target", &value, "forwarded", &forwarded, NULL);
++    g_object_get (record, "target", &value, mark, &marked, NULL);
+     if (g_strcmp0 (value, target) == 0)
+-      return forwarded;
++      return marked;
+   }
+   g_assert_not_reached ();
+ }
+@@ -490,8 +491,8 @@ test_forwarded (gconstpointer data)
+   for (guint pass = 0; pass < 2; pass++) {
+     if (!store)
+       store = calls_record_store_new ();
+-    g_assert_true (record_forwarded (store, "0000"));
+-    g_assert_false (record_forwarded (store, "0001"));
++    g_assert_true (record_mark (store, "0000", "forwarded"));
++    g_assert_false (record_mark (store, "0001", "forwarded"));
+     g_clear_object (&store);
+   }
+   for (guint i = 0; i < 2; i++) {
+@@ -501,6 +502,40 @@ test_forwarded (gconstpointer data)
+ }
+ 
+ 
++/* The mark belongs to one of two callers and is on disk. */
++static void
++test_blocked (void)
++{
++  CallsManager *manager = calls_manager_get_default ();
++  g_autoptr (CallsRecordStore) store = calls_record_store_new ();
++
++  wait_for_store (store);
++  for (guint i = 0; i < 2; i++) {
++    CallsMockCall *mock = new_incoming_call ();
++    CallsUiCallData *ui;
++
++    calls_call_set_id (CALLS_CALL (mock), i ? "0003" : "0002");
++    if (i == 0)
++      calls_call_set_incoming_disposition (CALLS_CALL (mock),
++                                           CALLS_INCOMING_DISPOSITION_BLOCKED);
++    ui = calls_ui_call_data_new (CALLS_CALL (mock), "mock-west");
++    g_signal_emit_by_name (manager, "ui-call-added", ui);
++    calls_call_hang_up (CALLS_CALL (mock));
++    g_signal_emit_by_name (manager, "ui-call-removed", ui);
++    wait_for_store (store);
++    g_object_unref (ui);
++    g_object_unref (mock);
++  }
++  for (guint pass = 0; pass < 2; pass++) {
++    if (!store)
++      store = calls_record_store_new ();
++    g_assert_true (record_mark (store, "0002", "blocked"));
++    g_assert_false (record_mark (store, "0003", "blocked"));
++    g_clear_object (&store);
++  }
++}
++
++
+ static void
+ test_forwarded_outgoing (void)
+ {
+@@ -540,7 +575,7 @@ test_previous_version (void)
+ 
+   for (guint pass = 0; pass < 2; pass++) {
+     store = calls_record_store_new ();
+-    g_assert_false (record_forwarded (store, "0002"));
++    g_assert_false (record_mark (store, "0002", "forwarded"));
+     g_assert_cmpuint (g_list_model_get_n_items (calls_record_store_get_list_model (store)), ==, 1);
+     g_clear_object (&store);
+   }
+@@ -587,6 +622,7 @@ main (int argc, char **argv)
+     g_test_add_data_func (path, GUINT_TO_POINTER (i), test_forwarded);
+   }
+   g_test_add_func ("/Calls/record-store/forwarded-outgoing", test_forwarded_outgoing);
++  g_test_add_func ("/Calls/record-store/blocked", test_blocked);
+   g_test_add_func ("/Calls/record-store/previous-version", test_previous_version);
+ 
+   for (guint i = 0; i < 16; i++) {

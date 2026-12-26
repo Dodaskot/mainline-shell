@@ -1,0 +1,594 @@
+From: a22x <a22x@localhost>
+Subject: [PATCH] po: Ukrainian and German for the mobile network page
+
+Short texts, 4G calls instead of VoLTE.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+diff --git a/po/POTFILES.in b/po/POTFILES.in
+index bc117e0..457b047 100644
+--- a/po/POTFILES.in
++++ b/po/POTFILES.in
+@@ -302,6 +302,7 @@ panels/wwan/cc-wwan-sim-lock-dialog.c
+ panels/wwan/cc-wwan-switch-watch.h
+ panels/wwan/gnome-wwan-panel.desktop.in
+ panels/wwan/cc-wwan-voicemail.c
++panels/wwan/cc-wwan-volte-entry.c
+ panels/wwan/cc-wwan-wifi-calling.c
+ panels/wwan/cc-wwan-wifi-lines.h
+ panels/wwan/cc-wwan-wifi-watch.c
+diff --git a/po/de.po b/po/de.po
+index 046a7e0..ecb5026 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -1024,6 +1024,331 @@ msgstr "Bluetooth ist im Flugzeugmodus deaktiviert"
+ msgid "_Turn Off Airplane Mode"
+ msgstr "Flugzeugmodus _ausschalten"
+ 
++msgid "Brown"
++msgstr "Braun"
++
++msgid "Chosen, but it does not seem to belong to this SIM"
++msgstr "Gewählt, gehört aber wohl nicht zu dieser SIM"
++
++msgid "Does not seem to belong to this SIM"
++msgstr "Gehört wohl nicht zu dieser SIM"
++
++msgid "For another network in the same country"
++msgstr "Für ein anderes Netz im selben Land"
++
++msgid "Access points for this SIM"
++msgstr "Zugangspunkte für diese SIM"
++
++msgid "Other access points"
++msgstr "Andere Zugangspunkte"
++
++msgid "Mobile data can’t be changed during a call. Try again after the call."
++msgstr "Mobile Daten lassen sich während eines Anrufs nicht ändern. Versuchen Sie es danach erneut."
++
++msgid "Without the PIN this SIM has no calls, messages or mobile data"
++msgstr "Ohne PIN hat diese SIM keine Anrufe, SMS oder mobilen Daten"
++
++msgid "Mobile Data"
++msgstr "Mobile Daten"
++
++msgid "_Use This SIM"
++msgstr "Diese SIM _nutzen"
++
++msgid "The operator can charge more abroad"
++msgstr "Im Ausland kann der Anbieter mehr berechnen"
++
++msgid "_4G Calls"
++msgstr "_4G-Anrufe"
++
++msgid "Call _Preference"
++msgstr "Anrufe bevor_zugt über"
++
++msgid "Mobile network"
++msgstr "Mobilfunknetz"
++
++msgid "SIM _for Calls and Messages"
++msgstr "SIM _für Anrufe und SMS"
++
++msgid "Operator Se_rvices"
++msgstr "Dienste des An_bieters"
++
++msgid "Forwarding, call waiting, caller ID"
++msgstr "Weiterleitung, Anklopfen, Rufnummernanzeige"
++
++msgid "_Operator"
++msgstr "_Anbieter"
++
++msgid "_Access Point"
++msgstr "_Zugangspunkt"
++
++msgid "SIM Card"
++msgstr "SIM-Karte"
++
++msgid "Name, C_olour and Sound"
++msgstr "Name, _Farbe und Ton"
++
++msgid "P_IN Code"
++msgstr "P_IN"
++
++msgid "_Details"
++msgstr "_Details"
++
++msgid "Phone number, IMEI"
++msgstr "Telefonnummer, IMEI"
++
++#, c-format
++msgid "Please provide PIN code for %s"
++msgstr "Geben Sie die PIN für %s ein"
++
++#, c-format
++msgid "Please provide PUK code for %s"
++msgstr "Geben Sie den PUK für %s ein"
++
++msgid "Switching…"
++msgstr "Wird gewechselt …"
++
++msgid "For now over this SIM, the chosen one is not available"
++msgstr "Vorerst über diese SIM, die gewählte ist nicht verfügbar"
++
++msgid "The internet uses Wi-Fi now"
++msgstr "Das Internet läuft gerade über WLAN"
++
++msgid "The internet uses this SIM"
++msgstr "Das Internet läuft über diese SIM"
++
++msgid "Mobile data is off"
++msgstr "Mobile Daten sind aus"
++
++#, c-format
++msgid "The internet uses “%s”"
++msgstr "Das Internet läuft über „%s“"
++
++msgid "No SIM is chosen for the internet"
++msgstr "Keine SIM für das Internet gewählt"
++
++msgid "The network refused this SIM"
++msgstr "Das Netz hat diese SIM abgelehnt"
++
++msgid "Asked when the phone starts"
++msgstr "Wird beim Einschalten abgefragt"
++
++msgid "Not asked"
++msgstr "Wird nicht abgefragt"
++
++#, c-format
++msgid "Could not change the network mode: %s"
++msgstr "Der Netzmodus konnte nicht geändert werden: %s"
++
++msgid "The modem could not complete the operation"
++msgstr "Das Modem konnte den Vorgang nicht abschließen"
++
++msgid "The operation was interrupted"
++msgstr "Der Vorgang wurde unterbrochen"
++
++msgid "Not supported by this modem or SIM"
++msgstr "Wird vom Modem oder der SIM nicht unterstützt"
++
++msgid "Not allowed to change this setting"
++msgstr "Diese Einstellung darf nicht geändert werden"
++
++msgid "The modem did not accept this value"
++msgstr "Das Modem hat diesen Wert nicht angenommen"
++
++msgid "Another operation is in progress. Try again shortly."
++msgstr "Ein anderer Vorgang läuft. Versuchen Sie es gleich noch einmal."
++
++msgid "Not possible in the current state of this line. Try again shortly."
++msgstr "Im jetzigen Zustand der Leitung nicht möglich. Versuchen Sie es gleich noch einmal."
++
++msgid "Not possible while connected"
++msgstr "Bei bestehender Verbindung nicht möglich"
++
++msgid "Too many requests. Try again later."
++msgstr "Zu viele Anfragen. Versuchen Sie es später erneut."
++
++msgid "Temporarily unavailable. Try again later."
++msgstr "Vorübergehend nicht verfügbar. Versuchen Sie es später erneut."
++
++msgid "Not possible in the current state of this SIM"
++msgstr "Im jetzigen Zustand der SIM nicht möglich"
++
++msgid "Blocked and silenced numbers"
++msgstr "Blockierte und stumme Nummern"
++
++msgid "All calls go to another number"
++msgstr "Alle Anrufe gehen an eine andere Nummer"
++
++msgid "Airplane mode is on"
++msgstr "Der Flugzeugmodus ist an"
++
++msgid "4G calls are off for this SIM"
++msgstr "4G-Anrufe sind für diese SIM aus"
++
++msgid "The chosen network mode has no 4G"
++msgstr "Der gewählte Netzmodus hat kein 4G"
++
++msgid "No 4G here now"
++msgstr "Hier gibt es gerade kein 4G"
++
++msgid "The network has not opened the connection yet"
++msgstr "Das Netz hat die Verbindung noch nicht geöffnet"
++
++msgid "Ready again after this call"
++msgstr "Nach diesem Anruf wieder bereit"
++
++msgid "Connecting…"
++msgstr "Wird verbunden …"
++
++msgid "The operator refused 4G calls"
++msgstr "Der Anbieter hat 4G-Anrufe abgelehnt"
++
++msgid "The operator refused 4G calls while roaming"
++msgstr "Der Anbieter hat 4G-Anrufe im Roaming abgelehnt"
++
++msgid "The operator’s service does not answer"
++msgstr "Der Dienst des Anbieters antwortet nicht"
++
++msgid "The operator did not accept this SIM for 4G calls"
++msgstr "Der Anbieter hat diese SIM für 4G-Anrufe nicht angenommen"
++
++msgid "The operator does not offer 4G calls for this SIM"
++msgstr "Der Anbieter bietet für diese SIM keine 4G-Anrufe"
++
++msgid "Not ready, the reason is unknown"
++msgstr "Nicht bereit, Grund unbekannt"
++
++msgid "2G"
++msgstr "2G"
++
++msgid "3G"
++msgstr "3G"
++
++msgid "4G"
++msgstr "4G"
++
++msgid "5G"
++msgstr "5G"
++
++msgid "Registered; voice readiness is not confirmed"
++msgstr "Angemeldet; Sprachbereitschaft nicht bestätigt"
++
++msgid "Ask every time"
++msgstr "Jedes Mal fragen"
++
++msgid "The SIM cards changed. Reopen this dialog."
++msgstr "Die SIM-Karten haben sich geändert. Öffnen Sie den Dialog erneut."
++
++msgctxt "ringtone"
++msgid "Default"
++msgstr "Standard"
++
++msgctxt "ringtone"
++msgid "None"
++msgstr "Keiner"
++
++msgctxt "ringtone"
++msgid "File…"
++msgstr "Datei …"
++
++msgid "Ringtone"
++msgstr "Klingelton"
++
++msgid "Could not save SIM preferences"
++msgstr "SIM-Einstellungen konnten nicht gespeichert werden"
++
++msgid "Name, Colour and Sound"
++msgstr "Name, Farbe und Ton"
++
++msgid "Leave the name empty to show the operator."
++msgstr "Ohne Namen wird der Anbieter angezeigt."
++
++msgid "SIM for Calls and Messages"
++msgstr "SIM für Anrufe und SMS"
++
++msgid "Colour"
++msgstr "Farbe"
++
++msgid "Use up to 24 plain text characters without <, > or &."
++msgstr "Höchstens 24 einfache Textzeichen, ohne <, > und &."
++
++#, c-format
++msgid "Calls: %s\nMessages: %s"
++msgstr "Anrufe: %s\nSMS: %s"
++
++msgid "The network was not selected. The modem registered on another one."
++msgstr "Das Netz wurde nicht gewählt. Das Modem hat sich in einem anderen angemeldet."
++
++msgid "No Modem"
++msgstr "Kein Modem"
++
++msgid "This device cannot use a mobile network, or its modem does not answer."
++msgstr "Dieses Gerät hat keinen Mobilfunk, oder sein Modem antwortet nicht."
++
++msgid "Mobile Network Is Off"
++msgstr "Mobilfunk ist aus"
++
++msgid "No mobile calls, messages or data"
++msgstr "Keine mobilen Anrufe, SMS oder Daten"
++
++msgid "Available Without the Mobile Network"
++msgstr "Ohne Mobilfunknetz verfügbar"
++
++#, c-format
++msgid "Line %u"
++msgstr "Leitung %u"
++
++msgid "Calls over Wi-Fi only"
++msgstr "Anrufe nur über WLAN"
++
++msgid "No calls, messages or mobile data"
++msgstr "Keine Anrufe, SMS oder mobilen Daten"
++
++msgid "No SIM Card"
++msgstr "Keine SIM-Karte"
++
++msgid "Insert a SIM card. If there is one, the modem is still starting."
++msgstr "Legen Sie eine SIM-Karte ein. Ist eine da, startet das Modem noch."
++
++msgid "Connected now"
++msgstr "Jetzt verbunden"
++
++msgid "Not allowed for this SIM"
++msgstr "Für diese SIM nicht erlaubt"
++
++msgid "Availability unknown"
++msgstr "Verfügbarkeit unbekannt"
++
++msgid "No other networks were found."
++msgstr "Es wurden keine anderen Netze gefunden."
++
++msgid "No networks were found. Check the signal and try again."
++msgstr "Keine Netze gefunden. Prüfen Sie den Empfang und versuchen Sie es erneut."
++
++msgid "The change was not saved. Try again."
++msgstr "Die Änderung wurde nicht gespeichert. Versuchen Sie es erneut."
++
++msgid "This SIM has no network now"
++msgstr "Diese SIM hat gerade kein Netz"
++
++msgid "Not connected yet. The phone keeps trying."
++msgstr "Noch nicht verbunden. Das Telefon versucht es weiter."
++
++msgid "The number of your mailbox"
++msgstr "Die Nummer Ihrer Mailbox"
++
++msgid "Calls use 2G or 3G"
++msgstr "Anrufe laufen über 2G oder 3G"
++
++msgid "Ready for calls"
++msgstr "Bereit für Anrufe"
++
++msgid "If the operator refuses, ask whether your contract includes Wi-Fi calling."
++msgstr "Lehnt der Anbieter ab, fragen Sie, ob Ihr Vertrag WLAN-Anrufe enthält."
++
++msgctxt "Wi-Fi calling"
++msgid "Ready for calls"
++msgstr "Bereit für Anrufe"
++
+ #: panels/bluetooth/cc-bluetooth-panel.blp:71
+ msgid "Hardware Airplane Mode is On"
+ msgstr "Hardware-Flugzeugmodus ist aktiviert"
+diff --git a/po/uk.po b/po/uk.po
+index 080517a..d003203 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -1134,6 +1134,216 @@ msgstr "Bluetooth вимкнено, коли режим польоту ввім
+ msgid "_Turn Off Airplane Mode"
+ msgstr "Ви_мкнути режим польоту"
+ 
++msgid "Without the PIN this SIM has no calls, messages or mobile data"
++msgstr "Без PIN-коду ця SIM не має дзвінків, SMS і мобільного інтернету"
++
++msgid "Mobile Data"
++msgstr "Мобільні дані"
++
++msgid "_Use This SIM"
++msgstr "П_ерейти на цю SIM"
++
++msgid "The operator can charge more abroad"
++msgstr "За кордоном оператор може брати більшу плату"
++
++msgid "_4G Calls"
++msgstr "_4G-дзвінки"
++
++msgid "Call _Preference"
++msgstr "Пе_ревага для дзвінків"
++
++msgid "Mobile network"
++msgstr "Мобільна мережа"
++
++msgid "SIM _for Calls and Messages"
++msgstr "S_IM для дзвінків і SMS"
++
++msgid "Operator Se_rvices"
++msgstr "_Послуги оператора"
++
++msgid "Forwarding, call waiting, caller ID"
++msgstr "Переадресація, очікування, показ номера"
++
++msgid "_Operator"
++msgstr "_Оператор"
++
++msgid "_Access Point"
++msgstr "_Точка доступу"
++
++msgid "SIM Card"
++msgstr "SIM-картка"
++
++msgid "Name, C_olour and Sound"
++msgstr "Назва, к_олір і звук"
++
++msgid "P_IN Code"
++msgstr "P_IN-код"
++
++msgid "_Details"
++msgstr "_Відомості"
++
++msgid "Phone number, IMEI"
++msgstr "Номер телефону, IMEI"
++
++msgid "Switching…"
++msgstr "Перемикається…"
++
++msgid "For now over this SIM, the chosen one is not available"
++msgstr "Поки що через цю SIM, вибрана недоступна"
++
++msgid "The internet uses Wi-Fi now"
++msgstr "Зараз інтернет іде через Wi-Fi"
++
++msgid "The internet uses this SIM"
++msgstr "Інтернет іде через цю SIM"
++
++msgid "Mobile data is off"
++msgstr "Мобільні дані вимкнено"
++
++#, c-format
++msgid "The internet uses “%s”"
++msgstr "Інтернет іде через „%s“"
++
++msgid "No SIM is chosen for the internet"
++msgstr "SIM для інтернету не вибрано"
++
++msgid "The network refused this SIM"
++msgstr "Мережа не прийняла цю SIM"
++
++msgid "Asked when the phone starts"
++msgstr "Запитується, коли телефон вмикається"
++
++msgid "Not asked"
++msgstr "Не запитується"
++
++msgid "Blocked and silenced numbers"
++msgstr "Заблоковані й стишені номери"
++
++msgid "All calls go to another number"
++msgstr "Усі дзвінки йдуть на інший номер"
++
++msgid "Airplane mode is on"
++msgstr "Увімкнено режим польоту"
++
++msgid "4G calls are off for this SIM"
++msgstr "4G-дзвінки вимкнено для цієї SIM"
++
++msgid "The chosen network mode has no 4G"
++msgstr "У вибраному режимі мережі немає 4G"
++
++msgid "No 4G here now"
++msgstr "Тут зараз немає 4G"
++
++msgid "The network has not opened the connection yet"
++msgstr "Мережа ще не відкрила з’єднання"
++
++msgid "Ready again after this call"
++msgstr "Будуть готові після цього дзвінка"
++
++msgid "Connecting…"
++msgstr "З’єднується…"
++
++msgid "The operator refused 4G calls"
++msgstr "Оператор відмовив у 4G-дзвінках"
++
++msgid "The operator refused 4G calls while roaming"
++msgstr "Оператор відмовив у 4G-дзвінках у роумінгу"
++
++msgid "The operator’s service does not answer"
++msgstr "Служба оператора не відповідає"
++
++msgid "The operator did not accept this SIM for 4G calls"
++msgstr "Оператор не прийняв цю SIM для 4G-дзвінків"
++
++msgid "The operator does not offer 4G calls for this SIM"
++msgstr "Оператор не пропонує 4G-дзвінків для цієї SIM"
++
++msgid "Not ready, the reason is unknown"
++msgstr "Не готові, причина невідома"
++
++msgctxt "ringtone"
++msgid "Default"
++msgstr "Типова"
++
++msgctxt "ringtone"
++msgid "None"
++msgstr "Без звуку"
++
++msgctxt "ringtone"
++msgid "File…"
++msgstr "З файлу…"
++
++msgid "Ringtone"
++msgstr "Мелодія"
++
++msgid "Could not save SIM preferences"
++msgstr "Не вдалося зберегти налаштування SIM"
++
++msgid "Name, Colour and Sound"
++msgstr "Назва, колір і звук"
++
++msgid "Leave the name empty to show the operator."
++msgstr "Порожня назва — показувати оператора."
++
++msgid "SIM for Calls and Messages"
++msgstr "SIM для дзвінків і SMS"
++
++#, c-format
++msgid "Calls: %s\nMessages: %s"
++msgstr "Дзвінки: %s\nSMS: %s"
++
++msgid "No Modem"
++msgstr "Немає модема"
++
++msgid "This device cannot use a mobile network, or its modem does not answer."
++msgstr "Пристрій не має мобільного зв’язку або його модем не відповідає."
++
++msgid "Mobile Network Is Off"
++msgstr "Мобільну мережу вимкнено"
++
++msgid "No mobile calls, messages or data"
++msgstr "Немає мобільних дзвінків, SMS та інтернету"
++
++msgid "Available Without the Mobile Network"
++msgstr "Доступно без мобільної мережі"
++
++msgid "Calls over Wi-Fi only"
++msgstr "Дзвінки лише через Wi-Fi"
++
++msgid "No calls, messages or mobile data"
++msgstr "Немає дзвінків, SMS і мобільного інтернету"
++
++msgid "No SIM Card"
++msgstr "Немає SIM-картки"
++
++msgid "Insert a SIM card. If there is one, the modem is still starting."
++msgstr "Вставте SIM-картку. Якщо вона вже є, модем ще запускається."
++
++msgid "The change was not saved. Try again."
++msgstr "Зміну не збережено. Спробуйте ще раз."
++
++msgid "This SIM has no network now"
++msgstr "Ця SIM зараз без мережі"
++
++msgid "Not connected yet. The phone keeps trying."
++msgstr "Ще не під’єднано. Телефон пробує далі."
++
++msgid "The number of your mailbox"
++msgstr "Номер вашої скриньки"
++
++msgid "Calls use 2G or 3G"
++msgstr "Дзвінки йдуть через 2G або 3G"
++
++msgid "Ready for calls"
++msgstr "Готові до дзвінків"
++
++msgid "If the operator refuses, ask whether your contract includes Wi-Fi calling."
++msgstr "Якщо оператор відмовляє, запитайте, чи входять дзвінки через Wi-Fi у ваш договір."
++
++msgctxt "Wi-Fi calling"
++msgid "Ready for calls"
++msgstr "Готові до дзвінків"
++
+ #: panels/bluetooth/cc-bluetooth-panel.blp:71
+ msgid "Hardware Airplane Mode is On"
+ msgstr "Апаратний режим польоту ввімкнено"
+@@ -10596,7 +10806,7 @@ msgstr "Номер телефону"
+ 
+ #: panels/wwan/cc-wwan-incoming-rules.c:295
+ msgid "Calls"
+-msgstr "Виклики"
++msgstr "Дзвінки"
+ 
+ #: panels/wwan/cc-wwan-incoming-rules.c:297
+ msgid "SMS"
+@@ -10686,7 +10896,7 @@ msgstr "Наступні правила"
+ 
+ #: panels/wwan/cc-wwan-incoming-rules.c:894
+ msgid "Call and SMS Rules"
+-msgstr "Правила викликів і SMS"
++msgstr "Правила дзвінків і SMS"
+ 
+ #: panels/wwan/cc-wwan-incoming-rules.c:895
+ msgid "Manage the shared block list and SIM exceptions"

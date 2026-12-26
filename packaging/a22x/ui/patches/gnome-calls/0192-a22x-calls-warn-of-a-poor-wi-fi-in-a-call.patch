@@ -1,0 +1,663 @@
+Begin the label of a call with "Over Wi-Fi", as a narrow display cuts its
+end, and say there when the connection is poor. A poor way has one message
+in a call, and a silent one another. A message which is longer than the
+display wraps. A short tone can be turned on for it, and is off like the
+other tones. It keeps quiet while the voice is in a headset.
+Group: 3 (A22x). Needs 0170 and 0187.
+---
+diff --git a/data/org.gnome.Calls.gschema.xml b/data/org.gnome.Calls.gschema.xml
+index 6113ef2..82ecd2a 100644
+--- a/data/org.gnome.Calls.gschema.xml
++++ b/data/org.gnome.Calls.gschema.xml
+@@ -74,6 +74,12 @@
+       <description>Repeat a quiet tone every ten seconds while the other side holds the call.</description>
+     </key>
+ 
++    <key name="call-wifi-tone" type="b">
++      <default>false</default>
++      <summary>Tone when Wi-Fi is poor during a call</summary>
++      <description>Play a short tone once in a call over Wi-Fi whose connection is poor.</description>
++    </key>
++
+     <key name="ring-vibration" type="s">
+       <default>'default'</default>
+       <summary>Vibration pattern of an incoming call</summary>
+diff --git a/data/sounds/make-tones.py b/data/sounds/make-tones.py
+index 2efa6b7..75e91b9 100644
+--- a/data/sounds/make-tones.py
++++ b/data/sounds/make-tones.py
+@@ -41,6 +41,8 @@ def sounds():
+     yield "call-end", tone([620], 110, 0.3) + silence(60) + tone([440], 150, 0.3)
+     # Somebody holds the call: the call waiting tone, repeated by the caller.
+     yield "call-hold", tone([440], 300, 0.2)
++    # The Wi-Fi of the call is poor: two short low tones, once.
++    yield "call-wifi", tone([350], 90, 0.25) + silence(70) + tone([350], 90, 0.25)
+     for row, keys in zip(ROWS, KEYS):
+         for column, key in zip(COLUMNS, keys):
+             yield f"key-{NAMES.get(key, key.lower())}", tone([row, column], 120, 0.25)
+diff --git a/data/sounds/meson.build b/data/sounds/meson.build
+index 6e5c0c0..485392e 100644
+--- a/data/sounds/meson.build
++++ b/data/sounds/meson.build
+@@ -1,5 +1,5 @@
+ # Generated, so the tones can be read and changed as text.
+-sound_files = ['call-connect.wav', 'call-end.wav', 'call-hold.wav']
++sound_files = ['call-connect.wav', 'call-end.wav', 'call-hold.wav', 'call-wifi.wav']
+ foreach key : [
+   '0', '1', '2', '3', '4', '5', '6', '7', '8', '9',
+   'a', 'b', 'c', 'd', 'star', 'hash',
+diff --git a/plugins/provider/mm/calls-mm-call.c b/plugins/provider/mm/calls-mm-call.c
+index 2b43caa..ef0e531 100644
+--- a/plugins/provider/mm/calls-mm-call.c
++++ b/plugins/provider/mm/calls-mm-call.c
+@@ -48,6 +48,7 @@ struct _CallsMMCall {
+   GDBusConnection *bus;
+   guint    notice_id;
+   gboolean held_by_peer;
++  guint    wifi_told;
+ };
+ 
+ static void calls_mm_call_message_source_interface_init (CallsMessageSourceInterface *iface);
+@@ -172,6 +173,38 @@ apply_over_wifi (CallsMMCall *self,
+ }
+ 
+ 
++/* Say once in a call that its Wi-Fi is poor, and once that there is no sound
++ * at all. The label stays for as long as the trouble does. */
++static void
++apply_wifi_quality (CallsMMCall *self,
++                    GVariant    *value)
++{
++  static const struct {
++    const char *word;
++    guint       kind;
++    const char *text;
++  } troubles[] = {
++    { "weak-wifi", 1, N_("The Wi-Fi signal is weak. The call can break off.") },
++    { "losing", 1, N_("The Wi-Fi connection is poor. Parts of the sound get lost.") },
++    { "silent", 2, N_("No sound arrives over Wi-Fi. Wait a moment or call again.") },
++  };
++  const char *word = value && g_variant_is_of_type (value, G_VARIANT_TYPE_STRING) ?
++                     g_variant_get_string (value, NULL) : NULL;
++
++  calls_call_set_wifi_quality (CALLS_CALL (self), word);
++  if (!calls_call_has_poor_wifi (CALLS_CALL (self)) ||
++      mm_call_get_state (self->mm_call) != MM_CALL_STATE_ACTIVE)
++    return;
++
++  for (guint i = 0; i < G_N_ELEMENTS (troubles); i++) {
++    if (g_str_equal (word, troubles[i].word) && !(self->wifi_told & troubles[i].kind)) {
++      self->wifi_told |= troubles[i].kind;
++      CALLS_EMIT_MESSAGE (self, _(troubles[i].text), GTK_MESSAGE_INFO);
++    }
++  }
++}
++
++
+ /* The service ended an unanswered call for a caller on the other SIM card.
+  * It says so just before the call terminates. */
+ static void
+@@ -271,6 +304,7 @@ on_call_properties (GDBusProxy         *proxy,
+   g_autoptr (GVariant) yielded = g_variant_lookup_value (changed, "A22xYielded", NULL);
+   g_autoptr (GVariant) hd = g_variant_lookup_value (changed, "A22xHdVoice", NULL);
+   g_autoptr (GVariant) over_wifi = g_variant_lookup_value (changed, "A22xOverWifi", NULL);
++  g_autoptr (GVariant) quality = g_variant_lookup_value (changed, "A22xWifiQuality", NULL);
+   gint32 state, reason;
+   gboolean local, held;
+ 
+@@ -279,6 +313,8 @@ on_call_properties (GDBusProxy         *proxy,
+   apply_hd (self, hd);
+   if (over_wifi || (invalidated && g_strv_contains (invalidated, "A22xOverWifi")))
+     apply_over_wifi (self, over_wifi);
++  if (quality || (invalidated && g_strv_contains (invalidated, "A22xWifiQuality")))
++    apply_wifi_quality (self, quality);
+ 
+   /* A VoLTE call learns of the hold from SIP, not from a CallNotice. The
+    * end of the call takes the mark away without a word. */
+@@ -628,6 +664,8 @@ constructed (GObject *object)
+     g_dbus_proxy_get_cached_property (G_DBUS_PROXY (gdbus_call), "A22xForwarded");
+   g_autoptr (GVariant) over_wifi =
+     g_dbus_proxy_get_cached_property (G_DBUS_PROXY (gdbus_call), "A22xOverWifi");
++  g_autoptr (GVariant) quality =
++    g_dbus_proxy_get_cached_property (G_DBUS_PROXY (gdbus_call), "A22xWifiQuality");
+   /* The server of a conference calls. This is known with the first ring and
+    * never changes; the members are not known. */
+   g_autoptr (GVariant) conference =
+@@ -638,6 +676,8 @@ constructed (GObject *object)
+   apply_forwarded (self, forwarded);
+   apply_hd (self, hd);
+   apply_over_wifi (self, over_wifi);
++  if (quality && g_variant_is_of_type (quality, G_VARIANT_TYPE_STRING))
++    calls_call_set_wifi_quality (CALLS_CALL (self), g_variant_get_string (quality, NULL));
+   self->owner = g_dbus_proxy_get_name_owner (G_DBUS_PROXY (gdbus_call));
+   if (self->owner) {
+     self->bus = g_object_ref (g_dbus_proxy_get_connection (G_DBUS_PROXY (gdbus_call)));
+diff --git a/po/de.po b/po/de.po
+index a4d808d..1aebaf2 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -1334,10 +1334,29 @@ msgstr "Töne und Vibration"
+ msgid "_Sounds and Vibration"
+ msgstr "_Töne und Vibration"
+ 
+-#. Translators: the current call goes over Wi-Fi and not over the mobile network.
+ #: src/calls-ui-call-data.c
+-msgid "Wi-Fi call"
+-msgstr "WLAN-Anruf"
++msgid "Over Wi-Fi"
++msgstr "Über WLAN"
++
++#: src/calls-ui-call-data.c
++msgid "Over Wi-Fi, poor connection"
++msgstr "Über WLAN, schlechte Verbindung"
++
++#: src/calls-sound-settings.c
++msgid "Tone When Wi-Fi Is Poor During a Call"
++msgstr "Ton bei schlechtem WLAN während eines Anrufs"
++
++#: plugins/provider/mm/calls-mm-call.c
++msgid "The Wi-Fi signal is weak. The call can break off."
++msgstr "Das WLAN-Signal ist schwach. Der Anruf kann abbrechen."
++
++#: plugins/provider/mm/calls-mm-call.c
++msgid "The Wi-Fi connection is poor. Parts of the sound get lost."
++msgstr "Die WLAN-Verbindung ist schlecht. Teile des Tons gehen verloren."
++
++#: plugins/provider/mm/calls-mm-call.c
++msgid "No sound arrives over Wi-Fi. Wait a moment or call again."
++msgstr "Über WLAN kommt kein Ton an. Warten Sie kurz oder rufen Sie erneut an."
+ 
+ #: src/calls-call-window.c
+ msgid "Remove from the conference"
+diff --git a/po/uk.po b/po/uk.po
+index ca4abae..64a3ebc 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -1403,10 +1403,29 @@ msgstr "Звуки й вібрація"
+ msgid "_Sounds and Vibration"
+ msgstr "_Звуки й вібрація"
+ 
+-#. Translators: the current call goes over Wi-Fi and not over the mobile network.
+ #: src/calls-ui-call-data.c
+-msgid "Wi-Fi call"
+-msgstr "Дзвінок через Wi-Fi"
++msgid "Over Wi-Fi"
++msgstr "Через Wi-Fi"
++
++#: src/calls-ui-call-data.c
++msgid "Over Wi-Fi, poor connection"
++msgstr "Через Wi-Fi, поганий зв’язок"
++
++#: src/calls-sound-settings.c
++msgid "Tone When Wi-Fi Is Poor During a Call"
++msgstr "Тон, коли Wi-Fi слабкий під час дзвінка"
++
++#: plugins/provider/mm/calls-mm-call.c
++msgid "The Wi-Fi signal is weak. The call can break off."
++msgstr "Сигнал Wi-Fi слабкий. Дзвінок може перерватися."
++
++#: plugins/provider/mm/calls-mm-call.c
++msgid "The Wi-Fi connection is poor. Parts of the sound get lost."
++msgstr "Поганий зв’язок через Wi-Fi. Частина звуку губиться."
++
++#: plugins/provider/mm/calls-mm-call.c
++msgid "No sound arrives over Wi-Fi. Wait a moment or call again."
++msgstr "Звук через Wi-Fi не надходить. Зачекайте або зателефонуйте ще раз."
+ 
+ #: src/calls-call-window.c
+ msgid "Remove from the conference"
+diff --git a/src/calls-call-cues.c b/src/calls-call-cues.c
+index 5aab7a5..086563e 100644
+--- a/src/calls-call-cues.c
++++ b/src/calls-call-cues.c
+@@ -33,6 +33,7 @@ typedef struct {
+   gboolean       was_active;
+   gboolean       end_done;
+   gboolean       voicemail;
++  gboolean       wifi_done;
+ } Track;
+ 
+ struct _CallsCallCues {
+@@ -339,6 +340,24 @@ on_remotely_held (Track *track)
+ }
+ 
+ 
++/* One tone in a call, with the words on the screen. A weak Wi-Fi comes and
++ * goes, and a tone each time would be worse than the weak Wi-Fi. In a headset
++ * only the words tell it: its music link has to stay quiet. */
++static void
++on_wifi_quality (Track *track)
++{
++  g_autoptr (LfbEvent) event = NULL;
++
++  if (track->wifi_done || calls_call_get_state (track->call) != CALLS_CALL_STATE_ACTIVE ||
++      !calls_call_has_poor_wifi (track->call))
++    return;
++
++  track->wifi_done = TRUE;
++  if (!in_headset (track->owner) && g_settings_get_boolean (track->owner->settings, "call-wifi-tone"))
++    event = play ("call-wifi");
++}
++
++
+ static void
+ track_free (gpointer data)
+ {
+@@ -368,6 +387,8 @@ on_call_added (CallsCallCues   *self,
+   g_signal_connect_swapped (track->call, "notify::state", G_CALLBACK (on_state), track);
+   g_signal_connect_swapped (track->call, "notify::remotely-held",
+                             G_CALLBACK (on_remotely_held), track);
++  g_signal_connect_swapped (track->call, "notify::wifi-quality",
++                            G_CALLBACK (on_wifi_quality), track);
+   g_hash_table_insert (self->tracks, ui_call, track);
+   if (voicemail_number && !calls_call_get_inbound (track->call)) {
+     track->voicemail = g_strcmp0 (calls_call_get_id (track->call), voicemail_number) == 0;
+diff --git a/src/calls-call.c b/src/calls-call.c
+index f9849a6..c75bdc2 100644
+--- a/src/calls-call.c
++++ b/src/calls-call.c
+@@ -57,6 +57,7 @@ enum {
+   PROP_HD,
+   PROP_REMOTELY_HELD,
+   PROP_OVER_WIFI,
++  PROP_WIFI_QUALITY,
+   PROP_PROTOCOL,
+   PROP_CALL_TYPE,
+   PROP_ENCRYPTED,
+@@ -84,6 +85,7 @@ typedef struct {
+   gboolean       hd;
+   gboolean       remotely_held;
+   gboolean       over_wifi;
++  char          *wifi_quality;
+   gboolean       encrypted;
+   CallsCallType  call_type;
+   gboolean       hung_up;
+@@ -212,6 +214,10 @@ calls_call_get_property (GObject    *object,
+     g_value_set_boolean (value, calls_call_get_over_wifi (self));
+     break;
+ 
++  case PROP_WIFI_QUALITY:
++    g_value_set_string (value, calls_call_get_wifi_quality (self));
++    break;
++
+   case PROP_STATE:
+     g_value_set_enum (value, calls_call_get_state (self));
+     break;
+@@ -239,6 +245,7 @@ calls_call_dispose (GObject *object)
+ {
+   CallsCallPrivate *priv = calls_call_get_instance_private (CALLS_CALL (object));
+ 
++  g_clear_pointer (&priv->wifi_quality, g_free);
+   g_clear_pointer (&priv->id, g_free);
+   g_clear_pointer (&priv->block_reason, g_free);
+   g_clear_pointer (&priv->name, g_free);
+@@ -355,6 +362,16 @@ calls_call_class_init (CallsCallClass *klass)
+                           FALSE,
+                           G_PARAM_READABLE | G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS);
+ 
++  /**
++   * CallsCall:wifi-quality: (attributes org.gtk.Property.get=calls_call_get_wifi_quality)
++   *
++   * How good the way of a call over Wi-Fi is, or %NULL.
++   */
++  properties[PROP_WIFI_QUALITY] =
++    g_param_spec_string ("wifi-quality", "", "",
++                         NULL,
++                         G_PARAM_READABLE | G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS);
++
+   /**
+    * CallsCall:conference: (attributes org.gtk.Property.get=calls_call_get_conference)
+    *
+@@ -690,6 +707,60 @@ calls_call_get_over_wifi (CallsCall *self)
+ }
+ 
+ 
++/**
++ * calls_call_get_wifi_quality: (attributes org.gtk.Method.get_property=wifi-quality)
++ * @self: a #CallsCall
++ *
++ * Returns: (nullable): how good the way of a call over Wi-Fi is: "good",
++ *   "weak-wifi", "losing", "silent" or a later word. %NULL for any other call
++ *   and while nobody knows.
++ */
++const char *
++calls_call_get_wifi_quality (CallsCall *self)
++{
++  CallsCallPrivate *priv = calls_call_get_instance_private (self);
++
++  g_return_val_if_fail (CALLS_IS_CALL (self), NULL);
++
++  return priv->over_wifi ? priv->wifi_quality : NULL;
++}
++
++
++/**
++ * calls_call_has_poor_wifi:
++ * @self: a #CallsCall
++ *
++ * Returns: %TRUE if a call over Wi-Fi is about to suffer or does already
++ */
++gboolean
++calls_call_has_poor_wifi (CallsCall *self)
++{
++  const char *quality = calls_call_get_wifi_quality (self);
++
++  return quality && !g_str_equal (quality, "good");
++}
++
++
++/**
++ * calls_call_set_wifi_quality:
++ * @self: a #CallsCall
++ * @quality: (nullable): the word of the provider
++ */
++void
++calls_call_set_wifi_quality (CallsCall  *self,
++                             const char *quality)
++{
++  CallsCallPrivate *priv = calls_call_get_instance_private (self);
++
++  g_return_if_fail (CALLS_IS_CALL (self));
++
++  if (quality && !*quality)
++    quality = NULL;
++  if (g_set_str (&priv->wifi_quality, quality))
++    g_object_notify_by_pspec (G_OBJECT (self), properties[PROP_WIFI_QUALITY]);
++}
++
++
+ /**
+  * calls_call_set_over_wifi:
+  * @self: a #CallsCall
+@@ -710,6 +781,8 @@ calls_call_set_over_wifi (CallsCall *self,
+ 
+   priv->over_wifi = !!over_wifi;
+   g_object_notify_by_pspec (G_OBJECT (self), properties[PROP_OVER_WIFI]);
++  if (priv->wifi_quality)
++    g_object_notify_by_pspec (G_OBJECT (self), properties[PROP_WIFI_QUALITY]);
+ }
+ 
+ 
+diff --git a/src/calls-call.h b/src/calls-call.h
+index 77d9572..c859d32 100644
+--- a/src/calls-call.h
++++ b/src/calls-call.h
+@@ -107,6 +107,10 @@ void           calls_call_mark_forwarded         (CallsCall *self);
+ gboolean       calls_call_get_over_wifi          (CallsCall *self);
+ void           calls_call_set_over_wifi          (CallsCall *self,
+                                                   gboolean   over_wifi);
++const char    *calls_call_get_wifi_quality       (CallsCall *self);
++void           calls_call_set_wifi_quality       (CallsCall  *self,
++                                                  const char *quality);
++gboolean       calls_call_has_poor_wifi          (CallsCall *self);
+ gboolean       calls_call_get_yielded            (CallsCall *self);
+ gboolean       calls_call_get_conference         (CallsCall *self);
+ void           calls_call_set_conference         (CallsCall *self,
+diff --git a/src/calls-in-app-notification.c b/src/calls-in-app-notification.c
+index 2e8e92d..c64ccfc 100644
+--- a/src/calls-in-app-notification.c
++++ b/src/calls-in-app-notification.c
+@@ -25,15 +25,32 @@
+ #include "calls-in-app-notification.h"
+ 
+ #define DEFAULT_TIMEOUT_SECONDS 3
++/* Longer than one line on a phone. */
++#define LONG_MESSAGE 32
++#define LONG_TIMEOUT_SECONDS 6
+ 
+ void
+ calls_in_app_notification_show (AdwToastOverlay *overlay, const gchar *message)
+ {
+   AdwToast* toast;
++  gboolean is_long;
+ 
+   g_return_if_fail (ADW_IS_TOAST_OVERLAY (overlay));
+ 
+   toast = adw_toast_new (message);
+-  adw_toast_set_timeout (toast, DEFAULT_TIMEOUT_SECONDS);
++  is_long = g_utf8_strlen (message, -1) > LONG_MESSAGE;
++  adw_toast_set_timeout (toast, is_long ? LONG_TIMEOUT_SECONDS : DEFAULT_TIMEOUT_SECONDS);
++  if (is_long) {
++    /* The own label of a toast has one line and cuts the rest. */
++    GtkWidget *label = gtk_label_new (message);
++
++    gtk_label_set_wrap (GTK_LABEL (label), TRUE);
++    gtk_label_set_wrap_mode (GTK_LABEL (label), PANGO_WRAP_WORD_CHAR);
++    gtk_label_set_xalign (GTK_LABEL (label), 0);
++    gtk_widget_add_css_class (label, "heading");
++    gtk_widget_set_margin_top (label, 6);
++    gtk_widget_set_margin_bottom (label, 6);
++    adw_toast_set_custom_title (toast, label);
++  }
+   adw_toast_overlay_add_toast (overlay, toast);
+ }
+diff --git a/src/calls-sound-settings.c b/src/calls-sound-settings.c
+index e2aeacc..e47984b 100644
+--- a/src/calls-sound-settings.c
++++ b/src/calls-sound-settings.c
+@@ -167,6 +167,7 @@ calls_sound_settings_new (void)
+   add_switch (group, settings, "call-connect-tone", _("Tone When the Other Phone Rings"), NULL);
+   add_switch (group, settings, "call-end-tone", _("Tone at the End of a Call"), NULL);
+   add_switch (group, settings, "call-hold-tone", _("Tone While the Other Party Holds the Call"), NULL);
++  add_switch (group, settings, "call-wifi-tone", _("Tone When Wi-Fi Is Poor During a Call"), NULL);
+ 
+   group = add_group (page, _("Keypad"));
+   add_switch (group, settings, "keypad-sound", _("Key Tones"),
+diff --git a/src/calls-ui-call-data.c b/src/calls-ui-call-data.c
+index 122384b..4def385 100644
+--- a/src/calls-ui-call-data.c
++++ b/src/calls-ui-call-data.c
+@@ -870,6 +870,12 @@ set_call_data (CallsUiCallData *self,
+                            self,
+                            G_CONNECT_SWAPPED);
+ 
++  g_signal_connect_object (self->call,
++                           "notify::wifi-quality",
++                           G_CALLBACK (on_notify_over_wifi),
++                           self,
++                           G_CONNECT_SWAPPED);
++
+   on_notify_state (self);
+ 
+   self->call_type = calls_call_get_call_type (call);
+@@ -1456,13 +1462,19 @@ calls_ui_call_data_get_call (CallsUiCallData *self)
+ char *
+ calls_ui_call_data_dup_line_label (CallsUiCallData *self)
+ {
++  const char *way;
++
+   g_return_val_if_fail (CALLS_IS_UI_CALL_DATA (self), NULL);
+ 
+   if (!self->call || !calls_call_get_over_wifi (self->call))
+     return g_strdup (self->origin_name);
+-  /* Translators: the current call goes over Wi-Fi and not over the mobile network. */
+-  return self->origin_name ? g_strjoin (" · ", self->origin_name, _("Wi-Fi call"), NULL)
+-                           : g_strdup (_("Wi-Fi call"));
++  way = calls_call_has_poor_wifi (self->call) ?
++        /* Translators: like "Over Wi-Fi", while the call can break off or loses sound. */
++        _("Over Wi-Fi, poor connection") :
++        /* Translators: the current call goes over Wi-Fi and not over the mobile network. */
++        _("Over Wi-Fi");
++  /* A narrow display cuts the end, and this is what changes. */
++  return self->origin_name ? g_strjoin (" · ", way, self->origin_name, NULL) : g_strdup (way);
+ }
+ 
+ 
+diff --git a/tests/test-call-cues.c b/tests/test-call-cues.c
+index 3261645..f3f864d 100644
+--- a/tests/test-call-cues.c
++++ b/tests/test-call-cues.c
+@@ -248,6 +248,19 @@ test_headset (void)
+   g_settings_set_boolean (settings, "call-end-tone", TRUE);
+   cues = calls_call_cues_new ();
+ 
++  /* A poor Wi-Fi in a call which goes on in the headset */
++  g_settings_set_boolean (settings, "call-wifi-tone", TRUE);
++  item = add (TRUE, "1", CALLS_CALL_STATE_ACTIVE);
++  fake_expect (&fbd, 400, "");
++  voice (TRUE, TRUE);
++  fake_expect (&fbd, WAIT, "");
++  calls_call_set_over_wifi (item.call, TRUE);
++  calls_call_set_wifi_quality (item.call, "silent");
++  fake_expect (&fbd, WAIT, "");
++  drop (&item);
++  voice (FALSE, FALSE);
++  g_settings_reset (settings, "call-wifi-tone");
++
+   /* A hold, and the end while the voice is in the headset */
+   item = add (TRUE, "1", CALLS_CALL_STATE_ACTIVE);
+   fake_expect (&fbd, 400, "");
+@@ -292,6 +305,48 @@ test_headset (void)
+ }
+ 
+ 
++/* A poor Wi-Fi is told once in a call, and only in a conversation. */
++static void
++test_wifi (void)
++{
++  g_autoptr (CallsCallCues) cues = calls_call_cues_new ();
++  g_autoptr (GSettings) settings = g_settings_new ("org.gnome.Calls");
++  const char *tone = "x-gnome-calls-cue:call-wifi.wav ";
++  Item item = add (FALSE, "0", CALLS_CALL_STATE_ACTIVE);
++
++  /* By default only the words on the screen tell it. */
++  calls_call_set_over_wifi (item.call, TRUE);
++  calls_call_set_wifi_quality (item.call, "weak-wifi");
++  fake_expect (&fbd, WAIT, "");
++  drop (&item);
++
++  g_settings_set_boolean (settings, "call-wifi-tone", TRUE);
++  item = add (FALSE, "1", CALLS_CALL_STATE_ACTIVE);
++  calls_call_set_wifi_quality (item.call, "weak-wifi");
++  fake_expect (&fbd, WAIT, "");
++  calls_call_set_over_wifi (item.call, TRUE);
++  fake_expect (&fbd, WAIT, tone);
++  calls_call_set_wifi_quality (item.call, "good");
++  calls_call_set_wifi_quality (item.call, "losing");
++  calls_call_set_wifi_quality (item.call, "silent");
++  fake_expect (&fbd, WAIT, "");
++  drop (&item);
++
++  item = add (TRUE, "2", CALLS_CALL_STATE_INCOMING);
++  calls_call_set_over_wifi (item.call, TRUE);
++  calls_call_set_wifi_quality (item.call, "weak-wifi");
++  fake_expect (&fbd, WAIT, "");
++  calls_call_set_state (item.call, CALLS_CALL_STATE_ACTIVE);
++  calls_call_set_wifi_quality (item.call, "good");
++  fake_expect (&fbd, WAIT, "");
++  /* The next call has its own warning. */
++  calls_call_set_wifi_quality (item.call, "silent");
++  fake_expect (&fbd, WAIT, tone);
++  drop (&item);
++  g_settings_reset (settings, "call-wifi-tone");
++}
++
++
+ int
+ main (int argc, char **argv)
+ {
+@@ -307,6 +362,7 @@ main (int argc, char **argv)
+   g_test_add_func ("/Calls/cues/connect", test_connect);
+   g_test_add_func ("/Calls/cues/end", test_end);
+   g_test_add_func ("/Calls/cues/hold", test_hold);
++  g_test_add_func ("/Calls/cues/wifi", test_wifi);
+   g_test_add_func ("/Calls/cues/headset", test_headset);
+   status = g_test_run ();
+ 
+diff --git a/tests/test-mm-call.c b/tests/test-mm-call.c
+index d6d29c9..4d8dc54 100644
+--- a/tests/test-mm-call.c
++++ b/tests/test-mm-call.c
+@@ -211,7 +211,7 @@ test_over_wifi (gconstpointer data)
+   two = calls_ui_call_data_new (CALLS_CALL (mobile), "test-line");
+   g_signal_connect (one, "notify::over-wifi", G_CALLBACK (count_notify), &changes);
+   before = calls_ui_call_data_dup_line_label (one);
+-  g_assert_cmpstr (before, ==, "Wi-Fi call");
++  g_assert_cmpstr (before, ==, "Over Wi-Fi");
+   other = calls_ui_call_data_dup_line_label (two);
+   g_assert_null (other);
+ 
+@@ -312,6 +312,75 @@ test_held_by_peer (gconstpointer data)
+   g_assert_cmpuint (count, ==, 3);
+ }
+ 
++static void
++report_quality (MMCall     *proxy,
++                const char *word)
++{
++  static const char * const none[] = { NULL };
++  g_autoptr (GVariant) changed =
++    g_variant_ref_sink (g_variant_new_parsed ("{'A22xWifiQuality': <%s>}", word));
++
++  g_signal_emit_by_name (proxy, "g-properties-changed", changed, none);
++}
++
++
++/* A poor Wi-Fi and a silent one are told once in a call, in a conversation.
++ * The label follows every change. */
++static void
++test_wifi_quality (gconstpointer data)
++{
++  static const struct {
++    const char *word;
++    const char *label;
++    guint       told;
++  } steps[] = {
++    { "good", "Over Wi-Fi", 0 },
++    { "weak-wifi", "Over Wi-Fi, poor connection", 1 },
++    { "losing", "Over Wi-Fi, poor connection", 1 },
++    { "good", "Over Wi-Fi", 1 },
++    { "weak-wifi", "Over Wi-Fi, poor connection", 1 },
++    { "silent", "Over Wi-Fi, poor connection", 2 },
++    /* A later word has a label, but nothing to say about it. */
++    { "word-of-tomorrow", "Over Wi-Fi, poor connection", 2 },
++    { "", "Over Wi-Fi", 2 },
++  };
++  g_autoptr (MMCall) proxy = new_proxy (G_DBUS_CONNECTION (data));
++  g_autoptr (MMCall) ringing = new_incoming_proxy (G_DBUS_CONNECTION (data));
++  g_autoptr (CallsMMCall) call = calls_mm_call_new (proxy);
++  g_autoptr (CallsMMCall) incoming = NULL;
++  g_autoptr (CallsUiCallData) ui = calls_ui_call_data_new (CALLS_CALL (call), "test-line");
++  g_autofree char *mobile = NULL;
++  guint count = 0, rings = 0;
++
++  g_signal_connect (call, "message", G_CALLBACK (count_message), &count);
++  /* Without the confirmation of the way the word says nothing. */
++  report_quality (proxy, "losing");
++  g_assert_null (calls_call_get_wifi_quality (CALLS_CALL (call)));
++  g_assert_cmpuint (count, ==, 0);
++  report (proxy, "A22xOverWifi", TRUE);
++  for (guint i = 0; i < G_N_ELEMENTS (steps); i++) {
++    g_autofree char *label = NULL;
++
++    report_quality (proxy, steps[i].word);
++    label = calls_ui_call_data_dup_line_label (ui);
++    g_assert_cmpstr (label, ==, steps[i].label);
++    g_assert_cmpuint (count, ==, steps[i].told);
++  }
++  report_quality (proxy, "losing");
++  report (proxy, "A22xOverWifi", FALSE);
++  mobile = calls_ui_call_data_dup_line_label (ui);
++  g_assert_null (mobile);
++
++  g_dbus_proxy_set_cached_property (G_DBUS_PROXY (ringing), "A22xOverWifi",
++                                    g_variant_new_boolean (TRUE));
++  incoming = calls_mm_call_new (ringing);
++  g_signal_connect (incoming, "message", G_CALLBACK (count_message), &rings);
++  report_quality (ringing, "weak-wifi");
++  g_assert_true (calls_call_has_poor_wifi (CALLS_CALL (incoming)));
++  g_assert_cmpuint (rings, ==, 0);
++}
++
++
+ /* Only an ended incoming call with the mark was refused by a rule. */
+ static void
+ test_blocked (gconstpointer data)
+@@ -383,6 +452,7 @@ main (int argc, char **argv)
+   g_test_add_data_func ("/Calls/MM/number", bus, test_number);
+   g_test_add_data_func ("/Calls/MM/forwarded", bus, test_forwarded);
+   g_test_add_data_func ("/Calls/MM/over-wifi", bus, test_over_wifi);
++  g_test_add_data_func ("/Calls/MM/wifi-quality", bus, test_wifi_quality);
+   g_test_add_data_func ("/Calls/MM/notice", bus, test_notice);
+   g_test_add_data_func ("/Calls/MM/held-by-peer", bus, test_held_by_peer);
+   g_test_add_data_func ("/Calls/MM/blocked", bus, test_blocked);

@@ -1,0 +1,29 @@
+From 10c14a0ff0164f5f93ce5048c3954e5a625275f4 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 01:39:48 +0100
+Subject: [PATCH 3/4] mm: Keep the unconfirmed status of an SMS in the open
+ chat
+
+The chat queue set "Sending failed" after any failed Send, overwriting the unconfirmed status the account had just set for a lost answer. Found by running the real service and Chatty on a private bus.
+---
+ src/mm/chatty-mm-chat.c | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/src/mm/chatty-mm-chat.c b/src/mm/chatty-mm-chat.c
+index e42f5f2..4985e96 100644
+--- a/src/mm/chatty-mm-chat.c
++++ b/src/mm/chatty-mm-chat.c
+@@ -327,7 +327,9 @@ mm_chat_send_message_cb (GObject      *object,
+ 
+   if (!chatty_mm_account_send_message_finish (self->account, result, &error)) {
+     /* Stop at the first uncertain result. Never restart on another modem. */
+-    chatty_message_set_status (message, CHATTY_STATUS_SENDING_FAILED, 0);
++    /* The account already marked a lost answer: it is not a failure. */
++    if (chatty_message_get_status (message) != CHATTY_STATUS_SENDING_UNCONFIRMED)
++      chatty_message_set_status (message, CHATTY_STATUS_SENDING_FAILED, 0);
+     if (!error)
+       error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_FAILED, "Message not confirmed");
+   }
+-- 
+2.56.1
+

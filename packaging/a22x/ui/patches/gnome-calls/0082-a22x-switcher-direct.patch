@@ -1,0 +1,32 @@
+--- a/src/ui/main-window.ui
++++ b/src/ui/main-window.ui
+@@ -10,11 +10,12 @@
+       <object class="AdwBreakpoint">
+         <condition>max-width: 510sp</condition>
+         <setter object="header_bar" property="title-widget"/>
+-        <setter object="switcher_bar" property="reveal">True</setter>
++        <setter object="main_view" property="reveal-bottom-bars">True</setter>
+       </object>
+     </child>
+     <child>
+-      <object class="AdwToolbarView">
++      <object class="AdwToolbarView" id="main_view">
++        <property name="reveal-bottom-bars">False</property>
+         <child type="top">
+           <object class="AdwHeaderBar" id="header_bar">
+             <child type="title">
+@@ -53,7 +54,13 @@
+           </object>
+         </property>
+         <child type="bottom">
+-          <object class="AdwViewSwitcherBar" id="switcher_bar">
++          <object class="AdwViewSwitcher" id="switcher_bar">
++            <property name="policy">narrow</property>
++            <property name="height-request">46</property>
++            <property name="margin-start">2</property>
++            <property name="margin-end">2</property>
++            <property name="margin-top">3</property>
++            <property name="margin-bottom">3</property>
+             <property name="stack">main_stack</property>
+           </object>
+         </child>

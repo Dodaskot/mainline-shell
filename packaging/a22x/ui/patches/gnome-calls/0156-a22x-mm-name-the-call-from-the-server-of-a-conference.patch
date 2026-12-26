@@ -1,0 +1,111 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 02:09:43 +0100
+Subject: [PATCH] mm: name the call from the server of a conference
+
+The service marks an incoming call from the server of a conference with
+A22xConference. Calls shows "Conference Call" in place of a contact's name,
+on the call screen, on the lock screen and when it was missed. The members
+are not known, so nothing is said about them. The name of a contact with
+this number is preferred.
+---
+ plugins/provider/mm/calls-mm-call.c |  8 ++++++++
+ po/de.po                            |  4 ++++
+ po/uk.po                            |  6 +++++-
+ tests/test-mm-call.c                | 20 ++++++++++++++++++++
+ 4 files changed, 37 insertions(+), 1 deletion(-)
+
+diff --git a/plugins/provider/mm/calls-mm-call.c b/plugins/provider/mm/calls-mm-call.c
+index b476178..dd269ca 100644
+--- a/plugins/provider/mm/calls-mm-call.c
++++ b/plugins/provider/mm/calls-mm-call.c
+@@ -552,6 +552,10 @@ constructed (GObject *object)
+     g_dbus_proxy_get_cached_property (G_DBUS_PROXY (gdbus_call), "A22xLocalDecline");
+   g_autoptr (GVariant) forwarded =
+     g_dbus_proxy_get_cached_property (G_DBUS_PROXY (gdbus_call), "A22xForwarded");
++  /* The server of a conference calls. This is known with the first ring and
++   * never changes; the members are not known. */
++  g_autoptr (GVariant) conference =
++    g_dbus_proxy_get_cached_property (G_DBUS_PROXY (gdbus_call), "A22xConference");
+ 
+   apply_forwarded (self, forwarded);
+   self->owner = g_dbus_proxy_get_name_owner (G_DBUS_PROXY (gdbus_call));
+@@ -580,6 +584,10 @@ constructed (GObject *object)
+ 
+   number = mm_call_get_number (self->mm_call);
+   calls_call_set_id (CALLS_CALL (self), number);
++  if (conference && g_variant_is_of_type (conference, G_VARIANT_TYPE_BOOLEAN) &&
++      g_variant_get_boolean (conference))
++    /* Translators: shown in place of a name when a conference calls the user */
++    calls_call_set_name (CALLS_CALL (self), _("Conference Call"));
+ 
+   state = mm_call_get_state (self->mm_call);
+   state_changed_cb (self,
+diff --git a/po/de.po b/po/de.po
+index 9300ed1..ffcb3a4 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -1185,3 +1185,7 @@ msgstr "Jemand hat Ihre andere SIM-Karte angerufen, bevor %s abgenommen hat."
+ #: src/calls-notifier.c
+ msgid "Call Again"
+ msgstr "Erneut anrufen"
++
++#: plugins/provider/mm/calls-mm-call.c
++msgid "Conference Call"
++msgstr "Telefonkonferenz"
+diff --git a/po/uk.po b/po/uk.po
+index e47d9a9..c88ace8 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -1253,8 +1253,12 @@ msgstr "Набір перервано"
+ #: src/calls-notifier.c
+ #, c-format
+ msgid "Somebody called your other SIM card before %s answered."
+-msgstr "Виклик до %s завершено: на іншу вашу SIM-картку хтось подзвонив."
++msgstr "Виклик «%s» завершено: хтось подзвонив на вашу іншу SIM-картку."
+ 
+ #: src/calls-notifier.c
+ msgid "Call Again"
+ msgstr "Подзвонити ще раз"
++
++#: plugins/provider/mm/calls-mm-call.c
++msgid "Conference Call"
++msgstr "Конференція"
+diff --git a/tests/test-mm-call.c b/tests/test-mm-call.c
+index 080861b..e064908 100644
+--- a/tests/test-mm-call.c
++++ b/tests/test-mm-call.c
+@@ -285,6 +285,25 @@ test_blocked (gconstpointer data)
+   }
+ }
+ 
++
++/* The name of a call from the server of a conference. The user reads it in
++ * place of a contact; any other call has no name from the service. */
++static void
++test_conference (gconstpointer data)
++{
++  for (guint marked = 0; marked < 3; marked++) {
++    g_autoptr (MMCall) proxy = new_incoming_proxy (G_DBUS_CONNECTION (data));
++    g_autoptr (CallsMMCall) call = NULL;
++
++    if (marked)
++      g_dbus_proxy_set_cached_property (G_DBUS_PROXY (proxy), "A22xConference",
++                                        g_variant_new_boolean (marked == 1));
++    call = calls_mm_call_new (proxy);
++    g_assert_cmpstr (calls_call_get_name (CALLS_CALL (call)), ==,
++                     marked == 1 ? "Conference Call" : NULL);
++  }
++}
++
+ int
+ main (int argc, char **argv)
+ {
+@@ -307,6 +326,7 @@ main (int argc, char **argv)
+   g_test_add_data_func ("/Calls/MM/notice", bus, test_notice);
+   g_test_add_data_func ("/Calls/MM/held-by-peer", bus, test_held_by_peer);
+   g_test_add_data_func ("/Calls/MM/blocked", bus, test_blocked);
++  g_test_add_data_func ("/Calls/MM/conference", bus, test_conference);
+   result = g_test_run ();
+   g_dbus_connection_close_sync (bus, NULL, &error);
+   g_assert_no_error (error);

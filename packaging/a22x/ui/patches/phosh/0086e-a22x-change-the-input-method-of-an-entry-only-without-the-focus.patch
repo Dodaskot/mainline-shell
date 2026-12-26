@@ -1,0 +1,104 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Dodaskot <86083703+Dodaskot@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 00:27:16 +0100
+Subject: [PATCH] a22x: change the input method of an entry only without the
+ focus
+
+The keypad turned the input method off when the second field of the PUK had
+the focus. GTK never came back from that while a keyboard was on the screen.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/keypad.c            | 41 ++++++++++++++++++++++++++++++++++++++++-
+ src/keypad.h            |  2 ++
+ src/sim-unlock-prompt.c |  2 ++
+ 3 files changed, 44 insertions(+), 1 deletion(-)
+
+diff --git a/src/keypad.c b/src/keypad.c
+index 0d8813d..ac0f0b0 100644
+--- a/src/keypad.c
++++ b/src/keypad.c
+@@ -431,6 +431,45 @@ phosh_keypad_new (void)
+   return g_object_new (PHOSH_TYPE_KEYPAD, NULL);
+ }
+ 
++/**
++ * phosh_keypad_set_im_module:
++ * @entry: An entry
++ * @im_module: (nullable): The input method for it, or %NULL for the usual one
++ *
++ * Changes the input method of an entry which may have the focus. GTK resets the
++ * old one, which asks the entry for its text, which asks for the input method
++ * again. On Wayland that never ends while the old one is in use, so the focus
++ * has to leave the entry first.
++ */
++void
++phosh_keypad_set_im_module (GtkEntry *entry, const char *im_module)
++{
++  g_autofree char *old = NULL;
++  GtkWidget *toplevel;
++  gboolean focused;
++  int pos;
++
++  g_return_if_fail (GTK_IS_ENTRY (entry));
++
++  g_object_get (entry, "im-module", &old, NULL);
++  if (g_strcmp0 (old, im_module) == 0)
++    return;
++
++  toplevel = gtk_widget_get_toplevel (GTK_WIDGET (entry));
++  focused = GTK_IS_WINDOW (toplevel) && gtk_widget_is_focus (GTK_WIDGET (entry));
++  pos = gtk_editable_get_position (GTK_EDITABLE (entry));
++  if (focused)
++    gtk_window_set_focus (GTK_WINDOW (toplevel), NULL);
++
++  g_object_set (entry, "im-module", im_module, NULL);
++
++  if (focused) {
++    gtk_entry_grab_focus_without_selecting (entry);
++    gtk_editable_set_position (GTK_EDITABLE (entry), pos);
++  }
++}
++
++
+ /**
+  * phosh_keypad_set_entry:
+  * @self: a #PhoshKeypad
+@@ -457,7 +496,7 @@ phosh_keypad_set_entry (PhoshKeypad *self,
+     gtk_widget_set_visible (GTK_WIDGET (self->entry), TRUE);
+     /* Workaround: To keep the osk closed
+      * https://gitlab.gnome.org/GNOME/gtk/merge_requests/978#note_546576 */
+-    g_object_set (self->entry, "im-module", "gtk-im-context-none", NULL);
++    phosh_keypad_set_im_module (self->entry, "gtk-im-context-none");
+   }
+ 
+   g_object_notify_by_pspec (G_OBJECT (self), props[PROP_ENTRY]);
+diff --git a/src/keypad.h b/src/keypad.h
+index 6249397..3708c3c 100644
+--- a/src/keypad.h
++++ b/src/keypad.h
+@@ -17,6 +17,8 @@ G_DECLARE_FINAL_TYPE (PhoshKeypad, phosh_keypad, PHOSH, KEYPAD, GtkGrid)
+ GtkWidget *phosh_keypad_new                     (void);
+ void       phosh_keypad_set_entry               (PhoshKeypad *self,
+                                                  GtkEntry    *entry);
++void       phosh_keypad_set_im_module           (GtkEntry    *entry,
++                                                 const char  *im_module);
+ GtkEntry  *phosh_keypad_get_entry               (PhoshKeypad *self);
+ void       phosh_keypad_set_start_action        (PhoshKeypad *self,
+                                                  GtkWidget   *start_action);
+diff --git a/src/sim-unlock-prompt.c b/src/sim-unlock-prompt.c
+index 969bc8d..c82a90b 100644
+--- a/src/sim-unlock-prompt.c
++++ b/src/sim-unlock-prompt.c
+@@ -458,6 +458,8 @@ phosh_sim_unlock_prompt_init (PhoshSimUnlockPrompt *self)
+ 
+     gtk_entry_set_buffer (entries[i], buffer);
+     gtk_entry_set_max_length (entries[i], 8);
++    /* Before any of them has the focus, as the keypad goes from one to the other */
++    phosh_keypad_set_im_module (entries[i], "gtk-im-context-none");
+     g_signal_connect (entries[i], "insert-text", G_CALLBACK (on_insert_text), NULL);
+     g_signal_connect_object (entries[i], "changed", G_CALLBACK (on_changed), self, G_CONNECT_SWAPPED);
+     g_signal_connect_object (entries[i], "activate", G_CALLBACK (on_activate), self, G_CONNECT_SWAPPED);
+-- 
+2.56.1
+

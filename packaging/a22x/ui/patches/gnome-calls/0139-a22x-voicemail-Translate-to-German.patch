@@ -1,0 +1,88 @@
+From 72f35c0efa13a31d9a4bf40dd3adbe446586b1b6 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Tue, 22 Dec 2026 11:22:17 +0100
+Subject: [PATCH] voicemail: Translate to German
+
+No code changes.
+---
+ po/de.po | 67 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 67 insertions(+)
+
+diff --git a/po/de.po b/po/de.po
+index f0bec16..eee73d0 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -408,6 +408,73 @@ msgstr "Nummer nicht bekannt"
+ msgid "Settings could not be opened."
+ msgstr "Die Einstellungen konnten nicht geöffnet werden."
+ 
++#: src/calls-voicemail.inc
++msgid "Voicemail"
++msgstr "Mailbox"
++
++#: src/calls-voicemail.inc
++msgid "Voicemail status unavailable"
++msgstr "Mailbox-Status nicht verfügbar"
++
++#: src/calls-voicemail.inc
++msgid "No new voicemail"
++msgstr "Keine neuen Sprachnachrichten"
++
++#: src/calls-voicemail.inc
++msgid "New voicemail"
++msgstr "Neue Sprachnachrichten"
++
++#: src/calls-voicemail.inc
++msgid "255+ new voicemail messages"
++msgstr "Über 255 neue Sprachnachrichten"
++
++#: src/calls-voicemail.inc
++msgid "New voicemail on both lines"
++msgstr "Neue Sprachnachrichten auf beiden Leitungen"
++
++#: src/calls-voicemail.inc
++msgid "Check each line or set an access number"
++msgstr "Leitungen prüfen oder Zugangsnummer festlegen"
++
++#: src/calls-voicemail.inc
++msgid "Voicemail access number"
++msgstr "Zugangsnummer der Mailbox"
++
++#: src/calls-voicemail.inc
++msgid "Enter the voicemail access number without a passcode. Calls keeps it only for this line in this session."
++msgstr "Geben Sie die Zugangsnummer der Mailbox ohne Zugangscode ein. Sie gilt nur für diese Leitung in dieser Sitzung."
++
++#: src/calls-voicemail.inc
++msgid "Voicemail access could not be verified. Check the line."
++msgstr "Der Zugang zur Mailbox konnte nicht bestätigt werden. Prüfen Sie die Leitung."
++
++#: src/calls-voicemail.inc
++msgid "Set voicemail number"
++msgstr "Mailbox-Nummer festlegen"
++
++#: src/calls-voicemail.inc
++msgid "Call voicemail"
++msgstr "Mailbox anrufen"
++
++#: src/calls-voicemail.inc
++msgid "_Remove"
++msgstr "_Entfernen"
++
++#: src/calls-voicemail.inc
++msgid "_Save"
++msgstr "_Speichern"
++
++#: src/calls-voicemail.inc
++msgid "Line"
++msgstr "Leitung"
++
++#: src/calls-voicemail.inc
++#, c-format
++msgid "%d new voicemail message"
++msgid_plural "%d new voicemail messages"
++msgstr[0] "%d neue Sprachnachricht"
++msgstr[1] "%d neue Sprachnachrichten"
++
+ #: src/ui/main-window.ui:78
+ msgid "_Cancel"
+ msgstr "_Abbrechen"

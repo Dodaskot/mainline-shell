@@ -1,0 +1,1006 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 02:02:35 +0100
+Subject: [PATCH] calls: give a contact's number its own call screen colour
+
+A long press or right click on a number now also offers "Call Screen
+Colour". The colour wins over the colour of the SIM card. The menu moves
+next to the other actions of a number. Numbers are compared as the post-dial
+sequence and the reminder do, with one shared function. The tests run it
+through a modem line (slot colour) and the call screen of the application.
+---
+ data/org.gnome.Calls.gschema.xml |   6 ++
+ po/de.po                         |  40 +++++++-
+ po/uk.po                         |  40 +++++++-
+ src/calls-call-accent.c          |  69 +++++++++++++
+ src/calls-call-accent.h          |  20 ++++
+ src/calls-callback-reminder.c    |  38 +-------
+ src/calls-contacts-row.c         |  77 +--------------
+ src/calls-post-dial.c            |  36 +------
+ src/calls-speed-dial-ui.c        | 160 ++++++++++++++++++++++++++++++-
+ src/calls-speed-dial-ui.h        |   8 ++
+ src/calls-ui-call-data.c         |  11 ++-
+ src/calls-util.c                 |  39 ++++++++
+ src/calls-util.h                 |   3 +
+ src/meson.build                  |   1 +
+ tests/test-e2e-notify.c          |  16 ++++
+ tests/test-mm-draft.c            |   9 ++
+ tests/test-speed-dial-ui.c       |  77 +++++++++++++++
+ 17 files changed, 501 insertions(+), 149 deletions(-)
+ create mode 100644 src/calls-call-accent.c
+ create mode 100644 src/calls-call-accent.h
+
+diff --git a/data/org.gnome.Calls.gschema.xml b/data/org.gnome.Calls.gschema.xml
+index 61f9e37..9c83c07 100644
+--- a/data/org.gnome.Calls.gschema.xml
++++ b/data/org.gnome.Calls.gschema.xml
+@@ -25,6 +25,12 @@
+       <description>Maps the dial pad digits 2 to 9 to the telephone number that a long press on the digit dials. Short and emergency numbers are not accepted.</description>
+     </key>
+ 
++    <key name="contact-call-colours" type="a{su}">
++      <default>{}</default>
++      <summary>Call screen colour of contacts</summary>
++      <description>Maps the digits of a number to the colour (1 to 6) of the call screen for that caller. It wins over the colour of the SIM card.</description>
++    </key>
++
+     <key name="duration-counter-reset" type="x">
+       <default>0</default>
+       <summary>When the call duration counter was reset</summary>
+diff --git a/po/de.po b/po/de.po
+index b9dab38..3982773 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -983,8 +983,8 @@ msgid "%c: free"
+ msgstr "%c: frei"
+ 
+ #: src/calls-speed-dial-ui.c
+-msgid "Speed dial for %s"
+-msgstr "Kurzwahl für %s"
++msgid "Speed Dial"
++msgstr "Kurzwahl"
+ 
+ #: src/calls-speed-dial-ui.c
+ msgid "Choose the digit whose long press calls this number."
+@@ -1045,3 +1045,39 @@ msgstr "Nach 15 Minuten"
+ #: src/ui/main-window.ui
+ msgid "After 30 minutes"
+ msgstr "Nach 30 Minuten"
++
++#: src/calls-speed-dial-ui.c
++msgid "Automatic"
++msgstr "Automatisch"
++
++#: src/calls-speed-dial-ui.c
++msgid "Blue"
++msgstr "Blau"
++
++#: src/calls-speed-dial-ui.c
++msgid "Green"
++msgstr "Grün"
++
++#: src/calls-speed-dial-ui.c
++msgid "Orange"
++msgstr "Orange"
++
++#: src/calls-speed-dial-ui.c
++msgid "Red"
++msgstr "Rot"
++
++#: src/calls-speed-dial-ui.c
++msgid "Purple"
++msgstr "Violett"
++
++#: src/calls-speed-dial-ui.c
++msgid "Brown"
++msgstr "Braun"
++
++#: src/calls-speed-dial-ui.c
++msgid "Call Screen Colour"
++msgstr "Farbe des Anrufbildschirms"
++
++#: src/calls-speed-dial-ui.c
++msgid "Call Screen _Colour…"
++msgstr "_Farbe des Anrufbildschirms…"
+diff --git a/po/uk.po b/po/uk.po
+index 18f7306..e9d9df3 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -1056,8 +1056,8 @@ msgid "%c: free"
+ msgstr "%c: вільно"
+ 
+ #: src/calls-speed-dial-ui.c
+-msgid "Speed dial for %s"
+-msgstr "Швидкий набір для %s"
++msgid "Speed Dial"
++msgstr "Швидкий набір"
+ 
+ #: src/calls-speed-dial-ui.c
+ msgid "Choose the digit whose long press calls this number."
+@@ -1118,3 +1118,39 @@ msgstr "Через 15 хвилин"
+ #: src/ui/main-window.ui
+ msgid "After 30 minutes"
+ msgstr "Через 30 хвилин"
++
++#: src/calls-speed-dial-ui.c
++msgid "Automatic"
++msgstr "Автоматично"
++
++#: src/calls-speed-dial-ui.c
++msgid "Blue"
++msgstr "Синій"
++
++#: src/calls-speed-dial-ui.c
++msgid "Green"
++msgstr "Зелений"
++
++#: src/calls-speed-dial-ui.c
++msgid "Orange"
++msgstr "Помаранчевий"
++
++#: src/calls-speed-dial-ui.c
++msgid "Red"
++msgstr "Червоний"
++
++#: src/calls-speed-dial-ui.c
++msgid "Purple"
++msgstr "Фіолетовий"
++
++#: src/calls-speed-dial-ui.c
++msgid "Brown"
++msgstr "Коричневий"
++
++#: src/calls-speed-dial-ui.c
++msgid "Call Screen Colour"
++msgstr "Колір екрана дзвінка"
++
++#: src/calls-speed-dial-ui.c
++msgid "Call Screen _Colour…"
++msgstr "_Колір екрана дзвінка…"
+diff --git a/src/calls-call-accent.c b/src/calls-call-accent.c
+new file mode 100644
+index 0000000..8a0d899
+--- /dev/null
++++ b/src/calls-call-accent.c
+@@ -0,0 +1,69 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++
++#include "calls-call-accent.h"
++#include "calls-util.h"
++
++#define KEY "contact-call-colours"
++
++
++/**
++ * calls_call_accent_for_number:
++ * @settings: the org.gnome.Calls settings
++ * @number: (nullable): the number of the peer
++ *
++ * Returns: the accent (1 to 6) chosen for @number, 0 for none
++ */
++guint
++calls_call_accent_for_number (GSettings *settings, const char *number)
++{
++  g_autoptr (GVariant) all = NULL;
++  g_autofree char *digits = calls_number_digits (number);
++  GVariantIter iter;
++  const char *key;
++  guint value;
++
++  g_return_val_if_fail (G_IS_SETTINGS (settings), 0);
++  if (!*digits)
++    return 0;
++
++  all = g_settings_get_value (settings, KEY);
++  g_variant_iter_init (&iter, all);
++  while (g_variant_iter_next (&iter, "{&su}", &key, &value)) {
++    if (value >= 1 && value <= CALLS_CALL_ACCENT_MAX && calls_number_is_same (key, digits))
++      return value;
++  }
++  return 0;
++}
++
++
++/**
++ * calls_call_accent_set:
++ * @accent: 1 to 6, or 0 to go back to the colour of the SIM card
++ *
++ * Returns: %FALSE if @number has no digits or @accent is out of range
++ */
++gboolean
++calls_call_accent_set (GSettings *settings, const char *number, guint accent)
++{
++  g_autoptr (GVariant) all = NULL;
++  g_autofree char *digits = calls_number_digits (number);
++  GVariantBuilder b;
++  GVariantIter iter;
++  const char *key;
++  guint value;
++
++  g_return_val_if_fail (G_IS_SETTINGS (settings), FALSE);
++  if (!*digits || accent > CALLS_CALL_ACCENT_MAX)
++    return FALSE;
++
++  all = g_settings_get_value (settings, KEY);
++  g_variant_builder_init (&b, G_VARIANT_TYPE ("a{su}"));
++  g_variant_iter_init (&iter, all);
++  while (g_variant_iter_next (&iter, "{&su}", &key, &value)) {
++    if (!calls_number_is_same (key, digits))
++      g_variant_builder_add (&b, "{su}", key, value);
++  }
++  if (accent)
++    g_variant_builder_add (&b, "{su}", digits, accent);
++  return g_settings_set_value (settings, KEY, g_variant_builder_end (&b));
++}
+diff --git a/src/calls-call-accent.h b/src/calls-call-accent.h
+new file mode 100644
+index 0000000..2b06078
+--- /dev/null
++++ b/src/calls-call-accent.h
+@@ -0,0 +1,20 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * The background colour of the call screen for a contact's number. A colour
++ * chosen for a number wins over the colour of the SIM card. */
++
++#pragma once
++
++#include <gio/gio.h>
++
++G_BEGIN_DECLS
++
++#define CALLS_CALL_ACCENT_MAX 6
++
++guint    calls_call_accent_for_number (GSettings  *settings,
++                                       const char *number);
++gboolean calls_call_accent_set        (GSettings  *settings,
++                                       const char *number,
++                                       guint       accent);
++
++G_END_DECLS
+diff --git a/src/calls-callback-reminder.c b/src/calls-callback-reminder.c
+index 65d7c7b..b3e268a 100644
+--- a/src/calls-callback-reminder.c
++++ b/src/calls-callback-reminder.c
+@@ -3,6 +3,7 @@
+  */
+ 
+ #include "calls-callback-reminder.h"
++#include "calls-util.h"
+ 
+ #include <string.h>
+ 
+@@ -39,37 +40,6 @@ entry_free (Entry *e)
+ }
+ 
+ 
+-static char *
+-digits_of (const char *s)
+-{
+-  GString *out = g_string_new (NULL);
+-
+-  for (; s && *s; s++) {
+-    if (g_ascii_isdigit (*s))
+-      g_string_append_c (out, *s);
+-  }
+-  return g_string_free (out, FALSE);
+-}
+-
+-
+-/* +49 30 123 and 030 123 are the same number: compare the tail */
+-static gboolean
+-same_number (const char *a, const char *b)
+-{
+-  gsize la, lb;
+-
+-  if (!strcmp (a, b))
+-    return *a != '\0';
+-  /* A trunk prefix (0, 00) stands for a country code: compare the
+-   * national part, at least seven digits. */
+-  a += strspn (a, "0");
+-  b += strspn (b, "0");
+-  la = strlen (a);
+-  lb = strlen (b);
+-  return MIN (la, lb) >= 7 && g_str_has_suffix (la > lb ? a : b, la > lb ? b : a);
+-}
+-
+-
+ static gboolean
+ fire (gpointer data)
+ {
+@@ -160,7 +130,7 @@ calls_callback_reminder_add (CallsCallbackReminder *self, const char *ref, const
+ 
+   if (!self->delay_ms || !self->max_repeats || !ref || !*ref)
+     return FALSE;
+-  digits = digits_of (number);
++  digits = calls_number_digits (number);
+   if (!*digits)
+     return FALSE;
+ 
+@@ -187,11 +157,11 @@ calls_callback_reminder_resolve_number (CallsCallbackReminder *self, const char
+   guint removed = 0;
+ 
+   g_return_val_if_fail (CALLS_IS_CALLBACK_REMINDER (self), 0);
+-  digits = digits_of (number);
++  digits = calls_number_digits (number);
+   for (guint i = self->entries->len; i > 0; i--) {
+     Entry *e = g_ptr_array_index (self->entries, i - 1);
+ 
+-    if (same_number (e->digits, digits)) {
++    if (calls_number_is_same (e->digits, digits)) {
+       g_ptr_array_remove_index (self->entries, i - 1);
+       removed++;
+     }
+diff --git a/src/calls-contacts-row.c b/src/calls-contacts-row.c
+index ad2f19d..79a47c6 100644
+--- a/src/calls-contacts-row.c
++++ b/src/calls-contacts-row.c
+@@ -62,69 +62,6 @@ contact_lines_changed (GtkWidget  *button,
+ }
+ 
+ 
+-static void
+-number_menu_action_cb (GtkButton *button, GtkPopover *popover)
+-{
+-  GtkWidget *label = gtk_widget_get_parent (GTK_WIDGET (popover));
+-  CallsContactsRow *row = CALLS_CONTACTS_ROW (gtk_widget_get_ancestor (label, CALLS_TYPE_CONTACTS_ROW));
+-  const char *number = g_object_get_data (G_OBJECT (popover), "number");
+-  gboolean shortcut = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (button), "shortcut"));
+-  g_autofree char *name = NULL;
+-
+-  gtk_popover_popdown (popover);
+-  if (row->item)
+-    g_object_get (row->item, "display-name", &name, NULL);
+-  if (shortcut)
+-    calls_speed_dial_ui_shortcut (GTK_WIDGET (row), name, number);
+-  else
+-    calls_speed_dial_ui_assign (GTK_WIDGET (row), number);
+-}
+-
+-
+-/* Long press or right click on a number: speed dial and launcher shortcut. */
+-static void
+-number_menu_cb (GtkWidget *label, const char *number)
+-{
+-  GtkWidget *popover = g_object_get_data (G_OBJECT (label), "number-popover");
+-  GtkWidget *box, *button;
+-
+-  if (!popover) {
+-    popover = gtk_popover_new ();
+-    gtk_widget_set_parent (popover, label);
+-    box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+-    button = gtk_button_new_with_mnemonic (_("Add to _Speed Dial…"));
+-    gtk_widget_add_css_class (button, "flat");
+-    g_signal_connect (button, "clicked", G_CALLBACK (number_menu_action_cb), popover);
+-    gtk_box_append (GTK_BOX (box), button);
+-    button = gtk_button_new_with_mnemonic (_("Create Home Screen _Shortcut"));
+-    gtk_widget_add_css_class (button, "flat");
+-    g_object_set_data (G_OBJECT (button), "shortcut", GINT_TO_POINTER (TRUE));
+-    g_signal_connect (button, "clicked", G_CALLBACK (number_menu_action_cb), popover);
+-    gtk_box_append (GTK_BOX (box), button);
+-    gtk_popover_set_child (GTK_POPOVER (popover), box);
+-    g_object_set_data (G_OBJECT (label), "number-popover", popover);
+-    g_signal_connect_swapped (label, "destroy", G_CALLBACK (gtk_widget_unparent), popover);
+-  }
+-  g_object_set_data_full (G_OBJECT (popover), "number", g_strdup (number), g_free);
+-  gtk_popover_popup (GTK_POPOVER (popover));
+-}
+-
+-
+-static void
+-number_pressed_cb (GtkGesture *gesture, double x, double y, GtkWidget *label)
+-{
+-  number_menu_cb (label, g_object_get_data (G_OBJECT (label), "number"));
+-  gtk_gesture_set_state (gesture, GTK_EVENT_SEQUENCE_CLAIMED);
+-}
+-
+-
+-static void
+-number_clicked_cb (GtkGestureClick *gesture, int n_press, double x, double y, GtkWidget *label)
+-{
+-  number_menu_cb (label, g_object_get_data (G_OBJECT (label), "number"));
+-}
+-
+-
+ static void
+ insert_phonenumber (CallsContactsRow *self,
+                     const gchar      *number)
+@@ -140,15 +77,11 @@ insert_phonenumber (CallsContactsRow *self,
+   gtk_widget_set_visible (label, TRUE);
+   gtk_grid_attach (GTK_GRID (self->grid), label, 1, self->n_phonenumbers, 1, 1);
+   if (ordinary) {
+-    GtkGesture *press = gtk_gesture_long_press_new ();
+-    GtkGesture *click = gtk_gesture_click_new ();
+-
+-    g_object_set_data_full (G_OBJECT (label), "number", g_strdup (number), g_free);
+-    g_signal_connect (press, "pressed", G_CALLBACK (number_pressed_cb), label);
+-    gtk_widget_add_controller (label, GTK_EVENT_CONTROLLER (press));
+-    gtk_gesture_single_set_button (GTK_GESTURE_SINGLE (click), GDK_BUTTON_SECONDARY);
+-    g_signal_connect (click, "pressed", G_CALLBACK (number_clicked_cb), label);
+-    gtk_widget_add_controller (label, GTK_EVENT_CONTROLLER (click));
++    g_autofree char *name = NULL;
++
++    if (self->item)
++      g_object_get (self->item, "display-name", &name, NULL);
++    calls_number_menu_attach (label, number, name);
+   }
+ 
+   gtk_widget_set_valign (button, GTK_ALIGN_CENTER);
+diff --git a/src/calls-post-dial.c b/src/calls-post-dial.c
+index ac206f2..f27736c 100644
+--- a/src/calls-post-dial.c
++++ b/src/calls-post-dial.c
+@@ -400,36 +400,6 @@ expected_free (Expected *e)
+ }
+ 
+ 
+-static char *
+-digits_of (const char *s)
+-{
+-  GString *out = g_string_new (NULL);
+-
+-  for (; s && *s; s++) {
+-    if (g_ascii_isdigit (*s))
+-      g_string_append_c (out, *s);
+-  }
+-  return g_string_free (out, FALSE);
+-}
+-
+-
+-static gboolean
+-same_number (const char *a, const char *b)
+-{
+-  gsize la, lb;
+-
+-  if (!strcmp (a, b))
+-    return *a != '\0';
+-  /* A trunk prefix (0, 00) stands for a country code: compare the
+-   * national part, at least seven digits. */
+-  a += strspn (a, "0");
+-  b += strspn (b, "0");
+-  la = strlen (a);
+-  lb = strlen (b);
+-  return MIN (la, lb) >= 7 && g_str_has_suffix (la > lb ? a : b, la > lb ? b : a);
+-}
+-
+-
+ void
+ calls_post_dial_expect (const char *number, const char *sequence)
+ {
+@@ -443,7 +413,7 @@ calls_post_dial_expect (const char *number, const char *sequence)
+     g_ptr_array_remove_index (expected, 0);
+ 
+   e = g_new0 (Expected, 1);
+-  e->digits = digits_of (number);
++  e->digits = calls_number_digits (number);
+   e->sequence = g_strdup (sequence);
+   e->expires = g_get_monotonic_time () + EXPECT_TTL_US;
+   g_ptr_array_add (expected, e);
+@@ -478,7 +448,7 @@ calls_post_dial_attach_pending (CallsCall *call)
+   if (!expected || calls_call_get_inbound (call))
+     return NULL;
+ 
+-  digits = digits_of (calls_call_get_id (call));
++  digits = calls_number_digits (calls_call_get_id (call));
+   for (guint i = expected->len; i > 0; i--) {
+     Expected *e = g_ptr_array_index (expected, i - 1);
+     CallsPostDial *pd;
+@@ -487,7 +457,7 @@ calls_post_dial_attach_pending (CallsCall *call)
+       g_ptr_array_remove_index (expected, i - 1);
+       continue;
+     }
+-    if (!same_number (digits, e->digits))
++    if (!calls_number_is_same (digits, e->digits))
+       continue;
+ 
+     pd = calls_post_dial_new (call, e->sequence);
+diff --git a/src/calls-speed-dial-ui.c b/src/calls-speed-dial-ui.c
+index dcda4e7..88338e4 100644
+--- a/src/calls-speed-dial-ui.c
++++ b/src/calls-speed-dial-ui.c
+@@ -1,10 +1,15 @@
+ /* SPDX-License-Identifier: GPL-3.0-or-later */
+ 
+ #include "calls-speed-dial-ui.h"
++#include "calls-best-match.h"
++#include "calls-call-accent.h"
++#include "calls-contacts-provider.h"
++#include "calls-manager.h"
+ #include "calls-speed-dial.h"
+ 
+ #include <adwaita.h>
+ #include <glib/gi18n.h>
++#include <string.h>
+ 
+ typedef struct {
+   GSettings      *settings;
+@@ -57,7 +62,7 @@ calls_speed_dial_ui_build_assign_dialog (const char *number, GSettings *settings
+   AssignData *d;
+   AdwDialog *dialog;
+   GtkStringList *items = gtk_string_list_new (NULL);
+-  g_autofree char *heading = NULL;
++  g_autofree char *body = NULL;
+ 
+   if (!calls_speed_dial_number_valid (number, NULL))
+     return NULL;
+@@ -79,10 +84,9 @@ calls_speed_dial_ui_build_assign_dialog (const char *number, GSettings *settings
+   }
+   d->drop_down = gtk_drop_down_new (G_LIST_MODEL (items), NULL);
+ 
+-  /* Translators: %s is a telephone number */
+-  heading = g_strdup_printf (_("Speed dial for %s"), number);
+-  dialog = adw_alert_dialog_new (heading,
+-                                 _("Choose the digit whose long press calls this number."));
++  /* A narrow screen has no room for a number in the heading. */
++  body = g_strjoin ("\n", number, _("Choose the digit whose long press calls this number."), NULL);
++  dialog = adw_alert_dialog_new (_("Speed Dial"), body);
+   adw_alert_dialog_set_extra_child (ADW_ALERT_DIALOG (dialog), d->drop_down);
+   adw_alert_dialog_add_responses (ADW_ALERT_DIALOG (dialog),
+                                   "cancel", _("_Cancel"),
+@@ -140,3 +144,149 @@ calls_speed_dial_ui_shortcut (GtkWidget *parent, const char *name, const char *n
+   adw_alert_dialog_add_response (ADW_ALERT_DIALOG (dialog), "ok", _("_OK"));
+   adw_dialog_present (dialog, parent);
+ }
++
++
++/* The colour dialog --------------------------------------------------------- */
++
++static void
++accent_response_cb (AdwAlertDialog *dialog, const char *response, gpointer data)
++{
++  GSettings *settings = g_object_get_data (G_OBJECT (dialog), "settings");
++  GtkDropDown *down = GTK_DROP_DOWN (adw_alert_dialog_get_extra_child (dialog));
++
++  if (g_str_equal (response, "apply"))
++    calls_call_accent_set (settings, g_object_get_data (G_OBJECT (dialog), "number"),
++                           gtk_drop_down_get_selected (down));
++}
++
++
++/**
++ * calls_call_accent_build_dialog:
++ * @number: the number whose call screen gets a colour
++ * @settings: (nullable): the org.gnome.Calls settings
++ *
++ * Returns: the dialog, not yet presented; %NULL for an unusable number
++ */
++AdwDialog *
++calls_call_accent_build_dialog (const char *number, GSettings *settings)
++{
++  /* Translators: colours of the call screen; "Automatic" uses the SIM colour */
++  const char *names[] = { N_("Automatic"), N_("Blue"), N_("Green"), N_("Orange"),
++                          N_("Red"), N_("Purple"), N_("Brown"), NULL };
++  GtkStringList *items = gtk_string_list_new (NULL);
++  g_autoptr (GSettings) own = settings ? g_object_ref (settings) :
++                              g_settings_new ("org.gnome.Calls");
++  GtkWidget *down;
++  AdwDialog *dialog;
++
++  if (!number || !strpbrk (number, "0123456789"))
++    return NULL;
++  for (guint i = 0; names[i]; i++)
++    gtk_string_list_append (items, _(names[i]));
++  down = gtk_drop_down_new (G_LIST_MODEL (items), NULL);
++  gtk_drop_down_set_selected (GTK_DROP_DOWN (down),
++                              calls_call_accent_for_number (own, number));
++
++  /* A narrow screen has no room for a number in the heading. */
++  dialog = adw_alert_dialog_new (_("Call Screen Colour"), number);
++  adw_alert_dialog_set_extra_child (ADW_ALERT_DIALOG (dialog), down);
++  adw_alert_dialog_add_responses (ADW_ALERT_DIALOG (dialog),
++                                  "cancel", _("_Cancel"), "apply", _("_Apply"), NULL);
++  adw_alert_dialog_set_default_response (ADW_ALERT_DIALOG (dialog), "apply");
++  adw_alert_dialog_set_close_response (ADW_ALERT_DIALOG (dialog), "cancel");
++  g_object_set_data_full (G_OBJECT (dialog), "number", g_strdup (number), g_free);
++  g_object_set_data_full (G_OBJECT (dialog), "settings", g_object_ref (own), g_object_unref);
++  g_signal_connect (dialog, "response", G_CALLBACK (accent_response_cb), NULL);
++  return dialog;
++}
++
++
++/* The actions of a contact's number ----------------------------------------- */
++
++typedef enum {
++  ACTION_SPEED_DIAL,
++  ACTION_SHORTCUT,
++  ACTION_COLOUR,
++} NumberAction;
++
++
++static void
++number_menu_action_cb (GtkButton *button, GtkPopover *popover)
++{
++  GtkWidget *label = gtk_widget_get_parent (GTK_WIDGET (popover));
++  const char *number = g_object_get_data (G_OBJECT (label), "number");
++  const char *name = g_object_get_data (G_OBJECT (label), "name");
++  NumberAction action = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (button), "action"));
++
++  gtk_popover_popdown (popover);
++  if (action == ACTION_SHORTCUT) {
++    calls_speed_dial_ui_shortcut (label, name, number);
++  } else if (action == ACTION_COLOUR) {
++    AdwDialog *dialog = calls_call_accent_build_dialog (number, NULL);
++
++    if (dialog)
++      adw_dialog_present (dialog, label);
++  } else {
++    calls_speed_dial_ui_assign (label, number);
++  }
++}
++
++
++static void
++number_menu_cb (GtkWidget *label)
++{
++  GtkWidget *popover = g_object_get_data (G_OBJECT (label), "number-popover");
++
++  if (!popover) {
++    static const char * const titles[] = {
++      N_("Add to _Speed Dial…"), N_("Create Home Screen _Shortcut"), N_("Call Screen _Colour…")
++    };
++    GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
++
++    popover = gtk_popover_new ();
++    gtk_widget_set_parent (popover, label);
++    for (guint i = 0; i < G_N_ELEMENTS (titles); i++) {
++      GtkWidget *button = gtk_button_new_with_mnemonic (_(titles[i]));
++
++      gtk_widget_add_css_class (button, "flat");
++      g_object_set_data (G_OBJECT (button), "action", GINT_TO_POINTER (i));
++      g_signal_connect (button, "clicked", G_CALLBACK (number_menu_action_cb), popover);
++      gtk_box_append (GTK_BOX (box), button);
++    }
++    gtk_popover_set_child (GTK_POPOVER (popover), box);
++    g_object_set_data (G_OBJECT (label), "number-popover", popover);
++    g_signal_connect_swapped (label, "destroy", G_CALLBACK (gtk_widget_unparent), popover);
++  }
++  gtk_popover_popup (GTK_POPOVER (popover));
++}
++
++
++static void
++number_long_press_cb (GtkGesture *gesture, double x, double y, GtkWidget *label)
++{
++  number_menu_cb (label);
++  gtk_gesture_set_state (gesture, GTK_EVENT_SEQUENCE_CLAIMED);
++}
++
++
++static void
++number_right_click_cb (GtkGestureClick *gesture, int n_press, double x, double y, GtkWidget *label)
++{
++  number_menu_cb (label);
++}
++
++
++void
++calls_number_menu_attach (GtkWidget *label, const char *number, const char *name)
++{
++  GtkGesture *press = gtk_gesture_long_press_new ();
++  GtkGesture *click = gtk_gesture_click_new ();
++
++  g_object_set_data_full (G_OBJECT (label), "number", g_strdup (number), g_free);
++  g_object_set_data_full (G_OBJECT (label), "name", g_strdup (name), g_free);
++  g_signal_connect (press, "pressed", G_CALLBACK (number_long_press_cb), label);
++  gtk_widget_add_controller (label, GTK_EVENT_CONTROLLER (press));
++  gtk_gesture_single_set_button (GTK_GESTURE_SINGLE (click), GDK_BUTTON_SECONDARY);
++  g_signal_connect (click, "pressed", G_CALLBACK (number_right_click_cb), label);
++  gtk_widget_add_controller (label, GTK_EVENT_CONTROLLER (click));
++}
+diff --git a/src/calls-speed-dial-ui.h b/src/calls-speed-dial-ui.h
+index fee3a88..53dd9d4 100644
+--- a/src/calls-speed-dial-ui.h
++++ b/src/calls-speed-dial-ui.h
+@@ -16,4 +16,12 @@ void calls_speed_dial_ui_shortcut (GtkWidget  *parent,
+                                    const char *name,
+                                    const char *number);
+ 
++/* Long press or right click on @label opens the actions for @number:
++ * speed dial, launcher shortcut and call screen colour. */
++void calls_number_menu_attach (GtkWidget  *label,
++                               const char *number,
++                               const char *name);
++AdwDialog *calls_call_accent_build_dialog (const char *number,
++                                           GSettings  *settings);
++
+ G_END_DECLS
+diff --git a/src/calls-ui-call-data.c b/src/calls-ui-call-data.c
+index f0a3461..fd92016 100644
+--- a/src/calls-ui-call-data.c
++++ b/src/calls-ui-call-data.c
+@@ -23,6 +23,7 @@
+  */
+ 
+ #include "calls-ui-call-data.h"
++#include "calls-call-accent.h"
+ #include "calls-contacts-provider.h"
+ #include "calls-manager.h"
+ #include "calls-message-source.h"
+@@ -1298,7 +1299,8 @@ calls_call_type_to_cui_call_type(CallsCallType type)
+  * calls_ui_call_data_get_accent:
+  * @self: a #CallsUiCallData
+  *
+- * Returns: The accent colour (1 to 6) the origin of the call asks for, 0 for none.
++ * Returns: The accent colour (1 to 6): the one chosen for the number of the
++ * peer, else the one the origin of the call asks for, else 0.
+  */
+ guint
+ calls_ui_call_data_get_accent (CallsUiCallData *self)
+@@ -1307,6 +1309,13 @@ calls_ui_call_data_get_accent (CallsUiCallData *self)
+ 
+   g_return_val_if_fail (CALLS_IS_UI_CALL_DATA (self), 0);
+ 
++  {
++    g_autoptr (GSettings) settings = g_settings_new ("org.gnome.Calls");
++    guint own = calls_call_accent_for_number (settings, calls_call_get_id (self->call));
++
++    if (own)
++      return own;
++  }
+   origin = calls_manager_get_origin_by_id (calls_manager_get_default (), self->origin_id);
+   return origin ? GPOINTER_TO_UINT (g_object_get_data (G_OBJECT (origin), "calls-line-accent")) : 0;
+ }
+diff --git a/src/calls-util.c b/src/calls-util.c
+index 48cf068..4636b84 100644
+--- a/src/calls-util.c
++++ b/src/calls-util.c
+@@ -374,3 +374,42 @@ calls_search_matches (const char *name,
+   }
+   return TRUE;
+ }
++
++
++/**
++ * calls_number_digits:
++ * @number: (nullable): a telephone number as it was typed or reported
++ *
++ * Returns: (transfer full): only the digits of @number
++ */
++char *
++calls_number_digits (const char *number)
++{
++  return digits_only (number);
++}
++
++
++/**
++ * calls_number_is_same:
++ *
++ * A trunk prefix (0, 00) stands for a country code, so the national parts are
++ * compared, at least seven digits. Shorter numbers must be equal.
++ *
++ * Returns: whether both numbers reach the same telephone
++ */
++gboolean
++calls_number_is_same (const char *a, const char *b)
++{
++  g_autofree char *own_a = digits_only (a);
++  g_autofree char *own_b = digits_only (b);
++  const char *x = own_a, *y = own_b;
++  gsize lx, ly;
++
++  if (!strcmp (x, y))
++    return *x != '\0';
++  x += strspn (x, "0");
++  y += strspn (y, "0");
++  lx = strlen (x);
++  ly = strlen (y);
++  return MIN (lx, ly) >= 7 && g_str_has_suffix (lx > ly ? x : y, lx > ly ? y : x);
++}
+diff --git a/src/calls-util.h b/src/calls-util.h
+index 176977a..000d0f6 100644
+--- a/src/calls-util.h
++++ b/src/calls-util.h
+@@ -96,6 +96,9 @@ gboolean    calls_date_time_is_yesterday (GDateTime  *now,
+ gboolean    calls_date_time_is_same_year (GDateTime  *a,
+                                            GDateTime *b);
+ gboolean    calls_number_is_ussd         (const char *number);
++char       *calls_number_digits          (const char *number);
++gboolean    calls_number_is_same         (const char *a,
++                                          const char *b);
+ gboolean    calls_search_matches         (const char *name,
+                                           const char *number,
+                                           const char *query);
+diff --git a/src/meson.build b/src/meson.build
+index c77951c..c7e821d 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -94,6 +94,7 @@ calls_sources = files(
+   'calls-call-record-row.c',
+   'calls-call-record.c',
+   'calls-callback-reminder.c',
++  'calls-call-accent.c',
+   'calls-call-duration.c',
+   'calls-call-selector-item.c',
+   'calls-call-window.c',
+diff --git a/tests/test-e2e-notify.c b/tests/test-e2e-notify.c
+index 4361fc5..4d904a0 100644
+--- a/tests/test-e2e-notify.c
++++ b/tests/test-e2e-notify.c
+@@ -7,14 +7,17 @@
+  *    withdraws the prompt and sends nothing;
+  *  - a missed call: the reminder comes after the set delay, the "Call back"
+  *    button of the notification dials the number and ends the reminders.
++ * The caller has an own colour, which the call screen shows.
+  */
+ 
+ #include "e2e-app.h"
++#include "calls-call-accent.h"
+ #include "calls-mm-call.h"
+ #include "calls-origin.h"
+ #include "calls-post-dial.h"
+ #include "calls-ui-call-data.h"
+ 
++#include <call-ui.h>
+ #include <signal.h>
+ #include <string.h>
+ #include <unistd.h>
+@@ -243,6 +246,13 @@ check_prompt (void)
+ }
+ 
+ 
++static gboolean
++is_display_with_class (GtkWidget *w, gconstpointer css)
++{
++  return CUI_IS_CALL_DISPLAY (w) && gtk_widget_has_css_class (w, css);
++}
++
++
+ static void
+ check_reminder (void)
+ {
+@@ -252,12 +262,17 @@ check_reminder (void)
+   g_autoptr (GList) calls = NULL;
+ 
+   g_settings_set_uint (settings, "missed-call-reminder-minutes", 1);
++  /* the SIM colour is 3, the contact has its own: the call screen takes 5 */
++  g_object_set_data (G_OBJECT (first_origin ()), "calls-line-accent", GUINT_TO_POINTER (3));
++  g_assert_true (calls_call_accent_set (settings, "0987654321", 5));
+   seen = server.shown->len;
+ 
+   /* the dummy provider rings on SIGUSR1, with the number 0987654321 */
+   g_assert_cmpint (kill (getpid (), SIGUSR1), ==, 0);
+   WAIT_UNTIL (({ g_autoptr (GList) l = calls_manager_get_calls (calls_manager_get_default ());
+                  l != NULL; }), 10);
++  WAIT_UNTIL (e2e_find (is_display_with_class, "accent-5"), 10);
++  g_assert_null (e2e_find (is_display_with_class, "accent-3"));
+   calls = calls_manager_get_calls (calls_manager_get_default ());
+   g_assert_cmpuint (g_list_length (calls), ==, 1);
+   {
+@@ -293,6 +308,7 @@ check_reminder (void)
+   e2e_pump (70);
+   g_assert_null (find_shown ("Reminder: missed call", n_missed));
+   g_settings_reset (settings, "missed-call-reminder-minutes");
++  g_settings_reset (settings, "contact-call-colours");
+ }
+ 
+ 
+diff --git a/tests/test-mm-draft.c b/tests/test-mm-draft.c
+index 71e043e..bab41b9 100644
+--- a/tests/test-mm-draft.c
++++ b/tests/test-mm-draft.c
+@@ -424,12 +424,21 @@ test_draft (gconstpointer data)
+   g_assert_nonnull (f.manager);
+   proxy = g_dbus_object_manager_get_object (G_DBUS_OBJECT_MANAGER (f.manager), MODEM_PATH);
+   g_assert_nonnull (proxy);
++  {
++    g_autoptr (GSettings) styles = g_settings_new ("org.gnome.Calls.MobileLines");
++
++    g_settings_set_uint (styles, "sim1-color", 3);
++    g_settings_set_uint (styles, "sim2-color", 5);
++  }
+   origin = calls_mm_origin_new (MM_OBJECT (proxy), "fixture");
+   g_signal_connect (origin, "call-added", G_CALLBACK (on_visible), &f);
+   g_signal_connect (origin, "message", G_CALLBACK (on_message), &f);
+   while (!expired && !calls_origin_is_available (CALLS_ORIGIN (origin)))
+     g_main_context_iteration (NULL, TRUE);
+   g_assert_false (expired);
++  /* the colour of the slot reaches the call screen's accent */
++  g_assert_cmpuint (GPOINTER_TO_UINT (g_object_get_data (G_OBJECT (origin), "calls-line-accent")), ==,
++                    slot == 1 ? 3 : 5);
+   if (c->away) {
+     mm_gdbus_modem_set_state (mm_gdbus_object_peek_modem (MM_GDBUS_OBJECT (object)),
+                               MM_MODEM_STATE_SEARCHING);
+diff --git a/tests/test-speed-dial-ui.c b/tests/test-speed-dial-ui.c
+index 5ccd822..5503903 100644
+--- a/tests/test-speed-dial-ui.c
++++ b/tests/test-speed-dial-ui.c
+@@ -1,8 +1,11 @@
+ /* SPDX-License-Identifier: GPL-3.0-or-later */
+ 
+ #include "calls-speed-dial-ui.h"
++#include "calls-call-accent.h"
+ #include "calls-speed-dial.h"
+ 
++#include <string.h>
++
+ #include <adwaita.h>
+ 
+ 
+@@ -67,6 +70,79 @@ test_assign_dialog (void)
+ }
+ 
+ 
++static void
++collect (GtkWidget *w, GType type, GPtrArray *out)
++{
++  if (G_TYPE_CHECK_INSTANCE_TYPE (w, type))
++    g_ptr_array_add (out, w);
++  for (GtkWidget *c = gtk_widget_get_first_child (w); c; c = gtk_widget_get_next_sibling (c))
++    collect (c, type, out);
++}
++
++
++static void
++long_press (GtkWidget *label)
++{
++  GListModel *controllers = gtk_widget_observe_controllers (label);
++
++  for (guint i = 0; i < g_list_model_get_n_items (controllers); i++) {
++    g_autoptr (GObject) c = g_list_model_get_item (controllers, i);
++
++    if (GTK_IS_GESTURE_LONG_PRESS (c))
++      g_signal_emit_by_name (c, "pressed", 1.0, 1.0);
++  }
++  g_object_unref (controllers);
++}
++
++
++/* The menu of a contact's number: shortcut and call screen colour. */
++static void
++test_number_menu (void)
++{
++  g_autoptr (GSettings) settings = g_settings_new ("org.gnome.Calls");
++  GtkWidget *window = adw_window_new ();
++  GtkWidget *label = gtk_label_new ("0301234567");
++  GtkWidget *popover;
++  g_autoptr (GPtrArray) buttons = g_ptr_array_new ();
++  g_autofree char *path = calls_speed_dial_shortcut_path ("0301234567");
++  g_autofree char *text = NULL;
++  AdwDialog *dialog;
++  GtkDropDown *down;
++
++  g_settings_reset (settings, "contact-call-colours");
++  calls_number_menu_attach (label, "0301234567", "Anna");
++  adw_window_set_content (ADW_WINDOW (window), label);
++  gtk_window_present (GTK_WINDOW (window));
++  long_press (label);
++  popover = g_object_get_data (G_OBJECT (label), "number-popover");
++  g_assert_true (GTK_IS_POPOVER (popover));
++  collect (popover, GTK_TYPE_BUTTON, buttons);
++  g_assert_cmpuint (buttons->len, ==, 3);
++
++  g_assert_false (g_file_test (path, G_FILE_TEST_EXISTS));
++  g_signal_emit_by_name (g_ptr_array_index (buttons, 1), "clicked");   /* shortcut */
++  g_assert_true (g_file_get_contents (path, &text, NULL, NULL));
++  g_assert_nonnull (strstr (text, "Name=Anna\n"));
++  g_assert_nonnull (strstr (text, "Exec=gnome-calls \"--dial=0301234567\""));
++
++  dialog = g_object_ref_sink (calls_call_accent_build_dialog ("0301234567", settings));
++  down = GTK_DROP_DOWN (adw_alert_dialog_get_extra_child (ADW_ALERT_DIALOG (dialog)));
++  g_assert_cmpuint (gtk_drop_down_get_selected (down), ==, 0);
++  gtk_drop_down_set_selected (down, 4);
++  g_signal_emit_by_name (dialog, "response", "cancel");
++  g_assert_cmpuint (calls_call_accent_for_number (settings, "0301234567"), ==, 0);
++  g_signal_emit_by_name (dialog, "response", "apply");
++  g_assert_cmpuint (calls_call_accent_for_number (settings, "+49301234567"), ==, 4);
++  g_assert_cmpuint (calls_call_accent_for_number (settings, "0309999999"), ==, 0);
++  gtk_drop_down_set_selected (down, 0);
++  g_signal_emit_by_name (dialog, "response", "apply");
++  g_assert_cmpuint (calls_call_accent_for_number (settings, "0301234567"), ==, 0);
++  g_object_unref (dialog);
++  gtk_window_destroy (GTK_WINDOW (window));
++  g_settings_reset (settings, "contact-call-colours");
++}
++
++
+ int
+ main (int argc, char **argv)
+ {
+@@ -82,5 +158,6 @@ main (int argc, char **argv)
+   g_assert_true (g_setenv ("GDK_DISABLE", "gl,vulkan", TRUE));
+   adw_init ();
+   g_test_add_func ("/Calls/SpeedDialUi/assign-dialog", test_assign_dialog);
++  g_test_add_func ("/Calls/SpeedDialUi/number-menu", test_number_menu);
+   return g_test_run ();
+ }

@@ -1,0 +1,58 @@
+Subject: tests: Let the page test run on a slow processor
+
+Initialize GTK accessibility as patch 0022 does for the other widget tests: the packaging environment has no accessibility bus, and its warning ends the test. Wait for a state up to ten seconds before the check of it, which stays; 800 ms are too short under emulation.
+---
+diff --git a/tests/chat-page.c b/tests/chat-page.c
+index 37124c0..0baf429 100644
+--- a/tests/chat-page.c
++++ b/tests/chat-page.c
+@@ -60,6 +60,12 @@ shot (GtkWidget *window, const char *name)
+   g_assert_true (gdk_texture_save_to_png (texture, path));
+ }
+ 
++/* The layout takes its time on a slow or emulated processor. The check that
++ * follows stays: this only gives the state up to ten seconds to arrive. */
++#define SETTLE_UNTIL(state) \
++  for (int waited = 0; waited < 100 && !(state); waited++) \
++    settle (100)
++
+ static void
+ test_new_messages_below (void)
+ {
+@@ -84,6 +90,7 @@ test_new_messages_below (void)
+   chatty_chat_page_set_chat (page, chat);
+   gtk_window_present (GTK_WINDOW (window));
+   settle (800);
++  SETTLE_UNTIL (chatty_chat_page_scroll_is_bottom (page));
+ 
+   /* At the end a new message is followed and nothing is announced. */
+   g_assert_true (chatty_chat_page_scroll_is_bottom (page));
+@@ -103,10 +110,12 @@ test_new_messages_below (void)
+ 
+   append (chat, CHATTY_DIRECTION_IN);
+   settle (200);
++  SETTLE_UNTIL (gtk_revealer_get_reveal_child (page->new_message_revealer));
+   g_assert_true (gtk_revealer_get_reveal_child (page->new_message_revealer));
+   g_assert_cmpstr (gtk_button_get_label (page->new_message_button), ==, "1 new message");
+   append (chat, CHATTY_DIRECTION_IN);
+   settle (400);
++  SETTLE_UNTIL (g_str_equal (gtk_button_get_label (page->new_message_button), "2 new messages"));
+   g_assert_cmpstr (gtk_button_get_label (page->new_message_button), ==, "2 new messages");
+   g_assert_cmpfloat_with_epsilon (gtk_adjustment_get_value (page->vadjustment), value, 0.5);
+   shot (window, "light");
+@@ -124,6 +133,7 @@ test_new_messages_below (void)
+ 
+   g_signal_emit_by_name (page->new_message_button, "clicked");
+   settle (400);
++  SETTLE_UNTIL (chatty_chat_page_scroll_is_bottom (page));
+   g_assert_true (chatty_chat_page_scroll_is_bottom (page));
+   g_assert_false (gtk_revealer_get_reveal_child (page->new_message_revealer));
+   g_assert_cmpuint (page->new_below, ==, 0);
+@@ -139,6 +149,7 @@ int
+ main (int   argc,
+       char *argv[])
+ {
++  g_setenv ("GTK_A11Y", "test", TRUE);
+   gtk_test_init (&argc, &argv, NULL);
+   adw_init ();
+   gtk_source_init ();

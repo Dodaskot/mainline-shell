@@ -1,0 +1,610 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 02:12:56 +0100
+Subject: [PATCH] calls: end a call with the power button
+
+The new setting power-key-ends-call, off by default. A short press on a
+visible screen ends the lone conversation instead of blanking the screen.
+The call is chosen when the button goes down and ended when it comes up, only
+if the calls have not changed. A press that wakes or uncovers the screen, a
+long press and an emergency call are left alone; Calls says in the hints of a
+call if it is an emergency call. Declining a ringing call with the power
+button works the same way and no longer blanks the screen.
+---
+ data/mobi.phosh.shell.gschema.xml |  14 +++-
+ src/call.c                        |  22 +++++
+ src/call.h                        |   7 ++
+ src/calls-manager.c               | 112 ++++++++++++++++++++++---
+ src/calls-manager.h               |  10 ++-
+ src/screen-saver-manager.c        |  23 ++++++
+ src/shell.c                       |  28 +++++--
+ tests/test-call-keys-bus.c        | 131 ++++++++++++++++++++++++++----
+ 8 files changed, 307 insertions(+), 40 deletions(-)
+
+diff --git a/data/mobi.phosh.shell.gschema.xml b/data/mobi.phosh.shell.gschema.xml
+index dde4176..7da04d4 100644
+--- a/data/mobi.phosh.shell.gschema.xml
++++ b/data/mobi.phosh.shell.gschema.xml
+@@ -114,7 +114,19 @@
+         One of 'none', 'silence' (stop the ringer) or 'end' (decline the call).
+         With 'none' the power key keeps blanking the screen. With the other
+         values a press on a screen that is on silences or declines the ringing
+-        call; a press on a blank screen only wakes it.
++        call; a press on a blank screen only wakes it. A press that declines
++        a call does not blank the screen.
++      </description>
++    </key>
++
++    <key name="power-key-ends-call" type="b">
++      <default>false</default>
++      <summary>End a call with the power key</summary>
++      <description>
++        A short press on a visible screen ends the conversation instead of
++        blanking the screen. It ends no emergency call, and nothing while
++        another call rings or if there are two conversations. A press that
++        only gives the screen back, and a long press, never end a call.
+       </description>
+     </key>
+ 
+diff --git a/src/call.c b/src/call.c
+index daccf80..42aca4e 100644
+--- a/src/call.c
++++ b/src/call.c
+@@ -217,6 +217,28 @@ label_from_hints (GVariant *hints)
+ }
+ 
+ 
++/**
++ * phosh_call_get_emergency:
++ * @self: a call
++ *
++ * Whether Calls says that this is an emergency call. An older version says
++ * nothing.
++ */
++PhoshCallEmergency
++phosh_call_get_emergency (PhoshCall *self)
++{
++  g_autoptr (GVariant) hints = NULL;
++  gboolean emergency;
++
++  g_return_val_if_fail (PHOSH_IS_CALL (self), PHOSH_CALL_EMERGENCY_UNKNOWN);
++
++  hints = phosh_dbus_calls_call_dup_hints (self->proxy);
++  if (!hints || !g_variant_lookup (hints, "emergency", "b", &emergency))
++    return PHOSH_CALL_EMERGENCY_UNKNOWN;
++  return emergency ? PHOSH_CALL_EMERGENCY_YES : PHOSH_CALL_EMERGENCY_NO;
++}
++
++
+ /**
+  * phosh_call_get_path:
+  * @self: a call
+diff --git a/src/call.h b/src/call.h
+index 5bed7a8..086e168 100644
+--- a/src/call.h
++++ b/src/call.h
+@@ -17,7 +17,14 @@ G_DECLARE_FINAL_TYPE (PhoshCall, phosh_call, PHOSH, CALL, GObject)
+ 
+ PhoshCall * phosh_call_new                (PhoshDBusCallsCall *proxy);
+ 
++typedef enum {
++  PHOSH_CALL_EMERGENCY_UNKNOWN,
++  PHOSH_CALL_EMERGENCY_NO,
++  PHOSH_CALL_EMERGENCY_YES,
++} PhoshCallEmergency;
++
+ char *      phosh_call_dup_origin_label   (PhoshCall *self);
++PhoshCallEmergency phosh_call_get_emergency (PhoshCall *self);
+ 
+ const char *phosh_call_get_path           (PhoshCall *self);
+ void        phosh_call_retire             (PhoshCall *self);
+diff --git a/src/calls-manager.c b/src/calls-manager.c
+index ecb0265..abe8866 100644
+--- a/src/calls-manager.c
++++ b/src/calls-manager.c
+@@ -68,6 +68,7 @@ struct _PhoshCallsManager {
+   char                         *hook_target;
+ 
+   char                         *answered_by_key;
++  char                         *power_target;
+ };
+ 
+ static void phosh_calls_manager_list_model_iface_init (GListModelInterface *iface);
+@@ -373,6 +374,7 @@ phosh_calls_manager_dispose (GObject *object)
+   g_clear_pointer (&self->calls, g_hash_table_unref);
+   g_clear_pointer (&self->active_call, g_free);
+   g_clear_pointer (&self->answered_by_key, g_free);
++  g_clear_pointer (&self->power_target, g_free);
+   g_clear_handle_id (&self->hook_id, g_source_remove);
+   g_clear_pointer (&self->hook_target, g_free);
+ 
+@@ -727,24 +729,20 @@ answer_only_call (PhoshCallsManager *self)
+ 
+ 
+ /**
+- * phosh_calls_manager_handle_key:
+- * @combo: the key, "XF86PowerOff" for the power button
++ * phosh_calls_manager_volume_key:
++ * @combo: the key
+  * @settings: the mobi.phosh.shell settings
+- * @screen_blanked: whether the screen was off when the key was pressed
+  *
+- * Applies the settings "volume-up-answers-call", "silence-ringer-with-volume"
+- * and "power-key-on-incoming-call" to the call that rings.
++ * Applies the settings "volume-up-answers-call" and
++ * "silence-ringer-with-volume" to the call that rings.
+  *
+  * Returns: %TRUE if an action was sent to a call
+  */
+ gboolean
+-phosh_calls_manager_handle_key (PhoshCallsManager *self,
++phosh_calls_manager_volume_key (PhoshCallsManager *self,
+                                 const char        *combo,
+-                                GSettings         *settings,
+-                                gboolean           screen_blanked)
++                                GSettings         *settings)
+ {
+-  g_autofree char *power_mode = NULL;
+-
+   g_return_val_if_fail (PHOSH_IS_CALLS_MANAGER (self), FALSE);
+   g_return_val_if_fail (G_IS_SETTINGS (settings), FALSE);
+ 
+@@ -755,10 +753,100 @@ phosh_calls_manager_handle_key (PhoshCallsManager *self,
+       g_settings_get_boolean (settings, "volume-up-answers-call") && answer_only_call (self))
+     return TRUE;
+ 
+-  power_mode = g_settings_get_string (settings, "power-key-on-incoming-call");
+   return phosh_calls_manager_apply_key_action (
+     self,
+     phosh_call_key_action (combo,
+                            g_settings_get_boolean (settings, "silence-ringer-with-volume"),
+-                           power_mode, screen_blanked));
++                           NULL, FALSE));
++}
++
++
++/* The call that a short press of the power button would end now. */
++static PhoshCall *
++power_key_target (PhoshCallsManager *self, GSettings *settings)
++{
++  PhoshHeadsetQueue queue;
++  PhoshCall *call = headset_target (self, &queue);
++  g_autofree char *mode = NULL;
++
++  if (!call)
++    return NULL;
++
++  if (queue.incoming) {
++    mode = g_settings_get_string (settings, "power-key-on-incoming-call");
++    return g_str_equal (mode, "end") ? call : NULL;
++  }
++
++  if (!g_settings_get_boolean (settings, "power-key-ends-call"))
++    return NULL;
++  /* Only a call that is known to be ordinary. */
++  return phosh_call_get_emergency (call) == PHOSH_CALL_EMERGENCY_NO ? call : NULL;
++}
++
++
++/**
++ * phosh_calls_manager_power_key_down:
++ * @self: The calls manager
++ * @settings: the mobi.phosh.shell settings
++ * @screen_hidden: whether this press only gives the screen back
++ *
++ * The power button goes down: stops the ringer if the user wants that, and
++ * remembers the call which a short press ends. Nothing is ended here, the
++ * press can still become a long one.
++ */
++void
++phosh_calls_manager_power_key_down (PhoshCallsManager *self,
++                                    GSettings         *settings,
++                                    gboolean           screen_hidden)
++{
++  g_autofree char *mode = NULL;
++  PhoshCall *call;
++
++  g_return_if_fail (PHOSH_IS_CALLS_MANAGER (self));
++  g_return_if_fail (G_IS_SETTINGS (settings));
++
++  g_clear_pointer (&self->power_target, g_free);
++  if (screen_hidden)
++    return;
++
++  mode = g_settings_get_string (settings, "power-key-on-incoming-call");
++  if (phosh_call_key_action ("XF86PowerOff", FALSE, mode, FALSE) == PHOSH_CALL_KEY_ACTION_SILENCE)
++    phosh_calls_manager_apply_key_action (self, PHOSH_CALL_KEY_ACTION_SILENCE);
++
++  call = power_key_target (self, settings);
++  if (call)
++    self->power_target = g_strdup (phosh_call_get_path (call));
++}
++
++
++/**
++ * phosh_calls_manager_power_key_short:
++ * @self: The calls manager
++ * @settings: the mobi.phosh.shell settings
++ *
++ * The power button was pressed for a short time. Ends the call that was
++ * remembered when it went down, if the same press would still choose it.
++ *
++ * Returns: %TRUE if the press ended a call and has no other meaning
++ */
++gboolean
++phosh_calls_manager_power_key_short (PhoshCallsManager *self, GSettings *settings)
++{
++  g_autofree char *target = NULL;
++  PhoshCall *call;
++
++  g_return_val_if_fail (PHOSH_IS_CALLS_MANAGER (self), FALSE);
++  g_return_val_if_fail (G_IS_SETTINGS (settings), FALSE);
++
++  target = g_steal_pointer (&self->power_target);
++  if (!target)
++    return FALSE;
++
++  call = power_key_target (self, settings);
++  if (call && !g_strcmp0 (target, phosh_call_get_path (call)))
++    cui_call_hang_up (CUI_CALL (call));
++  else
++    g_debug ("Power button: the calls changed, nothing done");
++  /* A press meant for a call must not lock the screen of the next one. */
++  return TRUE;
+ }
+diff --git a/src/calls-manager.h b/src/calls-manager.h
+index 13113db..a213fff 100644
+--- a/src/calls-manager.h
++++ b/src/calls-manager.h
+@@ -49,10 +49,14 @@ PhoshCallKeyAction phosh_call_key_action (const char *combo,
+                                           gboolean    volume_silences,
+                                           const char *power_mode,
+                                           gboolean    screen_blanked);
+-gboolean           phosh_calls_manager_handle_key (PhoshCallsManager *self,
++gboolean           phosh_calls_manager_volume_key (PhoshCallsManager *self,
+                                                    const char        *combo,
+-                                                   GSettings         *settings,
+-                                                   gboolean           screen_blanked);
++                                                   GSettings         *settings);
++void               phosh_calls_manager_power_key_down (PhoshCallsManager *self,
++                                                       GSettings         *settings,
++                                                       gboolean           screen_hidden);
++gboolean           phosh_calls_manager_power_key_short (PhoshCallsManager *self,
++                                                        GSettings         *settings);
+ gboolean           phosh_calls_manager_apply_key_action (PhoshCallsManager *self,
+                                                          PhoshCallKeyAction action);
+ gboolean           phosh_calls_manager_headset_key (PhoshCallsManager *self, gboolean press);
+diff --git a/src/screen-saver-manager.c b/src/screen-saver-manager.c
+index 27c071c..c60e78f 100644
+--- a/src/screen-saver-manager.c
++++ b/src/screen-saver-manager.c
+@@ -65,6 +65,7 @@ static GParamSpec *props[PROP_LAST_PROP];
+ enum {
+   PB_LONG_PRESS,
+   PB_PRESSED,
++  PB_SHORT_PRESS,
+   N_SIGNALS
+ };
+ static guint signals[N_SIGNALS] = { 0 };
+@@ -197,6 +198,7 @@ on_power_button_pressed (GSimpleAction *action, GVariant *param, gpointer data)
+   PhoshScreenSaverManager *self = PHOSH_SCREEN_SAVER_MANAGER (data);
+   static gboolean state_on_press;
+   gboolean press = g_variant_get_boolean (param);
++  gboolean handled = FALSE;
+ 
+   /* We only detect long press when screen is active */
+   if (press && self->active == FALSE) {
+@@ -229,6 +231,13 @@ on_power_button_pressed (GSimpleAction *action, GVariant *param, gpointer data)
+   if (self->long_press_id == 0)
+     return;
+ 
++  /* The press can have another meaning, e.g. the end of a call */
++  g_signal_emit (self, signals[PB_SHORT_PRESS], 0, &handled);
++  if (handled) {
++    g_clear_handle_id (&self->long_press_id, g_source_remove);
++    return;
++  }
++
+   g_debug ("Power button released, activating screensaver");
+   screen_saver_set_active (self, TRUE, self->lock_enabled);
+ 
+@@ -1006,6 +1015,20 @@ phosh_screen_saver_manager_class_init (PhoshScreenSaverManagerClass *klass)
+                   G_TYPE_FROM_CLASS (klass),
+                   G_SIGNAL_RUN_LAST, 0, NULL, NULL,
+                   NULL, G_TYPE_NONE, 0);
++
++  /**
++   * PhoshScreenSaverManager:pb-short-press
++   *
++   * Power button released after a short press that would blank the screen.
++   *
++   * Returns: %TRUE to keep the screen on
++   */
++  signals[PB_SHORT_PRESS] =
++    g_signal_new ("pb-short-press",
++                  G_TYPE_FROM_CLASS (klass),
++                  G_SIGNAL_RUN_LAST, 0,
++                  g_signal_accumulator_true_handled, NULL,
++                  NULL, G_TYPE_BOOLEAN, 0);
+ }
+ 
+ 
+diff --git a/src/shell.c b/src/shell.c
+index 690102a..ab927af 100644
+--- a/src/shell.c
++++ b/src/shell.c
+@@ -242,6 +242,7 @@ G_DEFINE_TYPE_WITH_CODE (PhoshShell, phosh_shell, G_TYPE_OBJECT,
+   )
+ 
+ static void on_power_button_pressed (PhoshShell *self);
++static gboolean on_power_button_short_press (PhoshShell *self);
+ 
+ static void
+ on_top_panel_activated (PhoshShell    *self,
+@@ -881,6 +882,8 @@ setup_idle_cb (PhoshShell *self)
+   priv->screen_saver_manager = phosh_screen_saver_manager_new (priv->lockscreen_manager);
+   g_signal_connect_swapped (priv->screen_saver_manager, "pb-pressed",
+                             G_CALLBACK (on_power_button_pressed), self);
++  g_signal_connect_swapped (priv->screen_saver_manager, "pb-short-press",
++                            G_CALLBACK (on_power_button_short_press), self);
+   g_signal_connect_swapped (priv->screen_saver_manager,
+                             "pb-long-press",
+                             G_CALLBACK (on_pb_long_press),
+@@ -1121,26 +1124,33 @@ on_keyboard_events_pressed (PhoshShell *self, const char *combo)
+     return;
+   }
+ 
+-  if (phosh_calls_manager_handle_key (priv->calls_manager, combo, priv->settings, FALSE))
++  if (phosh_calls_manager_volume_key (priv->calls_manager, combo, priv->settings))
+     g_debug ("Key %s acted on the ringing call", combo);
+ }
+ 
+ 
+-/* The power button already goes through the screen saver manager, which also
+- * wakes a blanked screen. While a call rings, a press on a screen that is on
+- * silences or declines it, if the user asked for it. A press on a blanked
+- * screen only wakes the screen: the action is for the next press. */
++/* The power button goes through the screen saver manager, which also wakes a
++ * blanked screen. A press that gives the screen back, blanked or covered by
++ * the proximity fader, has no other meaning. */
+ static void
+ on_power_button_pressed (PhoshShell *self)
+ {
+   PhoshShellPrivate *priv = phosh_shell_get_instance_private (self);
+   gboolean blanked = FALSE;
+ 
+-  if (!phosh_calls_manager_has_incoming_call (priv->calls_manager))
+-    return;
+-
+   g_object_get (priv->screen_saver_manager, "active", &blanked, NULL);
+-  phosh_calls_manager_handle_key (priv->calls_manager, "XF86PowerOff", priv->settings, blanked);
++  phosh_calls_manager_power_key_down (priv->calls_manager, priv->settings,
++                                      blanked || (priv->proximity &&
++                                                  phosh_proximity_has_fader (priv->proximity)));
++}
++
++
++static gboolean
++on_power_button_short_press (PhoshShell *self)
++{
++  PhoshShellPrivate *priv = phosh_shell_get_instance_private (self);
++
++  return phosh_calls_manager_power_key_short (priv->calls_manager, priv->settings);
+ }
+ 
+ 
+diff --git a/tests/test-call-keys-bus.c b/tests/test-call-keys-bus.c
+index 5c41ab0..023e5ee 100644
+--- a/tests/test-call-keys-bus.c
++++ b/tests/test-call-keys-bus.c
+@@ -3,7 +3,7 @@
+  *
+  * Keys on a ringing call, through the real calls manager and a stand-in
+  * org.gnome.Calls on a private session bus: the volume keys and the power
+- * button reach Silence and Hangup of the ringing call, as the settings say.
++ * button reach Accept, Silence and Hangup of the right call, as the settings say.
+  */
+ 
+ #include "call.h"
+@@ -78,6 +78,7 @@ typedef struct {
+ 
+ static const char * const keys[] = {
+   "silence-ringer-with-volume", "volume-up-answers-call", "power-key-on-incoming-call",
++  "power-key-ends-call",
+ };
+ 
+ 
+@@ -135,9 +136,29 @@ teardown (Fixture *f, gconstpointer unused)
+ 
+ 
+ static gboolean
+-press (Fixture *f, const char *combo, gboolean blanked)
++press (Fixture *f, const char *combo)
+ {
+-  return phosh_calls_manager_handle_key (f->manager, combo, f->settings, blanked);
++  return phosh_calls_manager_volume_key (f->manager, combo, f->settings);
++}
++
++
++static gboolean
++press_power (Fixture *f, gboolean screen_hidden)
++{
++  phosh_calls_manager_power_key_down (f->manager, f->settings, screen_hidden);
++  return phosh_calls_manager_power_key_short (f->manager, f->settings);
++}
++
++
++static void
++say_emergency (PhoshDBusCallsCall *leg, gboolean emergency)
++{
++  GVariantBuilder hints;
++
++  g_variant_builder_init (&hints, G_VARIANT_TYPE_VARDICT);
++  g_variant_builder_add (&hints, "{sv}", "ui-active", g_variant_new_boolean (TRUE));
++  g_variant_builder_add (&hints, "{sv}", "emergency", g_variant_new_boolean (emergency));
++  phosh_dbus_calls_call_set_hints (leg, g_variant_builder_end (&hints));
+ }
+ 
+ 
+@@ -154,30 +175,31 @@ test_silence_and_decline (Fixture *f, gconstpointer unused)
+ {
+   ring (f);
+   /* defaults: volume stops the ringer, the power button does nothing */
+-  g_assert_true (press (f, "XF86AudioRaiseVolume", FALSE));
++  g_assert_true (press (f, "XF86AudioRaiseVolume"));
+   WAIT_UNTIL (f->seen[0].silenced == 1);
+-  g_assert_false (press (f, "XF86PowerOff", FALSE));
++  g_assert_false (press_power (f, FALSE));
+ 
+   g_settings_set_string (f->settings, "power-key-on-incoming-call", "end");
+   /* a blank screen is only woken, the call stays */
+-  g_assert_false (press (f, "XF86PowerOff", TRUE));
++  g_assert_false (press_power (f, TRUE));
+   g_settings_set_boolean (f->settings, "silence-ringer-with-volume", FALSE);
+-  g_assert_false (press (f, "XF86AudioLowerVolume", FALSE));
++  g_assert_false (press (f, "XF86AudioLowerVolume"));
+   pump (300);
+   g_assert_cmpuint (f->seen[0].silenced, ==, 1);
+   g_assert_cmpuint (f->seen[0].hung_up, ==, 0);
+ 
++  /* the press stops the ringer and still blanks the screen */
+   g_settings_set_string (f->settings, "power-key-on-incoming-call", "silence");
+-  g_assert_true (press (f, "XF86PowerOff", FALSE));
++  g_assert_false (press_power (f, FALSE));
+   WAIT_UNTIL (f->seen[0].silenced == 2);
+   g_settings_set_string (f->settings, "power-key-on-incoming-call", "end");
+-  g_assert_true (press (f, "XF86PowerOff", FALSE));
++  g_assert_true (press_power (f, FALSE));
+   WAIT_UNTIL (f->seen[0].hung_up == 1);
+ 
+   /* once it is answered no key acts on it */
+   phosh_dbus_calls_call_set_state (f->legs[0], PHOSH_CALL_STATE_ACTIVE);
+   WAIT_UNTIL (!phosh_calls_manager_has_incoming_call (f->manager));
+-  g_assert_false (press (f, "XF86PowerOff", FALSE));
++  g_assert_false (press_power (f, FALSE));
+   pump (300);
+   g_assert_cmpuint (f->seen[0].hung_up, ==, 1);
+   g_assert_cmpuint (f->seen[0].accepted, ==, 0);
+@@ -190,17 +212,17 @@ test_volume_up_answers (Fixture *f, gconstpointer unused)
+   g_settings_set_boolean (f->settings, "volume-up-answers-call", TRUE);
+   ring (f);
+   /* volume down keeps its meaning */
+-  g_assert_true (press (f, "XF86AudioLowerVolume", FALSE));
++  g_assert_true (press (f, "XF86AudioLowerVolume"));
+   WAIT_UNTIL (f->seen[0].silenced == 1);
+   g_assert_cmpuint (f->seen[0].accepted, ==, 0);
+-  /* a held key repeats: one answer, and from a blank screen too */
++  /* a held key repeats: one answer */
+   for (guint i = 0; i < 3; i++)
+-    g_assert_true (press (f, "XF86AudioRaiseVolume", TRUE));
++    g_assert_true (press (f, "XF86AudioRaiseVolume"));
+   WAIT_UNTIL (f->seen[0].accepted == 1);
+   phosh_dbus_calls_call_set_state (f->legs[0], PHOSH_CALL_STATE_ACTIVE);
+   WAIT_UNTIL (!phosh_calls_manager_has_incoming_call (f->manager));
+   /* the key is the volume key again */
+-  g_assert_false (press (f, "XF86AudioRaiseVolume", FALSE));
++  g_assert_false (press (f, "XF86AudioRaiseVolume"));
+   pump (300);
+   g_assert_cmpuint (f->seen[0].accepted, ==, 1);
+   g_assert_cmpuint (f->seen[0].silenced, ==, 1);
+@@ -219,13 +241,89 @@ test_volume_up_is_unambiguous (Fixture *f, gconstpointer data)
+   WAIT_UNTIL (g_list_model_get_n_items (G_LIST_MODEL (f->manager)) == 1);
+   ring (f);
+   WAIT_UNTIL (g_list_model_get_n_items (G_LIST_MODEL (f->manager)) == 2);
+-  g_assert_true (press (f, "XF86AudioRaiseVolume", FALSE));
++  g_assert_true (press (f, "XF86AudioRaiseVolume"));
+   WAIT_UNTIL (f->seen[0].silenced + f->seen[1].silenced == 1);
+   pump (300);
+   g_assert_cmpuint (f->seen[0].accepted + f->seen[1].accepted, ==, 0);
+ }
+ 
+ 
++static void
++talk (Fixture *f)
++{
++  add_leg (f, 0, PHOSH_CALL_STATE_ACTIVE);
++  say_emergency (f->legs[0], FALSE);
++  WAIT_UNTIL (g_list_model_get_n_items (G_LIST_MODEL (f->manager)) == 1);
++}
++
++
++static void
++test_power_ends_the_call (Fixture *f, gconstpointer unused)
++{
++  talk (f);
++  /* off by default: the screen goes blank as always */
++  g_assert_false (press_power (f, FALSE));
++
++  g_settings_set_boolean (f->settings, "power-key-ends-call", TRUE);
++  /* the first press only gives the screen back */
++  g_assert_false (press_power (f, TRUE));
++  /* a long press never becomes a short one, and leaves nothing behind */
++  phosh_calls_manager_power_key_down (f->manager, f->settings, FALSE);
++  g_assert_false (press_power (f, TRUE));
++  pump (300);
++  g_assert_cmpuint (f->seen[0].hung_up, ==, 0);
++
++  g_assert_true (press_power (f, FALSE));
++  WAIT_UNTIL (f->seen[0].hung_up == 1);
++  phosh_dbus_calls_call_set_state (f->legs[0], PHOSH_CALL_STATE_DISCONNECTED);
++  WAIT_UNTIL (!phosh_calls_manager_get_active_call_handle (f->manager));
++  g_assert_false (press_power (f, FALSE));
++}
++
++
++static void
++test_power_spares_emergency_calls (Fixture *f, gconstpointer unused)
++{
++  g_settings_set_boolean (f->settings, "power-key-ends-call", TRUE);
++  add_leg (f, 0, PHOSH_CALL_STATE_ACTIVE);
++  WAIT_UNTIL (g_list_model_get_n_items (G_LIST_MODEL (f->manager)) == 1);
++  /* an older Calls does not say what kind of call it is */
++  g_assert_false (press_power (f, FALSE));
++  say_emergency (f->legs[0], TRUE);
++  pump (300);
++  g_assert_false (press_power (f, FALSE));
++  pump (300);
++  g_assert_cmpuint (f->seen[0].hung_up, ==, 0);
++}
++
++
++/* The press belongs to the call it was made for. */
++static void
++test_power_and_a_second_call (Fixture *f, gconstpointer unused)
++{
++  g_settings_set_boolean (f->settings, "power-key-ends-call", TRUE);
++  talk (f);
++  phosh_calls_manager_power_key_down (f->manager, f->settings, FALSE);
++  add_leg (f, 1, PHOSH_CALL_STATE_INCOMING);
++  WAIT_UNTIL (phosh_calls_manager_has_incoming_call (f->manager));
++  /* somebody rings before the button is up: the press is used up */
++  g_assert_true (phosh_calls_manager_power_key_short (f->manager, f->settings));
++  /* and a new press ends nothing while it rings */
++  g_assert_false (press_power (f, FALSE));
++
++  /* the user swapped the calls: the held one is not touched */
++  phosh_dbus_calls_call_set_state (f->legs[0], PHOSH_CALL_STATE_HELD);
++  phosh_dbus_calls_call_set_state (f->legs[1], PHOSH_CALL_STATE_ACTIVE);
++  say_emergency (f->legs[1], FALSE);
++  WAIT_UNTIL (!phosh_calls_manager_has_incoming_call (f->manager));
++  pump (300);
++  g_assert_cmpuint (f->seen[0].hung_up + f->seen[1].hung_up, ==, 0);
++  g_assert_true (press_power (f, FALSE));
++  WAIT_UNTIL (f->seen[1].hung_up == 1);
++  g_assert_cmpuint (f->seen[0].hung_up, ==, 0);
++}
++
++
+ int
+ main (int argc, char **argv)
+ {
+@@ -245,6 +343,9 @@ main (int argc, char **argv)
+        test_volume_up_is_unambiguous);
+   add ("volume-up-held-call", GINT_TO_POINTER (PHOSH_CALL_STATE_HELD),
+        test_volume_up_is_unambiguous);
++  add ("power-ends-the-call", NULL, test_power_ends_the_call);
++  add ("power-spares-emergency-calls", NULL, test_power_spares_emergency_calls);
++  add ("power-and-a-second-call", NULL, test_power_and_a_second_call);
+ #undef add
+   ret = g_test_run ();
+   /* stop, not down: the session connection is a shared singleton */

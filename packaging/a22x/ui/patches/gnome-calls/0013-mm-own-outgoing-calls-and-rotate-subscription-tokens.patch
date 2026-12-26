@@ -1,8 +1,9 @@
 Description: Start only calls created through this origin. Retire stale SIM and
  service generations, keep drafts out of the UI, preserve network
- settings and expose a salted preference only for identified SIMs.
+ settings and expose a salted preference only for identified SIMs. Hold the call through each
+ asynchronous operation, including every individual DTMF tone.
 Forwarded: no
-Last-Update: 2026-12-15
+Last-Update: 2026-12-20
 
 --- a/plugins/provider/mm/calls-mm-call.c
 +++ b/plugins/provider/mm/calls-mm-call.c
@@ -19,7 +20,7 @@ Last-Update: 2026-12-15
      data = g_new0 (struct CallsMMOperationData, 1);     \
      data->desc = desc_str;                              \
 -    data->self = self;                                  \
-+    data->self = g_object_ref (self);                                  \
++    data->self = g_object_ref (self);                   \
      data->finish_func = mm_call_##op##_finish;          \
                                                          \
      mm_call_##op                                        \
@@ -31,6 +32,15 @@ Last-Update: 2026-12-15
 
 
  static void
+@@ -255,7 +255,7 @@
+
+   data = g_new0 (struct CallsMMOperationData, 1);
+   data->desc = "sending DTMF";
+-  data->self = self;
++  data->self = g_object_ref (self);
+   data->finish_func = mm_call_send_dtmf_finish;
+
+   mm_call_send_dtmf
 @@ -316,11 +316,8 @@
    direction = mm_call_get_direction (self->mm_call);
    outgoing = direction == MM_CALL_DIRECTION_OUTGOING;
@@ -927,3 +937,159 @@ Last-Update: 2026-12-15
  char *                 calls_origin_get_name                (CallsOrigin *self);
  char *                 calls_origin_get_id                  (CallsOrigin *self);
  GList *                calls_origin_get_calls               (CallsOrigin *self);
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -64,16 +64,25 @@
+     ['test-plugins.c', calls_sources],
+     {'extra_test_deps': [calls_plugins, plugins_test_depends]},
+   ],
+-  [
+-    'ringer',
+-    ['mock-call.c', 'test-ringer.c'],
+-    {'extra_link_with': libfeedback},
+-  ],
++  ['ringer', ['mock-call.c', 'test-ringer.c'], {'extra_link_with': libfeedback}],
+   ['service-providers', ['test-service-providers.c']],
+   ['settings', ['test-settings.c']],
+   ['ui-call', ['test-ui-call.c', 'mock-call.c']],
+   ['util', ['test-util.c']],
+ ]
++
++mm_call_test = executable(
++  'mm-call',
++  'test-mm-call.c',
++  '../plugins/provider/mm/calls-mm-call.c',
++  include_directories: [
++    calls_includes,
++    include_directories('../plugins/provider/mm'),
++  ],
++  dependencies: calls_deps + mm_deps,
++  link_with: [calls_vala, libcalls],
++)
++test('mm-call', mm_call_test, env: test_env)
+
+ foreach t : tests
+   test_name = t[0]
+--- /dev/null
++++ b/tests/test-mm-call.c
+@@ -0,0 +1,120 @@
++/*
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#include "calls-mm-call.h"
++
++#define CALL_PATH "/org/gnome/Calls/Test"
++#define CALL_IFACE "org.freedesktop.ModemManager1.Call"
++
++static const char xml[] =
++  "<node>"
++  " <interface name='" CALL_IFACE "'>"
++  "  <method name='SendDtmf'><arg type='s' direction='in'/></method>"
++  " </interface>"
++  "</node>";
++
++
++static void
++on_method_call (GDBusConnection       *connection,
++                const char            *sender,
++                const char            *path,
++                const char            *interface,
++                const char            *method,
++                GVariant              *parameters,
++                GDBusMethodInvocation *invocation,
++                gpointer               user_data)
++{
++  const char *tone;
++  guint *received = user_data;
++
++  g_assert_cmpstr (method, ==, "SendDtmf");
++  g_variant_get (parameters, "(&s)", &tone);
++  g_assert_cmpstr (tone, ==, "*");
++  (*received)++;
++  g_dbus_method_invocation_return_value (invocation, NULL);
++}
++
++
++static MMCall *
++new_proxy (GDBusConnection *bus)
++{
++  g_autoptr (GError) error = NULL;
++  MMCall *proxy;
++
++  proxy = g_initable_new (MM_TYPE_CALL, NULL, &error,
++                          "g-connection", bus,
++                          "g-name", g_dbus_connection_get_unique_name (bus),
++                          "g-object-path", CALL_PATH,
++                          "g-interface-name", CALL_IFACE,
++                          "g-flags", G_DBUS_PROXY_FLAGS_DO_NOT_LOAD_PROPERTIES,
++                          NULL);
++  g_assert_no_error (error);
++  g_dbus_proxy_set_cached_property (G_DBUS_PROXY (proxy), "Number",
++                                    g_variant_new_string ("initial"));
++  g_dbus_proxy_set_cached_property (G_DBUS_PROXY (proxy), "State",
++                                    g_variant_new_int32 (MM_CALL_STATE_ACTIVE));
++  g_dbus_proxy_set_cached_property (G_DBUS_PROXY (proxy), "Direction",
++                                    g_variant_new_int32 (MM_CALL_DIRECTION_OUTGOING));
++  return proxy;
++}
++
++
++static void
++test_dtmf (gconstpointer data)
++{
++  static const GDBusInterfaceVTable vtable = { .method_call = on_method_call };
++  g_autoptr (GDBusNodeInfo) node = NULL;
++  g_autoptr (GError) error = NULL;
++  GDBusConnection *bus = G_DBUS_CONNECTION (data);
++  g_autoptr (MMCall) proxy = new_proxy (bus);
++  g_autoptr (CallsMMCall) call = calls_mm_call_new (proxy);
++  CallsMMCall *weak = NULL;
++  guint received = 0;
++  guint id;
++
++  node = g_dbus_node_info_new_for_xml (xml, &error);
++  g_assert_no_error (error);
++  id = g_dbus_connection_register_object (bus, CALL_PATH, node->interfaces[0],
++                                          &vtable, &received, NULL, &error);
++  g_assert_no_error (error);
++  g_assert_true (calls_call_can_dtmf (CALLS_CALL (call)));
++  g_set_weak_pointer (&weak, call);
++  calls_call_send_dtmf_tone (CALLS_CALL (call), '*');
++  calls_call_send_dtmf_tone (CALLS_CALL (call), '*');
++
++  /* The UI may drop its last reference before either reply arrives. */
++  g_clear_object (&call);
++  g_assert_nonnull (weak);
++  while (weak)
++    g_main_context_iteration (NULL, TRUE);
++  g_assert_cmpuint (received, ==, 2);
++  g_assert_true (g_dbus_connection_unregister_object (bus, id));
++}
++
++
++int
++main (int argc, char **argv)
++{
++  g_autoptr (GTestDBus) sandbox = NULL;
++  g_autoptr (GDBusConnection) bus = NULL;
++  g_autoptr (GError) error = NULL;
++  int result;
++
++  g_test_init (&argc, &argv, NULL);
++  sandbox = g_test_dbus_new (G_TEST_DBUS_NONE);
++  g_test_dbus_up (sandbox);
++  bus = g_dbus_connection_new_for_address_sync (g_test_dbus_get_bus_address (sandbox),
++                                                G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT |
++                                                G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION,
++                                                NULL, NULL, &error);
++  g_assert_no_error (error);
++  g_test_add_data_func ("/Calls/MM/dtmf", bus, test_dtmf);
++  result = g_test_run ();
++  g_dbus_connection_close_sync (bus, NULL, &error);
++  g_assert_no_error (error);
++  g_clear_object (&bus);
++  g_test_dbus_down (sandbox);
++
++  return result;
++}

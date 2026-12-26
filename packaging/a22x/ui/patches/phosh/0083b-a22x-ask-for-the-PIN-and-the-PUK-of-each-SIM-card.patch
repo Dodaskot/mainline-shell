@@ -1,0 +1,2702 @@
+From 3fbc431e95792edf7a87d7befcf0b6c30b721146 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Fri, 25 Dec 2026 12:04:37 +0100
+Subject: [PATCH] a22x: ask for the PIN and the PUK of each SIM card
+
+The settings daemon asked for one card with a system prompt. It did not say
+which SIM it meant, and who closed it was not asked for the other one either.
+Now the shell asks itself: one locked card after the other, by its name, with
+the tries which are left and with a keypad of its own. "Later" is for one card
+only; the settings open it then. After the last PIN it asks for the PUK and a
+new PIN, and once more before one of the last PUKs.
+
+It waits for the card and says why it has not taken a code. Nothing is asked
+over the lock screen, during a call, or for a card which no code opens any
+more. A code goes to no other card than the one which was asked for, and it is
+in no entry any more as soon as it is sent.
+
+The question before a last PUK can't be answered with "Send" in its first
+second, so that the second of two quick taps sends nothing. The mobile service
+takes a modem object away and brings it back when the lock changes, before it
+answers: a prompt which waits for its card belongs to the slot, and waits
+three seconds for it.
+
+sim-pin-text.h is the same file as in the settings.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ data/00_mobi.Phosh.gschema.override |   3 +-
+ po/POTFILES.in                      |   4 +
+ po/de.po                            | 145 +++++
+ po/uk.po                            | 147 +++++
+ src/meson.build                     |   4 +
+ src/phosh.gresources.xml            |   1 +
+ src/shell.c                         |  20 +
+ src/sim-unlock-prompt.c             | 558 +++++++++++++++++++
+ src/sim-unlock-prompt.h             |  27 +
+ src/sim-unlock.c                    | 271 ++++++++++
+ src/sim-unlock.h                    |  20 +
+ src/stylesheet/common.css           |  11 +
+ src/ui/sim-unlock-prompt.ui         | 157 ++++++
+ src/wwan/a22x-line-style.h          |  91 ++++
+ src/wwan/sim-pin-text.h             | 171 ++++++
+ tests/meson.build                   |  25 +
+ tests/test-sim-unlock.c             | 797 ++++++++++++++++++++++++++++
+ 17 files changed, 2451 insertions(+), 1 deletion(-)
+ create mode 100644 src/sim-unlock-prompt.c
+ create mode 100644 src/sim-unlock-prompt.h
+ create mode 100644 src/sim-unlock.c
+ create mode 100644 src/sim-unlock.h
+ create mode 100644 src/ui/sim-unlock-prompt.ui
+ create mode 100644 src/wwan/a22x-line-style.h
+ create mode 100644 src/wwan/sim-pin-text.h
+ create mode 100644 tests/test-sim-unlock.c
+
+diff --git a/data/00_mobi.Phosh.gschema.override b/data/00_mobi.Phosh.gschema.override
+index cc25ee9..02e926f 100644
+--- a/data/00_mobi.Phosh.gschema.override
++++ b/data/00_mobi.Phosh.gschema.override
+@@ -26,7 +26,8 @@ ambient-enabled=false
+ power-button-action='nothing'
+ 
+ [org.gnome.settings-daemon.plugins.wwan:Phosh]
+-unlock-sim=true
++# The shell asks itself, one SIM after the other and by its name
++unlock-sim=false
+ 
+ [mobi.phosh.shell:Phosh]
+ # endeavour: https://gitlab.gnome.org/World/Endeavour/-/merge_requests/179
+diff --git a/po/POTFILES.in b/po/POTFILES.in
+index ee0bc44..006999e 100644
+--- a/po/POTFILES.in
++++ b/po/POTFILES.in
+@@ -84,6 +84,8 @@ src/session-presence.c
+ src/settings.c
+ src/settings/audio-settings.c
+ src/shell.c
++src/sim-unlock-prompt.c
++src/sim-unlock.c
+ src/status-icon.c
+ src/system-prompt.c
+ src/system-prompter.c
+@@ -114,6 +116,7 @@ src/ui/polkit-auth-prompt.ui
+ src/ui/power-menu.ui
+ src/ui/quick-setting.ui
+ src/ui/run-command-dialog.ui
++src/ui/sim-unlock-prompt.ui
+ src/ui/settings.ui
+ src/ui/system-prompt.ui
+ src/ui/top-panel.ui
+@@ -126,6 +129,7 @@ src/wifi-info.c
+ src/wifi-manager.c
+ src/wifi-status-page.c
+ src/wwan-info.c
++src/wwan/sim-pin-text.h
+ src/wwan/wwan-manager.c
+ plugins/caffeine-quick-setting/caffeine-quick-setting.c
+ plugins/caffeine-quick-setting/qs.ui
+diff --git a/po/de.po b/po/de.po
+index c69fdb7..84aafc4 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -1744,6 +1744,151 @@ msgstr "Mobilfunk ist ausgefallen. Starten Sie das Telefon neu."
+ msgid "Restart Needed"
+ msgstr "Neustart nötig"
+ 
++#: src/sim-unlock-prompt.c
++msgid "The new PINs are not the same"
++msgstr "Die neuen PINs sind nicht gleich"
++
++#: src/sim-unlock-prompt.c
++msgid "If it is wrong, this SIM card is blocked for good and you need a new one from the operator."
++msgstr "Ist sie falsch, wird diese SIM-Karte endgültig gesperrt und Sie brauchen eine neue vom Anbieter."
++
++#: src/sim-unlock-prompt.c
++msgid "Only a few tries are left. After the last one this SIM card is blocked for good and you need a new one from the operator."
++msgstr "Es sind nur noch wenige Versuche übrig. Nach dem letzten wird diese SIM-Karte endgültig gesperrt und Sie brauchen eine neue vom Anbieter."
++
++#: src/sim-unlock-prompt.c
++#, c-format
++msgid "%s: SIM Blocked"
++msgstr "%s: SIM gesperrt"
++
++#: src/sim-unlock-prompt.c
++msgid "Is the PUK Right?"
++msgstr "Ist die PUK richtig?"
++
++#: src/sim-unlock-prompt.c
++#, c-format
++msgid "%s: Enter the PUK"
++msgstr "%s: PUK eingeben"
++
++#: src/sim-unlock-prompt.c
++#, c-format
++msgid "%s: Enter the PIN"
++msgstr "%s: PIN eingeben"
++
++#: src/sim-unlock-prompt.c
++msgid "Close"
++msgstr "Schließen"
++
++#: src/sim-unlock-prompt.c
++msgid "Later"
++msgstr "Später"
++
++#: src/sim-unlock-prompt.c
++msgid "Send"
++msgstr "Senden"
++
++#: src/sim-unlock-prompt.c
++msgid "PUK"
++msgstr "PUK"
++
++#: src/sim-unlock-prompt.c
++msgid "PIN"
++msgstr "PIN"
++
++#: src/sim-unlock.c
++msgid "SIM"
++msgstr "SIM"
++
++#: src/wwan/sim-pin-text.h
++msgid "Last try. A wrong PUK blocks this SIM card for good."
++msgstr "Letzter Versuch. Eine falsche PUK sperrt diese SIM-Karte endgültig."
++
++#: src/wwan/sim-pin-text.h
++msgid "After ten wrong tries the SIM card is blocked for good."
++msgstr "Nach zehn falschen Versuchen ist die SIM-Karte endgültig gesperrt."
++
++#: src/wwan/sim-pin-text.h
++msgid "Last try. After a wrong PIN this SIM needs its PUK."
++msgstr "Letzter Versuch. Nach einer falschen PIN braucht diese SIM ihre PUK."
++
++#: src/wwan/sim-pin-text.h
++msgid "After three wrong tries this SIM needs its PUK."
++msgstr "Nach drei falschen Versuchen braucht diese SIM ihre PUK."
++
++#: src/wwan/sim-pin-text.h
++msgid "Wrong PUK"
++msgstr "Falsche PUK"
++
++#: src/wwan/sim-pin-text.h
++msgid "Wrong PIN"
++msgstr "Falsche PIN"
++
++#: src/wwan/sim-pin-text.h
++msgid "Too many wrong tries. This SIM needs its PUK now."
++msgstr "Zu viele falsche Versuche. Diese SIM braucht jetzt ihre PUK."
++
++#: src/wwan/sim-pin-text.h
++msgid "This SIM card is blocked. Ask the operator for a new one."
++msgstr "Diese SIM-Karte ist gesperrt. Bitten Sie den Anbieter um eine neue."
++
++#: src/wwan/sim-pin-text.h
++msgid "The SIM is busy, for example with a call. Nothing was sent, try again later."
++msgstr "Die SIM ist beschäftigt, zum Beispiel mit einem Anruf. Nichts wurde gesendet, versuchen Sie es später."
++
++#: src/wwan/sim-pin-text.h
++msgid "Not possible now. Nothing was sent to the SIM."
++msgstr "Jetzt nicht möglich. An die SIM wurde nichts gesendet."
++
++#: src/wwan/sim-pin-text.h
++msgid "The phone can’t do this with this SIM."
++msgstr "Das Telefon kann das mit dieser SIM nicht."
++
++#: src/wwan/sim-pin-text.h
++msgid "The SIM has not answered. It may have taken the code, so wait a moment before you try again."
++msgstr "Die SIM hat nicht geantwortet. Vielleicht hat sie den Code angenommen, warten Sie kurz vor einem neuen Versuch."
++
++#: src/wwan/sim-pin-text.h
++msgid "The SIM has not accepted the code. Nothing has changed."
++msgstr "Die SIM hat den Code nicht angenommen. Nichts hat sich geändert."
++
++#: src/wwan/sim-pin-text.h
++msgid "The last PUK may have counted as a try. After the last one this SIM card is blocked for good and you need a new one from the operator."
++msgstr "Die letzte PUK kann als Versuch gezählt haben. Nach dem letzten wird diese SIM-Karte endgültig gesperrt und Sie brauchen eine neue vom Anbieter."
++
++#: src/ui/sim-unlock-prompt.ui
++msgid "Too many wrong PINs were entered. Enter the PUK from the operator, then a new PIN with 4 to 8 digits."
++msgstr "Die PIN wurde zu oft falsch eingegeben. Geben Sie die PUK des Anbieters ein, dann eine neue PIN mit 4 bis 8 Ziffern."
++
++#: src/ui/sim-unlock-prompt.ui
++msgid "New PIN"
++msgstr "Neue PIN"
++
++#: src/ui/sim-unlock-prompt.ui
++msgid "Repeat the New PIN"
++msgstr "Neue PIN wiederholen"
++
++#: src/ui/sim-unlock-prompt.ui
++msgid "Delete the last digit"
++msgstr "Letzte Ziffer löschen"
++
++#: src/wwan/sim-pin-text.h
++msgid "Nobody knows how many tries are left. After the last one this SIM card is blocked for good and you need a new one from the operator."
++msgstr "Es ist nicht bekannt, wie viele Versuche übrig sind. Nach dem letzten wird diese SIM-Karte endgültig gesperrt und Sie brauchen eine neue vom Anbieter."
++
++#: src/wwan/sim-pin-text.h
++#, c-format
++msgid "%d try left"
++msgid_plural "%d tries left"
++msgstr[0] "Noch %d Versuch"
++msgstr[1] "Noch %d Versuche"
++
++#: src/wwan/sim-pin-text.h
++#, c-format
++msgid "%d try left. After that the SIM card is blocked for good."
++msgid_plural "%d tries left. After that the SIM card is blocked for good."
++msgstr[0] "Noch %d Versuch. Danach ist die SIM-Karte endgültig gesperrt."
++msgstr[1] "Noch %d Versuche. Danach ist die SIM-Karte endgültig gesperrt."
++
+ #: src/notifications/mobile-data-notifier.c
+ #, c-format
+ msgid "Use mobile data of SIM %u during this call?"
+diff --git a/po/uk.po b/po/uk.po
+index c4d9084..b6f0db8 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -1945,6 +1945,153 @@ msgstr "Мобільний зв’язок зупинився. Перезапу
+ msgid "Restart Needed"
+ msgstr "Перезапустіть"
+ 
++#: src/sim-unlock-prompt.c
++msgid "The new PINs are not the same"
++msgstr "Нові PIN не збігаються"
++
++#: src/sim-unlock-prompt.c
++msgid "If it is wrong, this SIM card is blocked for good and you need a new one from the operator."
++msgstr "Якщо він невірний, цю SIM-картку буде заблоковано назавжди, і знадобиться нова від оператора."
++
++#: src/sim-unlock-prompt.c
++msgid "Only a few tries are left. After the last one this SIM card is blocked for good and you need a new one from the operator."
++msgstr "Спроб лишилося мало. Після останньої цю SIM-картку буде заблоковано назавжди, і знадобиться нова від оператора."
++
++#: src/sim-unlock-prompt.c
++#, c-format
++msgid "%s: SIM Blocked"
++msgstr "%s: SIM заблоковано"
++
++#: src/sim-unlock-prompt.c
++msgid "Is the PUK Right?"
++msgstr "PUK правильний?"
++
++#: src/sim-unlock-prompt.c
++#, c-format
++msgid "%s: Enter the PUK"
++msgstr "%s: введіть PUK"
++
++#: src/sim-unlock-prompt.c
++#, c-format
++msgid "%s: Enter the PIN"
++msgstr "%s: введіть PIN"
++
++#: src/sim-unlock-prompt.c
++msgid "Close"
++msgstr "Закрити"
++
++#: src/sim-unlock-prompt.c
++msgid "Later"
++msgstr "Пізніше"
++
++#: src/sim-unlock-prompt.c
++msgid "Send"
++msgstr "Надіслати"
++
++#: src/sim-unlock-prompt.c
++msgid "PUK"
++msgstr "PUK"
++
++#: src/sim-unlock-prompt.c
++msgid "PIN"
++msgstr "PIN"
++
++#: src/sim-unlock.c
++msgid "SIM"
++msgstr "SIM"
++
++#: src/wwan/sim-pin-text.h
++msgid "Last try. A wrong PUK blocks this SIM card for good."
++msgstr "Остання спроба. Невірний PUK заблокує цю SIM-картку назавжди."
++
++#: src/wwan/sim-pin-text.h
++msgid "After ten wrong tries the SIM card is blocked for good."
++msgstr "Після десяти невірних спроб SIM-картку буде заблоковано назавжди."
++
++#: src/wwan/sim-pin-text.h
++msgid "Last try. After a wrong PIN this SIM needs its PUK."
++msgstr "Остання спроба. Після невірного PIN ця SIM попросить PUK."
++
++#: src/wwan/sim-pin-text.h
++msgid "After three wrong tries this SIM needs its PUK."
++msgstr "Після трьох невірних спроб ця SIM попросить PUK."
++
++#: src/wwan/sim-pin-text.h
++msgid "Wrong PUK"
++msgstr "Невірний PUK"
++
++#: src/wwan/sim-pin-text.h
++msgid "Wrong PIN"
++msgstr "Невірний PIN"
++
++#: src/wwan/sim-pin-text.h
++msgid "Too many wrong tries. This SIM needs its PUK now."
++msgstr "Забагато невірних спроб. Тепер ця SIM потребує PUK."
++
++#: src/wwan/sim-pin-text.h
++msgid "This SIM card is blocked. Ask the operator for a new one."
++msgstr "Цю SIM-картку заблоковано. Попросіть в оператора нову."
++
++#: src/wwan/sim-pin-text.h
++msgid "The SIM is busy, for example with a call. Nothing was sent, try again later."
++msgstr "SIM зайнята, наприклад дзвінком. Нічого не надіслано, спробуйте згодом."
++
++#: src/wwan/sim-pin-text.h
++msgid "Not possible now. Nothing was sent to the SIM."
++msgstr "Зараз неможливо. На SIM нічого не надіслано."
++
++#: src/wwan/sim-pin-text.h
++msgid "The phone can’t do this with this SIM."
++msgstr "Телефон не вміє цього з цією SIM."
++
++#: src/wwan/sim-pin-text.h
++msgid "The SIM has not answered. It may have taken the code, so wait a moment before you try again."
++msgstr "SIM не відповіла. Можливо, вона прийняла код, тож трохи зачекайте, перш ніж пробувати знову."
++
++#: src/wwan/sim-pin-text.h
++msgid "The SIM has not accepted the code. Nothing has changed."
++msgstr "SIM не прийняла код. Нічого не змінилося."
++
++#: src/wwan/sim-pin-text.h
++msgid "The last PUK may have counted as a try. After the last one this SIM card is blocked for good and you need a new one from the operator."
++msgstr "Минулий PUK міг зарахуватися як спроба. Після останньої цю SIM-картку буде заблоковано назавжди, і знадобиться нова від оператора."
++
++#: src/ui/sim-unlock-prompt.ui
++msgid "Too many wrong PINs were entered. Enter the PUK from the operator, then a new PIN with 4 to 8 digits."
++msgstr "PIN забагато разів введено невірно. Введіть PUK від оператора, потім новий PIN, від 4 до 8 цифр."
++
++#: src/ui/sim-unlock-prompt.ui
++msgid "New PIN"
++msgstr "Новий PIN"
++
++#: src/ui/sim-unlock-prompt.ui
++msgid "Repeat the New PIN"
++msgstr "Новий PIN ще раз"
++
++#: src/ui/sim-unlock-prompt.ui
++msgid "Delete the last digit"
++msgstr "Стерти останню цифру"
++
++#: src/wwan/sim-pin-text.h
++msgid "Nobody knows how many tries are left. After the last one this SIM card is blocked for good and you need a new one from the operator."
++msgstr "Скільки спроб лишилося, невідомо. Після останньої цю SIM-картку буде заблоковано назавжди, і знадобиться нова від оператора."
++
++#: src/wwan/sim-pin-text.h
++#, c-format
++msgid "%d try left"
++msgid_plural "%d tries left"
++msgstr[0] "Лишилася %d спроба"
++msgstr[1] "Лишилося %d спроби"
++msgstr[2] "Лишилося %d спроб"
++
++#: src/wwan/sim-pin-text.h
++#, c-format
++msgid "%d try left. After that the SIM card is blocked for good."
++msgid_plural "%d tries left. After that the SIM card is blocked for good."
++msgstr[0] "Лишилася %d спроба. Потім SIM-картку буде заблоковано назавжди."
++msgstr[1] "Лишилося %d спроби. Потім SIM-картку буде заблоковано назавжди."
++msgstr[2] "Лишилося %d спроб. Потім SIM-картку буде заблоковано назавжди."
++
+ #: src/notifications/mobile-data-notifier.c
+ #, c-format
+ msgid "Use mobile data of SIM %u during this call?"
+diff --git a/src/meson.build b/src/meson.build
+index 964901e..03cae9d 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -366,6 +366,8 @@ phosh_headers = files(
+   'screen-saver-manager.h',
+   'sensor-proxy-manager.h',
+   'session-manager.h',
++  'sim-unlock-prompt.h',
++  'sim-unlock.h',
+   'session-presence.h',
+   'shell.h',
+   'style-manager.h',
+@@ -441,6 +443,8 @@ phosh_sources = files(
+   'screenshot-manager.c',
+   'sensor-proxy-manager.c',
+   'session-manager.c',
++  'sim-unlock-prompt.c',
++  'sim-unlock.c',
+   'session-presence.c',
+   'shell.c',
+   'system-prompt.c',
+diff --git a/src/phosh.gresources.xml b/src/phosh.gresources.xml
+index 45039ea..4993d9b 100644
+--- a/src/phosh.gresources.xml
++++ b/src/phosh.gresources.xml
+@@ -38,6 +38,7 @@
+     <file preprocess="xml-stripblanks">ui/quick-settings.ui</file>
+     <file preprocess="xml-stripblanks">ui/revealer.ui</file>
+     <file preprocess="xml-stripblanks">ui/run-command-dialog.ui</file>
++    <file preprocess="xml-stripblanks">ui/sim-unlock-prompt.ui</file>
+     <file preprocess="xml-stripblanks">ui/settings.ui</file>
+     <file preprocess="xml-stripblanks">ui/splash.ui</file>
+     <file preprocess="xml-stripblanks">ui/status-icon.ui</file>
+diff --git a/src/shell.c b/src/shell.c
+index 2038bfe..111ec50 100644
+--- a/src/shell.c
++++ b/src/shell.c
+@@ -76,6 +76,7 @@
+ #include "notifications/notification-banner.h"
+ #include "notifications/mobile-data-notifier.h"
+ #include "notifications/modem-stopped-notifier.h"
++#include "sim-unlock.h"
+ #include "notifications/voicemail.h"
+ #include "osk-manager.h"
+ #include "password-entry.h"
+@@ -182,6 +183,7 @@ typedef struct {
+   PhoshVoicemail             *voicemail;
+   PhoshMobileDataNotifier    *mobile_data;
+   PhoshModemStoppedNotifier  *modem_stopped;
++  PhoshSimUnlock             *sim_unlock;
+   PhoshFeedbackManager       *feedback_manager;
+   PhoshBatteryManager        *battery_manager;
+   PhoshBtManager             *bt_manager;
+@@ -636,6 +638,7 @@ phosh_shell_dispose (GObject *object)
+   g_clear_object (&priv->voicemail);
+   g_clear_object (&priv->mobile_data);
+   g_clear_object (&priv->modem_stopped);
++  g_clear_object (&priv->sim_unlock);
+   g_clear_object (&priv->wwan);
+   g_clear_object (&priv->mount_manager);
+   g_clear_object (&priv->battery_manager);
+@@ -844,6 +847,18 @@ on_startup_finished (gpointer data)
+ }
+ 
+ 
++/* The codes of the SIM cards wait for an unlocked phone and the end of a call. */
++static void
++update_sim_unlock (PhoshShell *self)
++{
++  PhoshShellPrivate *priv = phosh_shell_get_instance_private (self);
++
++  phosh_sim_unlock_set_blocked (priv->sim_unlock,
++                                phosh_shell_get_locked (self) ||
++                                phosh_calls_manager_get_active_call_handle (priv->calls_manager));
++}
++
++
+ /* The notifier may outlive the shell for the moment of this call. */
+ static void
+ on_mobile_data_bus (GObject *source, GAsyncResult *result, gpointer data)
+@@ -926,6 +941,11 @@ setup_idle_cb (PhoshShell *self)
+   priv->mobile_data = phosh_mobile_data_notifier_new (priv->notify_manager);
+   priv->modem_stopped = phosh_modem_stopped_notifier_new (phosh_shell_get_wwan (self),
+                                                           priv->notify_manager);
++  priv->sim_unlock = phosh_sim_unlock_new (phosh_shell_get_wwan (self));
++  g_signal_connect_object (self, "notify::locked", G_CALLBACK (update_sim_unlock), self, 0);
++  g_signal_connect_object (priv->calls_manager, "notify::active-call", G_CALLBACK (update_sim_unlock),
++                           self, G_CONNECT_SWAPPED);
++  update_sim_unlock (self);
+   g_bus_get (G_BUS_TYPE_SYSTEM, NULL, on_mobile_data_bus, g_object_ref (priv->mobile_data));
+ 
+   phosh_shell_get_location_manager (self);
+diff --git a/src/sim-unlock-prompt.c b/src/sim-unlock-prompt.c
+new file mode 100644
+index 0000000..969bc8d
+--- /dev/null
++++ b/src/sim-unlock-prompt.c
+@@ -0,0 +1,558 @@
++/*
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#define G_LOG_DOMAIN "phosh-sim-unlock-prompt"
++
++#include "phosh-config.h"
++
++#include "keypad.h"
++#include "password-entry.h"
++#include "sim-unlock-prompt.h"
++#include "wwan/sim-pin-text.h"
++
++#include <glib/gi18n.h>
++
++#define GCR_API_SUBJECT_TO_CHANGE
++#include <gcr/gcr.h>
++
++/**
++ * PhoshSimUnlockPrompt:
++ *
++ * Asks for the PIN of one locked SIM card, or for its PUK and a new PIN. It
++ * waits for the card and says in words what has happened. A code is sent once
++ * for one press, and it is in no entry any more as soon as it is sent.
++ *
++ * The prompt belongs to a holder, not to a modem object: the mobile service
++ * makes a new one when the lock of the card changes, before it answers.
++ *
++ * The prompt is `done` when the card is open or the user wants it later.
++ */
++
++enum {
++  DONE,
++  N_SIGNALS
++};
++static guint signals[N_SIGNALS];
++
++struct _PhoshSimUnlockPrompt {
++  PhoshSystemModalDialog parent;
++
++  MMModem      *modem;    /* or NULL while the service makes a new one */
++  char         *sim;      /* the path of the card which is asked for */
++  char         *name;
++  MMModemLock   lock;
++  SimPinResult  result;
++  gboolean      calling;  /* the card has still to answer */
++  gint64        answered; /* when it did */
++  gboolean      sure;     /* the question before one of the last PUKs is open */
++  gboolean      doubt;    /* the last PUK may have counted as a try */
++  guint         look_id;  /* the question is too new to be answered */
++  GCancellable *cancel;
++
++  GtkLabel     *lead, *error, *hint;
++  GtkEntry     *code, *next, *repeat;
++  GtkWidget    *box_codes, *keypad, *btn_back, *spinner;
++  GtkWidget    *btn_later, *btn_unlock;
++};
++
++G_DEFINE_TYPE (PhoshSimUnlockPrompt, phosh_sim_unlock_prompt, PHOSH_TYPE_SYSTEM_MODAL_DIALOG)
++
++
++static gboolean
++is_busy (PhoshSimUnlockPrompt *self)
++{
++  return self->calling || !self->modem;
++}
++
++
++static gboolean
++wants_new (PhoshSimUnlockPrompt *self)
++{
++  return self->lock == MM_MODEM_LOCK_SIM_PUK;
++}
++
++
++static void
++clear_codes (PhoshSimUnlockPrompt *self)
++{
++  gtk_entry_set_text (self->code, "");
++  gtk_entry_set_text (self->next, "");
++  gtk_entry_set_text (self->repeat, "");
++}
++
++
++static gboolean
++is_ready (PhoshSimUnlockPrompt *self)
++{
++  const char *next = gtk_entry_get_text (self->next);
++
++  return sim_pin_valid (gtk_entry_get_text (self->code), self->lock) &&
++         (!wants_new (self) || (sim_pin_valid (next, MM_MODEM_LOCK_SIM_PIN) &&
++                                g_str_equal (next, gtk_entry_get_text (self->repeat))));
++}
++
++
++static void
++update (PhoshSimUnlockPrompt *self)
++{
++  int tries = sim_pin_tries (self->modem, self->lock);
++  gboolean busy = is_busy (self);
++  gboolean dead = !busy && (self->result == SIM_PIN_DEAD || sim_pin_dead (self->modem));
++  gboolean asks = !dead && !self->sure;
++  const char *repeat = gtk_entry_get_text (self->repeat);
++  const char *words = sim_pin_words (dead ? SIM_PIN_DEAD : self->result, self->lock);
++  g_autofree char *hint = asks ? sim_pin_hint (self->lock, tries) : NULL;
++  g_autofree char *title = NULL;
++
++  if (!*words && wants_new (self) && *repeat &&
++      !g_str_has_prefix (gtk_entry_get_text (self->next), repeat))
++    words = _("The new PINs are not the same");
++  if (self->sure)
++    words = sim_pin_sure (tries, self->doubt) ?: "";
++
++  if (dead)
++    /* Translators: %s is the name of a SIM card */
++    title = g_strdup_printf (_("%s: SIM Blocked"), self->name);
++  else if (self->sure)
++    title = g_strdup (_("Is the PUK Right?"));
++  else if (wants_new (self))
++    title = g_strdup_printf (_("%s: Enter the PUK"), self->name);
++  else
++    title = g_strdup_printf (_("%s: Enter the PIN"), self->name);
++  phosh_system_modal_dialog_set_title (PHOSH_SYSTEM_MODAL_DIALOG (self), title);
++
++  /* The words about the last PIN say it as well. */
++  gtk_widget_set_visible (GTK_WIDGET (self->lead), asks && wants_new (self) && !*words);
++  gtk_label_set_label (self->error, words);
++  gtk_widget_set_visible (GTK_WIDGET (self->error), *words && !busy);
++  gtk_label_set_label (self->hint, hint ?: "");
++  gtk_widget_set_visible (GTK_WIDGET (self->hint), hint != NULL);
++
++  gtk_widget_set_visible (self->box_codes, asks);
++  gtk_widget_set_visible (self->keypad, asks);
++  gtk_widget_set_visible (GTK_WIDGET (self->next), wants_new (self));
++  gtk_widget_set_visible (GTK_WIDGET (self->repeat), wants_new (self));
++  gtk_widget_set_sensitive (self->box_codes, !busy);
++  gtk_widget_set_sensitive (self->keypad, !busy);
++  gtk_widget_set_visible (self->spinner, busy);
++
++  gtk_button_set_label (GTK_BUTTON (self->btn_later),
++                        dead ? _("Close") : self->sure ? _("Back") : _("Later"));
++  gtk_button_set_label (GTK_BUTTON (self->btn_unlock), self->sure ? _("Send") : _("Unlock"));
++  gtk_widget_set_visible (self->btn_unlock, !dead);
++  gtk_widget_set_sensitive (self->btn_unlock, !busy && !self->look_id && is_ready (self));
++}
++
++
++static gboolean
++on_looked (gpointer data)
++{
++  PhoshSimUnlockPrompt *self = data;
++
++  self->look_id = 0;
++  update (self);
++  return G_SOURCE_REMOVE;
++}
++
++
++/* The button of the question stands where "Unlock" was. */
++static void
++set_sure (PhoshSimUnlockPrompt *self, gboolean sure)
++{
++  self->sure = sure;
++  g_clear_handle_id (&self->look_id, g_source_remove);
++  if (sure)
++    self->look_id = g_timeout_add (SIM_PIN_LOOK_MS, on_looked, self);
++}
++
++
++static void
++set_lock (PhoshSimUnlockPrompt *self, MMModemLock lock)
++{
++  self->lock = lock;
++  self->doubt = FALSE;
++  set_sure (self, FALSE);
++  clear_codes (self);
++  gtk_entry_set_placeholder_text (self->code, lock == MM_MODEM_LOCK_SIM_PUK ? _("PUK") : _("PIN"));
++  update (self);
++  gtk_widget_grab_focus (GTK_WIDGET (self->code));
++}
++
++
++/* What the card and its modem say, when both have said it */
++static void
++go_on (PhoshSimUnlockPrompt *self)
++{
++  if (!is_busy (self) && self->lock == MM_MODEM_LOCK_SIM_PIN &&
++      (self->result == SIM_PIN_NEEDS_PUK ||
++       mm_modem_get_unlock_required (self->modem) == MM_MODEM_LOCK_SIM_PUK)) {
++    self->result = SIM_PIN_NEEDS_PUK;
++    set_lock (self, MM_MODEM_LOCK_SIM_PUK);
++    return;
++  }
++  update (self);
++  if (!is_busy (self))
++    gtk_widget_grab_focus (GTK_WIDGET (self->code));
++}
++
++
++static void
++on_sent (GObject *object, GAsyncResult *result, gpointer data)
++{
++  PhoshSimUnlockPrompt *self = data;
++  g_autoptr (GError) err = NULL;
++  gboolean puk = GPOINTER_TO_INT (g_object_steal_data (object, "phosh-sim-puk"));
++  gboolean done = puk ? mm_sim_send_puk_finish (MM_SIM (object), result, &err) :
++                  mm_sim_send_pin_finish (MM_SIM (object), result, &err);
++
++  /* The prompt has gone. */
++  if (g_error_matches (err, G_IO_ERROR, G_IO_ERROR_CANCELLED))
++    return;
++
++  self->calling = FALSE;
++  self->answered = g_get_monotonic_time ();
++  if (done) {
++    g_signal_emit (self, signals[DONE], 0, FALSE);
++    return;
++  }
++
++  self->result = sim_pin_result (err);
++  self->doubt = sim_pin_doubt (self->result);
++  g_debug ("The SIM card has not taken the code: %s", err->message);
++  go_on (self);
++}
++
++
++static void
++fail (PhoshSimUnlockPrompt *self)
++{
++  self->calling = FALSE;
++  self->result = SIM_PIN_NOT_NOW;
++  clear_codes (self);
++  update (self);
++}
++
++
++static void
++on_sim (GObject *object, GAsyncResult *result, gpointer data)
++{
++  PhoshSimUnlockPrompt *self = data;
++  g_autoptr (GError) err = NULL;
++  g_autoptr (MMSim) sim = mm_modem_get_sim_finish (MM_MODEM (object), result, &err);
++
++  if (g_error_matches (err, G_IO_ERROR, G_IO_ERROR_CANCELLED))
++    return;
++
++  /* Never to another card than the one which was asked for. */
++  if (!sim || object != G_OBJECT (self->modem) || g_strcmp0 (mm_sim_get_path (sim), self->sim) ||
++      g_strcmp0 (mm_modem_get_sim_path (self->modem), self->sim) ||
++      mm_modem_get_unlock_required (self->modem) != self->lock) {
++    fail (self);
++    return;
++  }
++
++  g_dbus_proxy_set_default_timeout (G_DBUS_PROXY (sim), SIM_PIN_TIMEOUT_MS);
++  g_object_set_data (G_OBJECT (sim), "phosh-sim-puk", GINT_TO_POINTER (wants_new (self)));
++  if (wants_new (self)) {
++    mm_sim_send_puk (sim, gtk_entry_get_text (self->code), gtk_entry_get_text (self->next),
++                     self->cancel, on_sent, self);
++  } else {
++    mm_sim_send_pin (sim, gtk_entry_get_text (self->code), self->cancel, on_sent, self);
++  }
++  clear_codes (self);
++  update (self);
++}
++
++
++static void
++on_unlock_clicked (PhoshSimUnlockPrompt *self)
++{
++  int tries = sim_pin_tries (self->modem, self->lock);
++
++  if (is_busy (self) || self->look_id || !is_ready (self))
++    return;
++
++  /* The last PUKs of a card are worth another look. */
++  if (wants_new (self) && !self->sure && sim_pin_sure (tries, self->doubt)) {
++    set_sure (self, TRUE);
++    update (self);
++    gtk_widget_grab_focus (self->btn_later);
++    return;
++  }
++
++  set_sure (self, FALSE);
++  self->calling = TRUE;
++  self->result = SIM_PIN_DONE;
++  update (self);
++  mm_modem_get_sim (self->modem, self->cancel, on_sim, self);
++}
++
++
++static void
++on_later (PhoshSimUnlockPrompt *self)
++{
++  if (self->sure) {
++    set_sure (self, FALSE);
++    update (self);
++    return;
++  }
++  g_signal_emit (self, signals[DONE], 0, TRUE);
++}
++
++
++/* An error stands until the next digit. */
++static void
++on_changed (PhoshSimUnlockPrompt *self, GtkEntry *entry)
++{
++  if (*gtk_entry_get_text (entry) && !is_busy (self))
++    self->result = SIM_PIN_DONE;
++  update (self);
++}
++
++
++static void
++on_activate (PhoshSimUnlockPrompt *self, GtkEntry *entry)
++{
++  if (wants_new (self) && entry == self->code)
++    gtk_widget_grab_focus (GTK_WIDGET (self->next));
++  else if (wants_new (self) && entry == self->next)
++    gtk_widget_grab_focus (GTK_WIDGET (self->repeat));
++  else
++    on_unlock_clicked (self);
++}
++
++
++/* Digits only, however they come in. */
++static void
++on_insert_text (GtkEditable *entry, const char *text, int length, int *position, gpointer unused)
++{
++  gsize size = length < 0 ? strlen (text) : (gsize) length;
++
++  for (gsize i = 0; i < size; i++) {
++    if (g_ascii_isdigit (text[i]))
++      continue;
++    g_signal_stop_emission_by_name (entry, "insert-text");
++    gtk_widget_error_bell (GTK_WIDGET (entry));
++    return;
++  }
++}
++
++
++/* The keypad types where the focus is. */
++static void
++on_focus (PhoshSimUnlockPrompt *self, GParamSpec *pspec, GtkWidget *entry)
++{
++  if (gtk_widget_is_focus (entry))
++    phosh_keypad_set_entry (PHOSH_KEYPAD (self->keypad), GTK_ENTRY (entry));
++}
++
++
++static void
++on_backspace (PhoshSimUnlockPrompt *self)
++{
++  GtkEntry *entry = phosh_keypad_get_entry (PHOSH_KEYPAD (self->keypad));
++
++  if (entry)
++    g_signal_emit_by_name (entry, "backspace");
++}
++
++
++/* Another program has opened the card, or has used the last PIN. */
++static void
++on_modem_changed (PhoshSimUnlockPrompt *self)
++{
++  if (is_busy (self))
++    return;
++  if (self->lock == MM_MODEM_LOCK_SIM_PIN &&
++      mm_modem_get_unlock_required (self->modem) == MM_MODEM_LOCK_SIM_PUK)
++    go_on (self);
++  else
++    update (self);
++}
++
++
++static void
++take_modem (PhoshSimUnlockPrompt *self, MMModem *modem)
++{
++  if (self->modem)
++    g_signal_handlers_disconnect_by_data (self->modem, self);
++  g_set_object (&self->modem, modem);
++  if (!modem)
++    return;
++  g_free (self->sim);
++  self->sim = mm_modem_dup_sim_path (modem);
++  g_signal_connect_object (modem, "notify::unlock-required", G_CALLBACK (on_modem_changed), self,
++                           G_CONNECT_SWAPPED);
++  g_signal_connect_object (modem, "notify::unlock-retries", G_CALLBACK (on_modem_changed), self,
++                           G_CONNECT_SWAPPED);
++}
++
++
++static void
++phosh_sim_unlock_prompt_dispose (GObject *object)
++{
++  PhoshSimUnlockPrompt *self = PHOSH_SIM_UNLOCK_PROMPT (object);
++
++  g_clear_handle_id (&self->look_id, g_source_remove);
++  if (self->code)
++    clear_codes (self);
++  g_cancellable_cancel (self->cancel);
++  g_clear_object (&self->cancel);
++  g_clear_object (&self->modem);
++  g_clear_pointer (&self->sim, g_free);
++  g_clear_pointer (&self->name, g_free);
++
++  G_OBJECT_CLASS (phosh_sim_unlock_prompt_parent_class)->dispose (object);
++}
++
++
++static void
++phosh_sim_unlock_prompt_class_init (PhoshSimUnlockPromptClass *klass)
++{
++  GtkWidgetClass *widget_class = GTK_WIDGET_CLASS (klass);
++
++  G_OBJECT_CLASS (klass)->dispose = phosh_sim_unlock_prompt_dispose;
++
++  /**
++   * PhoshSimUnlockPrompt::done:
++   * @later: Whether the card is still locked
++   */
++  signals[DONE] = g_signal_new ("done", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0, NULL, NULL,
++                                NULL, G_TYPE_NONE, 1, G_TYPE_BOOLEAN);
++
++  g_type_ensure (PHOSH_TYPE_KEYPAD);
++  g_type_ensure (PHOSH_TYPE_PASSWORD_ENTRY);
++  gtk_widget_class_set_template_from_resource (widget_class, "/mobi/phosh/ui/sim-unlock-prompt.ui");
++  gtk_widget_class_bind_template_child (widget_class, PhoshSimUnlockPrompt, lead);
++  gtk_widget_class_bind_template_child (widget_class, PhoshSimUnlockPrompt, error);
++  gtk_widget_class_bind_template_child (widget_class, PhoshSimUnlockPrompt, hint);
++  gtk_widget_class_bind_template_child (widget_class, PhoshSimUnlockPrompt, code);
++  gtk_widget_class_bind_template_child (widget_class, PhoshSimUnlockPrompt, next);
++  gtk_widget_class_bind_template_child (widget_class, PhoshSimUnlockPrompt, repeat);
++  gtk_widget_class_bind_template_child (widget_class, PhoshSimUnlockPrompt, box_codes);
++  gtk_widget_class_bind_template_child (widget_class, PhoshSimUnlockPrompt, keypad);
++  gtk_widget_class_bind_template_child (widget_class, PhoshSimUnlockPrompt, btn_back);
++  gtk_widget_class_bind_template_child (widget_class, PhoshSimUnlockPrompt, spinner);
++  gtk_widget_class_bind_template_child (widget_class, PhoshSimUnlockPrompt, btn_later);
++  gtk_widget_class_bind_template_child (widget_class, PhoshSimUnlockPrompt, btn_unlock);
++  gtk_widget_class_bind_template_callback (widget_class, on_backspace);
++  gtk_widget_class_bind_template_callback (widget_class, on_later);
++  gtk_widget_class_bind_template_callback (widget_class, on_unlock_clicked);
++}
++
++
++static void
++phosh_sim_unlock_prompt_init (PhoshSimUnlockPrompt *self)
++{
++  GtkEntry *entries[3];
++
++  self->cancel = g_cancellable_new ();
++  gtk_widget_init_template (GTK_WIDGET (self));
++  entries[0] = self->code;
++  entries[1] = self->next;
++  entries[2] = self->repeat;
++  for (guint i = 0; i < G_N_ELEMENTS (entries); i++) {
++    g_autoptr (GtkEntryBuffer) buffer = gcr_secure_entry_buffer_new ();
++
++    gtk_entry_set_buffer (entries[i], buffer);
++    gtk_entry_set_max_length (entries[i], 8);
++    g_signal_connect (entries[i], "insert-text", G_CALLBACK (on_insert_text), NULL);
++    g_signal_connect_object (entries[i], "changed", G_CALLBACK (on_changed), self, G_CONNECT_SWAPPED);
++    g_signal_connect_object (entries[i], "activate", G_CALLBACK (on_activate), self, G_CONNECT_SWAPPED);
++    g_signal_connect_object (entries[i], "notify::is-focus", G_CALLBACK (on_focus), self,
++                             G_CONNECT_SWAPPED);
++  }
++  phosh_keypad_set_entry (PHOSH_KEYPAD (self->keypad), self->code);
++  phosh_keypad_set_end_action (PHOSH_KEYPAD (self->keypad), self->btn_back);
++}
++
++
++/**
++ * phosh_sim_unlock_prompt_new:
++ * @modem: A modem whose SIM needs its PIN or PUK
++ * @name: How the user calls this SIM
++ */
++GtkWidget *
++phosh_sim_unlock_prompt_new (MMModem *modem, const char *name)
++{
++  PhoshSimUnlockPrompt *self = g_object_new (PHOSH_TYPE_SIM_UNLOCK_PROMPT, NULL);
++
++  self->name = g_strdup (name);
++  take_modem (self, modem);
++  set_lock (self, mm_modem_get_unlock_required (modem));
++  return GTK_WIDGET (self);
++}
++
++
++/**
++ * phosh_sim_unlock_prompt_set_modem:
++ * @self: The prompt
++ * @modem: (nullable): The new modem object of the same holder, or %NULL when
++ *   the old one has gone
++ *
++ * What was entered is lost, and nothing is sent. The prompt goes on with what
++ * the new object says.
++ */
++void
++phosh_sim_unlock_prompt_set_modem (PhoshSimUnlockPrompt *self, MMModem *modem)
++{
++  g_return_if_fail (PHOSH_IS_SIM_UNLOCK_PROMPT (self));
++
++  take_modem (self, modem);
++  set_sure (self, FALSE);
++  clear_codes (self);
++  if (modem && mm_modem_get_unlock_required (modem) == MM_MODEM_LOCK_NONE)
++    g_signal_emit (self, signals[DONE], 0, FALSE);
++  else
++    go_on (self);
++}
++
++
++/**
++ * phosh_sim_unlock_prompt_is_waiting:
++ * @self: The prompt
++ *
++ * Returns: %TRUE while a code is on its way or was just answered. The modem
++ *   object may then leave and come back with the same card.
++ */
++gboolean
++phosh_sim_unlock_prompt_is_waiting (PhoshSimUnlockPrompt *self)
++{
++  g_return_val_if_fail (PHOSH_IS_SIM_UNLOCK_PROMPT (self), FALSE);
++
++  return self->calling || (self->answered && g_get_monotonic_time () - self->answered <
++                           SIM_PIN_RETURN_MS * G_TIME_SPAN_MILLISECOND);
++}
++
++
++/**
++ * phosh_sim_unlock_prompt_get_modem:
++ * @self: The prompt
++ *
++ * Returns: (nullable) (transfer none): The modem, if it is there
++ */
++MMModem *
++phosh_sim_unlock_prompt_get_modem (PhoshSimUnlockPrompt *self)
++{
++  g_return_val_if_fail (PHOSH_IS_SIM_UNLOCK_PROMPT (self), NULL);
++
++  return self->modem;
++}
++
++
++/**
++ * phosh_sim_unlock_prompt_has_news:
++ * @self: The prompt
++ *
++ * Returns: %TRUE while the card has still to answer, and when the user has to
++ *   read that no code opens it any more. The lock is gone then as well.
++ */
++gboolean
++phosh_sim_unlock_prompt_has_news (PhoshSimUnlockPrompt *self)
++{
++  g_return_val_if_fail (PHOSH_IS_SIM_UNLOCK_PROMPT (self), FALSE);
++
++  return is_busy (self) || self->result == SIM_PIN_DEAD || sim_pin_dead (self->modem);
++}
+diff --git a/src/sim-unlock-prompt.h b/src/sim-unlock-prompt.h
+new file mode 100644
+index 0000000..447398d
+--- /dev/null
++++ b/src/sim-unlock-prompt.h
+@@ -0,0 +1,27 @@
++/*
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#pragma once
++
++#include "system-modal-dialog.h"
++
++#include <libmm-glib.h>
++
++G_BEGIN_DECLS
++
++#define PHOSH_TYPE_SIM_UNLOCK_PROMPT (phosh_sim_unlock_prompt_get_type ())
++
++G_DECLARE_FINAL_TYPE (PhoshSimUnlockPrompt, phosh_sim_unlock_prompt, PHOSH, SIM_UNLOCK_PROMPT,
++                      PhoshSystemModalDialog)
++
++GtkWidget *phosh_sim_unlock_prompt_new        (MMModem              *modem,
++                                               const char           *name);
++MMModem   *phosh_sim_unlock_prompt_get_modem  (PhoshSimUnlockPrompt *self);
++void       phosh_sim_unlock_prompt_set_modem  (PhoshSimUnlockPrompt *self,
++                                               MMModem              *modem);
++gboolean   phosh_sim_unlock_prompt_is_waiting (PhoshSimUnlockPrompt *self);
++gboolean   phosh_sim_unlock_prompt_has_news   (PhoshSimUnlockPrompt *self);
++
++G_END_DECLS
+diff --git a/src/sim-unlock.c b/src/sim-unlock.c
+new file mode 100644
+index 0000000..3cc3062
+--- /dev/null
++++ b/src/sim-unlock.c
+@@ -0,0 +1,271 @@
++/*
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#define G_LOG_DOMAIN "phosh-sim-unlock"
++
++#include "phosh-config.h"
++
++#include "sim-unlock.h"
++#include "sim-unlock-prompt.h"
++#include "wwan/a22x-line-style.h"
++#include "wwan/phosh-wwan-lines.h"
++#include "wwan/phosh-wwan-mm.h"
++#include "wwan/sim-pin-text.h"
++
++#include <glib/gi18n.h>
++
++/* The cards are read one after the other when the phone starts. */
++#define SETTLE_MS 1500
++#define LATER "phosh-sim-later"
++
++/**
++ * PhoshSimUnlock:
++ *
++ * Asks for the code of each locked SIM card, one after the other, after the
++ * phone has started or another card was put in. Who wants it later is not
++ * asked again for that card, only for the other one, and finds it in the
++ * settings. Nothing is asked over the lock screen or during a call. A card
++ * which no code opens any more is not asked for.
++ *
++ * The question belongs to the holder of the card. The mobile service makes a
++ * new modem object when the lock of a card changes, and an answer is still to
++ * be read then.
++ */
++
++struct _PhoshSimUnlock {
++  GObject       parent;
++
++  PhoshWWan    *wwan;
++  GSettings    *styles;
++  GtkWidget    *prompt;
++  guint         slot;      /* of the prompt */
++  guint         settle_id;
++  guint         return_id; /* the modem of the prompt has left */
++  gboolean      blocked;
++};
++
++G_DEFINE_TYPE (PhoshSimUnlock, phosh_sim_unlock, G_TYPE_OBJECT)
++
++static void settle (PhoshSimUnlock *self);
++
++
++static gboolean
++is_locked (MMModem *modem)
++{
++  MMModemLock lock = mm_modem_get_unlock_required (modem);
++  const char *sim = mm_modem_get_sim_path (modem);
++
++  return (lock == MM_MODEM_LOCK_SIM_PIN || lock == MM_MODEM_LOCK_SIM_PUK) && sim &&
++         !g_str_equal (sim, "/") && !sim_pin_dead (modem);
++}
++
++
++static gboolean
++is_present (PhoshSimUnlock *self, MMModem *modem)
++{
++  g_autoptr (GPtrArray) modems = phosh_wwan_mm_dup_line_modems (self->wwan);
++
++  return modems && g_ptr_array_find (modems, modem, NULL);
++}
++
++
++static void
++drop_prompt (PhoshSimUnlock *self)
++{
++  g_autoptr (GtkWidget) prompt = g_steal_pointer (&self->prompt);
++
++  g_clear_handle_id (&self->return_id, g_source_remove);
++  if (!prompt)
++    return;
++  g_signal_handlers_disconnect_by_data (prompt, self);
++  gtk_widget_destroy (prompt);
++}
++
++
++static void
++on_done (PhoshSimUnlock *self, gboolean later, PhoshSimUnlockPrompt *prompt)
++{
++  MMModem *modem = phosh_sim_unlock_prompt_get_modem (prompt);
++
++  /* Another card comes with another object. */
++  if (later && modem)
++    g_object_set_data (G_OBJECT (modem), LATER, GINT_TO_POINTER (TRUE));
++  drop_prompt (self);
++  settle (self);
++}
++
++
++static void
++ask (PhoshSimUnlock *self, MMModem *modem)
++{
++  guint slot = mm_modem_get_primary_sim_slot (modem);
++  g_autofree char *name = a22x_slot_name (self->styles, slot);
++
++  if (!name)
++    name = slot ? g_strdup_printf (_("SIM %u"), slot) : g_strdup (_("SIM"));
++  g_debug ("SIM %u is locked", slot);
++  self->slot = slot;
++  self->prompt = g_object_ref_sink (phosh_sim_unlock_prompt_new (modem, name));
++  g_signal_connect_swapped (self->prompt, "done", G_CALLBACK (on_done), self);
++  gtk_widget_show (self->prompt);
++}
++
++
++static gboolean
++on_settled (gpointer data)
++{
++  PhoshSimUnlock *self = data;
++  g_autoptr (GPtrArray) modems = phosh_wwan_mm_dup_line_modems (self->wwan);
++
++  self->settle_id = 0;
++  if (self->prompt || self->blocked)
++    return G_SOURCE_REMOVE;
++
++  for (guint i = 0; modems && i < modems->len; i++) {
++    MMModem *modem = g_ptr_array_index (modems, i);
++
++    if (is_locked (modem) && !g_object_get_data (G_OBJECT (modem), LATER)) {
++      ask (self, modem);
++      break;
++    }
++  }
++  return G_SOURCE_REMOVE;
++}
++
++
++static void
++settle (PhoshSimUnlock *self)
++{
++  if (!self->settle_id)
++    self->settle_id = g_timeout_add (SETTLE_MS, on_settled, self);
++}
++
++
++static gboolean
++on_not_returned (gpointer data)
++{
++  PhoshSimUnlock *self = data;
++
++  self->return_id = 0;
++  drop_prompt (self);
++  settle (self);
++  return G_SOURCE_REMOVE;
++}
++
++
++/* The modem of the prompt is not there. Its answer may be on the way. */
++static void
++follow_slot (PhoshSimUnlock *self, PhoshSimUnlockPrompt *prompt)
++{
++  g_autoptr (GPtrArray) modems = phosh_wwan_mm_dup_line_modems (self->wwan);
++
++  if (!self->slot || (!self->return_id && !phosh_sim_unlock_prompt_is_waiting (prompt))) {
++    drop_prompt (self);
++    return;
++  }
++  for (guint i = 0; modems && i < modems->len; i++) {
++    MMModem *modem = g_ptr_array_index (modems, i);
++
++    if (mm_modem_get_primary_sim_slot (modem) == self->slot) {
++      g_clear_handle_id (&self->return_id, g_source_remove);
++      /* May end the prompt */
++      phosh_sim_unlock_prompt_set_modem (prompt, modem);
++      return;
++    }
++  }
++  if (self->return_id)
++    return;
++  self->return_id = g_timeout_add (SIM_PIN_RETURN_MS, on_not_returned, self);
++  phosh_sim_unlock_prompt_set_modem (prompt, NULL);
++}
++
++
++static void
++on_lines_changed (PhoshSimUnlock *self)
++{
++  if (self->prompt) {
++    PhoshSimUnlockPrompt *prompt = PHOSH_SIM_UNLOCK_PROMPT (self->prompt);
++    MMModem *modem = phosh_sim_unlock_prompt_get_modem (prompt);
++
++    if (!modem || !is_present (self, modem))
++      follow_slot (self, prompt);
++    /* Another program has opened the card. */
++    else if (!is_locked (modem) && !phosh_sim_unlock_prompt_has_news (prompt))
++      drop_prompt (self);
++  }
++  settle (self);
++}
++
++
++static void
++phosh_sim_unlock_dispose (GObject *object)
++{
++  PhoshSimUnlock *self = PHOSH_SIM_UNLOCK (object);
++
++  g_clear_handle_id (&self->settle_id, g_source_remove);
++  drop_prompt (self);
++  g_clear_object (&self->styles);
++  g_clear_object (&self->wwan);
++
++  G_OBJECT_CLASS (phosh_sim_unlock_parent_class)->dispose (object);
++}
++
++
++static void
++phosh_sim_unlock_class_init (PhoshSimUnlockClass *klass)
++{
++  G_OBJECT_CLASS (klass)->dispose = phosh_sim_unlock_dispose;
++}
++
++
++static void
++phosh_sim_unlock_init (PhoshSimUnlock *self)
++{
++  self->styles = a22x_line_styles ();
++}
++
++
++/**
++ * phosh_sim_unlock_set_blocked:
++ * @self: The SIM unlocker
++ * @blocked: Whether nothing may be asked now
++ *
++ * A prompt which is open goes away with what was entered, and comes back
++ * later.
++ */
++void
++phosh_sim_unlock_set_blocked (PhoshSimUnlock *self, gboolean blocked)
++{
++  g_return_if_fail (PHOSH_IS_SIM_UNLOCK (self));
++
++  if (self->blocked == blocked)
++    return;
++  self->blocked = blocked;
++  if (blocked)
++    drop_prompt (self);
++  else
++    settle (self);
++}
++
++
++/**
++ * phosh_sim_unlock_new:
++ * @wwan: (nullable): The provider of the mobile lines
++ *
++ * Returns: A SIM unlocker. It stays silent with a provider without lines.
++ */
++PhoshSimUnlock *
++phosh_sim_unlock_new (PhoshWWan *wwan)
++{
++  PhoshSimUnlock *self = g_object_new (PHOSH_TYPE_SIM_UNLOCK, NULL);
++
++  if (PHOSH_IS_WWAN_LINES (wwan)) {
++    self->wwan = g_object_ref (wwan);
++    g_signal_connect_object (wwan, "lines-changed", G_CALLBACK (on_lines_changed), self,
++                             G_CONNECT_SWAPPED);
++    settle (self);
++  }
++  return self;
++}
+diff --git a/src/sim-unlock.h b/src/sim-unlock.h
+new file mode 100644
+index 0000000..a7bc3d3
+--- /dev/null
++++ b/src/sim-unlock.h
+@@ -0,0 +1,20 @@
++/*
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#pragma once
++
++#include "wwan/phosh-wwan-iface.h"
++
++G_BEGIN_DECLS
++
++#define PHOSH_TYPE_SIM_UNLOCK (phosh_sim_unlock_get_type ())
++
++G_DECLARE_FINAL_TYPE (PhoshSimUnlock, phosh_sim_unlock, PHOSH, SIM_UNLOCK, GObject)
++
++PhoshSimUnlock *phosh_sim_unlock_new         (PhoshWWan      *wwan);
++void            phosh_sim_unlock_set_blocked (PhoshSimUnlock *self,
++                                              gboolean        blocked);
++
++G_END_DECLS
+diff --git a/src/stylesheet/common.css b/src/stylesheet/common.css
+index 966fbda..4509b13 100644
+--- a/src/stylesheet/common.css
++++ b/src/stylesheet/common.css
+@@ -704,6 +704,17 @@ phosh-lockscreen phosh-widget-box {
+   font-size: 120%;
+ }
+ 
++.phosh-sim-unlock-error {
++  color: mix(@error_color, @theme_fg_color, 0.45);
++  font-weight: bold;
++}
++
++.phosh-sim-unlock-keypad button {
++  min-width: 64px;
++  min-height: 0;
++  padding: 0;
++}
++
+ .phosh-end-session-dialog .phosh-end-session-subtitle {
+   font-feature-settings: "tnum";
+ }
+diff --git a/src/ui/sim-unlock-prompt.ui b/src/ui/sim-unlock-prompt.ui
+new file mode 100644
+index 0000000..ab536a3
+--- /dev/null
++++ b/src/ui/sim-unlock-prompt.ui
+@@ -0,0 +1,157 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<interface>
++  <requires lib="gtk+" version="3.24"/>
++  <template class="PhoshSimUnlockPrompt" parent="PhoshSystemModalDialog">
++    <signal name="dialog-canceled" handler="on_later"/>
++    <child type="phosh-dialog-content">
++      <object class="GtkBox">
++        <property name="visible">1</property>
++        <property name="orientation">vertical</property>
++        <property name="spacing">12</property>
++        <property name="width-request">272</property>
++        <child>
++          <!-- The keypad and the buttons stay in sight, whatever the size of the text -->
++          <object class="GtkScrolledWindow" id="scroller">
++            <property name="visible">1</property>
++            <property name="hscrollbar-policy">never</property>
++            <property name="propagate-natural-height">1</property>
++            <property name="min-content-height">104</property>
++            <child>
++              <object class="GtkBox">
++                <property name="visible">1</property>
++                <property name="orientation">vertical</property>
++                <property name="spacing">12</property>
++                <child>
++                  <object class="GtkLabel" id="lead">
++                    <property name="halign">center</property>
++                    <property name="justify">center</property>
++                    <property name="wrap">1</property>
++                    <property name="wrap-mode">word-char</property>
++                    <property name="max-width-chars">32</property>
++                    <property name="label" translatable="yes">Too many wrong PINs were entered. Enter the PUK from the operator, then a new PIN with 4 to 8 digits.</property>
++                    <style>
++                      <class name="phosh-sim-unlock-lead"/>
++                    </style>
++                  </object>
++                </child>
++                <child>
++                  <object class="GtkBox" id="box_codes">
++                    <property name="visible">1</property>
++                    <property name="orientation">vertical</property>
++                    <property name="spacing">6</property>
++                    <child>
++                      <object class="PhoshPasswordEntry" id="code">
++                        <property name="can-focus">1</property>
++                        <property name="visible">1</property>
++                        <property name="hexpand">1</property>
++                        <property name="input-purpose">pin</property>
++                        <property name="input-hints">no-emoji|inhibit-osk</property>
++                        <property name="placeholder-text">PIN</property>
++                      </object>
++                    </child>
++                    <child>
++                      <object class="PhoshPasswordEntry" id="next">
++                        <property name="can-focus">1</property>
++                        <property name="visible">1</property>
++                        <property name="hexpand">1</property>
++                        <property name="input-purpose">pin</property>
++                        <property name="input-hints">no-emoji|inhibit-osk</property>
++                        <property name="placeholder-text" translatable="yes">New PIN</property>
++                      </object>
++                    </child>
++                    <child>
++                      <object class="PhoshPasswordEntry" id="repeat">
++                        <property name="can-focus">1</property>
++                        <property name="visible">1</property>
++                        <property name="hexpand">1</property>
++                        <property name="input-purpose">pin</property>
++                        <property name="input-hints">no-emoji|inhibit-osk</property>
++                        <property name="placeholder-text" translatable="yes">Repeat the New PIN</property>
++                      </object>
++                    </child>
++                  </object>
++                </child>
++                <child>
++                  <object class="GtkLabel" id="error">
++                    <property name="halign">center</property>
++                    <property name="justify">center</property>
++                    <property name="wrap">1</property>
++                    <property name="wrap-mode">word-char</property>
++                    <property name="max-width-chars">32</property>
++                    <style>
++                      <class name="phosh-sim-unlock-error"/>
++                    </style>
++                  </object>
++                </child>
++                <child>
++                  <object class="GtkLabel" id="hint">
++                    <property name="halign">center</property>
++                    <property name="justify">center</property>
++                    <property name="wrap">1</property>
++                    <property name="wrap-mode">word-char</property>
++                    <property name="max-width-chars">32</property>
++                    <style>
++                      <class name="dim-label"/>
++                    </style>
++                  </object>
++                </child>
++              </object>
++            </child>
++          </object>
++        </child>
++        <child>
++          <object class="GtkSpinner" id="spinner">
++            <property name="active">1</property>
++          </object>
++        </child>
++        <child>
++          <object class="PhoshKeypad" id="keypad">
++            <property name="halign">center</property>
++            <style>
++              <class name="phosh-sim-unlock-keypad"/>
++            </style>
++          </object>
++        </child>
++      </object>
++    </child>
++    <child type="phosh-dialog-button">
++      <object class="GtkButton" id="btn_later">
++        <property name="visible">1</property>
++        <property name="can-focus">1</property>
++        <property name="hexpand">1</property>
++        <property name="valign">center</property>
++        <signal name="clicked" handler="on_later" swapped="yes"/>
++      </object>
++    </child>
++    <child type="phosh-dialog-button">
++      <object class="GtkButton" id="btn_unlock">
++        <property name="visible">1</property>
++        <property name="can-focus">1</property>
++        <property name="valign">center</property>
++        <signal name="clicked" handler="on_unlock_clicked" swapped="yes"/>
++        <style>
++          <class name="suggested-action"/>
++        </style>
++      </object>
++    </child>
++    <style>
++      <class name="phosh-sim-unlock-prompt"/>
++    </style>
++  </template>
++  <object class="GtkButton" id="btn_back">
++    <property name="visible">1</property>
++    <property name="focus-on-click">0</property>
++    <signal name="clicked" handler="on_backspace" swapped="yes"/>
++    <child internal-child="accessible">
++      <object class="AtkObject">
++        <property name="accessible-name" translatable="yes">Delete the last digit</property>
++      </object>
++    </child>
++    <child>
++      <object class="GtkImage">
++        <property name="visible">1</property>
++        <property name="icon-name">edit-clear-symbolic</property>
++      </object>
++    </child>
++  </object>
++</interface>
+diff --git a/src/wwan/a22x-line-style.h b/src/wwan/a22x-line-style.h
+new file mode 100644
+index 0000000..74ca0e5
+--- /dev/null
++++ b/src/wwan/a22x-line-style.h
+@@ -0,0 +1,91 @@
++/*
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++#pragma once
++
++#include <gio/gio.h>
++
++/* A label describes a physical tray position, never a subscription. It is
++ * never a lookup key, an authorization, a number, or a routing preference.
++ * Keep the original label on systems with older or missing Calls packages. */
++static inline GSettings *
++a22x_line_styles (void)
++{
++  GSettingsSchemaSource *source = g_settings_schema_source_get_default ();
++  g_autoptr (GSettingsSchema) schema = NULL;
++
++  if (!source)
++    return NULL;
++  schema = g_settings_schema_source_lookup (source, "org.gnome.Calls.MobileLines", TRUE);
++  if (!schema)
++    return NULL;
++  return g_settings_new_full (schema, NULL, NULL);
++}
++
++static inline const char *
++a22x_slot_name_key (guint slot)
++{
++  return slot == 1 ? "sim1-name" : "sim2-name";
++}
++
++static inline const char *
++a22x_slot_color_key (guint slot)
++{
++  return slot == 1 ? "sim1-color" : "sim2-color";
++}
++
++static inline gboolean
++a22x_line_name_valid (const char *name)
++{
++  if (!name || !g_utf8_validate (name, -1, NULL) || g_utf8_strlen (name, -1) > 24)
++    return FALSE;
++  for (const char *p = name; *p; p = g_utf8_next_char (p)) {
++    gunichar c = g_utf8_get_char (p);
++    /* Plain text only. Direction overrides must not disguise the slot. */
++    if (!g_unichar_isprint (c) || g_unichar_type (c) == G_UNICODE_FORMAT ||
++        c == 0x2028 || c == 0x2029 || c == '<' || c == '>' || c == '&')
++      return FALSE;
++  }
++  return TRUE;
++}
++
++static inline char *
++a22x_slot_name (GSettings *settings, guint slot)
++{
++  g_autofree char *name = NULL;
++
++  if (!settings || slot < 1 || slot > 2)
++    return NULL;
++  name = g_settings_get_string (settings, a22x_slot_name_key (slot));
++  g_strstrip (name);
++  if (!*name || !a22x_line_name_valid (name))
++    return NULL;
++  return g_steal_pointer (&name);
++}
++
++static inline guint
++a22x_slot_color (GSettings *settings, guint slot)
++{
++  guint value;
++
++  if (!settings || slot < 1 || slot > 2)
++    return 0;
++  value = g_settings_get_uint (settings, a22x_slot_color_key (slot));
++  return value <= 6 ? value : 0;
++}
++
++/* Plain text travels through both the accessible label and notifications.
++ * Always keep a numeric slot next to its optional colour. */
++static inline char *
++a22x_style_label (GSettings *settings, guint slot, const char *sim, const char *network)
++{
++  static const char * const marks[] = {"", "🔵 ", "🟢 ", "🟠 ", "🔴 ", "🟣 ", "🟤 "};
++  g_autofree char *name = a22x_slot_name (settings, slot);
++  const char *mark = marks[a22x_slot_color (settings, slot)];
++  const char *suffix = name ? name : network;
++
++  if (suffix && *suffix)
++    return g_strdup_printf ("%s%s · %s", mark, sim, suffix);
++  return g_strconcat (mark, sim, NULL);
++}
+diff --git a/src/wwan/sim-pin-text.h b/src/wwan/sim-pin-text.h
+new file mode 100644
+index 0000000..9b7cf33
+--- /dev/null
++++ b/src/wwan/sim-pin-text.h
+@@ -0,0 +1,171 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * What became of a code for a SIM card, in words. The settings and the shell
++ * use the same file. No code ever gets in here. */
++#pragma once
++
++#include <glib/gi18n.h>
++#include <libmm-glib.h>
++
++/* The service answers within a minute, or says that the card did not. */
++#define SIM_PIN_TIMEOUT_MS 60000
++
++/* The service takes the modem of a card away and brings it back when its lock
++ * changes, before it answers. A question waits so long for its return. */
++#define SIM_PIN_RETURN_MS 3000
++
++/* The question before a last PUK can't be answered with "Send" at once: the
++ * second of two quick taps is not an answer. */
++#define SIM_PIN_LOOK_MS 1000
++
++typedef enum {
++    SIM_PIN_DONE,
++    SIM_PIN_WRONG,       /* the card has refused the code */
++    SIM_PIN_NEEDS_PUK,   /* after the last PIN */
++    SIM_PIN_DEAD,        /* after the last PUK, or the card is broken */
++    SIM_PIN_BUSY,        /* nothing was sent */
++    SIM_PIN_NOT_NOW,     /* nothing was sent */
++    SIM_PIN_UNSUPPORTED, /* nothing was sent */
++    SIM_PIN_NO_ANSWER,   /* sent, and nobody knows what the card did */
++    SIM_PIN_FAILED,      /* not accepted, and the card is as before */
++} SimPinResult;
++
++/* Tries which are left for this kind of lock, or -1 if the modem does not say.
++ * From the property itself: libmm renews its own copy a little later than the
++ * lock, which has come with the same message. */
++static inline int
++sim_pin_tries (MMModem *modem, MMModemLock lock)
++{
++    g_autoptr(GVariant) all = modem ? g_dbus_proxy_get_cached_property (G_DBUS_PROXY (modem), "UnlockRetries") : NULL;
++    GVariantIter iter;
++    guint kind, tries;
++
++    if (!all || !g_variant_is_of_type (all, G_VARIANT_TYPE ("a{uu}")))
++        return -1;
++    g_variant_iter_init (&iter, all);
++    while (g_variant_iter_next (&iter, "{uu}", &kind, &tries))
++        if (kind == (guint) lock && tries != MM_UNLOCK_RETRIES_UNKNOWN)
++            return (int) MIN (tries, 99);
++    return -1;
++}
++
++/* No code opens this card any more. The modem then names no lock at all. */
++static inline gboolean
++sim_pin_dead (MMModem *modem)
++{
++    return sim_pin_tries (modem, MM_MODEM_LOCK_SIM_PUK) == 0;
++}
++
++/* Locked, and the modem names no code for it: blocked for good without a count
++ * of the tries, or locked to an operator. */
++static inline gboolean
++sim_pin_closed (MMModem *modem)
++{
++    return mm_modem_get_state (modem) == MM_MODEM_STATE_LOCKED
++           && mm_modem_get_unlock_required (modem) == MM_MODEM_LOCK_UNKNOWN;
++}
++
++static inline SimPinResult
++sim_pin_result (const GError *error)
++{
++    if (!error)
++        return SIM_PIN_DONE;
++    if (g_error_matches (error, MM_MOBILE_EQUIPMENT_ERROR, MM_MOBILE_EQUIPMENT_ERROR_INCORRECT_PASSWORD))
++        return SIM_PIN_WRONG;
++    if (g_error_matches (error, MM_MOBILE_EQUIPMENT_ERROR, MM_MOBILE_EQUIPMENT_ERROR_SIM_PUK))
++        return SIM_PIN_NEEDS_PUK;
++    if (g_error_matches (error, MM_MOBILE_EQUIPMENT_ERROR, MM_MOBILE_EQUIPMENT_ERROR_SIM_WRONG)
++        || g_error_matches (error, MM_MOBILE_EQUIPMENT_ERROR, MM_MOBILE_EQUIPMENT_ERROR_SIM_FAILURE))
++        return SIM_PIN_DEAD;
++    if (g_error_matches (error, MM_CORE_ERROR, MM_CORE_ERROR_IN_PROGRESS)
++        || g_error_matches (error, MM_MOBILE_EQUIPMENT_ERROR, MM_MOBILE_EQUIPMENT_ERROR_SIM_BUSY))
++        return SIM_PIN_BUSY;
++    if (g_error_matches (error, MM_CORE_ERROR, MM_CORE_ERROR_WRONG_STATE))
++        return SIM_PIN_NOT_NOW;
++    if (g_error_matches (error, MM_CORE_ERROR, MM_CORE_ERROR_UNSUPPORTED))
++        return SIM_PIN_UNSUPPORTED;
++    if (g_error_matches (error, MM_CORE_ERROR, MM_CORE_ERROR_TIMEOUT)
++        || g_error_matches (error, G_DBUS_ERROR, G_DBUS_ERROR_NO_REPLY)
++        || g_error_matches (error, G_DBUS_ERROR, G_DBUS_ERROR_TIMEOUT)
++        || g_error_matches (error, G_DBUS_ERROR, G_DBUS_ERROR_TIMED_OUT)
++        || g_error_matches (error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT))
++        return SIM_PIN_NO_ANSWER;
++    return SIM_PIN_FAILED;
++}
++
++/* Said before a code is entered. */
++static inline char *
++sim_pin_hint (MMModemLock lock, int tries)
++{
++    if (lock == MM_MODEM_LOCK_SIM_PUK) {
++        if (tries == 1)
++            return g_strdup (_("Last try. A wrong PUK blocks this SIM card for good."));
++        if (tries > 1)
++            return g_strdup_printf (ngettext ("%d try left. After that the SIM card is blocked for good.",
++                                              "%d tries left. After that the SIM card is blocked for good.", tries),
++                                    tries);
++        return g_strdup (_("After ten wrong tries the SIM card is blocked for good."));
++    }
++    if (tries == 1)
++        return g_strdup (_("Last try. After a wrong PIN this SIM needs its PUK."));
++    if (tries > 1)
++        return g_strdup_printf (ngettext ("%d try left", "%d tries left", tries), tries);
++    return g_strdup (_("After three wrong tries this SIM needs its PUK."));
++}
++
++/* Whether this answer leaves open if the card has counted a try. */
++static inline gboolean
++sim_pin_doubt (SimPinResult result)
++{
++    return result == SIM_PIN_FAILED || result == SIM_PIN_NO_ANSWER;
++}
++
++/* Said once more before a PUK is sent, or NULL while there are many tries. A
++ * wrong one costs the card, so an unknown number counts as few, and so does a
++ * number after a PUK without a clear answer. */
++static inline const char *
++sim_pin_sure (int tries, gboolean doubt)
++{
++    if (tries > 3)
++        return doubt ? _("The last PUK may have counted as a try. After the last one this SIM card is blocked for good and you need a new one from the operator.")
++                     : NULL;
++    if (tries < 0)
++        return _("Nobody knows how many tries are left. After the last one this SIM card is blocked for good and you need a new one from the operator.");
++    return tries == 1 ? _("If it is wrong, this SIM card is blocked for good and you need a new one from the operator.")
++                      : _("Only a few tries are left. After the last one this SIM card is blocked for good and you need a new one from the operator.");
++}
++
++/* Said after a code was entered; the hint is shown with it. */
++static inline const char *
++sim_pin_words (SimPinResult result, MMModemLock lock)
++{
++    switch (result) {
++    case SIM_PIN_WRONG:
++        return lock == MM_MODEM_LOCK_SIM_PUK ? _("Wrong PUK") : _("Wrong PIN");
++    case SIM_PIN_NEEDS_PUK:
++        return _("Too many wrong tries. This SIM needs its PUK now.");
++    case SIM_PIN_DEAD:
++        return _("This SIM card is blocked. Ask the operator for a new one.");
++    case SIM_PIN_BUSY:
++        return _("The SIM is busy, for example with a call. Nothing was sent, try again later.");
++    case SIM_PIN_NOT_NOW:
++        return _("Not possible now. Nothing was sent to the SIM.");
++    case SIM_PIN_UNSUPPORTED:
++        return _("The phone can’t do this with this SIM.");
++    case SIM_PIN_NO_ANSWER:
++        return _("The SIM has not answered. It may have taken the code, so wait a moment before you try again.");
++    case SIM_PIN_FAILED:
++        return _("The SIM has not accepted the code. Nothing has changed.");
++    case SIM_PIN_DONE:
++    default:
++        return "";
++    }
++}
++
++/* A PIN has 4 to 8 digits, a PUK 8. */
++static inline gboolean
++sim_pin_valid (const char *code, MMModemLock lock)
++{
++    gsize length = code ? strlen (code) : 0;
++
++    return length >= (lock == MM_MODEM_LOCK_SIM_PUK ? 8 : 4) && length <= 8 && strspn (code, "0123456789") == length;
++}
+diff --git a/tests/meson.build b/tests/meson.build
+index 8b447ad..6deca9a 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -343,6 +343,31 @@ test(
+   suite: ['unit'],
+ )
+ 
++t = executable(
++  'test-sim-unlock',
++  'test-sim-unlock.c',
++  c_args: test_cflags,
++  pie: true,
++  link_args: test_link_args + [
++    '-Wl,--wrap=gtk_widget_show',
++    '-Wl,--wrap=phosh_monitor_get_wl_output',
++    '-Wl,--wrap=phosh_shell_get_default',
++    '-Wl,--wrap=phosh_shell_get_primary_monitor',
++    '-Wl,--wrap=phosh_sim_unlock_prompt_new',
++    '-Wl,--wrap=phosh_wayland_get_default',
++    '-Wl,--wrap=phosh_wayland_get_zwlr_layer_shell_v1',
++  ],
++  dependencies: [phosh_static_lib_dep, testlib_dep],
++)
++test(
++  'sim-unlock',
++  t,
++  env: test_env_unit,
++  depends: [compiled_schemas],
++  timeout: 300,
++  suite: ['unit'],
++)
++
+ t = executable(
+   'test-modem-stopped',
+   'test-modem-stopped.c',
+diff --git a/tests/test-sim-unlock.c b/tests/test-sim-unlock.c
+new file mode 100644
+index 0000000..f7381c6
+--- /dev/null
++++ b/tests/test-sim-unlock.c
+@@ -0,0 +1,797 @@
++/*
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * The questions for the codes of two SIM cards, with a mobile service on a
++ * private bus. The cards keep their own PIN, PUK and tries. No modem and no
++ * card is involved, and every code is made up.
++ */
++
++#include "phosh-config.h"
++
++#include "shell-priv.h"
++#include "sim-unlock.h"
++#include "sim-unlock-prompt.h"
++#include "wwan/phosh-wwan-mm.h"
++
++#include <handy.h>
++#include <libmm-glib.h>
++
++static GObject *dummy;
++static GtkWidget *window, *shown;
++
++PhoshShell *__wrap_phosh_shell_get_default (void);
++gpointer    __wrap_phosh_shell_get_primary_monitor (gpointer self);
++gpointer    __wrap_phosh_monitor_get_wl_output (gpointer self);
++gpointer    __wrap_phosh_wayland_get_default (void);
++gpointer    __wrap_phosh_wayland_get_zwlr_layer_shell_v1 (gpointer self);
++void        __real_gtk_widget_show (GtkWidget *widget);
++void        __wrap_gtk_widget_show (GtkWidget *widget);
++GtkWidget * __real_phosh_sim_unlock_prompt_new (MMModem *modem, const char *name);
++GtkWidget * __wrap_phosh_sim_unlock_prompt_new (MMModem *modem, const char *name);
++
++
++PhoshShell *
++__wrap_phosh_shell_get_default (void)
++{
++  return (PhoshShell *) dummy;
++}
++
++
++/* The prompt is shown in a window, not in a layer of the compositor. */
++gpointer
++__wrap_phosh_shell_get_primary_monitor (gpointer self)
++{
++  return dummy;
++}
++
++
++gpointer
++__wrap_phosh_monitor_get_wl_output (gpointer self)
++{
++  return dummy;
++}
++
++
++gpointer
++__wrap_phosh_wayland_get_default (void)
++{
++  return dummy;
++}
++
++
++gpointer
++__wrap_phosh_wayland_get_zwlr_layer_shell_v1 (gpointer self)
++{
++  return dummy;
++}
++
++
++void
++__wrap_gtk_widget_show (GtkWidget *widget)
++{
++  if (!PHOSH_IS_SIM_UNLOCK_PROMPT (widget))
++    __real_gtk_widget_show (widget);
++}
++
++
++static void
++on_prompt_destroy (void)
++{
++  if (shown)
++    gtk_widget_destroy (shown);
++  shown = NULL;
++}
++
++
++GtkWidget *
++__wrap_phosh_sim_unlock_prompt_new (MMModem *modem, const char *name)
++{
++  GtkWidget *prompt = __real_phosh_sim_unlock_prompt_new (modem, name);
++
++  /* One question at a time */
++  g_assert_null (shown);
++  shown = g_object_ref (gtk_bin_get_child (GTK_BIN (prompt)));
++  gtk_container_remove (GTK_CONTAINER (prompt), shown);
++  gtk_container_add (GTK_CONTAINER (window), shown);
++  g_object_unref (shown);
++  g_signal_connect (prompt, "destroy", G_CALLBACK (on_prompt_destroy), NULL);
++  return prompt;
++}
++
++
++typedef enum { EMPTY, OPEN, WITH_PIN, WITH_PUK, N_KINDS } Kind;
++
++typedef struct {
++  Kind        kind;
++  guint       tries, puk_tries;
++  gboolean    silent;  /* the modem does not tell the tries */
++  const char *pin, *puk;
++} Card;
++
++typedef struct {
++  GDBusConnection          *bus;
++  GDBusObjectManagerServer *server;
++  PhoshWWan                *wwan;
++  PhoshSimUnlock           *unlock;
++  Card                      cards[2];
++  MmGdbusModem             *modems[2];
++  MmGdbusSim               *sims[2];
++  GString                  *asked;
++  /* The next answer does not come from the card, or not yet */
++  gboolean                  refuse, wait;
++  MMCoreError               refusal;
++  GDBusMethodInvocation    *waiting;
++  guint                     waiting_slot, owner;
++} Fixture;
++
++static const char *const modem_paths[] = { MM_DBUS_MODEM_PREFIX "/0", MM_DBUS_MODEM_PREFIX "/1" };
++static const char *const sim_paths[] = { MM_DBUS_SIM_PREFIX "/0", MM_DBUS_SIM_PREFIX "/1" };
++
++
++static void
++drain (guint milliseconds)
++{
++  gint64 deadline = g_get_monotonic_time () + 1000 * milliseconds;
++
++  do {
++    g_main_context_iteration (NULL, FALSE);
++    g_usleep (1000);
++  } while (g_get_monotonic_time () < deadline);
++}
++
++
++/* What comes over the bus takes its time, most of all in an emulator. */
++#define WAIT_FOR(condition) \
++  G_STMT_START { \
++    gint64 deadline_ = g_get_monotonic_time () + 30 * G_TIME_SPAN_SECOND; \
++    while (!(condition) && g_get_monotonic_time () < deadline_) \
++      drain (5); \
++    g_assert_true (condition); \
++  } G_STMT_END
++
++
++/* The modem object of this holder leaves */
++static void
++withdraw (Fixture *f, guint i)
++{
++  g_clear_object (&f->modems[i]);
++  g_dbus_object_manager_server_unexport (f->server, modem_paths[i]);
++}
++
++
++/* What the modem says about this card, in one message */
++static void
++describe (Fixture *f, guint i)
++{
++  Card *card = &f->cards[i];
++  gboolean dead = card->puk_tries == 0;
++  gboolean closed = card->kind == WITH_PIN || card->kind == WITH_PUK;
++  GVariantBuilder tries;
++
++  g_variant_builder_init (&tries, G_VARIANT_TYPE ("a{uu}"));
++  if (!card->silent) {
++    g_variant_builder_add (&tries, "{uu}", MM_MODEM_LOCK_SIM_PIN, card->tries);
++    g_variant_builder_add (&tries, "{uu}", MM_MODEM_LOCK_SIM_PUK, card->puk_tries);
++  }
++  mm_gdbus_modem_set_unlock_retries (f->modems[i], g_variant_builder_end (&tries));
++  mm_gdbus_modem_set_unlock_required (f->modems[i],
++                                      dead ? MM_MODEM_LOCK_UNKNOWN :
++                                      card->kind == WITH_PIN ? MM_MODEM_LOCK_SIM_PIN :
++                                      card->kind == WITH_PUK ? MM_MODEM_LOCK_SIM_PUK :
++                                      MM_MODEM_LOCK_NONE);
++  mm_gdbus_modem_set_state (f->modems[i], closed ? MM_MODEM_STATE_LOCKED : MM_MODEM_STATE_REGISTERED);
++  g_dbus_interface_skeleton_flush (G_DBUS_INTERFACE_SKELETON (f->modems[i]));
++}
++
++
++/* A new modem object for the card in this holder */
++static void
++publish (Fixture *f, guint i)
++{
++  g_autoptr (MmGdbusObjectSkeleton) object = mm_gdbus_object_skeleton_new (modem_paths[i]);
++  MmGdbusModem3gpp *network = mm_gdbus_modem3gpp_skeleton_new ();
++
++  f->modems[i] = mm_gdbus_modem_skeleton_new ();
++  mm_gdbus_modem_set_primary_sim_slot (f->modems[i], i + 1);
++  mm_gdbus_modem_set_sim (f->modems[i], sim_paths[i]);
++  mm_gdbus_modem_set_signal_quality (f->modems[i], g_variant_new ("(ub)", 70, TRUE));
++  describe (f, i);
++  mm_gdbus_object_skeleton_set_modem (object, f->modems[i]);
++  mm_gdbus_object_skeleton_set_modem3gpp (object, network);
++  g_object_unref (network);
++  g_dbus_object_manager_server_export (f->server, G_DBUS_OBJECT_SKELETON (object));
++}
++
++
++/* Like the service of the phone: another lock comes with another object, and
++ * before the answer. */
++static void
++tell (Fixture *f, guint i)
++{
++  guint lock = mm_gdbus_modem_get_unlock_required (f->modems[i]);
++
++  describe (f, i);
++  if (mm_gdbus_modem_get_unlock_required (f->modems[i]) == lock)
++    return;
++  withdraw (f, i);
++  publish (f, i);
++}
++
++
++static void
++refuse (GDBusMethodInvocation *call, const char *name)
++{
++  g_autofree char *full = g_strconcat (MM_DBUS_ERROR_PREFIX ".MobileEquipment.", name, NULL);
++
++  g_dbus_method_invocation_return_dbus_error (call, full, "refused");
++}
++
++
++/* TRUE if somebody else answers */
++static gboolean
++scripted (Fixture *f, guint i, const char *method, GDBusMethodInvocation *call)
++{
++  g_string_append_printf (f->asked, "%s%u;", method, i + 1);
++  if (f->refuse) {
++    f->refuse = FALSE;
++    g_dbus_method_invocation_return_error_literal (call, MM_CORE_ERROR, f->refusal, "refused");
++    return TRUE;
++  }
++  if (f->wait) {
++    f->wait = FALSE;
++    f->waiting = call;
++    return TRUE;
++  }
++  return FALSE;
++}
++
++
++static gboolean
++on_send_pin (MmGdbusSim *sim, GDBusMethodInvocation *call, const char *pin, Fixture *f)
++{
++  guint i = sim == f->sims[1];
++  Card *card = &f->cards[i];
++
++  if (scripted (f, i, "pin", call))
++    return TRUE;
++  if (g_str_equal (pin, card->pin)) {
++    card->kind = OPEN;
++    card->tries = 3;
++    tell (f, i);
++    mm_gdbus_sim_complete_send_pin (sim, call);
++    return TRUE;
++  }
++  if (--card->tries == 0)
++    card->kind = WITH_PUK;
++  tell (f, i);
++  refuse (call, card->tries ? "IncorrectPassword" : "SimPuk");
++  return TRUE;
++}
++
++
++static gboolean
++on_send_puk (MmGdbusSim *sim, GDBusMethodInvocation *call, const char *puk, const char *pin, Fixture *f)
++{
++  guint i = sim == f->sims[1];
++  Card *card = &f->cards[i];
++
++  if (scripted (f, i, "puk", call))
++    return TRUE;
++  if (g_str_equal (puk, card->puk)) {
++    g_assert_cmpstr (pin, ==, "2468");
++    card->kind = OPEN;
++    card->tries = 3;
++    card->puk_tries = 10;
++    tell (f, i);
++    mm_gdbus_sim_complete_send_puk (sim, call);
++    return TRUE;
++  }
++  card->puk_tries--;
++  tell (f, i);
++  refuse (call, card->puk_tries ? "IncorrectPassword" : "SimWrong");
++  return TRUE;
++}
++
++
++/* Another card in this holder, or none */
++static void
++insert (Fixture *f, guint i, Card card)
++{
++  g_autoptr (GError) err = NULL;
++
++  if (f->sims[i])
++    g_dbus_interface_skeleton_unexport (G_DBUS_INTERFACE_SKELETON (f->sims[i]));
++  g_clear_object (&f->sims[i]);
++  withdraw (f, i);
++  if (!card.pin)
++    card.pin = i ? "4321" : "1234";
++  if (!card.puk)
++    card.puk = "12345678";
++  if (card.kind == WITH_PUK)
++    card.tries = 0;
++  f->cards[i] = card;
++  if (card.kind == EMPTY)
++    return;
++
++  f->sims[i] = mm_gdbus_sim_skeleton_new ();
++  g_signal_connect (f->sims[i], "handle-send-pin", G_CALLBACK (on_send_pin), f);
++  g_signal_connect (f->sims[i], "handle-send-puk", G_CALLBACK (on_send_puk), f);
++  g_dbus_interface_skeleton_export (G_DBUS_INTERFACE_SKELETON (f->sims[i]), f->bus, sim_paths[i], &err);
++  g_assert_no_error (err);
++  publish (f, i);
++}
++
++
++#define CARD(...) ((Card) { .tries = 3, .puk_tries = 10, .kind = __VA_ARGS__ })
++
++static void
++begin (Fixture *f, Card first, Card second)
++{
++  g_autoptr (GError) err = NULL;
++
++  f->asked = g_string_new (NULL);
++  f->bus = g_bus_get_sync (G_BUS_TYPE_SYSTEM, NULL, &err);
++  g_assert_no_error (err);
++  f->server = g_dbus_object_manager_server_new (MM_DBUS_PATH);
++  insert (f, 0, first);
++  insert (f, 1, second);
++  g_dbus_object_manager_server_set_connection (f->server, f->bus);
++  f->owner = g_bus_own_name_on_connection (f->bus, MM_DBUS_SERVICE, G_BUS_NAME_OWNER_FLAGS_NONE,
++                                           NULL, NULL, NULL, NULL);
++  drain (50);
++  f->wwan = PHOSH_WWAN (phosh_wwan_mm_new ());
++  f->unlock = phosh_sim_unlock_new (f->wwan);
++}
++
++
++static void
++end (Fixture *f)
++{
++  g_assert_finalize_object (g_steal_pointer (&f->unlock));
++  g_assert_null (shown);
++  g_object_unref (f->wwan);
++  for (guint i = 0; i < 2; i++)
++    insert (f, i, CARD (EMPTY));
++  g_bus_unown_name (f->owner);
++  g_dbus_object_manager_server_set_connection (f->server, NULL);
++  g_object_unref (f->server);
++  g_object_unref (f->bus);
++  g_string_free (f->asked, TRUE);
++  drain (30);
++  *f = (Fixture) { 0 };
++}
++
++
++typedef struct {
++  GType       type;
++  const char *text;
++  GtkWidget  *found;
++} Search;
++
++/* A button by its label, an entry by its placeholder, a label by a part */
++static void
++find (GtkWidget *widget, gpointer data)
++{
++  Search *search = data;
++
++  if (search->found || !gtk_widget_get_visible (widget))
++    return;
++  if (G_TYPE_CHECK_INSTANCE_TYPE (widget, search->type)) {
++    const char *text = NULL;
++
++    if (GTK_IS_ENTRY (widget))
++      text = gtk_entry_get_placeholder_text (GTK_ENTRY (widget));
++    else if (GTK_IS_LABEL (widget))
++      text = gtk_label_get_text (GTK_LABEL (widget));
++    else if (GTK_IS_LABEL (gtk_bin_get_child (GTK_BIN (widget))))
++      text = gtk_label_get_text (GTK_LABEL (gtk_bin_get_child (GTK_BIN (widget))));
++    if (text && (GTK_IS_LABEL (widget) ? !!strstr (text, search->text) : g_str_equal (text, search->text)))
++      search->found = widget;
++  }
++  if (GTK_IS_CONTAINER (widget))
++    gtk_container_forall (GTK_CONTAINER (widget), find, data);
++}
++
++
++static GtkWidget *
++lookup (GType type, const char *text)
++{
++  Search search = { type, text, NULL };
++
++  if (shown)
++    find (shown, &search);
++  return search.found;
++}
++
++
++#define says(text) (lookup (GTK_TYPE_LABEL, text) != NULL)
++
++static void
++click (const char *label)
++{
++  GtkWidget *button = lookup (GTK_TYPE_BUTTON, label);
++
++  g_assert_nonnull (button);
++  g_assert_true (gtk_widget_is_sensitive (button));
++  gtk_button_clicked (GTK_BUTTON (button));
++}
++
++
++/* On the keypad of the prompt */
++static void
++type_in (const char *entry, const char *digits)
++{
++  GtkWidget *field = lookup (GTK_TYPE_ENTRY, entry);
++
++  g_assert_nonnull (field);
++  gtk_widget_grab_focus (field);
++  for (const char *c = digits; *c; c++)
++    click ((char[]) { *c, 0 });
++}
++
++
++static const char *
++typed (const char *entry)
++{
++  GtkWidget *field = lookup (GTK_TYPE_ENTRY, entry);
++
++  return field ? gtk_entry_get_text (GTK_ENTRY (field)) : NULL;
++}
++
++
++static void
++type_puk (const char *puk)
++{
++  type_in ("PUK", puk);
++  type_in ("New PIN", "2468");
++  type_in ("Repeat the New PIN", "2468");
++}
++
++
++/* Nobody is asked, also not a little later. */
++static void
++expect_silence (void)
++{
++  drain (2500);
++  g_assert_null (shown);
++}
++
++
++/* Each pair of an empty holder, an open card, one with a PIN and one with a PUK */
++static void
++test_slots (void)
++{
++  Fixture f = { 0 };
++
++  for (Kind a = EMPTY; a < N_KINDS; a++) {
++    for (Kind b = EMPTY; b < N_KINDS; b++) {
++      const Kind kinds[] = { a, b };
++      g_autoptr (GString) want = g_string_new (NULL);
++
++      begin (&f, CARD (a), CARD (b));
++      for (guint i = 0; i < 2; i++) {
++        g_autofree char *title = g_strdup_printf ("SIM %u: Enter the %s", i + 1,
++                                                  kinds[i] == WITH_PUK ? "PUK" : "PIN");
++
++        if (kinds[i] != WITH_PIN && kinds[i] != WITH_PUK)
++          continue;
++        WAIT_FOR (says (title));
++        if (kinds[i] == WITH_PUK)
++          type_puk (f.cards[i].puk);
++        else
++          type_in ("PIN", f.cards[i].pin);
++        g_string_append_printf (want, "%s%u;", kinds[i] == WITH_PUK ? "puk" : "pin", i + 1);
++        click ("Unlock");
++        WAIT_FOR (g_str_equal (f.asked->str, want->str) && !says (title));
++        g_assert_cmpint (f.cards[i].kind, ==, OPEN);
++      }
++      expect_silence ();
++      g_assert_cmpstr (f.asked->str, ==, want->str);
++      end (&f);
++    }
++  }
++}
++
++
++static void
++test_refused (void)
++{
++  const struct { MMCoreError error; const char *words; } answers[] = {
++    { MM_CORE_ERROR_IN_PROGRESS, "The SIM is busy" },
++    { MM_CORE_ERROR_WRONG_STATE, "Nothing was sent to the SIM" },
++    { MM_CORE_ERROR_UNSUPPORTED, "can’t do this with this SIM" },
++    { MM_CORE_ERROR_TIMEOUT, "It may have taken the code" },
++    { MM_CORE_ERROR_FAILED, "has not accepted the code. Nothing has changed." },
++  };
++  Fixture f = { 0 };
++
++  begin (&f, CARD (WITH_PIN), CARD (OPEN));
++  WAIT_FOR (says ("SIM 1: Enter the PIN"));
++  for (guint i = 0; i < G_N_ELEMENTS (answers); i++) {
++    type_in ("PIN", "1234");
++    f.refuse = TRUE;
++    f.refusal = answers[i].error;
++    click ("Unlock");
++    WAIT_FOR (says (answers[i].words));
++    /* No code stays behind, and nothing is sent again by itself. */
++    g_assert_cmpstr (typed ("PIN"), ==, "");
++    drain (100);
++    g_assert_cmpuint (strlen (f.asked->str), ==, (i + 1) * strlen ("pin1;"));
++  }
++
++  /* Wrong three times: the tries, the last one, and then the PUK. */
++  g_assert_true (says ("3 tries left"));
++  type_in ("PIN", "0000");
++  click ("Unlock");
++  WAIT_FOR (says ("Wrong PIN") && says ("2 tries left"));
++  type_in ("PIN", "0000");
++  click ("Unlock");
++  WAIT_FOR (says ("Last try. After a wrong PIN this SIM needs its PUK."));
++  type_in ("PIN", "0000");
++  click ("Unlock");
++  WAIT_FOR (says ("SIM 1: Enter the PUK") && says ("Too many wrong tries"));
++  g_assert_true (says ("10 tries left. After that the SIM card is blocked for good."));
++  type_in ("PUK", "12345678");
++  type_in ("New PIN", "2468");
++  type_in ("Repeat the New PIN", "9");
++  g_assert_true (says ("The new PINs are not the same"));
++  g_assert_false (gtk_widget_is_sensitive (lookup (GTK_TYPE_BUTTON, "Unlock")));
++  end (&f);
++}
++
++
++/* The last PUK, and one of nobody knows how many */
++static void
++test_last_puk (void)
++{
++  Fixture f = { 0 };
++  GtkWidget *unlock, *repeat;
++
++  for (guint silent = 0; silent < 2; silent++) {
++    begin (&f, CARD (WITH_PUK, .puk_tries = 1, .silent = silent), CARD (OPEN));
++    WAIT_FOR (says ("SIM 1: Enter the PUK"));
++    g_assert_true (says (silent ? "After ten wrong tries the SIM card is blocked for good." :
++                         "Last try. A wrong PUK blocks this SIM card for good."));
++    type_puk ("00000000");
++    /* Two quick taps, and Enter: the question is not answered by them. */
++    unlock = lookup (GTK_TYPE_BUTTON, "Unlock");
++    repeat = lookup (GTK_TYPE_ENTRY, "Repeat the New PIN");
++    gtk_button_clicked (GTK_BUTTON (unlock));
++    gtk_button_clicked (GTK_BUTTON (unlock));
++    g_signal_emit_by_name (repeat, "activate");
++    g_assert_false (gtk_widget_is_sensitive (lookup (GTK_TYPE_BUTTON, "Send")));
++    drain (300);
++    g_assert_cmpstr (f.asked->str, ==, "");
++    g_assert_true (says ("Is the PUK Right?"));
++    g_assert_true (says (silent ? "Nobody knows how many tries are left." : "If it is wrong"));
++    click ("Back");
++    drain (100);
++    g_assert_cmpstr (f.asked->str, ==, "");
++    g_assert_cmpstr (typed ("PUK"), ==, "00000000");
++    click ("Unlock");
++    WAIT_FOR (gtk_widget_is_sensitive (lookup (GTK_TYPE_BUTTON, "Send")));
++    click ("Send");
++    WAIT_FOR (says ("SIM 1: SIM Blocked") && says ("Ask the operator for a new one."));
++    g_assert_cmpstr (f.asked->str, ==, "puk1;");
++    /* There is nothing to enter any more. */
++    g_assert_null (lookup (GTK_TYPE_ENTRY, "PUK"));
++    g_assert_null (lookup (GTK_TYPE_BUTTON, "Unlock"));
++    click ("Close");
++    expect_silence ();
++    end (&f);
++  }
++
++  /* After a start such a card is not asked for. */
++  begin (&f, CARD (WITH_PUK, .puk_tries = 0), CARD (EMPTY));
++  expect_silence ();
++  end (&f);
++}
++
++
++/* A PUK without a clear answer may have cost a try. */
++static void
++test_doubt (void)
++{
++  const MMCoreError answers[] = { MM_CORE_ERROR_FAILED, MM_CORE_ERROR_TIMEOUT };
++  Fixture f = { 0 };
++
++  for (guint i = 0; i < G_N_ELEMENTS (answers); i++) {
++    begin (&f, CARD (WITH_PUK), CARD (OPEN));
++    WAIT_FOR (says ("SIM 1: Enter the PUK"));
++    type_puk ("00000000");
++    f.refuse = TRUE;
++    f.refusal = answers[i];
++    click ("Unlock");
++    WAIT_FOR (says (i ? "It may have taken the code" : "Nothing has changed."));
++    type_puk ("00000000");
++    click ("Unlock");
++    g_assert_true (says ("Is the PUK Right?") && says ("The last PUK may have counted as a try."));
++    drain (100);
++    g_assert_cmpstr (f.asked->str, ==, "puk1;");
++    WAIT_FOR (gtk_widget_is_sensitive (lookup (GTK_TYPE_BUTTON, "Send")));
++    click ("Send");
++    /* A clear answer ends the doubt. */
++    WAIT_FOR (says ("Wrong PUK") && says ("9 tries left."));
++    type_puk ("12345678");
++    click ("Unlock");
++    WAIT_FOR (!shown);
++    g_assert_cmpstr (f.asked->str, ==, "puk1;puk1;puk1;");
++    end (&f);
++  }
++}
++
++
++/* The modem object leaves while the card thinks, and comes back or not. */
++static void
++test_return (void)
++{
++  Fixture f = { 0 };
++
++  begin (&f, CARD (WITH_PIN), CARD (WITH_PIN));
++  WAIT_FOR (says ("SIM 1: Enter the PIN"));
++  type_in ("PIN", "0000");
++  f.wait = TRUE;
++  click ("Unlock");
++  WAIT_FOR (f.waiting);
++  withdraw (&f, 0);
++  drain (700);
++  g_assert_true (says ("SIM 1: Enter the PIN"));
++  f.cards[0].tries = 2;
++  publish (&f, 0);
++  refuse (g_steal_pointer (&f.waiting), "IncorrectPassword");
++  WAIT_FOR (says ("SIM 1: Enter the PIN") && says ("Wrong PIN") && says ("2 tries left"));
++  g_assert_cmpstr (typed ("PIN"), ==, "");
++
++  /* The answer comes before the new object. */
++  type_in ("PIN", "0000");
++  f.wait = TRUE;
++  click ("Unlock");
++  WAIT_FOR (f.waiting);
++  withdraw (&f, 0);
++  refuse (g_steal_pointer (&f.waiting), "SimPuk");
++  drain (300);
++  f.cards[0].kind = WITH_PUK;
++  f.cards[0].tries = 0;
++  publish (&f, 0);
++  WAIT_FOR (says ("SIM 1: Enter the PUK") && says ("Too many wrong tries"));
++
++  /* It stays away: the other card is asked for. */
++  type_puk ("00000000");
++  f.wait = TRUE;
++  click ("Unlock");
++  WAIT_FOR (f.waiting);
++  withdraw (&f, 0);
++  WAIT_FOR (says ("SIM 2: Enter the PIN"));
++  refuse (g_steal_pointer (&f.waiting), "SimWrong");
++  drain (100);
++  g_assert_true (says ("SIM 2: Enter the PIN"));
++  g_assert_cmpstr (f.asked->str, ==, "pin1;pin1;puk1;");
++  end (&f);
++}
++
++
++static void
++test_other_card (void)
++{
++  Fixture f = { 0 };
++
++  begin (&f, CARD (WITH_PIN), CARD (EMPTY));
++  WAIT_FOR (says ("SIM 1: Enter the PIN"));
++  type_in ("PIN", "1234");
++  /* Another card while the code is typed: it does not get it. */
++  insert (&f, 0, CARD (WITH_PIN, .pin = "7777"));
++  WAIT_FOR (typed ("PIN") && !*typed ("PIN"));
++  g_assert_cmpstr (f.asked->str, ==, "");
++
++  /* And while the first one still thinks: its answer reaches nobody. */
++  type_in ("PIN", "7777");
++  f.wait = TRUE;
++  click ("Unlock");
++  WAIT_FOR (f.waiting);
++  insert (&f, 0, CARD (WITH_PUK));
++  refuse (g_steal_pointer (&f.waiting), "IncorrectPassword");
++  WAIT_FOR (says ("SIM 1: Enter the PUK"));
++  g_assert_false (says ("Wrong"));
++  g_assert_cmpstr (f.asked->str, ==, "pin1;");
++  g_assert_cmpuint (f.cards[0].puk_tries, ==, 10);
++
++  /* Out: nothing to ask for. */
++  insert (&f, 0, CARD (EMPTY));
++  WAIT_FOR (!shown);
++  expect_silence ();
++  end (&f);
++}
++
++
++static void
++test_one_tap (void)
++{
++  Fixture f = { 0 };
++  GtkWidget *unlock;
++
++  begin (&f, CARD (WITH_PIN), CARD (WITH_PIN));
++  WAIT_FOR (says ("SIM 1: Enter the PIN"));
++  type_in ("PIN", "1234");
++  f.wait = TRUE;
++  unlock = lookup (GTK_TYPE_BUTTON, "Unlock");
++  gtk_button_clicked (GTK_BUTTON (unlock));
++  gtk_button_clicked (GTK_BUTTON (unlock));
++  WAIT_FOR (f.waiting);
++  drain (200);
++  g_assert_cmpstr (f.asked->str, ==, "pin1;");
++  g_assert_false (gtk_widget_is_sensitive (unlock));
++  g_assert_cmpstr (typed ("PIN"), ==, "");
++
++  f.cards[0].kind = OPEN;
++  tell (&f, 0);
++  mm_gdbus_sim_complete_send_pin (f.sims[0], g_steal_pointer (&f.waiting));
++  WAIT_FOR (says ("SIM 2: Enter the PIN"));
++  g_assert_cmpstr (f.asked->str, ==, "pin1;");
++  end (&f);
++}
++
++
++static void
++test_later (void)
++{
++  Fixture f = { 0 };
++
++  begin (&f, CARD (WITH_PIN), CARD (WITH_PIN));
++  WAIT_FOR (says ("SIM 1: Enter the PIN"));
++  type_in ("PIN", "12");
++
++  /* The phone locks, or a call comes: the code is gone, the question returns. */
++  phosh_sim_unlock_set_blocked (f.unlock, TRUE);
++  g_assert_null (shown);
++  expect_silence ();
++  phosh_sim_unlock_set_blocked (f.unlock, FALSE);
++  WAIT_FOR (says ("SIM 1: Enter the PIN"));
++  g_assert_cmpstr (typed ("PIN"), ==, "");
++
++  /* Later for one is not later for the other. */
++  click ("Later");
++  WAIT_FOR (says ("SIM 2: Enter the PIN"));
++  type_in ("PIN", "4321");
++  click ("Unlock");
++  WAIT_FOR (f.cards[1].kind == OPEN && !shown);
++  expect_silence ();
++  g_assert_cmpstr (f.asked->str, ==, "pin2;");
++  g_assert_cmpint (f.cards[0].kind, ==, WITH_PIN);
++  end (&f);
++}
++
++
++int
++main (int argc, char *argv[])
++{
++  g_autofree char *display = g_strdup (g_getenv ("DISPLAY"));
++  g_autoptr (GTestDBus) bus = g_test_dbus_new (G_TEST_DBUS_NONE);
++  int ret;
++
++  g_test_dbus_up (bus);
++  g_setenv ("DBUS_SYSTEM_BUS_ADDRESS", g_test_dbus_get_bus_address (bus), TRUE);
++  g_setenv ("DISPLAY", display, TRUE);
++  gtk_test_init (&argc, &argv, NULL);
++  hdy_init ();
++
++  dummy = g_object_new (G_TYPE_OBJECT, NULL);
++  window = gtk_window_new (GTK_WINDOW_TOPLEVEL);
++  gtk_window_set_default_size (GTK_WINDOW (window), 360, 720);
++  gtk_widget_show (window);
++
++  g_test_add_func ("/phosh/sim-unlock/slots", test_slots);
++  g_test_add_func ("/phosh/sim-unlock/refused", test_refused);
++  g_test_add_func ("/phosh/sim-unlock/last-puk", test_last_puk);
++  g_test_add_func ("/phosh/sim-unlock/doubt", test_doubt);
++  g_test_add_func ("/phosh/sim-unlock/return", test_return);
++  g_test_add_func ("/phosh/sim-unlock/other-card", test_other_card);
++  g_test_add_func ("/phosh/sim-unlock/one-tap", test_one_tap);
++  g_test_add_func ("/phosh/sim-unlock/later", test_later);
++
++  ret = g_test_run ();
++  gtk_widget_destroy (window);
++  g_object_unref (dummy);
++  g_test_dbus_down (bus);
++  return ret;
++}

@@ -1,0 +1,369 @@
+Description: Mark class 0 (flash) SMS and keep them visibly distinct
+ Class 0 SMS were not recognised: they got the generic IM notification
+ category and looked like ordinary text. Treat a class 0 text SMS like any
+ other received SMS for notifications and prefix its notification body with
+ "Flash message:". The message is still stored in the conversation; nothing
+ is deleted or hidden, and a decision "filter" from the incoming rules still
+ silences it. Classes 2 and 3, data SMS and submit PDUs stay unmarked.
+ Adds Ukrainian translation and unit tests, applied after 0028.
+ .
+ Group 2 (universal ModemManager SMS handling); this variant follows 0028.
+ Matrix: SMSC-12, SMSC-13.
+Forwarded: no
+Last-Update: 2026-12-22
+---
+diff --git a/po/uk.po b/po/uk.po
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -587,6 +587,11 @@ msgstr ""
+ msgid "New message from %s"
+ msgstr "Нове повідомлення від %s"
+ 
++#: src/chatty-notification.c
++#, c-format
++msgid "Flash message: %s"
++msgstr "Миттєве повідомлення: %s"
++
+ #: src/chatty-notification.c:152
+ msgid "Message Received"
+ msgstr "Надійшло повідомлення"
+diff --git a/src/chatty-message.h b/src/chatty-message.h
+--- a/src/chatty-message.h
++++ b/src/chatty-message.h
+@@ -25,6 +25,8 @@ G_BEGIN_DECLS
+ #define CHATTY_RECEIVED_SMS_KEY "chatty-received-sms"
+ /* Suppress this message only. Never change the conversation block state. */
+ #define CHATTY_FILTERED_SMS_KEY "chatty-filtered-sms"
++/* Class 0 ("flash") SMS: shown at once, still kept in the conversation. */
++#define CHATTY_FLASH_SMS_KEY "chatty-flash-sms"
+ 
+ G_DECLARE_FINAL_TYPE (ChattyMessage, chatty_message, CHATTY, MESSAGE, GObject)
+ 
+diff --git a/src/chatty-notification.c b/src/chatty-notification.c
+--- a/src/chatty-notification.c
++++ b/src/chatty-notification.c
+@@ -24,6 +24,17 @@
+ 
+ #define NOTIFICATION_TIMEOUT 300 /* milliseconds */
+ 
++/* A flash SMS (class 0) must not look like an ordinary message. */
++static char *
++notification_text (ChattyMessage *message,
++                   const char    *text)
++{
++  if (g_object_get_data (G_OBJECT (message), CHATTY_FLASH_SMS_KEY))
++    return g_strdup_printf (_("Flash message: %s"), text ? text : "");
++
++  return g_strdup (text);
++}
++
+ struct _ChattyNotification
+ {
+   GObject         parent_instance;
+@@ -210,11 +221,16 @@ chatty_notification_show_message (ChattyNotification *self,
+ 
+       if (chatty_settings_get_strip_url_tracking_ids (settings)) {
+         g_autofree char *utm_stripped_message = NULL;
++        g_autofree char *text = NULL;
+ 
+         utm_stripped_message = chatty_utils_strip_utm_from_message (chatty_message_get_text (message));
+-        g_notification_set_body (self->notification, utm_stripped_message);
+-      } else
+-        g_notification_set_body (self->notification, chatty_message_get_text (message));
++        text = notification_text (message, utm_stripped_message);
++        g_notification_set_body (self->notification, text);
++      } else {
++        g_autofree char *text = notification_text (message, chatty_message_get_text (message));
++
++        g_notification_set_body (self->notification, text);
++      }
+       break;
+ 
+     case CHATTY_MESSAGE_FILE:
+diff --git a/src/mm/chatty-mm-account.c b/src/mm/chatty-mm-account.c
+--- a/src/mm/chatty-mm-account.c
++++ b/src/mm/chatty-mm-account.c
+@@ -1421,6 +1421,29 @@ mm_sms_current (ChattyMmAccount *self, ChattyMmDevice *device, MMSms *sms)
+     !g_hash_table_contains (device->deleted_during_list, mm_sms_get_path (sms));
+ }
+ 
++/* Tag a received text SMS for notifications. Class 0 is a flash SMS: it keeps
++ * the SMS category and is also marked, but is never dropped from the chat.
++ * Classes 2 (SIM) and 3 (terminal) stay unmarked, as does anything with data. */
++static void
++mm_mark_received_sms (ChattyMessage *message,
++                      MMSms         *sms)
++{
++  gint sms_class;
++  gsize data_len = 0;
++
++  if (mm_sms_get_pdu_type (sms) != MM_SMS_PDU_TYPE_DELIVER)
++    return;
++
++  sms_class = mm_sms_get_class (sms);
++  mm_sms_get_data (sms, &data_len);
++  if (data_len || (sms_class != -1 && sms_class != 0 && sms_class != 1))
++    return;
++
++  g_object_set_data (G_OBJECT (message), CHATTY_RECEIVED_SMS_KEY, GINT_TO_POINTER (1));
++  if (sms_class == 0)
++    g_object_set_data (G_OBJECT (message), CHATTY_FLASH_SMS_KEY, GINT_TO_POINTER (1));
++}
++
+ static gboolean
+ mm_account_add_sms (ChattyMmAccount *self,
+                     ChattyMmDevice  *device,
+@@ -1490,15 +1513,8 @@ mm_account_add_sms (ChattyMmAccount *self,
+     g_object_set_data (G_OBJECT (message), CHATTY_FILTERED_SMS_KEY, GINT_TO_POINTER (1));
+ 
+   /* A text-only MMS and a received SMS can share a chat and message type. */
+-  if (direction == CHATTY_DIRECTION_IN && *msg &&
+-      mm_sms_get_pdu_type (sms) == MM_SMS_PDU_TYPE_DELIVER) {
+-    gint sms_class = mm_sms_get_class (sms);
+-    gsize data_len = 0;
+-
+-    mm_sms_get_data (sms, &data_len);
+-    if (!data_len && (sms_class == -1 || sms_class == 1))
+-      g_object_set_data (G_OBJECT (message), CHATTY_RECEIVED_SMS_KEY, GINT_TO_POINTER (1));
+-  }
++  if (direction == CHATTY_DIRECTION_IN && *msg)
++    mm_mark_received_sms (message, sms);
+ 
+   if (device->generation != generation || !mm_sms_current (self, device, sms))
+     return FALSE;
+diff --git a/tests/meson.build b/tests/meson.build
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -26,6 +26,7 @@ test_items = [
+   'history',
+   'settings',
+   'mm-account',
++  'notification',
+   'sms-uri',
+   'pgp',
+ ]
+@@ -67,6 +68,7 @@ mm_alert = executable(
+   include_directories: tests_inc,
+   link_with: libchatty.get_static_lib(),
+   dependencies: chatty_deps,
+-  link_args: ['-Wl,--wrap=g_application_send_notification', '-Wl,--wrap=g_application_withdraw_notification'],
++  link_args: ['-Wl,--wrap=g_application_send_notification', '-Wl,--wrap=g_application_withdraw_notification',
++               '-Wl,--wrap=g_notification_set_body'],
+ )
+ test('mm-alert', mm_alert, env: env, timeout: 300)
+diff --git a/tests/mm-account.c b/tests/mm-account.c
+--- a/tests/mm-account.c
++++ b/tests/mm-account.c
+@@ -275,6 +275,52 @@ test_sms_receipt_scope (void)
+   g_assert_true (receipt->message == b);
+ }
+ 
++static void
++set_sms_class (MMSms *sms,
++               guint  pdu_type,
++               gint   sms_class)
++{
++  g_dbus_proxy_set_cached_property (G_DBUS_PROXY (sms), "PduType",
++                                    g_variant_new_uint32 (pdu_type));
++  g_dbus_proxy_set_cached_property (G_DBUS_PROXY (sms), "Class",
++                                    g_variant_new_int32 (sms_class));
++}
++
++static void
++test_sms_class (void)
++{
++  static const struct {
++    guint pdu_type;
++    gint  sms_class;
++    gboolean data, received, flash;
++  } cases[] = {
++    { MM_SMS_PDU_TYPE_DELIVER, -1, FALSE, TRUE,  FALSE },
++    { MM_SMS_PDU_TYPE_DELIVER,  0, FALSE, TRUE,  TRUE  },
++    { MM_SMS_PDU_TYPE_DELIVER,  1, FALSE, TRUE,  FALSE },
++    { MM_SMS_PDU_TYPE_DELIVER,  2, FALSE, FALSE, FALSE },
++    { MM_SMS_PDU_TYPE_DELIVER,  3, FALSE, FALSE, FALSE },
++    { MM_SMS_PDU_TYPE_DELIVER,  0, TRUE,  FALSE, FALSE },
++    { MM_SMS_PDU_TYPE_SUBMIT,   0, FALSE, FALSE, FALSE },
++  };
++
++  for (guint i = 0; i < G_N_ELEMENTS (cases); i++) {
++    g_autoptr (MMSms) sms = new_report ();
++    g_autoptr (ChattyMessage) message = NULL;
++
++    set_sms_class (sms, cases[i].pdu_type, cases[i].sms_class);
++    if (cases[i].data)
++      g_dbus_proxy_set_cached_property (G_DBUS_PROXY (sms), "Data",
++                                        g_variant_new_fixed_array (G_VARIANT_TYPE_BYTE, "x", 1, 1));
++    message = chatty_message_new (NULL, "text", NULL, 0, CHATTY_MESSAGE_TEXT,
++                                  CHATTY_DIRECTION_IN, 0);
++    mm_mark_received_sms (message, sms);
++    g_assert_cmpint (!!g_object_get_data (G_OBJECT (message), CHATTY_RECEIVED_SMS_KEY),
++                     ==, cases[i].received);
++    g_assert_cmpint (!!g_object_get_data (G_OBJECT (message), CHATTY_FLASH_SMS_KEY),
++                     ==, cases[i].flash);
++  }
++}
++
+ int
+ main (int   argc,
+       char *argv[])
+@@ -283,6 +329,7 @@ main (int   argc,
+ 
+   g_test_add_func ("/mm/account/new", test_mm_account_new);
+   g_test_add_func ("/mm/account/find-chat", test_mm_account_find_chat);
++  g_test_add_func ("/mm/account/sms-class", test_sms_class);
+   g_test_add_func ("/mm/account/receipt-key", test_sms_receipt_key);
+   g_test_add_func ("/mm/account/receipt-scope", test_sms_receipt_scope);
+   g_test_add_func ("/mm/account/receipt-size", test_sms_single_part);
+diff --git a/tests/mm-alert.c b/tests/mm-alert.c
+--- a/tests/mm-alert.c
++++ b/tests/mm-alert.c
+@@ -18,7 +18,7 @@ typedef struct {
+   MmGdbusModemMessaging *inbox;
+   ChattyMmDevice *device;
+   guint decisions, deletions, added;
+-  gboolean hold, stall_snapshot;
++  gboolean hold, stall_snapshot, flash;
+   GDBusMethodInvocation *held, *snapshot;
+ } Line;
+ 
+@@ -32,10 +32,12 @@ static const char methods[] =
+   "</method></interface></node>";
+ 
+ static guint notices;
+-static char *last_id;
++static char *last_id, *last_body;
+ 
+ void __wrap_g_application_send_notification (GApplication *, const char *, GNotification *);
+ void __wrap_g_application_withdraw_notification (GApplication *, const char *);
++void __real_g_notification_set_body (GNotification *, const char *);
++void __wrap_g_notification_set_body (GNotification *, const char *);
+ 
+ void
+ __wrap_g_application_send_notification (GApplication *app, const char *id,
+@@ -53,6 +55,14 @@ __wrap_g_application_withdraw_notification (GApplication *app, const char *id)
+ {
+ }
+ 
++void
++__wrap_g_notification_set_body (GNotification *notification, const char *body)
++{
++  g_free (last_body);
++  last_body = g_strdup (body);
++  __real_g_notification_set_body (notification, body);
++}
++
+ static void
+ reply_snapshot (Line *lines, GDBusMethodInvocation *invocation)
+ {
+@@ -173,7 +183,7 @@ export_line (GDBusObjectManagerServer *manager, GDBusConnection *bus, Line *line
+                                                  g_variant_new_uint32 (0)));
+   mm_gdbus_sms_set_state (sms, MM_SMS_STATE_RECEIVED);
+   mm_gdbus_sms_set_pdu_type (sms, MM_SMS_PDU_TYPE_DELIVER);
+-  mm_gdbus_sms_set_class (sms, 1);
++  mm_gdbus_sms_set_class (sms, line->flash ? 0 : 1);
+   mm_gdbus_sms_set_number (sms, "Orchid");
+   mm_gdbus_sms_set_text (sms, line->slot == 1 ? "leaf" : "reed");
+   g_assert_true (g_dbus_interface_skeleton_export (G_DBUS_INTERFACE_SKELETON (sms),
+@@ -319,6 +329,10 @@ test_alerts (gconstpointer data)
+   gboolean wrongonce = g_str_equal (scenario, "wrongonce");
+   gboolean drift = g_str_equal (scenario, "drift");
+   gboolean retry = wrongstate || notfound || wrongonce || drift;
++  /* A class 0 (flash) SMS follows the same decision as any other SMS. */
++  gboolean flashed = g_str_equal (scenario, "flash");
++  gboolean flashfilter = g_str_equal (scenario, "flashfilter");
++  gboolean flash = flashed || flashfilter;
+   gboolean both = g_str_equal (scenario, "lines");
+   Line lines[] = {
+     { AMBER, CARD_A, SMS_A, "filter", 1, 21 },
+@@ -340,6 +354,8 @@ test_alerts (gconstpointer data)
+   GTestDBus *bus = g_test_dbus_new (G_TEST_DBUS_NONE);
+   guint registration = 0, expected_messages = both ? 2 : 1;
+ 
++  /* The class is exported with the SMS object, so set it first. */
++  lines[0].flash = flash;
+   notices = 0;
+   g_test_dbus_up (bus);
+   service = connect_bus (bus);
+@@ -390,6 +406,8 @@ test_alerts (gconstpointer data)
+     lines[0].action = "invalid";
+   if (wrongstate || notfound || wrongonce)
+     lines[0].action = scenario;
++  if (flash)
++    lines[0].action = flashed ? "notify" : "filter";
+   if (drift) {
+     lines[0].action = "notify";
+     lines[0].hold = TRUE;
+@@ -485,7 +503,11 @@ test_alerts (gconstpointer data)
+     g_assert_cmpuint (lines[0].deletions, ==, 1);
+     g_assert_cmpuint (lines[0].added, ==, recycled ? 6 : 4);
+     g_assert_cmpuint (lines[1].deletions, ==, both);
+-    g_assert_cmpuint (notices, ==, blocked || wrongonce ? 0 : 1);
++    g_assert_cmpuint (notices, ==, blocked || wrongonce || flashfilter ? 0 : 1);
++    if (flashed) {
++      /* The flash marker reaches the notification text. */
++      g_assert_cmpstr (last_body, ==, "Flash message: leaf");
++    }
+     g_assert_cmpuint (lines[0].decisions, ==, recycled || swapped || stale || retry ? 2 : !absent);
+     g_assert_cmpuint (lines[1].decisions, ==, both);
+     if (!blocked && notices) {
+@@ -500,6 +522,7 @@ test_alerts (gconstpointer data)
+     g_dbus_connection_unregister_object (service, registration);
+   g_application_set_default (NULL);
+   g_clear_pointer (&last_id, g_free);
++  g_clear_pointer (&last_body, g_free);
+   chatty_history_close (history);
+   g_clear_object (&thread);
+   g_clear_object (&account);
+@@ -540,5 +563,7 @@ main (int argc, char **argv)
+   g_test_add_data_func ("/mm-alert/notfound", "notfound", test_alerts);
+   g_test_add_data_func ("/mm-alert/wrongonce", "wrongonce", test_alerts);
+   g_test_add_data_func ("/mm-alert/drift", "drift", test_alerts);
++  g_test_add_data_func ("/mm-alert/flash", "flash", test_alerts);
++  g_test_add_data_func ("/mm-alert/flashfilter", "flashfilter", test_alerts);
+   return g_test_run ();
+ }
+diff --git a/tests/notification.c b/tests/notification.c
+new file mode 100644
+--- /dev/null
++++ b/tests/notification.c
+@@ -0,0 +1,39 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++
++#include "chatty-notification.c"
++
++static void
++test_notification_text (void)
++{
++  g_autoptr (ChattyMessage) plain = NULL;
++  g_autoptr (ChattyMessage) flash = NULL;
++  g_autofree char *text = NULL;
++
++  plain = chatty_message_new (NULL, "hi", NULL, 0, CHATTY_MESSAGE_TEXT,
++                              CHATTY_DIRECTION_IN, 0);
++  flash = chatty_message_new (NULL, "hi", NULL, 0, CHATTY_MESSAGE_TEXT,
++                              CHATTY_DIRECTION_IN, 0);
++  g_object_set_data (G_OBJECT (flash), CHATTY_FLASH_SMS_KEY, GINT_TO_POINTER (1));
++
++  text = notification_text (plain, "hi");
++  g_assert_cmpstr (text, ==, "hi");
++  g_clear_pointer (&text, g_free);
++  text = notification_text (flash, "hi");
++  g_assert_cmpstr (text, ==, "Flash message: hi");
++  g_clear_pointer (&text, g_free);
++  text = notification_text (flash, NULL);
++  g_assert_cmpstr (text, ==, "Flash message: ");
++  g_clear_pointer (&text, g_free);
++  text = notification_text (plain, NULL);
++  g_assert_null (text);
++}
++
++int
++main (int   argc,
++      char *argv[])
++{
++  g_test_init (&argc, &argv, NULL);
++  g_test_add_func ("/notification/flash-text", test_notification_text);
++
++  return g_test_run ();
++}

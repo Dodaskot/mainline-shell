@@ -1,0 +1,156 @@
+From: a22x <a22x@localhost>
+Subject: [PATCH] sound: Names of the parts of a phone
+
+The sound profile of a phone names its parts in English only. Known names are
+translated, also inside the name of a profile, and the name of the card stands
+behind a device only when another one has the same name.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+diff --git a/panels/sound/cc-alert-chooser-page.c b/panels/sound/cc-alert-chooser-page.c
+index 9373489..0445f95 100644
+--- a/panels/sound/cc-alert-chooser-page.c
++++ b/panels/sound/cc-alert-chooser-page.c
+@@ -321,5 +321,6 @@ get_selected_alert_display_name (void)
+     else if (g_strcmp0 (alert_name, "swing") == 0)
+         return _("Swing");
+     else
+-        return _("Unknown");
++        /* Translators: The alert sound which belongs to the sound theme */
++        return C_("alert sound", "Default");
+ }
+diff --git a/panels/sound/cc-device-combo-row.c b/panels/sound/cc-device-combo-row.c
+index 826fdd3..14153c6 100644
+--- a/panels/sound/cc-device-combo-row.c
++++ b/panels/sound/cc-device-combo-row.c
+@@ -16,6 +16,7 @@
+  */
+ 
+ #include "cc-device-combo-row.h"
++#include "cc-sound-names.h"
+ #include "cc-sound-resources.h"
+ 
+ struct _CcDeviceComboRow {
+@@ -90,20 +91,34 @@ factory_setup_cb (CcDeviceComboRow *self, GtkListItem *list_item)
+     gtk_list_item_set_child (list_item, box);
+ }
+ 
++/* Two devices with the same name: only then their cards tell them apart. */
++static gboolean
++is_ambiguous (CcDeviceComboRow *self, GvcMixerUIDevice *device)
++{
++    for (guint i = 0; i < g_list_model_get_n_items (G_LIST_MODEL (self->device_list)); i++) {
++        g_autoptr(GObject) other = g_list_model_get_item (G_LIST_MODEL (self->device_list), i);
++
++        if (other != G_OBJECT (device) &&
++            !g_strcmp0 (gvc_mixer_ui_device_get_description (GVC_MIXER_UI_DEVICE (other)),
++                        gvc_mixer_ui_device_get_description (device)))
++            return TRUE;
++    }
++    return FALSE;
++}
++
+ static char *
+ get_device_display_name (CcDeviceComboRow *self, GvcMixerUIDevice *device)
+ {
+     const gchar *origin = gvc_mixer_ui_device_get_origin (device);
++    g_autofree char *description = cc_sound_name (gvc_mixer_ui_device_get_description (device));
+ 
+-    if (origin && origin[0] != '\0') {
+-        const gchar *description = gvc_mixer_ui_device_get_description (device);
+-
++    if (origin && origin[0] != '\0' && is_ambiguous (self, device)) {
+         if (gtk_widget_get_direction (GTK_WIDGET (self)) == GTK_TEXT_DIR_RTL)
+             return g_strdup_printf ("%s - %s", origin, description);
+         else
+             return g_strdup_printf ("%s - %s", description, origin);
+     } else
+-        return g_strdup (gvc_mixer_ui_device_get_description (device));
++        return g_steal_pointer (&description);
+ }
+ 
+ /* Wrapper with single-argument signature for use as a GtkExpression closure */
+diff --git a/panels/sound/cc-profile-combo-row.c b/panels/sound/cc-profile-combo-row.c
+index 06acfef..5214536 100644
+--- a/panels/sound/cc-profile-combo-row.c
++++ b/panels/sound/cc-profile-combo-row.c
+@@ -16,6 +16,7 @@
+  */
+ 
+ #include "cc-profile-combo-row.h"
++#include "cc-sound-names.h"
+ #include "cc-sound-resources.h"
+ 
+ #define PROFILE_KEY "profile-string"
+@@ -89,12 +90,12 @@ static void
+ factory_bind_cb (CcProfileComboRow *self, GtkListItem *list_item)
+ {
+     GtkStringObject *selected_profile;
+-    const gchar *profile;
++    g_autofree char *profile = NULL;
+     GtkWidget *box;
+     GtkWidget *label;
+ 
+     selected_profile = GTK_STRING_OBJECT (gtk_list_item_get_item (list_item));
+-    profile = gtk_string_object_get_string (selected_profile);
++    profile = cc_sound_name (gtk_string_object_get_string (selected_profile));
+ 
+     box = gtk_list_item_get_child (list_item);
+     label = gtk_widget_get_first_child (box);
+diff --git a/panels/sound/cc-sound-names.h b/panels/sound/cc-sound-names.h
+new file mode 100644
+index 0000000..a5bdf80
+--- /dev/null
++++ b/panels/sound/cc-sound-names.h
+@@ -0,0 +1,51 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * The names which the sound profile of a phone gives to its parts come without
++ * translations. A profile is named after them, as in "Default (Mic, Speaker)". */
++#pragma once
++
++#include <glib/gi18n.h>
++
++static inline const char *
++cc_sound_part_name (const char *name)
++{
++    static const char *const names[][2] = {
++        { "Default", N_("Default") },
++        { "Speaker", N_("Speaker") },
++        { "Earpiece", N_("Earpiece") },
++        { "Headphones", N_("Headphones") },
++        { "Headset", N_("Headset") },
++        { "Mic", N_("Microphone") },
++        { "Internal Microphones", N_("Microphone") },
++        { "Headset Microphone", N_("Headset Microphone") },
++    };
++
++    for (guint i = 0; i < G_N_ELEMENTS (names); i++) {
++        if (!g_strcmp0 (name, names[i][0]))
++            return _(names[i][1]);
++    }
++    return name;
++}
++
++static inline char *
++cc_sound_name (const char *name)
++{
++    const char *open = name ? strstr (name, " (") : NULL;
++    g_autofree char *head = NULL, *list = NULL, *joined = NULL;
++    g_auto(GStrv) parts = NULL;
++
++    if (!open || !g_str_has_suffix (name, ")"))
++        return g_strdup (cc_sound_part_name (name));
++
++    head = g_strndup (name, open - name);
++    list = g_strndup (open + 2, strlen (open + 2) - 1);
++    parts = g_strsplit (list, ", ", -1);
++    for (guint i = 0; parts[i]; i++) {
++        char *part = g_strdup (cc_sound_part_name (parts[i]));
++
++        g_free (parts[i]);
++        parts[i] = part;
++    }
++    joined = g_strjoinv (", ", parts);
++    return g_strdup_printf ("%s (%s)", cc_sound_part_name (head), joined);
++}

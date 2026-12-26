@@ -1,0 +1,256 @@
+From: a22x <a22x@localhost>
+Subject: [PATCH] wwan: Save the ring of a SIM for its card also without an identifier
+
+The rows for the ringtone and the vibration stayed grey on the A22x, because
+its service gives no identifier of the card. GetLineStatus has a lasting name
+for each card now; Calls looks under it too. The rows wait until the card is
+read, and the dialog expires when another card comes.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+diff --git a/panels/wwan/cc-wwan-line-state.h b/panels/wwan/cc-wwan-line-state.h
+index f604a4e..8b6f00f 100644
+--- a/panels/wwan/cc-wwan-line-state.h
++++ b/panels/wwan/cc-wwan-line-state.h
+@@ -31,6 +31,7 @@ typedef struct {
+     char *voice_over;
+     char *call_over; /* NULL: no call on this line */
+     gboolean sms_known, sms_ready;
++    char *card;        /* a lasting name of the card, NULL while it is not read */
+     gboolean stand_in; /* has the data only while the chosen SIM is not in the phone */
+     CcWwanStateEvent events[CC_WWAN_STATE_EVENTS];
+     guint n_events;
+@@ -50,6 +51,7 @@ cc_wwan_line_state_free (CcWwanLineState *state)
+     g_free (state->ims_video);
+     g_free (state->voice_over);
+     g_free (state->call_over);
++    g_free (state->card);
+     for (guint i = 0; i < state->n_events; i++)
+         g_free (state->events[i].name);
+     g_free (state);
+@@ -100,6 +102,8 @@ cc_wwan_line_state_parse (GVariant *reply, const char *modem)
+     g_variant_lookup (fields, "ims_video", "s", &state->ims_video);
+     g_variant_lookup (fields, "voice_over", "s", &state->voice_over);
+     g_variant_lookup (fields, "call_over", "s", &state->call_over);
++    if (g_variant_lookup (fields, "card", "&s", &name) && *name)
++        state->card = g_strdup (name);
+     state->sms_known = g_variant_lookup (fields, "sms_ready", "b", &state->sms_ready);
+     if (g_variant_lookup (fields, "internet", "&s", &name))
+         state->stand_in = g_str_equal (name, "stand-in");
+diff --git a/panels/wwan/cc-wwan-line-style.inc b/panels/wwan/cc-wwan-line-style.inc
+index 6453ed2..e2c8b14 100644
+--- a/panels/wwan/cc-wwan-line-style.inc
++++ b/panels/wwan/cc-wwan-line-style.inc
+@@ -2,6 +2,7 @@
+ /* Personalisation is local to this desktop. No modem or NM writes. */
+ #include "mobile-line-authority.h"
+ #include "cc-wwan-line-ring.h"
++#include "cc-wwan-state-watch.h"
+ 
+ /* The look and sound of one SIM, or which SIM calls and messages use. */
+ #define EDIT_DEFAULTS 2
+@@ -22,7 +23,10 @@ typedef struct {
+   /* Incoming call sound per card; see cc-wwan-line-ring.h */
+   AdwComboRow *rings[2];
+   AdwSwitchRow *vibes[2];
+-  GtkWidget *plays[2];
++  GtkWidget *plays[2], *ring_list;
++  /* The card of the one line, when the SIM has no usable identifier */
++  CcWwanStateWatch *card_watch;
++  char *card;
+   char *ring_files[2];
+   guint ring_prev[2]; /* last committed choice, restored when the file dialog is cancelled */
+   gboolean ring_changed[2];
+@@ -40,8 +44,10 @@ line_editor_free (gpointer data)
+ {
+   LineEditor *edit = data;
+   g_clear_pointer (&edit->auth, line_authority_free);
++  g_clear_pointer (&edit->card_watch, cc_wwan_state_watch_free);
+   g_clear_object (&edit->preview);
+   g_clear_object (&edit->calls_prefs);
++  g_free (edit->card);
+   for (guint i = 0; i < 2; i++) {
+     g_clear_object (&edit->lines[i]);
+     g_clear_object (&edit->modems[i]);
+@@ -210,6 +216,15 @@ line_defaults_current (LineEditor *edit)
+   return TRUE;
+ }
+ 
++/* Another card is there than the one that is edited. */
++static void
++line_editor_expire (LineEditor *edit)
++{
++  edit->expired = TRUE;
++  adw_alert_dialog_set_response_enabled (edit->dialog, "save", FALSE);
++  adw_alert_dialog_set_body (edit->dialog, _("The SIM cards changed. Reopen this dialog."));
++}
++
+ static void
+ line_defaults_sync (GObject *object)
+ {
+@@ -267,10 +282,8 @@ line_defaults_sync (GObject *object)
+     gtk_widget_set_sensitive (GTK_WIDGET (edit->defaults[i]), n > 1 && !edit->expired);
+   }
+   edit->updating = FALSE;
+-  if (edit->expired) {
+-    adw_alert_dialog_set_response_enabled (edit->dialog, "save", FALSE);
+-    adw_alert_dialog_set_body (edit->dialog, _("The SIM cards changed. Reopen this dialog."));
+-  }
++  if (edit->expired)
++    line_editor_expire (edit);
+ }
+ 
+ /* Incoming call sound: Default / No sound / a sound file. Vibration can be
+@@ -300,8 +313,11 @@ line_ring_card_key (LineEditor *edit, guint i, gboolean create)
+   const char *id = edit->lines[i] ? cc_wwan_device_get_sim_identifier (edit->lines[i]) : NULL;
+   g_autofree char *salt = NULL;
+ 
+-  if (!edit->calls_prefs || !line_ring_can_persist (id))
++  if (!edit->calls_prefs)
+     return NULL;
++  /* Like Calls: the name from the service only when there is no number. */
++  if (!line_ring_can_persist (id))
++    return i == edit->what ? g_strdup (edit->card) : NULL;
+   salt = g_settings_get_string (edit->calls_prefs, "voice-line-salt");
+   if (!*salt && create) {
+     g_free (salt);
+@@ -333,7 +349,8 @@ line_ring_changed (LineEditor *edit, guint i)
+ static void
+ line_vibe_changed (GObject *row, GParamSpec *pspec, LineEditor *edit)
+ {
+-  line_ring_changed (edit, row == G_OBJECT (edit->vibes[1]));
++  if (!edit->updating)
++    line_ring_changed (edit, row == G_OBJECT (edit->vibes[1]));
+ }
+ 
+ static void
+@@ -399,58 +416,86 @@ line_ring_play (GtkButton *button, LineEditor *edit)
+   gtk_media_stream_play (edit->preview);
+ }
+ 
++/* Show what is saved for the card. */
++static void
++line_ring_load (LineEditor *edit, guint i)
++{
++  g_autoptr (GSettings) settings = a22x_line_styles ();
++  g_autoptr (GVariant) all = settings ? g_settings_get_value (settings, LINE_RING_KEY) : NULL;
++  g_autofree char *key = line_ring_card_key (edit, i, FALSE);
++  g_autofree char *sound = NULL;
++  gboolean vibrate = TRUE;
++  guint sel = RING_DEFAULT;
++
++  if (key && line_ring_get (all, key, &sound, &vibrate) && sound) {
++    if (g_str_equal (sound, LINE_RING_NONE))
++      sel = RING_NONE;
++    else if (*sound && g_file_test (sound, G_FILE_TEST_IS_REGULAR)) {
++      sel = RING_FILE;
++      g_set_str (&edit->ring_files[i], sound);
++    }
++  }
++  edit->updating = TRUE;
++  adw_combo_row_set_selected (edit->rings[i], sel);
++  adw_switch_row_set_active (edit->vibes[i], vibrate);
++  edit->updating = FALSE;
++  edit->ring_prev[i] = sel;
++  /* A card that cannot be recognised has no sound of its own. */
++  gtk_widget_set_sensitive (edit->ring_list, key != NULL || line_ring_can_persist (
++    cc_wwan_device_get_sim_identifier (edit->lines[i])));
++  line_ring_update_rows (edit, i);
++}
++
++static void
++line_ring_card_read (const CcWwanLineState *state, gpointer data)
++{
++  LineEditor *edit = data;
++
++  if (edit->closing || edit->expired || !state || !state->card)
++    return;
++  if (!edit->card) {
++    edit->card = g_strdup (state->card);
++    line_ring_load (edit, edit->what);
++  } else if (!g_str_equal (edit->card, state->card)) {
++    line_editor_expire (edit);
++  }
++}
++
+ static void
+ line_ring_build (CcWwanPanel *self, LineEditor *edit, GtkWidget *box)
+ {
+   const char *choices[] = { C_ ("ringtone", "Default"), C_ ("ringtone", "None"), C_ ("ringtone", "File…"), NULL };
+   g_autoptr (GtkStringList) options = gtk_string_list_new (choices);
+-  g_autoptr (GVariant) all = NULL;
++  GtkWidget *list;
++  guint i = edit->what;
+ 
+   if (!line_ring_supported (self))
+     return;
+   edit->calls_prefs = g_settings_new ("org.gnome.Calls");
+-  all = g_settings_get_value (self->line_styles, LINE_RING_KEY);
+-  for (guint i = edit->what; i <= edit->what; i++) {
+-    g_autofree char *key = line_ring_card_key (edit, i, FALSE);
+-    g_autofree char *sound = NULL;
+-    GtkWidget *list = gtk_list_box_new ();
+-    gboolean vibrate = TRUE;
+-    guint sel = RING_DEFAULT;
+-
+-    gtk_list_box_set_selection_mode (GTK_LIST_BOX (list), GTK_SELECTION_NONE);
+-    gtk_widget_add_css_class (list, "boxed-list");
+-    if (key && line_ring_get (all, key, &sound, &vibrate) && sound) {
+-      if (g_str_equal (sound, LINE_RING_NONE))
+-        sel = RING_NONE;
+-      else if (*sound && g_file_test (sound, G_FILE_TEST_IS_REGULAR)) {
+-        sel = RING_FILE;
+-        edit->ring_files[i] = g_steal_pointer (&sound);
+-      }
+-    }
+-    edit->rings[i] = ADW_COMBO_ROW (adw_combo_row_new ());
+-    adw_preferences_row_set_title (ADW_PREFERENCES_ROW (edit->rings[i]), _("Ringtone"));
+-    adw_combo_row_set_model (edit->rings[i], G_LIST_MODEL (options));
+-    adw_combo_row_set_selected (edit->rings[i], sel);
+-    edit->ring_prev[i] = sel;
+-    edit->plays[i] = gtk_button_new_from_icon_name ("media-playback-start-symbolic");
+-    gtk_widget_set_valign (edit->plays[i], GTK_ALIGN_CENTER);
+-    gtk_widget_add_css_class (edit->plays[i], "flat");
+-    gtk_widget_set_tooltip_text (edit->plays[i], _("Listen"));
+-    adw_action_row_add_suffix (ADW_ACTION_ROW (edit->rings[i]), edit->plays[i]);
+-    gtk_list_box_append (GTK_LIST_BOX (list), GTK_WIDGET (edit->rings[i]));
+-    edit->vibes[i] = ADW_SWITCH_ROW (adw_switch_row_new ());
+-    adw_preferences_row_set_title (ADW_PREFERENCES_ROW (edit->vibes[i]), _("Vibrate"));
+-    adw_switch_row_set_active (edit->vibes[i], vibrate);
+-    gtk_list_box_append (GTK_LIST_BOX (list), GTK_WIDGET (edit->vibes[i]));
+-    gtk_box_append (GTK_BOX (box), list);
+-    /* A card that cannot be recognised has no sound of its own. */
+-    gtk_widget_set_sensitive (list, key != NULL || line_ring_can_persist (
+-      cc_wwan_device_get_sim_identifier (edit->lines[i])));
+-    line_ring_update_rows (edit, i);
+-    g_signal_connect (edit->rings[i], "notify::selected", G_CALLBACK (line_ring_selected), edit);
+-    g_signal_connect (edit->vibes[i], "notify::active", G_CALLBACK (line_vibe_changed), edit);
+-    g_signal_connect (edit->plays[i], "clicked", G_CALLBACK (line_ring_play), edit);
+-  }
++  list = edit->ring_list = gtk_list_box_new ();
++  gtk_list_box_set_selection_mode (GTK_LIST_BOX (list), GTK_SELECTION_NONE);
++  gtk_widget_add_css_class (list, "boxed-list");
++  edit->rings[i] = ADW_COMBO_ROW (adw_combo_row_new ());
++  adw_preferences_row_set_title (ADW_PREFERENCES_ROW (edit->rings[i]), _("Ringtone"));
++  adw_combo_row_set_model (edit->rings[i], G_LIST_MODEL (options));
++  edit->plays[i] = gtk_button_new_from_icon_name ("media-playback-start-symbolic");
++  gtk_widget_set_valign (edit->plays[i], GTK_ALIGN_CENTER);
++  gtk_widget_add_css_class (edit->plays[i], "flat");
++  gtk_widget_set_tooltip_text (edit->plays[i], _("Listen"));
++  adw_action_row_add_suffix (ADW_ACTION_ROW (edit->rings[i]), edit->plays[i]);
++  gtk_list_box_append (GTK_LIST_BOX (list), GTK_WIDGET (edit->rings[i]));
++  edit->vibes[i] = ADW_SWITCH_ROW (adw_switch_row_new ());
++  adw_preferences_row_set_title (ADW_PREFERENCES_ROW (edit->vibes[i]), _("Vibrate"));
++  gtk_list_box_append (GTK_LIST_BOX (list), GTK_WIDGET (edit->vibes[i]));
++  gtk_box_append (GTK_BOX (box), list);
++  line_ring_load (edit, i);
++  g_signal_connect (edit->rings[i], "notify::selected", G_CALLBACK (line_ring_selected), edit);
++  g_signal_connect (edit->vibes[i], "notify::active", G_CALLBACK (line_vibe_changed), edit);
++  g_signal_connect (edit->plays[i], "clicked", G_CALLBACK (line_ring_play), edit);
++  if (!line_ring_can_persist (cc_wwan_device_get_sim_identifier (edit->lines[i])))
++    edit->card_watch = cc_wwan_state_watch_new (cc_wwan_device_peek_connection (edit->lines[i]),
++                                                cc_wwan_device_get_path (edit->lines[i]),
++                                                line_ring_card_read, edit);
+ }
+ 
+ /* One transaction with the names and colours. A card without a usable

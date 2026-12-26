@@ -1,0 +1,14 @@
+--- a/src/calls-ui-call-data.c
++++ b/src/calls-ui-call-data.c
+@@ -451,7 +451,9 @@
+       note = _("Waiting for call status");
+   }
+
+-  hint = self->origin_name ? g_strjoin (" · ", self->origin_name, note, NULL) : g_strdup (note ?: "");
++  /* A long network name may be shortened by the display. Keep the
++   * explanation for the available incoming actions at the beginning. */
++  hint = note ? g_strjoin (" · ", note, self->origin_name, NULL) : g_strdup (self->origin_name ?: "");
+   g_simple_action_set_state (context, g_variant_new ("(ssbbo)", mode, hint, route, keep_audio, quiet_path));
+ }
+
+--

@@ -1,0 +1,640 @@
+From 290d6b62c4ce8c8cae42ac0d0c7b9f0d1600afdd Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Thu, 24 Dec 2026 17:54:35 +0100
+Subject: [PATCH 73/74] a22x: one Wi-Fi for all interfaces of a chip
+
+The first interface was taken, which here is the one for the hotspot: the list of
+networks stayed empty and new profiles were bound to it. Take the one which is
+connected, else the main one, and start the hotspot on another one of the same
+phy80211. Spare interfaces do not connect by themselves any more. Next to a
+connection the hotspot tries its channel before it goes to 2.4 GHz. The profile
+is the one which the Settings use too, and the tile is there by default.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ data/00_mobi.Phosh.gschema.override |   3 +-
+ src/hotspot-start.h                 | 262 +++++++++++++++++++++++++++-
+ src/wifi-manager.c                  | 190 ++++++++++----------
+ tests/test-hotspot-start.c          |  31 ++++
+ 4 files changed, 390 insertions(+), 96 deletions(-)
+
+diff --git a/data/00_mobi.Phosh.gschema.override b/data/00_mobi.Phosh.gschema.override
+index 93bd736..97bfa4c 100644
+--- a/data/00_mobi.Phosh.gschema.override
++++ b/data/00_mobi.Phosh.gschema.override
+@@ -32,5 +32,6 @@ unlock-sim=true
+ # endeavour: https://gitlab.gnome.org/World/Endeavour/-/merge_requests/179
+ force-adaptive=['firefox-esr.desktop', 'org.gnome.Todo.desktop']
+ 
+-[mobi.phosh.shell.plugins:Phosh]
++# Not only in the session: a terminal without XDG_CURRENT_DESKTOP shows the same
++[mobi.phosh.shell.plugins]
+ quick-settings=['wifi-calling-quick-setting', 'wifi-hotspot-quick-setting', 'mobile-data-quick-setting', 'location-quick-setting']
+diff --git a/src/hotspot-start.h b/src/hotspot-start.h
+index 2c55e88..f756bcb 100644
+--- a/src/hotspot-start.h
++++ b/src/hotspot-start.h
+@@ -27,6 +27,7 @@ typedef enum {
+ #define HOTSPOT_WANTS_FASTER "5"
+ #define HOTSPOT_WANTS_COMPATIBLE "2.4"
+ #define HOTSPOT_FELL_BACK "5-failed"
++#define HOTSPOT_BESIDE "5-beside" /* on the channel of the connection */
+ 
+ static inline HotspotBand
+ hotspot_band_get (NMConnection *connection)
+@@ -39,7 +40,7 @@ hotspot_band_get (NMConnection *connection)
+   if (!band)
+     return g_strcmp0 (key, HOTSPOT_WANTS_COMPATIBLE) ? HOTSPOT_BAND_FASTER : HOTSPOT_BAND_COMPATIBLE;
+   /* The key counts only as long as the profile still is what it says. */
+-  if (!g_strcmp0 (key, HOTSPOT_WANTS_FASTER) && g_str_equal (band, "a"))
++  if ((!g_strcmp0 (key, HOTSPOT_WANTS_FASTER) || !g_strcmp0 (key, HOTSPOT_BESIDE)) && g_str_equal (band, "a"))
+     return HOTSPOT_BAND_FASTER;
+   if (!g_strcmp0 (key, HOTSPOT_FELL_BACK) && g_str_equal (band, "bg"))
+     return HOTSPOT_BAND_FASTER;
+@@ -104,6 +105,28 @@ hotspot_band_prepare (NMConnection *connection, NMDeviceWifi *device)
+   return hotspot_band_set (connection, band);
+ }
+ 
++/* The radio is connected on another channel of 5 GHz and cannot be on two. Some
++ * drivers follow the connection by themselves, others have to be told. Returns
++ * whether this is worth a try. */
++static inline gboolean
++hotspot_band_beside (NMConnection *connection, guint32 frequency)
++{
++  NMSettingWireless *wifi = nm_connection_get_setting_wireless (connection);
++  NMSetting *user = nm_connection_get_setting (connection, NM_TYPE_SETTING_USER);
++  guint32 channel = nm_utils_wifi_freq_to_channel (frequency);
++
++  if (frequency < 5000 || frequency > 5900 || !channel || !user || channel == nm_setting_wireless_get_channel (wifi) ||
++      g_strcmp0 (nm_setting_user_get_data (NM_SETTING_USER (user), HOTSPOT_START_KEY), HOTSPOT_WANTS_FASTER) ||
++      g_strcmp0 (nm_setting_wireless_get_band (wifi), "a"))
++    return FALSE;
++  nm_setting_user_set_data (NM_SETTING_USER (user), HOTSPOT_START_KEY, HOTSPOT_BESIDE, NULL);
++  g_object_set (wifi, NM_SETTING_WIRELESS_CHANNEL, channel, NULL);
++#if NM_CHECK_VERSION (1, 50, 0)
++  g_object_set (wifi, NM_SETTING_WIRELESS_CHANNEL_WIDTH, NM_SETTING_WIRELESS_CHANNEL_WIDTH_AUTO, NULL);
++#endif
++  return TRUE;
++}
++
+ /* 5 GHz did not start. Returns whether there is something else to try. */
+ static inline gboolean
+ hotspot_band_fall_back (NMConnection *connection)
+@@ -115,6 +138,223 @@ hotspot_band_fall_back (NMConnection *connection)
+          hotspot_band_write (connection, FALSE, HOTSPOT_FELL_BACK);
+ }
+ 
++/* One chip can have several interfaces: for the connection, for the hotspot and
++ * spare ones. For the user this is one Wi-Fi. The kernel says which belong
++ * together. An adapter of its own has another phy80211. */
++static inline gboolean
++wifi_radio_read (NMDevice *device, const char *file, char **text)
++{
++  g_autofree char *path = g_build_filename ("/sys/class/net", nm_device_get_iface (device) ?: "", "phy80211", file, NULL);
++
++  if (!nm_device_get_iface (device) || !g_file_get_contents (path, text, NULL, NULL))
++    return FALSE;
++  g_strstrip (*text);
++  return TRUE;
++}
++
++static inline gboolean
++wifi_same_radio (NMDevice *a, NMDevice *b)
++{
++  g_autofree char *phy_a = NULL, *phy_b = NULL;
++
++  if (a == b)
++    return TRUE;
++  return wifi_radio_read (a, "index", &phy_a) && wifi_radio_read (b, "index", &phy_b) && g_str_equal (phy_a, phy_b);
++}
++
++/* Whether this is a hotspot of ours: an access point which shares. */
++static inline gboolean
++hotspot_is (NMConnection *connection)
++{
++  NMSettingWireless *wifi = connection ? nm_connection_get_setting_wireless (connection) : NULL;
++  NMSettingIPConfig *ip4 = connection ? nm_connection_get_setting_ip4_config (connection) : NULL;
++  const char *mode = wifi ? nm_setting_wireless_get_mode (wifi) : NULL;
++
++  return (!g_strcmp0 (mode, NM_SETTING_WIRELESS_MODE_AP) || !g_strcmp0 (mode, NM_SETTING_WIRELESS_MODE_ADHOC)) && ip4 &&
++         !g_strcmp0 (nm_setting_ip_config_get_method (ip4), NM_SETTING_IP4_CONFIG_METHOD_SHARED);
++}
++
++static inline gboolean
++hotspot_is_on (NMDevice *device)
++{
++  NMActiveConnection *active = nm_device_get_active_connection (device);
++
++  return active && hotspot_is (NM_CONNECTION (nm_active_connection_get_connection (active)));
++}
++
++/* The main interface of a radio, the same one whatever is connected: an address
++ * which somebody made up belongs to an additional interface, and among the
++ * others the driver has made the main one first. */
++static inline NMDevice *
++wifi_main_find (NMClient *client, NMDevice *radio)
++{
++  const GPtrArray *all = nm_client_get_devices (client);
++  NMDevice *best = NULL;
++  guint64 best_order = 0;
++
++  for (guint i = 0; all && i < all->len; i++) {
++    NMDevice *one = all->pdata[i];
++    g_autofree char *path = NULL, *index = NULL;
++    const char *own;
++    guint64 order;
++
++    if (!NM_IS_DEVICE_WIFI (one) || !nm_device_get_managed (one) || !wifi_same_radio (one, radio))
++      continue;
++    path = g_build_filename ("/sys/class/net", nm_device_get_iface (one) ?: "", "ifindex", NULL);
++    order = g_file_get_contents (path, &index, NULL, NULL) ? g_ascii_strtoull (index, NULL, 10) : G_MAXUINT32;
++    own = nm_device_wifi_get_permanent_hw_address (NM_DEVICE_WIFI (one));
++    if (!own || !*own || (g_ascii_strtoull (own, NULL, 16) & 2))
++      order += G_GUINT64_CONSTANT (1) << 32;
++    if (!best || order < best_order) {
++      best = one;
++      best_order = order;
++    }
++  }
++  return best;
++}
++
++/* The interface of this radio which connects to networks: the one which is
++ * connected, else the main one. */
++static inline NMDevice *
++wifi_station_find (NMClient *client, NMDevice *radio)
++{
++  const GPtrArray *all = nm_client_get_devices (client);
++  NMDevice *main_one = wifi_main_find (client, radio), *best = NULL;
++  int best_rank = 0;
++
++  for (guint i = 0; all && i < all->len; i++) {
++    NMDevice *one = all->pdata[i];
++    int rank;
++
++    if (!NM_IS_DEVICE_WIFI (one) || !nm_device_get_managed (one) || !wifi_same_radio (one, radio))
++      continue;
++    if (hotspot_is_on (one))
++      rank = 1;
++    else
++      rank = 2 + (one == main_one) + (nm_device_get_active_connection (one) ? 2 : 0);
++    if (rank > best_rank) {
++      best = one;
++      best_rank = rank;
++    }
++  }
++  return best;
++}
++
++/* Whether somebody wants this interface to connect to a network of its own. */
++static inline gboolean
++wifi_has_bound_network (NMClient *client, NMDevice *device)
++{
++  const GPtrArray *all = nm_client_get_connections (client);
++
++  for (guint i = 0; all && i < all->len; i++) {
++    NMSettingConnection *setting = nm_connection_get_setting_connection (all->pdata[i]);
++
++    if (setting && nm_connection_get_setting_wireless (all->pdata[i]) && nm_setting_connection_get_autoconnect (setting) &&
++        !g_strcmp0 (nm_connection_get_interface_name (all->pdata[i]), nm_device_get_iface (device)))
++      return TRUE;
++  }
++  return FALSE;
++}
++
++static inline void
++wifi_calmed (GObject *object, GAsyncResult *result, gpointer unused)
++{
++  g_autoptr (GError) error = NULL;
++
++  if (!nm_client_dbus_set_property_finish (NM_CLIENT (object), result, &error) &&
++      !g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
++    g_warning ("Failed to keep a spare Wi-Fi interface from connecting: %s", error->message);
++}
++
++/* NetworkManager takes any free interface for a network, so when the connection
++ * breaks it comes back on a spare one of the same chip. These wait until
++ * somebody starts something on them, such as the hotspot. NetworkManager
++ * forgets this when it restarts, so this is for every change of the devices. */
++static inline void
++wifi_calm_spares (NMClient *client, GCancellable *cancel)
++{
++  const GPtrArray *all = nm_client_get_devices (client);
++
++  for (guint i = 0; all && i < all->len; i++) {
++    NMDevice *one = all->pdata[i];
++
++    if (NM_IS_DEVICE_WIFI (one) && nm_device_get_managed (one) && nm_device_get_autoconnect (one) &&
++        wifi_main_find (client, one) != one && !wifi_has_bound_network (client, one))
++      nm_client_dbus_set_property (client, nm_object_get_path (NM_OBJECT (one)), NM_DBUS_INTERFACE_DEVICE, "Autoconnect",
++                                   g_variant_new_boolean (FALSE), -1, cancel, wifi_calmed, NULL);
++  }
++}
++
++/* The interface of the same radio for the hotspot: the one where it is on, else
++ * the one to which its profile is bound, else one which the connection does not
++ * need, else the only one. */
++static inline NMDevice *
++hotspot_device_find (NMClient *client, NMDevice *station)
++{
++  const GPtrArray *all = nm_client_get_devices (client), *profiles = nm_client_get_connections (client);
++  NMDevice *best = station;
++  int best_rank = 0;
++
++  for (guint i = 0; all && i < all->len; i++) {
++    NMDevice *one = all->pdata[i];
++    int rank = 0;
++
++    if (!NM_IS_DEVICE_WIFI (one) || !nm_device_get_managed (one) || !wifi_same_radio (one, station))
++      continue;
++    if (hotspot_is_on (one))
++      rank = 4;
++    for (guint n = 0; profiles && n < profiles->len && rank < 3; n++) {
++      const char *bound = nm_connection_get_interface_name (profiles->pdata[n]);
++
++      if (bound && hotspot_is (profiles->pdata[n]) && !g_strcmp0 (bound, nm_device_get_iface (one)))
++        rank = 3;
++    }
++    if (!rank && one != station && !nm_device_get_active_connection (one) &&
++        (nm_device_wifi_get_capabilities (NM_DEVICE_WIFI (one)) & NM_WIFI_DEVICE_CAP_AP))
++      rank = 2;
++    if (rank > best_rank) {
++      best = one;
++      best_rank = rank;
++    }
++  }
++  return best;
++}
++
++/**
++ * hotspot_start_find:
++ *
++ * The one hotspot of this device for both programs: what is on, else what was
++ * used last. An older version could leave several profiles.
++ *
++ * Returns: (transfer none) (nullable): the profile
++ */
++static inline NMConnection *
++hotspot_start_find (NMClient *client, NMDevice *device)
++{
++  const GPtrArray *all = nm_client_get_connections (client);
++  NMActiveConnection *active = nm_device_get_active_connection (device);
++  NMConnection *best = NULL;
++  guint64 best_used = 0;
++
++  for (guint i = 0; all && i < all->len; i++) {
++    NMConnection *one = all->pdata[i];
++    NMSettingConnection *setting = nm_connection_get_setting_connection (one);
++    guint64 used;
++
++    if (!setting || !hotspot_is (one) || !nm_device_connection_compatible (device, one, NULL))
++      continue;
++    if (active && nm_active_connection_get_connection (active) == NM_REMOTE_CONNECTION (one))
++      return one;
++    used = nm_setting_connection_get_timestamp (setting);
++    if (!best || used > best_used ||
++        (used == best_used && g_strcmp0 (nm_connection_get_uuid (one), nm_connection_get_uuid (best)) < 0)) {
++      best = one;
++      best_used = used;
++    }
++  }
++  return best;
++}
++
+ /* Called once, with NULL after a start and with the reason otherwise. Not
+  * called when @cancel was cancelled. */
+ typedef void (*HotspotStarted) (const GError *error, gpointer data);
+@@ -175,6 +415,18 @@ hotspot_start_save (HotspotStart *self)
+                                              hotspot_start_saved, self);
+ }
+ 
++/* Where this radio is connected, or 0. */
++static inline guint32
++hotspot_start_neighbour (HotspotStart *self)
++{
++  NMDevice *station = wifi_station_find (self->client, self->device);
++  NMAccessPoint *ap = NULL;
++
++  if (station && station != self->device && nm_device_get_state (station) == NM_DEVICE_STATE_ACTIVATED)
++    ap = nm_device_wifi_get_active_access_point (NM_DEVICE_WIFI (station));
++  return ap ? nm_access_point_get_frequency (ap) : 0;
++}
++
+ static inline void
+ hotspot_start_failed (HotspotStart *self, const GError *error)
+ {
+@@ -183,11 +435,15 @@ hotspot_start_failed (HotspotStart *self, const GError *error)
+   gboolean replaced = self->active && now && now != self->active;
+ 
+   hotspot_start_forget (self);
+-  if (g_cancellable_is_cancelled (self->cancel) || replaced || !hotspot_band_fall_back (self->connection)) {
++  if (g_cancellable_is_cancelled (self->cancel) || replaced ||
++      (!hotspot_band_beside (self->connection, hotspot_start_neighbour (self)) &&
++       !hotspot_band_fall_back (self->connection))) {
+     hotspot_start_end (self, error);
+     return;
+   }
+-  g_message ("The hotspot did not start on 5 GHz (%s), trying 2.4 GHz", error->message);
++  g_message ("The hotspot did not start (%s), trying band %s, channel %u", error->message,
++             nm_setting_wireless_get_band (nm_connection_get_setting_wireless (self->connection)),
++             nm_setting_wireless_get_channel (nm_connection_get_setting_wireless (self->connection)));
+   if (NM_IS_REMOTE_CONNECTION (self->connection))
+     hotspot_start_save (self);
+   else
+diff --git a/src/wifi-manager.c b/src/wifi-manager.c
+index cb21ea9..4f7c959 100644
+--- a/src/wifi-manager.c
++++ b/src/wifi-manager.c
+@@ -362,12 +362,11 @@ start_hotspot (PhoshWifiManager *self)
+ {
+   NMDeviceWifiCapabilities caps;
+   const char *wifi_mode;
+-  const GPtrArray *connections;
+   g_autoptr (NMConnection) new_hotspot_conn = NULL;
+-  NMConnection *hotspot_conn = NULL;
+-  NMSettingWireless *s_wifi;
++  NMConnection *hotspot_conn;
++  NMDevice *dev = hotspot_device_find (self->nmclient, NM_DEVICE (self->dev));
+ 
+-  caps = nm_device_wifi_get_capabilities (self->dev);
++  caps = nm_device_wifi_get_capabilities (NM_DEVICE_WIFI (dev));
+   if (caps & NM_WIFI_DEVICE_CAP_AP) {
+     wifi_mode = NM_SETTING_WIRELESS_MODE_AP;
+   } else if (caps & NM_WIFI_DEVICE_CAP_ADHOC) {
+@@ -377,30 +376,13 @@ start_hotspot (PhoshWifiManager *self)
+     return;
+   }
+ 
+-  connections = nm_client_get_connections (self->nmclient);
+-  for (int i = 0; i < connections->len; i++) {
+-    NMConnection *conn = g_ptr_array_index (connections, i);
+-    s_wifi = nm_connection_get_setting_wireless (conn);
+-
+-    if (!s_wifi)
+-      continue;
+-
+-    if (g_strcmp0 (nm_setting_wireless_get_mode (s_wifi), wifi_mode) != 0)
+-      continue;
+-
+-    if (!nm_device_connection_compatible (NM_DEVICE (self->dev), conn, NULL))
+-      continue;
+-
+-    hotspot_conn = conn;
+-    break;
+-  }
+-
++  hotspot_conn = hotspot_start_find (self->nmclient, dev);
+   if (!hotspot_conn) {
+     g_message ("Creating a new hotspot connection as no existing connection was found");
+     new_hotspot_conn = create_hotspot_connection ("Phosh Hotspot", wifi_mode, caps);
+     hotspot_conn = new_hotspot_conn;
+   }
+-  hotspot_start (self->nmclient, self->dev, hotspot_conn, FALSE, self->cancel, on_hotspot_started, NULL);
++  hotspot_start (self->nmclient, NM_DEVICE_WIFI (dev), hotspot_conn, FALSE, self->cancel, on_hotspot_started, NULL);
+ }
+ 
+ 
+@@ -853,65 +835,6 @@ on_nmclient_wireless_enabled_changed (PhoshWifiManager *self, GParamSpec *pspec,
+ }
+ 
+ 
+-/*
+- * Active connections changed
+- *
+- * Look if we have a connection using a Wi-Fi device and listen
+- * for changes on that connection.
+- */
+-static void
+-on_nmclient_active_connections_changed (PhoshWifiManager *self,
+-                                        GParamSpec       *pspec,
+-                                        NMClient         *nmclient)
+-{
+-  const GPtrArray *conns;
+-  NMActiveConnection *conn;
+-  gboolean found = FALSE;
+-
+-  g_return_if_fail (PHOSH_IS_WIFI_MANAGER (self));
+-  g_return_if_fail (NM_IS_CLIENT (nmclient));
+-
+-  conns = nm_client_get_active_connections (nmclient);
+-
+-  for (int i = 0; i < conns->len; i++) {
+-    const char *type;
+-
+-    conn = g_ptr_array_index (conns, i);
+-    type = nm_active_connection_get_connection_type (conn);
+-
+-    /* We only care about wireless connections */
+-    if (g_strcmp0 (type, NM_SETTING_WIRELESS_SETTING_NAME))
+-      continue;
+-
+-    found = TRUE;
+-    /* Is this still the same connection? */
+-    if (conn != self->active) {
+-      g_debug ("New active connection %p", conn);
+-      cleanup_connection_device (self);
+-      if (self->active)
+-        g_signal_handlers_disconnect_by_data (self->active, self);
+-      g_set_object (&self->active, conn);
+-      g_signal_connect_swapped (self->active, "state-changed",
+-                                G_CALLBACK (on_nm_active_connection_state_changed), self);
+-      on_nm_active_connection_state_changed (self,
+-                                             nm_active_connection_get_state (self->active),
+-                                             nm_active_connection_get_state_reason (self->active),
+-                                             self->active);
+-    }
+-    check_connected_device (self);
+-    break;
+-  }
+-
+-  /* Clean up if there's no active Wi-Fi connection */
+-  if (!found) {
+-    if (self->active)
+-      g_signal_handlers_disconnect_by_data (self->active, self);
+-    g_clear_object (&self->active);
+-    cleanup_connection_device (self);
+-  }
+-}
+-
+-
+ static void
+ setup_wifi_device (PhoshWifiManager *self, NMDeviceWifi *dev)
+ {
+@@ -938,12 +861,38 @@ cleanup_wifi_device (PhoshWifiManager *self)
+ }
+ 
+ 
++/* One chip can have several interfaces. Take the one which connects. */
++static NMDeviceWifi *
++find_wifi_device (PhoshWifiManager *self, const GPtrArray *devs)
++{
++  NMDevice *radio = NULL, *station;
++
++  for (int i = 0; i < devs->len; i++) {
++    NMDevice *dev = g_ptr_array_index (devs, i);
++
++    if (!NM_IS_DEVICE_WIFI (dev))
++      continue;
++    if (!radio)
++      radio = dev;
++    /* Among adapters of their own the one with a connection */
++    if (nm_device_get_active_connection (dev) && !hotspot_is_on (dev)) {
++      radio = dev;
++      break;
++    }
++  }
++  if (!radio)
++    return NULL;
++
++  station = wifi_station_find (self->nmclient, radio);
++  return NM_DEVICE_WIFI (station ?: radio);
++}
++
++
+ static void
+ on_nmclient_devices_changed (PhoshWifiManager *self, GParamSpec *pspec, NMClient *nmclient)
+ {
+   gboolean have_wifi_dev = FALSE, present;
+   const GPtrArray *devs;
+-  NMDevice *dev;
+   NMDeviceWifi *wifi_dev = NULL;
+ 
+   g_return_if_fail (PHOSH_IS_WIFI_MANAGER (self));
+@@ -961,15 +910,9 @@ on_nmclient_devices_changed (PhoshWifiManager *self, GParamSpec *pspec, NMClient
+     return;
+   }
+ 
+-  for (int i = 0; i < devs->len; i++) {
+-    dev = g_ptr_array_index (devs, i);
+-    if (NM_IS_DEVICE_WIFI (dev)) {
+-      g_debug ("Wi-Fi device connected at %d", i);
+-      have_wifi_dev = TRUE;
+-      wifi_dev = NM_DEVICE_WIFI (dev);
+-      break;
+-    }
+-  }
++  wifi_calm_spares (nmclient, self->cancel);
++  wifi_dev = find_wifi_device (self, devs);
++  have_wifi_dev = wifi_dev != NULL;
+ 
+   if (self->dev == wifi_dev)
+     return;
+@@ -986,6 +929,69 @@ on_nmclient_devices_changed (PhoshWifiManager *self, GParamSpec *pspec, NMClient
+ }
+ 
+ 
++/*
++ * Active connections changed
++ *
++ * Look if we have a connection using a Wi-Fi device and listen
++ * for changes on that connection.
++ */
++static void
++on_nmclient_active_connections_changed (PhoshWifiManager *self,
++                                        GParamSpec       *pspec,
++                                        NMClient         *nmclient)
++{
++  const GPtrArray *conns;
++  NMActiveConnection *conn = NULL;
++
++  g_return_if_fail (PHOSH_IS_WIFI_MANAGER (self));
++  g_return_if_fail (NM_IS_CLIENT (nmclient));
++
++  /* The connection may be on another interface now */
++  on_nmclient_devices_changed (self, NULL, nmclient);
++
++  conns = nm_client_get_active_connections (nmclient);
++
++  for (int i = 0; i < conns->len; i++) {
++    NMActiveConnection *one = g_ptr_array_index (conns, i);
++
++    /* We only care about wireless connections */
++    if (g_strcmp0 (nm_active_connection_get_connection_type (one), NM_SETTING_WIRELESS_SETTING_NAME))
++      continue;
++    /* The hotspot can be on beside a connection. Then it is the one to show. */
++    if (hotspot_is (NM_CONNECTION (nm_active_connection_get_connection (one)))) {
++      conn = one;
++      break;
++    }
++    if (!conn)
++      conn = one;
++  }
++
++  if (conn) {
++    /* Is this still the same connection? */
++    if (conn != self->active) {
++      g_debug ("New active connection %p", conn);
++      cleanup_connection_device (self);
++      if (self->active)
++        g_signal_handlers_disconnect_by_data (self->active, self);
++      g_set_object (&self->active, conn);
++      g_signal_connect_swapped (self->active, "state-changed",
++                                G_CALLBACK (on_nm_active_connection_state_changed), self);
++      on_nm_active_connection_state_changed (self,
++                                             nm_active_connection_get_state (self->active),
++                                             nm_active_connection_get_state_reason (self->active),
++                                             self->active);
++    }
++    check_connected_device (self);
++  } else {
++    /* Clean up if there's no active Wi-Fi connection */
++    if (self->active)
++      g_signal_handlers_disconnect_by_data (self->active, self);
++    g_clear_object (&self->active);
++    cleanup_connection_device (self);
++  }
++}
++
++
+ static void
+ on_nm_client_ready (GObject *obj, GAsyncResult *res, gpointer data)
+ {
+diff --git a/tests/test-hotspot-start.c b/tests/test-hotspot-start.c
+index dc31382..070cce7 100644
+--- a/tests/test-hotspot-start.c
++++ b/tests/test-hotspot-start.c
+@@ -91,6 +91,36 @@ test_foreign (void)
+ }
+ 
+ 
++static void
++test_beside (void)
++{
++  g_autoptr (NMConnection) connection = profile (NULL);
++
++  hotspot_band_set (connection, HOTSPOT_BAND_FASTER);
++  /* No connection, one on 2.4 GHz, one on 6 GHz, and one on the same channel */
++  g_assert_false (hotspot_band_beside (connection, 0));
++  g_assert_false (hotspot_band_beside (connection, 2437));
++  g_assert_false (hotspot_band_beside (connection, 6115));
++  g_assert_false (hotspot_band_beside (connection, 5180));
++  check (connection, "a", 36, 80);
++
++  g_assert_true (hotspot_band_beside (connection, 5560));
++  check (connection, "a", 112, 0);
++  g_assert_cmpint (hotspot_band_get (connection), ==, HOTSPOT_BAND_FASTER);
++  /* Once, then 2.4 GHz, and the next start begins again */
++  g_assert_false (hotspot_band_beside (connection, 5500));
++  g_assert_true (hotspot_band_fall_back (connection));
++  check (connection, "bg", 0, 0);
++  g_assert_false (hotspot_band_beside (connection, 5560));
++  g_assert_true (hotspot_band_set (connection, hotspot_band_get (connection)));
++  check (connection, "a", 36, 80);
++
++  /* Not what somebody has chosen */
++  hotspot_band_set (connection, HOTSPOT_BAND_COMPATIBLE);
++  g_assert_false (hotspot_band_beside (connection, 5560));
++}
++
++
+ int
+ main (int argc, char *argv[])
+ {
+@@ -99,6 +129,7 @@ main (int argc, char *argv[])
+   g_test_add_func ("/phosh/hotspot-start/default", test_default);
+   g_test_add_func ("/phosh/hotspot-start/choice", test_choice);
+   g_test_add_func ("/phosh/hotspot-start/foreign", test_foreign);
++  g_test_add_func ("/phosh/hotspot-start/beside", test_beside);
+ 
+   return g_test_run ();
+ }

@@ -1,0 +1,2132 @@
+Description: plugins: Choose verified call and SMS defaults separately
+ Add an optional quick setting using the same read-only line authority
+ and Calls settings as Chatty and Settings. Revalidate choices on use,
+ invalidate them on replacement or lock and never modify mobile data.
+ This private extension requires the matching Phosh plugin ABI.
+Forwarded: no
+Last-Update: 2026-12-21
+---
+diff --git a/debian/libphosh-0.45-0.symbols b/debian/libphosh-0.45-0.symbols
+index 506c7e9412c77e37620023e3ff4702f968d2983d..324ff256ede9867f1b501ceecbcd8a3e98968be4 100644
+--- a/debian/libphosh-0.45-0.symbols
++++ b/debian/libphosh-0.45-0.symbols
+@@ -128 +128,2 @@ libphosh-0.45.so.0 libphosh-0.45-0 #MINVER#
++ phosh_wwan_mm_dup_line_modems@LIBPHOSH_0_45_0 0.59.0
+  phosh_wwan_set_data_enabled@LIBPHOSH_0_45_0 0.45~rc1
+diff --git a/plugins/line-choice-quick-setting/a22x-line-style.h b/plugins/line-choice-quick-setting/a22x-line-style.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..74ca0e55cf7ef44765348385387fb5a8b380a6cc
+--- /dev/null
++++ b/plugins/line-choice-quick-setting/a22x-line-style.h
+@@ -0,0 +1,91 @@
++/*
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++#pragma once
++
++#include <gio/gio.h>
++
++/* A label describes a physical tray position, never a subscription. It is
++ * never a lookup key, an authorization, a number, or a routing preference.
++ * Keep the original label on systems with older or missing Calls packages. */
++static inline GSettings *
++a22x_line_styles (void)
++{
++  GSettingsSchemaSource *source = g_settings_schema_source_get_default ();
++  g_autoptr (GSettingsSchema) schema = NULL;
++
++  if (!source)
++    return NULL;
++  schema = g_settings_schema_source_lookup (source, "org.gnome.Calls.MobileLines", TRUE);
++  if (!schema)
++    return NULL;
++  return g_settings_new_full (schema, NULL, NULL);
++}
++
++static inline const char *
++a22x_slot_name_key (guint slot)
++{
++  return slot == 1 ? "sim1-name" : "sim2-name";
++}
++
++static inline const char *
++a22x_slot_color_key (guint slot)
++{
++  return slot == 1 ? "sim1-color" : "sim2-color";
++}
++
++static inline gboolean
++a22x_line_name_valid (const char *name)
++{
++  if (!name || !g_utf8_validate (name, -1, NULL) || g_utf8_strlen (name, -1) > 24)
++    return FALSE;
++  for (const char *p = name; *p; p = g_utf8_next_char (p)) {
++    gunichar c = g_utf8_get_char (p);
++    /* Plain text only. Direction overrides must not disguise the slot. */
++    if (!g_unichar_isprint (c) || g_unichar_type (c) == G_UNICODE_FORMAT ||
++        c == 0x2028 || c == 0x2029 || c == '<' || c == '>' || c == '&')
++      return FALSE;
++  }
++  return TRUE;
++}
++
++static inline char *
++a22x_slot_name (GSettings *settings, guint slot)
++{
++  g_autofree char *name = NULL;
++
++  if (!settings || slot < 1 || slot > 2)
++    return NULL;
++  name = g_settings_get_string (settings, a22x_slot_name_key (slot));
++  g_strstrip (name);
++  if (!*name || !a22x_line_name_valid (name))
++    return NULL;
++  return g_steal_pointer (&name);
++}
++
++static inline guint
++a22x_slot_color (GSettings *settings, guint slot)
++{
++  guint value;
++
++  if (!settings || slot < 1 || slot > 2)
++    return 0;
++  value = g_settings_get_uint (settings, a22x_slot_color_key (slot));
++  return value <= 6 ? value : 0;
++}
++
++/* Plain text travels through both the accessible label and notifications.
++ * Always keep a numeric slot next to its optional colour. */
++static inline char *
++a22x_style_label (GSettings *settings, guint slot, const char *sim, const char *network)
++{
++  static const char * const marks[] = {"", "🔵 ", "🟢 ", "🟠 ", "🔴 ", "🟣 ", "🟤 "};
++  g_autofree char *name = a22x_slot_name (settings, slot);
++  const char *mark = marks[a22x_slot_color (settings, slot)];
++  const char *suffix = name ? name : network;
++
++  if (suffix && *suffix)
++    return g_strdup_printf ("%s%s · %s", mark, sim, suffix);
++  return g_strconcat (mark, sim, NULL);
++}
+diff --git a/plugins/line-choice-quick-setting/line-choice-quick-setting.c b/plugins/line-choice-quick-setting/line-choice-quick-setting.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..02000369703a1b910cb13b65070e490bf78083ca
+--- /dev/null
++++ b/plugins/line-choice-quick-setting/line-choice-quick-setting.c
+@@ -0,0 +1,231 @@
++/*
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#include "line-choice-quick-setting.h"
++#include "line-choices.h"
++#include "plugin-shell.h"
++#include "quick-setting-selection-row.h"
++
++#include <glib/gi18n.h>
++
++/**
++ * PhoshLineChoiceQuickSetting:
++ *
++ * Choose independent call and SMS defaults while the panel is unlocked.
++ */
++
++struct _PhoshLineChoiceQuickSetting {
++  PhoshQuickSetting parent;
++
++  GtkListBox       *calls;
++  GtkListBox       *texts;
++  GtkLabel         *calls_label;
++  GtkLabel         *texts_label;
++  GtkLabel         *notice;
++
++  PhoshLineChoices *choices;
++  gboolean          destroyed;
++};
++
++G_DEFINE_TYPE (PhoshLineChoiceQuickSetting, phosh_line_choice_quick_setting,
++               PHOSH_TYPE_QUICK_SETTING)
++
++
++static gboolean
++can_show (PhoshLineChoiceQuickSetting *self)
++{
++  return !self->destroyed && phosh_quick_setting_get_can_show_status (PHOSH_QUICK_SETTING (self)) &&
++         !phosh_shell_get_locked (phosh_shell_get_default ());
++}
++
++
++static void
++on_clicked (PhoshLineChoiceQuickSetting *self)
++{
++  gboolean showing = phosh_quick_setting_get_showing_status (PHOSH_QUICK_SETTING (self));
++
++  if (can_show (self))
++    g_signal_emit_by_name (self, showing ? "hide-status" : "show-status");
++}
++
++
++static void
++on_row_activated (GtkListBox *list, GtkListBoxRow *row, PhoshLineChoiceQuickSetting *self)
++{
++  g_autoptr (PhoshLineChoices) choices = NULL;
++  PhoshLineService service = list == self->calls ? PHOSH_LINE_CALLS : PHOSH_LINE_TEXTS;
++
++  if (!self->choices || !can_show (self) ||
++      gtk_widget_get_parent (GTK_WIDGET (row)) != GTK_WIDGET (list))
++    return;
++
++  choices = g_object_ref (self->choices);
++  phosh_line_choices_select (choices, service, gtk_list_box_row_get_index (row));
++}
++
++
++static void
++clear_rows (GtkListBox *list)
++{
++  g_autoptr (GList) rows = gtk_container_get_children (GTK_CONTAINER (list));
++
++  for (GList *row = rows; row; row = row->next)
++    gtk_widget_destroy (row->data);
++}
++
++
++static gboolean
++fill_rows (PhoshLineChoiceQuickSetting *self, PhoshLineService service)
++{
++  GtkListBox *list = service == PHOSH_LINE_CALLS ? self->calls : self->texts;
++  GtkLabel *heading = service == PHOSH_LINE_CALLS ? self->calls_label : self->texts_label;
++  const PhoshLineOptions *options = phosh_line_choices_get_options (self->choices, service);
++  gboolean available = options->labels[0] != NULL;
++
++  clear_rows (list);
++  if (!available) {
++    /* Translators: No current SIM can be confirmed for this service. */
++    GtkWidget *label = gtk_label_new (_("No verified SIM"));
++
++    gtk_label_set_ellipsize (GTK_LABEL (label), PANGO_ELLIPSIZE_END);
++    gtk_widget_show (label);
++    gtk_list_box_insert (list, label, -1);
++  }
++
++  for (guint i = 0; i < G_N_ELEMENTS (options->labels) && options->labels[i]; i++) {
++    PhoshQuickSettingSelectionRow *row;
++    g_autofree char *name = NULL;
++
++    row = phosh_quick_setting_selection_row_new (options->labels[i], NULL, options->selected == i);
++    hdy_action_row_set_title_lines (HDY_ACTION_ROW (row), 1);
++    /* Translators: Accessible name with the service and its SIM option. */
++    name = g_strdup_printf (_("%1$s, %2$s"), gtk_label_get_text (heading), options->labels[i]);
++    atk_object_set_name (gtk_widget_get_accessible (GTK_WIDGET (row)), name);
++    gtk_list_box_insert (list, GTK_WIDGET (row), -1);
++  }
++
++  gtk_widget_set_sensitive (GTK_WIDGET (list), available && options->writable &&
++                            !phosh_line_choices_get_busy (self->choices));
++  return available && options->selected == G_MAXUINT;
++}
++
++
++static void
++on_choices_changed (PhoshLineChoiceQuickSetting *self)
++{
++  const char *notice = NULL;
++  gboolean stale;
++
++  stale = fill_rows (self, PHOSH_LINE_CALLS);
++  stale |= fill_rows (self, PHOSH_LINE_TEXTS);
++
++  if (phosh_line_choices_get_busy (self->choices))
++    notice = _("Checking SIM…");
++  else if (phosh_line_choices_get_failed (self->choices))
++    notice = _("Could not save SIM preferences");
++  else if (stale)
++    notice = _("A saved SIM is unavailable. Choose again.");
++
++  gtk_label_set_text (self->notice, notice);
++  gtk_widget_set_visible (GTK_WIDGET (self->notice), notice != NULL);
++}
++
++
++static void
++close_choices (PhoshLineChoiceQuickSetting *self)
++{
++  if (self->choices) {
++    g_signal_handlers_disconnect_by_data (self->choices, self);
++    phosh_line_choices_close (self->choices);
++    g_clear_object (&self->choices);
++  }
++
++  clear_rows (self->calls);
++  clear_rows (self->texts);
++  gtk_label_set_text (self->notice, NULL);
++  gtk_widget_hide (GTK_WIDGET (self->notice));
++}
++
++
++static void
++on_visibility_changed (PhoshLineChoiceQuickSetting *self)
++{
++  gboolean allowed;
++
++  if (self->destroyed)
++    return;
++
++  allowed = can_show (self);
++
++  /* Drop even accessible row labels immediately, without waiting for the
++   * status page's closing animation. Never keep a selection pending. */
++  if (!allowed || !phosh_quick_setting_get_showing_status (PHOSH_QUICK_SETTING (self))) {
++    close_choices (self);
++    return;
++  }
++
++  if (self->choices)
++    return;
++
++  self->choices = phosh_line_choices_new (phosh_shell_get_wwan (phosh_shell_get_default ()));
++  if (!self->choices) {
++    gtk_label_set_text (self->notice, _("SIM preferences are unavailable"));
++    gtk_widget_show (GTK_WIDGET (self->notice));
++    return;
++  }
++
++  g_signal_connect_object (self->choices, "changed", G_CALLBACK (on_choices_changed),
++                           self, G_CONNECT_SWAPPED);
++  on_choices_changed (self);
++}
++
++
++static void
++phosh_line_choice_quick_setting_destroy (GtkWidget *widget)
++{
++  PhoshLineChoiceQuickSetting *self = PHOSH_LINE_CHOICE_QUICK_SETTING (widget);
++
++  if (!self->destroyed) {
++    self->destroyed = TRUE;
++    close_choices (self);
++  }
++
++  GTK_WIDGET_CLASS (phosh_line_choice_quick_setting_parent_class)->destroy (widget);
++}
++
++
++static void
++phosh_line_choice_quick_setting_class_init (PhoshLineChoiceQuickSettingClass *klass)
++{
++  GtkWidgetClass *widget_class = GTK_WIDGET_CLASS (klass);
++
++  widget_class->destroy = phosh_line_choice_quick_setting_destroy;
++
++  gtk_widget_class_set_template_from_resource (widget_class,
++                                               "/mobi/phosh/plugins/line-choice-quick-setting/qs.ui");
++  gtk_widget_class_bind_template_child (widget_class, PhoshLineChoiceQuickSetting, calls);
++  gtk_widget_class_bind_template_child (widget_class, PhoshLineChoiceQuickSetting, texts);
++  gtk_widget_class_bind_template_child (widget_class, PhoshLineChoiceQuickSetting, calls_label);
++  gtk_widget_class_bind_template_child (widget_class, PhoshLineChoiceQuickSetting, texts_label);
++  gtk_widget_class_bind_template_child (widget_class, PhoshLineChoiceQuickSetting, notice);
++  gtk_widget_class_bind_template_callback (widget_class, on_clicked);
++  gtk_widget_class_bind_template_callback (widget_class, on_row_activated);
++}
++
++
++static void
++phosh_line_choice_quick_setting_init (PhoshLineChoiceQuickSetting *self)
++{
++  gtk_widget_init_template (GTK_WIDGET (self));
++
++  /* Changing sensitivity during notify::showing-status can make the box
++   * remove the same page twice when animations are disabled. */
++  g_object_bind_property (self, "can-show-status", self, "sensitive", G_BINDING_SYNC_CREATE);
++  g_signal_connect_object (phosh_shell_get_default (), "notify::locked",
++                           G_CALLBACK (on_visibility_changed), self, G_CONNECT_SWAPPED);
++  g_signal_connect (self, "notify::can-show-status", G_CALLBACK (on_visibility_changed), NULL);
++  g_signal_connect (self, "notify::showing-status", G_CALLBACK (on_visibility_changed), NULL);
++  on_visibility_changed (self);
++}
+diff --git a/plugins/line-choice-quick-setting/line-choice-quick-setting.desktop.in.in b/plugins/line-choice-quick-setting/line-choice-quick-setting.desktop.in.in
+new file mode 100644
+index 0000000000000000000000000000000000000000..0a689bba7a2e2c516a4ac40e203bbe64766fdbc4
+--- /dev/null
++++ b/plugins/line-choice-quick-setting/line-choice-quick-setting.desktop.in.in
+@@ -0,0 +1,8 @@
++[Plugin]
++# Translators: This is an internal id, no need to translate it
++Id=@name@
++Name=SIM Preferences
++Types=quick-setting;
++Comment=Choose a default SIM for calls and SMS separately
++Plugin=@plugins_dir@/libphosh-plugin-@name@.so
++Icon=phone
+diff --git a/plugins/line-choice-quick-setting/line-choice-quick-setting.h b/plugins/line-choice-quick-setting/line-choice-quick-setting.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..676b5ef03852e6a31c03b47aadc387a9086fdb81
+--- /dev/null
++++ b/plugins/line-choice-quick-setting/line-choice-quick-setting.h
+@@ -0,0 +1,21 @@
++/*
++ * Copyright (C) 2024 The Phosh Developers
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * Author: Guido Günther <agx@sigxcpu.org>
++ */
++
++#pragma once
++
++#include "quick-setting.h"
++
++G_BEGIN_DECLS
++
++#define PHOSH_TYPE_LINE_CHOICE_QUICK_SETTING phosh_line_choice_quick_setting_get_type ()
++
++G_DECLARE_FINAL_TYPE (PhoshLineChoiceQuickSetting,
++                      phosh_line_choice_quick_setting,
++                      PHOSH, LINE_CHOICE_QUICK_SETTING, PhoshQuickSetting)
++
++G_END_DECLS
+diff --git a/plugins/line-choice-quick-setting/line-choices.c b/plugins/line-choice-quick-setting/line-choices.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..f0b52d727bc2b279272f2ba5d235c070781b3f5b
+--- /dev/null
++++ b/plugins/line-choice-quick-setting/line-choices.c
+@@ -0,0 +1,351 @@
++/*
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#include "line-choices.h"
++#include "wwan/phosh-wwan-mm.h"
++
++/* Private companions shared with Calls, Chatty and Settings. */
++#include "a22x-line-style.h"
++#include "mobile-line-authority.h"
++
++#include <glib/gi18n.h>
++
++static const char * const keys[] = { LINE_DEFAULT_VOICE, LINE_DEFAULT_SMS };
++static const guint flags[] = { LINE_VOICE, LINE_SMS };
++
++struct _PhoshLineChoices {
++  GObject          parent;
++
++  PhoshWWan       *provider;
++  GPtrArray       *modems;
++  GSettings       *settings;
++  LineAuthority   *authority;
++
++  PhoshLineOptions options[PHOSH_LINE_N_SERVICES];
++  char *tokens[PHOSH_LINE_N_SERVICES][3];
++  char *original[PHOSH_LINE_N_SERVICES];
++  guint64          revision;
++  gboolean         busy;
++  gboolean         failed;
++};
++
++typedef struct {
++  GWeakRef target;
++  guint64  revision;
++  PhoshLineService service;
++  guint    index;
++} Selection;
++
++G_DEFINE_TYPE (PhoshLineChoices, phosh_line_choices, G_TYPE_OBJECT)
++
++enum {
++  CHANGED,
++  N_SIGNALS
++};
++static guint signals[N_SIGNALS];
++
++
++static gboolean
++has_key (GSettingsSchema *schema, const char *name, const GVariantType *type)
++{
++  g_autoptr (GSettingsSchemaKey) key = NULL;
++
++  if (!g_settings_schema_has_key (schema, name))
++    return FALSE;
++
++  key = g_settings_schema_get_key (schema, name);
++  return g_variant_type_equal (type, g_settings_schema_key_get_value_type (key));
++}
++
++
++static GSettings *
++get_settings (void)
++{
++  GSettingsSchemaSource *source = g_settings_schema_source_get_default ();
++  g_autoptr (GSettingsSchema) schema = NULL;
++
++  if (!source)
++    return NULL;
++
++  schema = g_settings_schema_source_lookup (source, "org.gnome.Calls.MobileLines", TRUE);
++  if (!schema || g_strcmp0 (g_settings_schema_get_path (schema), "/org/gnome/Calls/mobile-lines/"))
++    return NULL;
++
++  for (guint i = 0; i < G_N_ELEMENTS (keys); i++) {
++    if (!has_key (schema, keys[i], G_VARIANT_TYPE_STRING) ||
++        !has_key (schema, a22x_slot_name_key (i + 1), G_VARIANT_TYPE_STRING) ||
++        !has_key (schema, a22x_slot_color_key (i + 1), G_VARIANT_TYPE_UINT32))
++      return NULL;
++  }
++
++  return g_settings_new_full (schema, NULL, NULL);
++}
++
++
++/* Only a complete, verified mapping can label an option. Array indices and
++* user-defined SIM names are presentation details, never routing tokens. */
++static gboolean
++sync_service (PhoshLineChoices *self, PhoshLineService service)
++{
++  PhoshLineOptions *options = &self->options[service];
++  LineAuthority *auth = self->authority;
++  g_autofree char *saved = g_settings_get_string (self->settings, keys[service]);
++  gboolean changed = g_set_str (&self->original[service], saved);
++  gboolean writable = g_settings_is_writable (self->settings, keys[service]);
++  guint selected = G_MAXUINT;
++  guint n = 0;
++
++  for (guint i = 0; auth && auth->lines && i < self->modems->len; i++) {
++    GDBusProxy *modem = g_ptr_array_index (self->modems, i);
++    g_autofree char *token = line_authority_key (auth, modem, flags[service]);
++    g_autofree char *sim = NULL;
++    g_autofree char *label = NULL;
++    guint slot;
++
++    if (!token)
++      continue;
++
++    if (!g_variant_lookup (auth->lines, g_dbus_proxy_get_object_path (modem),
++                           "(outu)", NULL, &slot, NULL, NULL))
++      continue;
++
++    /* Translators: %u is the verified physical SIM slot. */
++    sim = g_strdup_printf (_("SIM %u"), slot);
++    label = a22x_style_label (self->settings, slot, sim, NULL);
++    n++;
++    changed |= g_set_str (&self->tokens[service][n], token);
++    changed |= g_set_str (&options->labels[n], label);
++  }
++
++  /* Translators: Ask which SIM to use for each call or text message. */
++  changed |= g_set_str (&options->labels[0], n ? _("Always ask") : NULL);
++  changed |= g_set_str (&self->tokens[service][0], n ? LINE_ASK : NULL);
++
++  for (guint i = 0; i < G_N_ELEMENTS (options->labels); i++) {
++    if (i > n) {
++      changed |= g_set_str (&options->labels[i], NULL);
++      changed |= g_set_str (&self->tokens[service][i], NULL);
++    }
++    if (g_strcmp0 (saved, self->tokens[service][i]) == 0)
++      selected = i;
++  }
++
++  changed |= options->writable != writable || options->selected != selected;
++  options->writable = writable;
++  options->selected = selected;
++  return changed;
++}
++
++
++static void
++on_authority_changed (GObject *object)
++{
++  PhoshLineChoices *self = PHOSH_LINE_CHOICES (object);
++  gboolean changed = FALSE;
++
++  if (!self->settings)
++    return;
++
++  for (guint i = 0; i < PHOSH_LINE_N_SERVICES; i++)
++    changed |= sync_service (self, i);
++
++  if (changed) {
++    self->revision++;
++    self->failed = FALSE;
++    g_signal_emit (self, signals[CHANGED], 0);
++  }
++}
++
++
++static gboolean
++same_modems (GPtrArray *old, GPtrArray *current)
++{
++  if (!old || old->len != current->len)
++    return FALSE;
++
++  for (guint i = 0; i < old->len; i++) {
++    if (g_ptr_array_index (old, i) != g_ptr_array_index (current, i))
++      return FALSE;
++  }
++
++  return TRUE;
++}
++
++
++static void
++on_lines_changed (PhoshLineChoices *self)
++{
++  g_autoptr (GPtrArray) modems = phosh_wwan_mm_dup_line_modems (self->provider);
++
++  if (!modems)
++    return;
++
++  if (!same_modems (self->modems, modems)) {
++    self->revision++;
++    g_clear_pointer (&self->authority, line_authority_free);
++    g_clear_pointer (&self->modems, g_ptr_array_unref);
++    self->modems = g_steal_pointer (&modems);
++    if (self->modems->len > 0 && self->modems->len <= 2)
++      self->authority = line_authority_new (G_OBJECT (self), g_ptr_array_index (self->modems, 0),
++                                            on_authority_changed);
++  }
++
++  on_authority_changed (G_OBJECT (self));
++}
++
++
++static void
++on_checked (gboolean current, gpointer data)
++{
++  g_autofree Selection *selection = data;
++  g_autoptr (PhoshLineChoices) self = g_weak_ref_get (&selection->target);
++  PhoshLineService service = selection->service;
++  gboolean saved = FALSE;
++
++  g_weak_ref_clear (&selection->target);
++  if (!self || !self->settings)
++    return;
++
++  /* Read the provider and GSettings again. A new proxy may recycle a path,
++   * and the user may have picked a different default in another app. */
++  on_lines_changed (self);
++  if (current && self->settings && self->revision == selection->revision &&
++      self->options[service].writable) {
++    g_autofree char *token = g_strdup (self->tokens[service][selection->index]);
++
++    if (token)
++      saved = g_settings_set_string (self->settings, keys[service], token);
++  }
++
++  self->busy = FALSE;
++  self->failed = !saved;
++  if (self->settings)
++    g_signal_emit (self, signals[CHANGED], 0);
++}
++
++
++void
++phosh_line_choices_select (PhoshLineChoices *self, PhoshLineService service, guint index)
++{
++  guint64 revision = self->revision;
++  Selection *selection;
++
++  if (!self->settings || self->busy || (guint) service >= PHOSH_LINE_N_SERVICES ||
++      index >= G_N_ELEMENTS (self->tokens[service]))
++    return;
++
++  on_lines_changed (self);
++  if (self->revision != revision || !self->settings || !self->authority ||
++      !self->tokens[service][index] || !self->options[service].writable ||
++      self->options[service].selected == index)
++    return;
++
++  selection = g_new0 (Selection, 1);
++  g_weak_ref_init (&selection->target, self);
++  selection->service = service;
++  selection->index = index;
++  selection->revision = revision;
++  self->busy = TRUE;
++  self->failed = FALSE;
++  g_signal_emit (self, signals[CHANGED], 0);
++  line_authority_read (self->authority, on_checked, selection);
++}
++
++
++const PhoshLineOptions *
++phosh_line_choices_get_options (PhoshLineChoices *self, PhoshLineService service)
++{
++  g_return_val_if_fail ((guint) service < PHOSH_LINE_N_SERVICES, NULL);
++
++  return &self->options[service];
++}
++
++
++gboolean
++phosh_line_choices_get_busy (PhoshLineChoices *self)
++{
++  return self->busy;
++}
++
++
++gboolean
++phosh_line_choices_get_failed (PhoshLineChoices *self)
++{
++  return self->failed;
++}
++
++
++void
++phosh_line_choices_close (PhoshLineChoices *self)
++{
++  if (self->provider)
++    g_signal_handlers_disconnect_by_data (self->provider, self);
++  if (self->settings)
++    g_signal_handlers_disconnect_by_data (self->settings, self);
++
++  g_clear_pointer (&self->authority, line_authority_free);
++  g_clear_pointer (&self->modems, g_ptr_array_unref);
++  g_clear_object (&self->settings);
++  g_clear_object (&self->provider);
++
++  for (guint i = 0; i < PHOSH_LINE_N_SERVICES; i++) {
++    g_clear_pointer (&self->original[i], g_free);
++    for (guint j = 0; j < G_N_ELEMENTS (self->tokens[i]); j++) {
++      g_clear_pointer (&self->tokens[i][j], g_free);
++      g_clear_pointer (&self->options[i].labels[j], g_free);
++    }
++  }
++}
++
++
++static void
++phosh_line_choices_dispose (GObject *object)
++{
++  phosh_line_choices_close (PHOSH_LINE_CHOICES (object));
++  G_OBJECT_CLASS (phosh_line_choices_parent_class)->dispose (object);
++}
++
++
++static void
++phosh_line_choices_class_init (PhoshLineChoicesClass *klass)
++{
++  GObjectClass *object_class = G_OBJECT_CLASS (klass);
++
++  object_class->dispose = phosh_line_choices_dispose;
++
++  signals[CHANGED] = g_signal_new ("changed", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST,
++                                   0, NULL, NULL, NULL, G_TYPE_NONE, 0);
++}
++
++
++static void
++phosh_line_choices_init (PhoshLineChoices *self)
++{
++}
++
++
++PhoshLineChoices *
++phosh_line_choices_new (PhoshWWan *provider)
++{
++  g_autoptr (PhoshLineChoices) self = g_object_new (PHOSH_TYPE_LINE_CHOICES, NULL);
++
++  self->settings = get_settings ();
++  if (!self->settings || !provider)
++    return NULL;
++
++  self->provider = g_object_ref (provider);
++  on_lines_changed (self);
++  if (!self->modems)
++    return NULL;
++
++  g_signal_connect_object (provider, "lines-changed", G_CALLBACK (on_lines_changed),
++                           self, G_CONNECT_SWAPPED);
++  g_signal_connect_object (self->settings, "changed", G_CALLBACK (on_authority_changed),
++                           self, G_CONNECT_SWAPPED);
++  g_signal_connect_object (self->settings, "writable-changed", G_CALLBACK (on_authority_changed),
++                           self, G_CONNECT_SWAPPED);
++
++  return g_steal_pointer (&self);
++}
+diff --git a/plugins/line-choice-quick-setting/line-choices.h b/plugins/line-choice-quick-setting/line-choices.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..111cc4d0e4da59e19a6085839ec4c092f11d1839
+--- /dev/null
++++ b/plugins/line-choice-quick-setting/line-choices.h
+@@ -0,0 +1,38 @@
++/*
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#pragma once
++
++#include "wwan/phosh-wwan-iface.h"
++
++G_BEGIN_DECLS
++
++#define PHOSH_TYPE_LINE_CHOICES (phosh_line_choices_get_type ())
++
++G_DECLARE_FINAL_TYPE (PhoshLineChoices, phosh_line_choices, PHOSH, LINE_CHOICES, GObject)
++
++typedef enum {
++  PHOSH_LINE_CALLS,
++  PHOSH_LINE_TEXTS,
++  PHOSH_LINE_N_SERVICES,
++} PhoshLineService;
++
++typedef struct {
++  char     *labels[3];
++  guint     selected;
++  gboolean  writable;
++} PhoshLineOptions;
++
++PhoshLineChoices       *phosh_line_choices_new         (PhoshWWan        *provider);
++const PhoshLineOptions *phosh_line_choices_get_options (PhoshLineChoices *self,
++                                                       PhoshLineService  service);
++gboolean                phosh_line_choices_get_busy    (PhoshLineChoices *self);
++gboolean                phosh_line_choices_get_failed  (PhoshLineChoices *self);
++void                    phosh_line_choices_select      (PhoshLineChoices *self,
++                                                       PhoshLineService  service,
++                                                       guint             index);
++void                    phosh_line_choices_close       (PhoshLineChoices *self);
++
++G_END_DECLS
+diff --git a/plugins/line-choice-quick-setting/meson.build b/plugins/line-choice-quick-setting/meson.build
+new file mode 100644
+index 0000000000000000000000000000000000000000..fbd78d4b4d880074d0aff1f7ed6bffe74236ded5
+--- /dev/null
++++ b/plugins/line-choice-quick-setting/meson.build
+@@ -0,0 +1,43 @@
++name = 'line-choice-quick-setting'
++
++line_choice_quick_setting_resources = gnome.compile_resources(
++  'phosh-plugin-line-choice-quick-setting-resources',
++  'phosh-plugin-line-choice-quick-setting.gresources.xml',
++  c_name: 'phosh_plugin_line_choice_quick_setting',
++)
++
++line_choice_quick_setting_plugin_sources = files(
++  'line-choice-quick-setting.c',
++  'line-choices.c',
++  'phosh-plugin-line-choice-quick-setting.c',
++)
++
++phosh_line_choice_quick_setting_plugin = shared_module(
++  'phosh-plugin-line-choice-quick-setting',
++  line_choice_quick_setting_plugin_sources,
++  line_choice_quick_setting_resources,
++  c_args: [
++    '-DG_LOG_DOMAIN="phosh-plugin-@0@"'.format(name),
++    '-DPLUGIN_NAME="@0@"'.format(name),
++  ],
++  dependencies: plugin_dep,
++  install: true,
++  install_dir: plugins_dir,
++)
++
++pluginconf = configuration_data()
++pluginconf.set('name', name)
++pluginconf.set('plugins_dir', plugins_dir)
++
++i18n.merge_file(
++  input: configure_file(
++    input: name + '.desktop.in.in',
++    output: name + '.desktop.in',
++    configuration: pluginconf,
++  ),
++  output: name + '.plugin',
++  po_dir: meson.project_source_root() / 'po',
++  install: true,
++  install_dir: plugins_dir,
++  type: 'desktop',
++)
+diff --git a/plugins/line-choice-quick-setting/mobile-line-authority.h b/plugins/line-choice-quick-setting/mobile-line-authority.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..32214428908bc31816d159e4f715b76703f19b2c
+--- /dev/null
++++ b/plugins/line-choice-quick-setting/mobile-line-authority.h
+@@ -0,0 +1,331 @@
++/*
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++#pragma once
++
++#include <gio/gio.h>
++#include <string.h>
++
++/* Read-only companion to the standard MM objects. The saved value can
++ * match only this bus instance, owner and authority epoch. Tray labels,
++ * equipment, subscriber and contact details never enter this key. */
++#define LINE_MM_NAME "org.freedesktop.ModemManager1"
++#define LINE_MM_ROOT "/org/freedesktop/ModemManager1"
++#define LINE_AUTH_IFACE "org.a22x.ModemAuthority1"
++#define LINE_DEFAULT_VOICE "voice-default"
++#define LINE_DEFAULT_SMS "sms-default"
++#define LINE_ASK "ask"
++
++enum { LINE_EPOCH = 0, LINE_VOICE = 1, LINE_SMS = 2 };
++
++static inline gboolean
++line_defaults_supported (GSettings *settings)
++{
++  g_autoptr (GSettingsSchema) schema = NULL;
++
++  if (!settings)
++    return FALSE;
++  g_object_get (settings, "settings-schema", &schema, NULL);
++  return schema && g_settings_schema_has_key (schema, LINE_DEFAULT_VOICE) &&
++         g_settings_schema_has_key (schema, LINE_DEFAULT_SMS);
++}
++
++typedef struct {
++  GDBusConnection *bus;
++  GDBusProxy      *modem;
++  char *owner;
++  GWeakRef         target;
++  void (*notify) (GObject *);
++  GVariant        *lines;
++  GCancellable    *cancel;
++  guint changed, owner_changed;
++  guint64          revision;
++  gboolean         closed, pending;
++} LineAuthority;
++
++typedef struct {
++  LineAuthority *authority;
++  guint64        revision;
++  GVariant      *lines;
++  void (*checked) (gboolean current, gpointer data);
++  gpointer       data;
++} LineRequest;
++
++static inline gboolean
++line_path_valid (const char *path, const char *prefix)
++{
++  return g_str_has_prefix (path, prefix) && path[strlen (prefix)] &&
++         !strchr (path + strlen (prefix), '/');
++}
++
++/* Validate the whole mapping, including duplicate dictionary entries.
++ * Object-path suffixes are opaque. They never imply a slot number. */
++static inline GVariant *
++line_snapshot (GVariant *body)
++{
++  g_autoptr (GVariant) lines = NULL;
++  const char *modem, *sim, *first_modem = NULL, *first_sim = NULL;
++  guint64 generation, epochs[2] = {0, 0};
++  guint version, slot, flags;
++  GVariantIter iter;
++
++  if (!body || !g_variant_is_of_type (body, G_VARIANT_TYPE ("(ua{o(outu)})")))
++    return NULL;
++  g_variant_get (body, "(u@a{o(outu)})", &version, &lines);
++  if (version != 1 || g_variant_n_children (lines) > 2)
++    return NULL;
++  g_variant_iter_init (&iter, lines);
++  while (g_variant_iter_next (&iter, "{&o(&outu)}", &modem, &sim, &slot, &generation, &flags)) {
++    if (!line_path_valid (modem, LINE_MM_ROOT "/Modem/") ||
++        !line_path_valid (sim, LINE_MM_ROOT "/SIM/") ||
++        !g_strcmp0 (first_modem, modem) || !g_strcmp0 (first_sim, sim) ||
++        slot < 1 || slot > 2 || epochs[slot - 1] || !generation ||
++        (flags & ~(LINE_VOICE | LINE_SMS)))
++      return NULL;
++    first_modem = modem;
++    first_sim = sim;
++    epochs[slot - 1] = generation;
++  }
++  return g_steal_pointer (&lines);
++}
++
++static inline gboolean
++line_authority_live (LineAuthority *auth, GDBusProxy *modem)
++{
++  g_autofree char *owner = NULL;
++
++  if (!auth || auth->closed || !modem || g_dbus_connection_is_closed (auth->bus) ||
++      g_dbus_proxy_get_connection (modem) != auth->bus)
++    return FALSE;
++  owner = g_dbus_proxy_get_name_owner (modem);
++  return !g_strcmp0 (owner, auth->owner);
++}
++
++static inline char *
++line_authority_key (LineAuthority *auth, GDBusProxy *modem, guint service)
++{
++  g_autoptr (GVariant) primary = NULL;
++  g_autoptr (GVariant) slots = NULL;
++  g_autoptr (GVariant) sim_path = NULL;
++  g_autofree char *input = NULL;
++  g_autofree char *digest = NULL;
++  const char *path, *sim, *active, *other, *guid;
++  guint64 generation;
++  guint slot, flags;
++
++  if (!line_authority_live (auth, modem) || !auth->lines)
++    return NULL;
++  path = g_dbus_proxy_get_object_path (modem);
++  guid = g_dbus_connection_get_guid (auth->bus);
++  if (!guid || !g_dbus_is_guid (guid) ||
++      !g_variant_lookup (auth->lines, path, "(&outu)", &sim, &slot, &generation, &flags) ||
++      (service && !(flags & service)))
++    return NULL;
++  primary = g_dbus_proxy_get_cached_property (modem, "PrimarySimSlot");
++  slots = g_dbus_proxy_get_cached_property (modem, "SimSlots");
++  sim_path = g_dbus_proxy_get_cached_property (modem, "Sim");
++  if (!primary || !g_variant_is_of_type (primary, G_VARIANT_TYPE_UINT32) ||
++      g_variant_get_uint32 (primary) != slot ||
++      !slots || !g_variant_is_of_type (slots, G_VARIANT_TYPE ("ao")) ||
++      g_variant_n_children (slots) != 2 ||
++      !sim_path || !g_variant_is_of_type (sim_path, G_VARIANT_TYPE_OBJECT_PATH) ||
++      g_strcmp0 (g_variant_get_string (sim_path, NULL), sim))
++    return NULL;
++  g_variant_get_child (slots, slot - 1, "&o", &active);
++  g_variant_get_child (slots, 2 - slot, "&o", &other);
++  if (g_strcmp0 (active, sim) || !g_strcmp0 (other, sim))
++    return NULL;
++  /* The authenticated server GUID changes when the bus restarts, even
++   * if the new daemon issues an identical unique name to a new owner. */
++  input = g_strdup_printf ("mobile-line-v1|%s|%s|%s|%s|%u|%" G_GUINT64_FORMAT "|%u",
++                           guid, auth->owner, path, sim, slot, generation, service);
++  digest = g_compute_checksum_for_string (G_CHECKSUM_SHA256, input, -1);
++  return g_strconcat ("v1:", digest, NULL);
++}
++
++static inline void
++line_authority_destroy (gpointer data)
++{
++  LineAuthority *auth = data;
++
++  g_clear_pointer (&auth->lines, g_variant_unref);
++  g_weak_ref_clear (&auth->target);
++  g_object_unref (auth->cancel);
++  g_object_unref (auth->bus);
++  g_object_unref (auth->modem);
++  g_free (auth->owner);
++}
++
++static inline void
++line_authority_release (gpointer data)
++{
++  g_rc_box_release_full (data, line_authority_destroy);
++}
++
++static inline void
++line_authority_close (LineAuthority *auth)
++{
++  if (auth->closed)
++    return;
++  auth->closed = TRUE;
++  auth->revision++;
++  g_cancellable_cancel (auth->cancel);
++  g_dbus_connection_signal_unsubscribe (auth->bus, auth->changed);
++  g_dbus_connection_signal_unsubscribe (auth->bus, auth->owner_changed);
++  g_clear_pointer (&auth->lines, g_variant_unref);
++}
++
++static inline void
++line_authority_free (gpointer data)
++{
++  line_authority_close (data);
++  line_authority_release (data);
++}
++
++static inline void line_authority_read (LineAuthority *auth,
++                                        void (*checked) (gboolean, gpointer),
++                                        gpointer data);
++
++static inline void
++line_authority_done (LineRequest *read, gboolean valid)
++{
++  LineAuthority *auth = read->authority;
++  g_autoptr (GObject) target = g_weak_ref_get (&auth->target);
++  gboolean current = target && line_authority_live (auth, auth->modem) &&
++                     read->revision == auth->revision;
++  gboolean changed = FALSE;
++
++  if (!read->checked)
++    auth->pending = FALSE;
++  if (current) {
++    changed = valid ? !auth->lines || !g_variant_equal (auth->lines, read->lines) : !!auth->lines;
++    g_clear_pointer (&auth->lines, g_variant_unref);
++    if (valid)
++      auth->lines = g_steal_pointer (&read->lines);
++    if (changed || !read->checked)
++      auth->notify (target);
++  } else if (!read->checked && target && !auth->closed && read->revision != auth->revision) {
++    /* Coalesce a burst of Changed signals into one follow-up read. */
++    line_authority_read (auth, NULL, NULL);
++  }
++  if (read->checked)
++    read->checked (current && valid && !auth->closed && read->revision == auth->revision,
++                   read->data);
++  g_clear_pointer (&read->lines, g_variant_unref);
++  line_authority_release (auth);
++  g_free (read);
++}
++
++static inline void
++line_owner_reply (GObject *object, GAsyncResult *result, gpointer data)
++{
++  LineRequest *read = data;
++  g_autoptr (GVariant) body = g_dbus_connection_call_finish (G_DBUS_CONNECTION (object), result,
++                                                             NULL);
++  const char *owner = NULL;
++
++  if (body)
++    g_variant_get (body, "(&s)", &owner);
++  line_authority_done (read, !g_strcmp0 (owner, read->authority->owner));
++}
++
++static inline void
++line_snapshot_reply (GObject *object, GAsyncResult *result, gpointer data)
++{
++  LineRequest *read = data;
++  LineAuthority *auth = read->authority;
++  g_autoptr (GDBusMessage) reply =
++    g_dbus_connection_send_message_with_reply_finish (G_DBUS_CONNECTION (object), result, NULL);
++
++  if (reply && !auth->closed && read->revision == auth->revision &&
++      g_dbus_message_get_message_type (reply) == G_DBUS_MESSAGE_TYPE_METHOD_RETURN &&
++      !g_strcmp0 (g_dbus_message_get_sender (reply), auth->owner))
++    read->lines = line_snapshot (g_dbus_message_get_body (reply));
++  if (!read->lines) {
++    line_authority_done (read, FALSE);
++    return;
++  }
++  g_dbus_connection_call (auth->bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
++                          "org.freedesktop.DBus", "GetNameOwner",
++                          g_variant_new ("(s)", LINE_MM_NAME),
++                          G_VARIANT_TYPE ("(s)"), G_DBUS_CALL_FLAGS_NO_AUTO_START,
++                          1000, auth->cancel, line_owner_reply, read);
++}
++
++static inline void
++line_authority_read (LineAuthority *auth, void (*checked) (gboolean, gpointer), gpointer data)
++{
++  g_autoptr (GDBusMessage) request = NULL;
++  LineRequest *read;
++
++  if (!auth || !line_authority_live (auth, auth->modem) || auth->pending) {
++    if (checked)
++      checked (FALSE, data);
++    return;
++  }
++  read = g_new0 (LineRequest, 1);
++  read->authority = g_rc_box_acquire (auth);
++  read->revision = auth->revision;
++  read->checked = checked;
++  read->data = data;
++  if (!checked)
++    auth->pending = TRUE;
++  request = g_dbus_message_new_method_call (auth->owner, LINE_MM_ROOT, LINE_AUTH_IFACE,
++                                            "GetMobileLines");
++  g_dbus_message_set_flags (request, G_DBUS_MESSAGE_FLAGS_NO_AUTO_START);
++  g_dbus_connection_send_message_with_reply (auth->bus, request, G_DBUS_SEND_MESSAGE_FLAGS_NONE,
++                                             1000, NULL, auth->cancel, line_snapshot_reply, read);
++}
++
++static inline void
++line_authority_event (GDBusConnection *bus, const char *sender, const char *path,
++                      const char *interface, const char *member, GVariant *args, gpointer data)
++{
++  LineAuthority *auth = data;
++  g_autoptr (GObject) target = g_weak_ref_get (&auth->target);
++
++  if (!target || auth->closed)
++    return;
++  if (!g_strcmp0 (member, "NameOwnerChanged")) {
++    line_authority_close (auth);
++  } else {
++    auth->revision++;
++    g_clear_pointer (&auth->lines, g_variant_unref);
++    line_authority_read (auth, NULL, NULL);
++  }
++  auth->notify (target);
++}
++
++static inline LineAuthority *
++line_authority_new (GObject *target, GDBusProxy *modem, void (*notify) (GObject *))
++{
++  g_autofree char *owner = g_dbus_proxy_get_name_owner (modem);
++  LineAuthority *auth;
++
++  if (!owner || !g_dbus_is_unique_name (owner))
++    return NULL;
++  auth = g_rc_box_new0 (LineAuthority);
++  auth->owner = g_steal_pointer (&owner);
++  auth->modem = g_object_ref (modem);
++  auth->bus = g_object_ref (g_dbus_proxy_get_connection (modem));
++  auth->notify = notify;
++  auth->cancel = g_cancellable_new ();
++  g_weak_ref_init (&auth->target, target);
++  auth->owner_changed = g_dbus_connection_signal_subscribe (auth->bus,
++                                                            "org.freedesktop.DBus",
++                                                            "org.freedesktop.DBus",
++                                                            "NameOwnerChanged",
++                                                            "/org/freedesktop/DBus", LINE_MM_NAME,
++                                                            G_DBUS_SIGNAL_FLAGS_NONE,
++                                                            line_authority_event,
++                                                            g_rc_box_acquire (auth),
++                                                            line_authority_release);
++  auth->changed = g_dbus_connection_signal_subscribe (auth->bus, auth->owner,
++                                                      LINE_AUTH_IFACE, "Changed", LINE_MM_ROOT,
++                                                      NULL, G_DBUS_SIGNAL_FLAGS_NONE,
++                                                      line_authority_event, g_rc_box_acquire (auth),
++                                                      line_authority_release);
++  line_authority_read (auth, NULL, NULL);
++  return auth;
++}
+diff --git a/plugins/line-choice-quick-setting/phosh-plugin-line-choice-quick-setting.c b/plugins/line-choice-quick-setting/phosh-plugin-line-choice-quick-setting.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..b80c874061f7cd117ee663ec9bfd824ff0111f18
+--- /dev/null
++++ b/plugins/line-choice-quick-setting/phosh-plugin-line-choice-quick-setting.c
+@@ -0,0 +1,39 @@
++/*
++ * Copyright (C) 2024 The Phosh Developers
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * Author: Guido Günther <agx@sigxcpu.org>
++ */
++
++#include "line-choice-quick-setting.h"
++#include "phosh-plugin.h"
++
++
++char **g_io_phosh_plugin_line_choice_quick_setting_query (void);
++
++
++void
++g_io_module_load (GIOModule *module)
++{
++  g_type_module_use (G_TYPE_MODULE (module));
++
++  g_io_extension_point_implement (PHOSH_PLUGIN_EXTENSION_POINT_QUICK_SETTING_WIDGET,
++                                  PHOSH_TYPE_LINE_CHOICE_QUICK_SETTING,
++                                  PLUGIN_NAME,
++                                  10);
++}
++
++void
++g_io_module_unload (GIOModule *module)
++{
++}
++
++
++char **
++g_io_phosh_plugin_line_choice_quick_setting_query (void)
++{
++  char *extension_points[] = {PHOSH_PLUGIN_EXTENSION_POINT_QUICK_SETTING_WIDGET, NULL};
++
++  return g_strdupv (extension_points);
++}
+diff --git a/plugins/line-choice-quick-setting/phosh-plugin-line-choice-quick-setting.gresources.xml b/plugins/line-choice-quick-setting/phosh-plugin-line-choice-quick-setting.gresources.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..5bd4b8701bd89fd2d361c1598c619c2a17542ab2
+--- /dev/null
++++ b/plugins/line-choice-quick-setting/phosh-plugin-line-choice-quick-setting.gresources.xml
+@@ -0,0 +1,6 @@
++<?xml version="1.0" encoding="utf-8"?>
++<gresources>
++  <gresource prefix="/mobi/phosh/plugins/line-choice-quick-setting/">
++    <file preprocess="xml-stripblanks">qs.ui</file>
++  </gresource>
++</gresources>
+diff --git a/plugins/line-choice-quick-setting/qs.ui b/plugins/line-choice-quick-setting/qs.ui
+new file mode 100644
+index 0000000000000000000000000000000000000000..cccbcc37e75ef2e2f3f4492ac15abcf4f4446b6c
+--- /dev/null
++++ b/plugins/line-choice-quick-setting/qs.ui
+@@ -0,0 +1,74 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<interface>
++  <requires lib="gtk+" version="3.24"/>
++  <template class="PhoshLineChoiceQuickSetting" parent="PhoshQuickSetting">
++    <property name="status-icon">info</property>
++    <property name="status-page">status_page</property>
++    <signal name="clicked" handler="on_clicked" object="PhoshLineChoiceQuickSetting" swapped="yes"/>
++  </template>
++  <object class="PhoshStatusIcon" id="info">
++    <property name="visible">1</property>
++    <property name="icon-name">phone-symbolic</property>
++    <property name="info" translatable="yes" comments="Quick setting for separate call and text message defaults">SIM Preferences</property>
++  </object>
++  <object class="PhoshStatusPage" id="status_page">
++    <property name="visible">1</property>
++    <property name="title" translatable="yes" comments="Title for the two groups of SIM choices">Default SIM</property>
++    <property name="content">content</property>
++  </object>
++  <object class="GtkBox" id="content">
++    <property name="visible">1</property>
++    <property name="hexpand">1</property>
++    <property name="orientation">vertical</property>
++    <property name="spacing">6</property>
++    <child>
++      <object class="GtkLabel" id="notice">
++        <property name="wrap">1</property>
++        <property name="wrap-mode">word-char</property>
++        <property name="xalign">0</property>
++      </object>
++    </child>
++    <child>
++      <object class="GtkLabel" id="calls_label">
++        <property name="visible">1</property>
++        <property name="label" translatable="yes" comments="Heading for the default outgoing calling line">Calls</property>
++        <property name="ellipsize">end</property>
++        <property name="xalign">0</property>
++        <style>
++          <class name="heading"/>
++        </style>
++      </object>
++    </child>
++    <child>
++      <object class="GtkListBox" id="calls">
++        <property name="visible">1</property>
++        <property name="selection-mode">none</property>
++        <signal name="row-activated" handler="on_row_activated"/>
++        <style>
++          <class name="content"/>
++        </style>
++      </object>
++    </child>
++    <child>
++      <object class="GtkLabel" id="texts_label">
++        <property name="visible">1</property>
++        <property name="label" translatable="yes" comments="Heading for the default outgoing text message line">SMS</property>
++        <property name="ellipsize">end</property>
++        <property name="xalign">0</property>
++        <style>
++          <class name="heading"/>
++        </style>
++      </object>
++    </child>
++    <child>
++      <object class="GtkListBox" id="texts">
++        <property name="visible">1</property>
++        <property name="selection-mode">none</property>
++        <signal name="row-activated" handler="on_row_activated"/>
++        <style>
++          <class name="content"/>
++        </style>
++      </object>
++    </child>
++  </object>
++</interface>
+diff --git a/plugins/meson.build b/plugins/meson.build
+index 546ba89838a2f03607c09e66382e1576800f9fce..ce8b00462ee59b006de5d631384b1a563b9ebd4e 100644
+--- a/plugins/meson.build
++++ b/plugins/meson.build
+@@ -70,6 +70,7 @@ lockscreen_plugins = [
+ quick_setting_plugins = [
+   'caffeine-quick-setting',
+   'dark-mode-quick-setting',
++  'line-choice-quick-setting',
+   'location-quick-setting',
+   'mobile-data-quick-setting',
+   'night-light-quick-setting',
+diff --git a/po/POTFILES.in b/po/POTFILES.in
+index 37f9659008c20a359b823ca479452989457f98f4..c46d0ce2e9b84eebbb73f09cba24c269e8c3ad46 100644
+--- a/po/POTFILES.in
++++ b/po/POTFILES.in
+@@ -8,6 +8,7 @@ plugins/camera-status-icon/camera-status-icon.desktop.in.in
+ plugins/dark-mode-quick-setting/dark-mode-quick-setting.desktop.in.in
+ plugins/emergency-info/emergency-info.desktop.in.in
+ plugins/launcher-box/launcher-box.desktop.in.in
++plugins/line-choice-quick-setting/line-choice-quick-setting.desktop.in.in
+ plugins/load-meter-status-icon/load-meter-status-icon.desktop.in.in
+ plugins/location-quick-setting/location-quick-setting.desktop.in.in
+ plugins/media-players/media-players.desktop.in.in
+@@ -131,6 +132,9 @@ plugins/emergency-info/prefs/emergency-info-prefs.ui
+ plugins/emergency-info/prefs/emergency-info-prefs-row.c
+ plugins/emergency-info/prefs/emergency-info-prefs-row.ui
+ plugins/launcher-box/launcher-box.ui
++plugins/line-choice-quick-setting/line-choice-quick-setting.c
++plugins/line-choice-quick-setting/line-choices.c
++plugins/line-choice-quick-setting/qs.ui
+ plugins/location-quick-setting/accuracy-row.c
+ plugins/location-quick-setting/location-quick-setting.c
+ plugins/location-quick-setting/qs.ui
+diff --git a/src/phosh-exported-symbols.txt.in b/src/phosh-exported-symbols.txt.in
+index d6576ebaa50d13e377d013bac5e2cc73a9252a83..0706b9c8c6057c6bef800deef09d1d74e97f07d9 100644
+--- a/src/phosh-exported-symbols.txt.in
++++ b/src/phosh-exported-symbols.txt.in
+@@ -65,6 +65,9 @@
+    phosh_wifi_manager_set_enabled;
+    phosh_wifi_manager_set_hotspot_master;
+
++   # Mobile line preferences read the existing ModemManager cache
++   phosh_wwan_mm_dup_line_modems;
++
+    # Mobile Data wants WWan Manager
+    phosh_shell_get_wwan;
+    phosh_wwan_has_data;
+diff --git a/src/wwan/phosh-wwan-mm.c b/src/wwan/phosh-wwan-mm.c
+index 9672e884a1998f0cbc46c7b408ee44cb68ed5258..a347f74603cecde92768445c0963b6de3b16d6db 100644
+--- a/src/wwan/phosh-wwan-mm.c
++++ b/src/wwan/phosh-wwan-mm.c
+@@ -1386,3 +1386,53 @@ phosh_wwan_mm_get_line (PhoshWWanMM *self,
+
+   return PHOSH_WWAN_MM_EXTRA_STATE_MEASURED;
+ }
++
++
++/**
++ * phosh_wwan_mm_dup_line_modems:
++ * @provider: (nullable): A WWAN provider
++ *
++ * Copy references to the modem interfaces currently tracked by the provider.
++ * Their order is for display only. Callers must check the current set again
++ * after asynchronous operations, even when object paths have not changed.
++ *
++ * Returns: (transfer full) (element-type GDBusProxy) (nullable): The current
++ *   interfaces, or %NULL for providers without a ModemManager cache
++ */
++GPtrArray *
++phosh_wwan_mm_dup_line_modems (PhoshWWan *provider)
++{
++  g_autofree char *owner = NULL;
++  PhoshWWanMM *self;
++  GPtrArray *modems;
++
++  if (!PHOSH_IS_WWAN_MM (provider))
++    return NULL;
++
++  self = PHOSH_WWAN_MM (provider);
++  modems = g_ptr_array_new_with_free_func (g_object_unref);
++  if (!self->manager || !self->object || !self->extra_modems)
++    return modems;
++
++  owner =
++    g_dbus_object_manager_client_get_name_owner (G_DBUS_OBJECT_MANAGER_CLIENT (self->manager));
++  if (!owner)
++    return modems;
++
++  for (guint i = 0; i <= self->extra_modems->len; i++) {
++    MMObject *object = i ? g_ptr_array_index (self->extra_modems, i - 1) : self->object;
++    GDBusProxy *modem = G_DBUS_PROXY (mm_object_peek_modem (object));
++    g_autofree char *modem_owner = NULL;
++
++    if (modem)
++      modem_owner = g_dbus_proxy_get_name_owner (modem);
++    if (g_strcmp0 (owner, modem_owner)) {
++      g_ptr_array_set_size (modems, 0);
++      break;
++    }
++
++    g_ptr_array_add (modems, g_object_ref (modem));
++  }
++
++  return modems;
++}
+diff --git a/src/wwan/phosh-wwan-mm.h b/src/wwan/phosh-wwan-mm.h
+index da00e560e433bc5ceb342a985ab194270955e800..acfa7769ff1d0c13eed6878c75a4d64de07ee508 100644
+--- a/src/wwan/phosh-wwan-mm.h
++++ b/src/wwan/phosh-wwan-mm.h
+@@ -59,4 +59,6 @@ PhoshWWanMMExtraState phosh_wwan_mm_get_line           (PhoshWWanMM *self,
+                                                         const char **operator_name,
+                                                         gboolean    *roaming);
+
++GPtrArray *phosh_wwan_mm_dup_line_modems (PhoshWWan *provider);
++
+ G_END_DECLS
+diff --git a/tests/line-choice/meson.build b/tests/line-choice/meson.build
+new file mode 100644
+index 0000000000000000000000000000000000000000..9f5f97c78690df50d0340eb0996dcaac3e579172
+--- /dev/null
++++ b/tests/line-choice/meson.build
+@@ -0,0 +1 @@
++line_choice_schemas = gnome.compile_schemas()
+diff --git a/tests/line-choice/org.gnome.Calls.MobileLines.gschema.xml b/tests/line-choice/org.gnome.Calls.MobileLines.gschema.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..333c436d22b8a7a34a0efe5e8f43ab31ef43762e
+--- /dev/null
++++ b/tests/line-choice/org.gnome.Calls.MobileLines.gschema.xml
+@@ -0,0 +1,12 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<schemalist>
++  <!-- Isolated test data only. Production uses the installed Calls schema. -->
++  <schema id="org.gnome.Calls.MobileLines" path="/org/gnome/Calls/mobile-lines/">
++    <key name="voice-default" type="s"><default>'ask'</default></key>
++    <key name="sms-default" type="s"><default>'ask'</default></key>
++    <key name="sim1-name" type="s"><default>''</default></key>
++    <key name="sim2-name" type="s"><default>''</default></key>
++    <key name="sim1-color" type="u"><range min="0" max="6"/><default>0</default></key>
++    <key name="sim2-color" type="u"><range min="0" max="6"/><default>0</default></key>
++  </schema>
++</schemalist>
+diff --git a/tests/meson.build b/tests/meson.build
+index dea27d7f97ea41c2908ce83076989971ba29dcbc..b9d3dde57a9a7e3e9eec1598cd72bf829a83d26d 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -472,3 +472,33 @@ foreach pyfile : pyfiles
+   endif
+
+ endforeach
++
++if get_option('quick-setting-plugins')
++  subdir('line-choice')
++  t = executable(
++    'test-line-choice',
++    'test-line-choice.c',
++    '../plugins/line-choice-quick-setting/line-choice-quick-setting.c',
++    '../plugins/line-choice-quick-setting/line-choices.c',
++    line_choice_quick_setting_resources,
++    c_args: test_cflags,
++    pie: true,
++    link_args: test_link_args + [
++      '-Wl,--wrap=phosh_shell_get_default',
++      '-Wl,--wrap=phosh_shell_get_locked',
++      '-Wl,--wrap=phosh_shell_get_wwan',
++    ],
++    dependencies: [phosh_static_lib_dep, testlib_dep, plugin_dep],
++  )
++  test(
++    'line-choice',
++    t,
++    env: test_env_unit,
++    depends: [
++      compiled_schemas,
++      line_choice_schemas,
++      phosh_line_choice_quick_setting_plugin,
++    ],
++    suite: ['unit'],
++  )
++endif
+diff --git a/tests/test-line-choice.c b/tests/test-line-choice.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..0c52c60f20898e705933bf3f65b8347d485e20a6
+--- /dev/null
++++ b/tests/test-line-choice.c
+@@ -0,0 +1,632 @@
++/*
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#include <libmm-glib.h>
++#include "line-choice-quick-setting/line-choice-quick-setting.h"
++#include "line-choice-quick-setting/line-choices.h"
++#include "line-choice-quick-setting/mobile-line-authority.h"
++#include "plugin-shell.h"
++#include "quick-setting-selection-row.h"
++#include "quick-settings-box.h"
++#include "wwan/phosh-wwan-mm.h"
++
++static PhoshWWan *provider;
++static GObject *shell;
++static gboolean locked;
++
++PhoshShell *__wrap_phosh_shell_get_default (void);
++gboolean    __wrap_phosh_shell_get_locked (PhoshShell *self);
++PhoshWWan * __wrap_phosh_shell_get_wwan (PhoshShell *self);
++
++
++PhoshShell *
++__wrap_phosh_shell_get_default (void)
++{
++  return (PhoshShell *) shell;
++}
++
++
++gboolean
++__wrap_phosh_shell_get_locked (PhoshShell *self)
++{
++  return locked;
++}
++
++
++PhoshWWan *
++__wrap_phosh_shell_get_wwan (PhoshShell *self)
++{
++  return provider;
++}
++
++
++static const char * const paths[] = { MM_DBUS_MODEM_PREFIX "/Z", MM_DBUS_MODEM_PREFIX "/A" };
++static const char * const sims[] = { LINE_MM_ROOT "/SIM/Blue", LINE_MM_ROOT "/SIM/Green" };
++static const char authority_xml[] =
++  "<node><interface name='" LINE_AUTH_IFACE "'>"
++  "<method name='GetMobileLines'>"
++  "<arg type='u' direction='out'/><arg type='a{o(outu)}' direction='out'/>"
++  "</method><signal name='Changed'/></interface></node>";
++
++typedef struct {
++  GDBusConnection          *bus;
++  GDBusObjectManagerServer *server;
++  GDBusMethodInvocation    *held;
++  GSettings  *settings;
++  GtkWidget  *tile;
++  GtkListBox *calls;
++  GtkListBox *texts;
++  guint       owner;
++  guint       registration;
++  guint       requests;
++  guint64     generation[2];
++  guint       capabilities[2];
++  gboolean    pause;
++  gboolean    acquired;
++} Fixture;
++
++
++static void
++reply (Fixture *f, GDBusMethodInvocation *call)
++{
++  GVariantBuilder lines;
++
++  g_variant_builder_init (&lines, G_VARIANT_TYPE ("a{o(outu)}"));
++  for (guint i = 0; i < G_N_ELEMENTS (paths); i++) {
++    if (f->generation[i])
++      g_variant_builder_add (&lines, "{o(outu)}", paths[i], sims[i], i + 1,
++                             f->generation[i], f->capabilities[i]);
++  }
++  g_dbus_method_invocation_return_value (call, g_variant_new ("(ua{o(outu)})", 1u, &lines));
++}
++
++
++static void
++on_method (GDBusConnection       *connection,
++           const char            *sender,
++           const char            *path,
++           const char            *interface,
++           const char            *method,
++           GVariant              *parameters,
++           GDBusMethodInvocation *call,
++           gpointer               data)
++{
++  Fixture *f = data;
++
++  g_assert_cmpstr (method, ==, "GetMobileLines");
++  f->requests++;
++  if (f->pause) {
++    g_assert_null (f->held);
++    f->held = call;
++  } else {
++    reply (f, call);
++  }
++}
++
++
++static void
++acquired (GDBusConnection *bus, const char *name, gpointer data)
++{
++  Fixture *f = data;
++
++  f->acquired = TRUE;
++}
++
++
++static void
++add_modem (Fixture *f, guint index)
++{
++  g_autoptr (MmGdbusObjectSkeleton) object = mm_gdbus_object_skeleton_new (paths[index]);
++  MmGdbusModem *modem = mm_gdbus_modem_skeleton_new ();
++  MmGdbusModem3gpp *network = mm_gdbus_modem3gpp_skeleton_new ();
++
++  f->generation[index]++;
++  f->capabilities[index] = LINE_VOICE | LINE_SMS;
++  mm_gdbus_modem_set_primary_sim_slot (modem, index + 1);
++  mm_gdbus_modem_set_sim (modem, sims[index]);
++  mm_gdbus_modem_set_sim_slots (modem, (const char *[]) { sims[0], sims[1], NULL });
++  mm_gdbus_modem_set_unlock_required (modem, MM_MODEM_LOCK_NONE);
++  mm_gdbus_modem_set_state (modem, MM_MODEM_STATE_REGISTERED);
++  mm_gdbus_modem3gpp_set_registration_state (network, index ?
++                                             MM_MODEM_3GPP_REGISTRATION_STATE_ROAMING :
++                                             MM_MODEM_3GPP_REGISTRATION_STATE_HOME);
++  mm_gdbus_object_skeleton_set_modem (object, modem);
++  mm_gdbus_object_skeleton_set_modem3gpp (object, network);
++  g_dbus_object_manager_server_export (f->server, G_DBUS_OBJECT_SKELETON (object));
++  g_object_unref (modem);
++  g_object_unref (network);
++}
++
++
++static GtkListBox *
++get_list (Fixture *f, const char *name)
++{
++  return GTK_LIST_BOX (gtk_widget_get_template_child (f->tile,
++                                                      PHOSH_TYPE_LINE_CHOICE_QUICK_SETTING, name));
++}
++
++
++static void
++setup (Fixture *f)
++{
++  static const GDBusInterfaceVTable vtable = { .method_call = on_method };
++  g_autoptr (GError) error = NULL;
++  g_autoptr (GDBusNodeInfo) node = g_dbus_node_info_new_for_xml (authority_xml, &error);
++
++  g_assert_no_error (error);
++  g_assert_nonnull (g_getenv ("DBUS_SYSTEM_BUS_ADDRESS"));
++  g_assert_cmpstr (g_getenv ("DBUS_SYSTEM_BUS_ADDRESS"), ==, g_getenv ("DBUS_SESSION_BUS_ADDRESS"));
++  g_setenv ("GSETTINGS_SCHEMA_DIR", TEST_BUILD_DIR "/tests/line-choice", TRUE);
++  gtk_init (NULL, NULL);
++  hdy_init ();
++
++  shell = g_object_new (G_TYPE_OBJECT, NULL);
++  f->settings = g_settings_new ("org.gnome.Calls.MobileLines");
++  f->bus = g_bus_get_sync (G_BUS_TYPE_SYSTEM, NULL, &error);
++  g_assert_no_error (error);
++  f->registration = g_dbus_connection_register_object (f->bus, MM_DBUS_PATH, node->interfaces[0],
++                                                       &vtable, f, NULL, &error);
++  g_assert_no_error (error);
++  f->server = g_dbus_object_manager_server_new (MM_DBUS_PATH);
++  g_dbus_object_manager_server_set_connection (f->server, f->bus);
++  f->owner = g_bus_own_name_on_connection (f->bus, MM_DBUS_SERVICE, G_BUS_NAME_OWNER_FLAGS_NONE,
++                                           acquired, NULL, f, NULL);
++  while (!f->acquired)
++    g_main_context_iteration (NULL, TRUE);
++
++  provider = PHOSH_WWAN (phosh_wwan_mm_new ());
++  f->tile = g_object_new (PHOSH_TYPE_LINE_CHOICE_QUICK_SETTING, NULL);
++  g_object_ref_sink (f->tile);
++  f->calls = get_list (f, "calls");
++  f->texts = get_list (f, "texts");
++  phosh_quick_setting_set_can_show_status (PHOSH_QUICK_SETTING (f->tile), TRUE);
++  phosh_quick_setting_set_showing_status (PHOSH_QUICK_SETTING (f->tile), TRUE);
++}
++
++
++static void
++teardown (Fixture *f)
++{
++  gtk_widget_destroy (f->tile);
++  g_assert_finalize_object (f->tile);
++  g_clear_object (&provider);
++  g_clear_object (&shell);
++  g_bus_unown_name (f->owner);
++  g_dbus_connection_unregister_object (f->bus, f->registration);
++  g_dbus_object_manager_server_set_connection (f->server, NULL);
++  g_clear_object (&f->server);
++  g_clear_object (&f->bus);
++  g_clear_object (&f->settings);
++}
++
++
++/* The parent imposes a timeout on each private-bus subprocess. */
++static void
++await_choices (GtkListBox *list, guint index)
++{
++  while (!gtk_widget_get_sensitive (GTK_WIDGET (list)) ||
++         !gtk_list_box_get_row_at_index (list, index))
++    g_main_context_iteration (NULL, TRUE);
++}
++
++
++static void
++activate (GtkListBox *list, guint index)
++{
++  GtkListBoxRow *row = gtk_list_box_get_row_at_index (list, index);
++
++  g_assert_nonnull (row);
++  g_signal_emit_by_name (list, "row-activated", row);
++}
++
++
++static gboolean
++selected (GtkListBox *list, guint index)
++{
++  GtkListBoxRow *row = gtk_list_box_get_row_at_index (list, index);
++
++  g_assert_true (PHOSH_IS_QUICK_SETTING_SELECTION_ROW (row));
++  return phosh_quick_setting_selection_row_get_selected (PHOSH_QUICK_SETTING_SELECTION_ROW (row));
++}
++
++
++/* Reconstruct the consumer contract independently of the plugin's model.
++ * Never print the stored token on failure. */
++static void
++assert_token (Fixture *f, const char *actual, guint line, guint service)
++{
++  g_autofree char *input = NULL;
++  g_autofree char *digest = NULL;
++  g_autofree char *expected = NULL;
++
++  input = g_strdup_printf ("mobile-line-v1|%s|%s|%s|%s|%u|%" G_GUINT64_FORMAT "|%u",
++                           g_dbus_connection_get_guid (f->bus),
++                           g_dbus_connection_get_unique_name (f->bus),
++                           paths[line], sims[line], line + 1, f->generation[line], service);
++  digest = g_compute_checksum_for_string (G_CHECKSUM_SHA256, input, -1);
++  expected = g_strconcat ("v1:", digest, NULL);
++  g_assert_true (g_str_equal (actual, expected));
++}
++
++
++static void
++test_choices (void)
++{
++  Fixture f = { 0 };
++  g_autofree char *voice = NULL;
++  g_autofree char *sms = NULL;
++  g_autofree char *unchanged = NULL;
++  guint requests;
++
++  if (!g_test_subprocess ()) {
++    g_test_trap_subprocess (NULL, 10 * G_TIME_SPAN_SECOND, G_TEST_SUBPROCESS_DEFAULT);
++    g_test_trap_assert_passed ();
++    return;
++  }
++
++  setup (&f);
++  g_assert_false (gtk_widget_get_sensitive (GTK_WIDGET (f.calls)));
++  g_assert_false (gtk_widget_get_sensitive (GTK_WIDGET (f.texts)));
++  g_assert_cmpuint (f.requests, ==, 0);
++
++  add_modem (&f, 1);
++  await_choices (f.calls, 1);
++  g_assert_null (gtk_list_box_get_row_at_index (f.calls, 2));
++  g_assert_true (selected (f.calls, 0));
++  activate (f.calls, 1);
++  await_choices (f.calls, 1);
++  g_assert_true (selected (f.calls, 1));
++  g_assert_true (selected (f.texts, 0));
++  voice = g_settings_get_string (f.settings, LINE_DEFAULT_VOICE);
++  assert_token (&f, voice, 1, LINE_VOICE);
++
++  add_modem (&f, 0);
++  await_choices (f.calls, 2);
++  g_assert_true (selected (f.calls, 2));
++  requests = f.requests;
++  activate (f.calls, 2);
++  g_assert_cmpuint (f.requests, ==, requests);
++  activate (f.texts, 1);
++  await_choices (f.texts, 2);
++  g_assert_true (selected (f.texts, 1));
++  sms = g_settings_get_string (f.settings, LINE_DEFAULT_SMS);
++  assert_token (&f, sms, 0, LINE_SMS);
++  g_assert_false (g_str_equal (voice, sms));
++  unchanged = g_settings_get_string (f.settings, LINE_DEFAULT_VOICE);
++  g_assert_true (g_str_equal (voice, unchanged));
++  activate (f.calls, 0);
++  await_choices (f.calls, 2);
++  g_assert_true (selected (f.calls, 0));
++  g_assert_true (selected (f.texts, 1));
++  teardown (&f);
++}
++
++
++static void
++changed (Fixture *f)
++{
++  g_autoptr (GError) error = NULL;
++  guint count = f->requests;
++
++  g_dbus_connection_emit_signal (f->bus, NULL, LINE_MM_ROOT, LINE_AUTH_IFACE, "Changed",
++                                 NULL, &error);
++  g_assert_no_error (error);
++  while (f->requests == count)
++    g_main_context_iteration (NULL, TRUE);
++}
++
++
++static void
++hold (Fixture *f, GtkListBox *list, guint index)
++{
++  f->pause = TRUE;
++  activate (list, index);
++  while (!f->held)
++    g_main_context_iteration (NULL, TRUE);
++  f->pause = FALSE;
++}
++
++
++static void
++assert_saved (Fixture *f, const char *key, const char *value)
++{
++  g_autofree char *saved = g_settings_get_string (f->settings, key);
++
++  g_assert_true (g_str_equal (saved, value));
++}
++
++
++static void
++test_revalidation (void)
++{
++  Fixture f = { 0 };
++  g_autoptr (GtkListBoxRow) old = NULL;
++  g_autofree char *saved = NULL;
++  guint count;
++
++  if (!g_test_subprocess ()) {
++    g_test_trap_subprocess (NULL, 10 * G_TIME_SPAN_SECOND, G_TEST_SUBPROCESS_DEFAULT);
++    g_test_trap_assert_passed ();
++    return;
++  }
++
++  setup (&f);
++  add_modem (&f, 0);
++  add_modem (&f, 1);
++  await_choices (f.calls, 2);
++
++  /* The owner can replace a card at the same path before Changed arrives. */
++  hold (&f, f.calls, 2);
++  f.generation[1]++;
++  reply (&f, g_steal_pointer (&f.held));
++  await_choices (f.calls, 2);
++  assert_saved (&f, LINE_DEFAULT_VOICE, LINE_ASK);
++
++  /* Another application wins over a pending choice. */
++  hold (&f, f.texts, 1);
++  g_assert_true (g_settings_set_string (f.settings, LINE_DEFAULT_SMS, "future-policy"));
++  reply (&f, g_steal_pointer (&f.held));
++  await_choices (f.texts, 2);
++  assert_saved (&f, LINE_DEFAULT_SMS, "future-policy");
++  for (guint i = 0; i <= 2; i++)
++    g_assert_false (selected (f.texts, i));
++
++  activate (f.calls, 1);
++  await_choices (f.calls, 2);
++  saved = g_settings_get_string (f.settings, LINE_DEFAULT_VOICE);
++  old = g_object_ref (gtk_list_box_get_row_at_index (f.calls, 1));
++
++  /* A signal invalidates stale rows and does not redirect their actions. */
++  f.generation[0]++;
++  changed (&f);
++  await_choices (f.calls, 2);
++  for (guint i = 0; i <= 2; i++)
++    g_assert_false (selected (f.calls, i));
++  count = f.requests;
++  g_signal_emit_by_name (f.calls, "row-activated", old);
++  g_assert_cmpuint (f.requests, ==, count);
++  assert_saved (&f, LINE_DEFAULT_VOICE, saved);
++
++  /* Removal followed by a new object at the same path also invalidates a
++   * pending selection, even if a late reply still reports its old epoch. */
++  hold (&f, f.texts, 2);
++  g_assert_true (g_dbus_object_manager_server_unexport (f.server, paths[1]));
++  while (gtk_list_box_get_row_at_index (f.texts, 2))
++    g_main_context_iteration (NULL, TRUE);
++  reply (&f, g_steal_pointer (&f.held));
++  add_modem (&f, 1);
++  await_choices (f.texts, 2);
++  assert_saved (&f, LINE_DEFAULT_SMS, "future-policy");
++
++  f.capabilities[0] = LINE_VOICE;
++  f.capabilities[1] = LINE_SMS;
++  changed (&f);
++  await_choices (f.calls, 1);
++  g_assert_null (gtk_list_box_get_row_at_index (f.calls, 2));
++  g_assert_null (gtk_list_box_get_row_at_index (f.texts, 2));
++  activate (f.texts, 1);
++  await_choices (f.texts, 1);
++  g_assert_true (selected (f.texts, 1));
++  assert_saved (&f, LINE_DEFAULT_VOICE, saved);
++
++  /* An unknown capability invalidates the whole map. A later valid
++   * notification recovers without closing the page. */
++  f.capabilities[1] = 4;
++  changed (&f);
++  g_assert_false (gtk_widget_get_sensitive (GTK_WIDGET (f.calls)));
++  f.capabilities[1] = LINE_SMS;
++  changed (&f);
++  await_choices (f.texts, 1);
++  g_assert_true (selected (f.texts, 1));
++  teardown (&f);
++}
++
++
++static void
++test_lock (void)
++{
++  Fixture f = { 0 };
++  GtkWidget *box;
++  GtkWidget *window;
++  GtkWidget *scroll;
++  GtkWidget *page;
++  GtkListBoxRow *row;
++  const char *name;
++  gint minimum;
++  guint count;
++
++  if (!g_test_subprocess ()) {
++    g_test_trap_subprocess (NULL, 10 * G_TIME_SPAN_SECOND, G_TEST_SUBPROCESS_DEFAULT);
++    g_test_trap_assert_passed ();
++    return;
++  }
++
++  setup (&f);
++  g_object_set (gtk_settings_get_default (), "gtk-font-name", "Sans 20",
++                "gtk-enable-animations", FALSE, NULL);
++  phosh_quick_setting_set_showing_status (PHOSH_QUICK_SETTING (f.tile), FALSE);
++  box = phosh_quick_settings_box_new (2, 6);
++  phosh_quick_settings_box_add (PHOSH_QUICK_SETTINGS_BOX (box), PHOSH_QUICK_SETTING (f.tile));
++  window = gtk_window_new (GTK_WINDOW_TOPLEVEL);
++  scroll = gtk_scrolled_window_new (NULL, NULL);
++  gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (scroll), GTK_POLICY_NEVER,
++                                  GTK_POLICY_AUTOMATIC);
++  gtk_container_add (GTK_CONTAINER (scroll), box);
++  gtk_container_add (GTK_CONTAINER (window), scroll);
++  gtk_window_set_default_size (GTK_WINDOW (window), 320, 480);
++  gtk_widget_show_all (window);
++  add_modem (&f, 0);
++  add_modem (&f, 1);
++  g_assert_true (g_settings_set_string (f.settings, "sim2-name", "Long Unbroken Label"));
++  g_signal_emit_by_name (f.tile, "clicked");
++  await_choices (f.calls, 2);
++  page = GTK_WIDGET (phosh_quick_setting_get_status_page (PHOSH_QUICK_SETTING (f.tile)));
++  gtk_widget_get_preferred_width (page, &minimum, NULL);
++  g_assert_cmpint (minimum, <=, 320);
++  row = gtk_list_box_get_row_at_index (f.calls, 2);
++  name = atk_object_get_name (gtk_widget_get_accessible (GTK_WIDGET (row)));
++  g_assert_nonnull (strstr (name, "Long Unbroken Label"));
++  g_assert_true (g_settings_set_string (f.settings, "sim2-name", "<invalid>"));
++  row = gtk_list_box_get_row_at_index (f.calls, 2);
++  name = atk_object_get_name (gtk_widget_get_accessible (GTK_WIDGET (row)));
++  g_assert_null (strstr (name, "invalid"));
++
++  hold (&f, f.calls, 1);
++  locked = TRUE;
++  phosh_quick_settings_box_set_can_show_status (PHOSH_QUICK_SETTINGS_BOX (box), FALSE);
++  g_assert_null (gtk_list_box_get_row_at_index (f.calls, 0));
++  g_assert_null (gtk_list_box_get_row_at_index (f.texts, 0));
++  count = f.requests;
++  g_signal_emit_by_name (f.tile, "clicked");
++  g_assert_cmpuint (f.requests, ==, count);
++  reply (&f, g_steal_pointer (&f.held));
++
++  locked = FALSE;
++  phosh_quick_settings_box_set_can_show_status (PHOSH_QUICK_SETTINGS_BOX (box), TRUE);
++  if (!phosh_quick_setting_get_showing_status (PHOSH_QUICK_SETTING (f.tile)))
++    g_signal_emit_by_name (f.tile, "clicked");
++  await_choices (f.calls, 2);
++  assert_saved (&f, LINE_DEFAULT_VOICE, LINE_ASK);
++
++  hold (&f, f.texts, 2);
++  gtk_widget_destroy (window);
++  reply (&f, g_steal_pointer (&f.held));
++  while (g_main_context_iteration (NULL, FALSE));
++  assert_saved (&f, LINE_DEFAULT_SMS, LINE_ASK);
++  teardown (&f);
++}
++
++
++static void
++test_unavailable (void)
++{
++  Fixture f = { 0 };
++
++  if (!g_test_subprocess ()) {
++    g_test_trap_subprocess (NULL, 10 * G_TIME_SPAN_SECOND, G_TEST_SUBPROCESS_DEFAULT);
++    g_test_trap_assert_passed ();
++    return;
++  }
++
++  setup (&f);
++  g_assert_null (phosh_line_choices_new (NULL));
++  add_modem (&f, 1);
++  await_choices (f.calls, 1);
++  f.capabilities[1] = LINE_SMS;
++  changed (&f);
++  await_choices (f.texts, 1);
++  g_assert_false (gtk_widget_get_sensitive (GTK_WIDGET (f.calls)));
++  hold (&f, f.texts, 1);
++  g_bus_unown_name (f.owner);
++  f.owner = 0;
++  while (gtk_list_box_get_row_at_index (f.texts, 1))
++    g_main_context_iteration (NULL, TRUE);
++  reply (&f, g_steal_pointer (&f.held));
++  g_assert_false (gtk_widget_get_sensitive (GTK_WIDGET (f.texts)));
++  assert_saved (&f, LINE_DEFAULT_SMS, LINE_ASK);
++
++  f.acquired = FALSE;
++  f.owner = g_bus_own_name_on_connection (f.bus, MM_DBUS_SERVICE, G_BUS_NAME_OWNER_FLAGS_NONE,
++                                          acquired, NULL, &f, NULL);
++  await_choices (f.texts, 1);
++  g_assert_true (selected (f.texts, 0));
++  teardown (&f);
++}
++
++
++static void
++test_no_schema (void)
++{
++  g_autoptr (PhoshWWan) radio = NULL;
++
++  if (!g_test_subprocess ()) {
++    g_test_trap_subprocess (NULL, 10 * G_TIME_SPAN_SECOND, G_TEST_SUBPROCESS_DEFAULT);
++    g_test_trap_assert_passed ();
++    return;
++  }
++
++  g_assert_nonnull (g_getenv ("DBUS_SYSTEM_BUS_ADDRESS"));
++  g_assert_cmpstr (g_getenv ("DBUS_SYSTEM_BUS_ADDRESS"), ==, g_getenv ("DBUS_SESSION_BUS_ADDRESS"));
++  g_setenv ("XDG_DATA_DIRS", TEST_BUILD_DIR "/data", TRUE);
++  g_setenv ("GSETTINGS_SCHEMA_DIR", TEST_BUILD_DIR "/data", TRUE);
++  radio = PHOSH_WWAN (phosh_wwan_mm_new ());
++  g_assert_null (phosh_line_choices_new (radio));
++}
++
++
++static void
++test_modem_properties (void)
++{
++  Fixture f = { 0 };
++  g_autoptr (GDBusObject) object = NULL;
++  g_autoptr (GDBusInterface) iface = NULL;
++  MmGdbusModem *modem;
++
++  if (!g_test_subprocess ()) {
++    g_test_trap_subprocess (NULL, 10 * G_TIME_SPAN_SECOND, G_TEST_SUBPROCESS_DEFAULT);
++    g_test_trap_assert_passed ();
++    return;
++  }
++
++  setup (&f);
++  add_modem (&f, 1);
++  await_choices (f.texts, 1);
++  object = g_dbus_object_manager_get_object (G_DBUS_OBJECT_MANAGER (f.server), paths[1]);
++  iface = g_dbus_object_get_interface (object, MM_DBUS_INTERFACE_MODEM);
++  modem = MM_GDBUS_MODEM (iface);
++  hold (&f, f.texts, 1);
++
++  /* The same SIM cannot occupy both slots and the primary slot must match. */
++  mm_gdbus_modem_set_sim_slots (modem, (const char *[]) { sims[1], sims[1], NULL });
++  g_dbus_interface_skeleton_flush (G_DBUS_INTERFACE_SKELETON (iface));
++  while (gtk_list_box_get_row_at_index (f.texts, 1))
++    g_main_context_iteration (NULL, TRUE);
++  reply (&f, g_steal_pointer (&f.held));
++  mm_gdbus_modem_set_sim_slots (modem, (const char *[]) { "/", sims[1], NULL });
++  g_dbus_interface_skeleton_flush (G_DBUS_INTERFACE_SKELETON (iface));
++  await_choices (f.texts, 1);
++  assert_saved (&f, LINE_DEFAULT_SMS, LINE_ASK);
++
++  mm_gdbus_modem_set_primary_sim_slot (modem, 1);
++  g_dbus_interface_skeleton_flush (G_DBUS_INTERFACE_SKELETON (iface));
++  while (gtk_list_box_get_row_at_index (f.calls, 1))
++    g_main_context_iteration (NULL, TRUE);
++  g_assert_false (gtk_widget_get_sensitive (GTK_WIDGET (f.calls)));
++  mm_gdbus_modem_set_primary_sim_slot (modem, 2);
++  g_dbus_interface_skeleton_flush (G_DBUS_INTERFACE_SKELETON (iface));
++  await_choices (f.calls, 1);
++  g_assert_true (selected (f.calls, 0));
++  teardown (&f);
++}
++
++
++int
++main (int argc, char **argv)
++{
++  g_autoptr (GTestDBus) bus = NULL;
++  int result;
++
++  g_test_init (&argc, &argv, NULL);
++  if (!g_test_subprocess ()) {
++    g_autofree char *display = g_strdup (g_getenv ("DISPLAY"));
++
++    bus = g_test_dbus_new (G_TEST_DBUS_NONE);
++    g_test_dbus_up (bus);
++    g_setenv ("DBUS_SYSTEM_BUS_ADDRESS", g_test_dbus_get_bus_address (bus), TRUE);
++    g_setenv ("DISPLAY", display, TRUE);
++  }
++
++  g_test_add_func ("/phosh/line-choice/defaults", test_choices);
++  g_test_add_func ("/phosh/line-choice/revalidation", test_revalidation);
++  g_test_add_func ("/phosh/line-choice/lock", test_lock);
++  g_test_add_func ("/phosh/line-choice/unavailable", test_unavailable);
++  g_test_add_func ("/phosh/line-choice/no-schema", test_no_schema);
++  g_test_add_func ("/phosh/line-choice/modem-properties", test_modem_properties);
++  result = g_test_run ();
++  if (bus)
++    g_test_dbus_down (bus);
++
++  return result;
++}

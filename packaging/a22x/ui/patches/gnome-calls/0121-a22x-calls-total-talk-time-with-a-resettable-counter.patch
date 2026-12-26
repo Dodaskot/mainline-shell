@@ -1,0 +1,257 @@
+From eb2e69622e421971c8148b28755a4d3c73c308f4 Mon Sep 17 00:00:00 2001
+From: Dodaskot <86083703+Dodaskot@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 06:24:01 +0100
+Subject: [PATCH] calls: total talk time with a resettable counter
+
+Sum the talk time of answered calls since the time stored in
+duration-counter-reset.
+---
+ data/org.gnome.Calls.gschema.xml |  6 +++
+ src/calls-call-duration.c        | 74 +++++++++++++++++++++++++++++++
+ src/calls-call-duration.h        | 29 ++++++++++++
+ src/meson.build                  |  1 +
+ tests/meson.build                |  1 +
+ tests/test-call-duration.c       | 76 ++++++++++++++++++++++++++++++++
+ 6 files changed, 187 insertions(+)
+ create mode 100644 src/calls-call-duration.c
+ create mode 100644 src/calls-call-duration.h
+ create mode 100644 tests/test-call-duration.c
+
+diff --git a/data/org.gnome.Calls.gschema.xml b/data/org.gnome.Calls.gschema.xml
+index ee7ac78..6f43e97 100644
+--- a/data/org.gnome.Calls.gschema.xml
++++ b/data/org.gnome.Calls.gschema.xml
+@@ -24,6 +24,12 @@
+       <summary>Speed dial numbers</summary>
+       <description>Maps the dial pad digits 2 to 9 to the telephone number that a long press on the digit dials. Short and emergency numbers are not accepted.</description>
+     </key>
++
++    <key name="duration-counter-reset" type="x">
++      <default>0</default>
++      <summary>When the call duration counter was reset</summary>
++      <description>Unix time in seconds. The call duration counter only counts calls answered at or after this time.</description>
++    </key>
+     <key name="country-code" type="s">
+       <default>''</default>
+       <summary>The country code as reported by the modem</summary>
+diff --git a/src/calls-call-duration.c b/src/calls-call-duration.c
+new file mode 100644
+index 0000000..fe6c070
+--- /dev/null
++++ b/src/calls-call-duration.c
+@@ -0,0 +1,74 @@
++/*
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#include "calls-call-duration.h"
++
++#define KEY "duration-counter-reset"
++
++
++/**
++ * calls_call_duration_total:
++ * @records: (element-type CallsCallRecord): the history
++ * @since_unix: only calls answered at or after this time (seconds)
++ * @kind: which direction to count
++ *
++ * Sums the talk time (end minus answer time) of answered calls. Calls that
++ * were not answered, that have no end yet or whose end precedes the answer
++ * time contribute nothing.
++ *
++ * Returns: seconds
++ */
++gint64
++calls_call_duration_total (GListModel *records, gint64 since_unix, CallsDurationKind kind)
++{
++  gint64 total = 0;
++
++  g_return_val_if_fail (G_IS_LIST_MODEL (records), 0);
++
++  for (guint i = 0, n = g_list_model_get_n_items (records); i < n; i++) {
++    g_autoptr (GObject) rec = g_list_model_get_item (records, i);
++    g_autoptr (GDateTime) answered = NULL;
++    g_autoptr (GDateTime) end = NULL;
++    gboolean inbound = FALSE;
++    gint64 a, e;
++
++    g_object_get (rec, "answered", &answered, "end", &end, "inbound", &inbound, NULL);
++    if (!answered || !end)
++      continue;
++    if ((kind == CALLS_DURATION_INBOUND && !inbound) ||
++        (kind == CALLS_DURATION_OUTBOUND && inbound))
++      continue;
++
++    a = g_date_time_to_unix (answered);
++    e = g_date_time_to_unix (end);
++    if (a < since_unix || e <= a)
++      continue;
++    total += e - a;
++  }
++  return total;
++}
++
++
++gint64
++calls_call_duration_get_reset (GSettings *settings)
++{
++  g_return_val_if_fail (G_IS_SETTINGS (settings), 0);
++  return g_settings_get_int64 (settings, KEY);
++}
++
++
++void
++calls_call_duration_reset (GSettings *settings, gint64 now_unix)
++{
++  g_return_if_fail (G_IS_SETTINGS (settings));
++  g_settings_set_int64 (settings, KEY, now_unix);
++}
++
++
++gint64
++calls_call_duration_total_since_reset (GListModel *records, GSettings *settings,
++                                       CallsDurationKind kind)
++{
++  return calls_call_duration_total (records, calls_call_duration_get_reset (settings), kind);
++}
+diff --git a/src/calls-call-duration.h b/src/calls-call-duration.h
+new file mode 100644
+index 0000000..4243af2
+--- /dev/null
++++ b/src/calls-call-duration.h
+@@ -0,0 +1,29 @@
++/*
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * Total talk time with a counter the user can reset, like the call
++ * duration counters of other phones.
++ */
++
++#pragma once
++
++#include <gio/gio.h>
++
++G_BEGIN_DECLS
++
++typedef enum {
++  CALLS_DURATION_ALL,
++  CALLS_DURATION_INBOUND,
++  CALLS_DURATION_OUTBOUND,
++} CallsDurationKind;
++
++gint64   calls_call_duration_total       (GListModel       *records,
++                                          gint64            since_unix,
++                                          CallsDurationKind kind);
++gint64   calls_call_duration_get_reset   (GSettings *settings);
++void     calls_call_duration_reset       (GSettings *settings, gint64 now_unix);
++gint64   calls_call_duration_total_since_reset (GListModel *records,
++                                                GSettings  *settings,
++                                                CallsDurationKind kind);
++
++G_END_DECLS
+diff --git a/src/meson.build b/src/meson.build
+index cc398be..9910aaa 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -93,6 +93,7 @@ calls_sources = files(
+   'calls-best-match.c',
+   'calls-call-record-row.c',
+   'calls-call-record.c',
++  'calls-call-duration.c',
+   'calls-call-selector-item.c',
+   'calls-call-window.c',
+   'calls-call.c',
+diff --git a/tests/meson.build b/tests/meson.build
+index b3a8bc6..c0afac7 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -114,6 +114,7 @@ tests = [
+     ['test-plugins.c', calls_sources],
+     {'extra_test_deps': [calls_plugins, plugins_test_depends]},
+   ],
++  ['call-duration', ['test-call-duration.c']],
+   ['post-dial', ['test-post-dial.c']],
+   ['ringer', ['mock-call.c', 'test-ringer.c'], {'extra_link_with': libfeedback}],
+   ['speed-dial', ['test-speed-dial.c']],
+diff --git a/tests/test-call-duration.c b/tests/test-call-duration.c
+new file mode 100644
+index 0000000..7e6d92d
+--- /dev/null
++++ b/tests/test-call-duration.c
+@@ -0,0 +1,76 @@
++/*
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#include "calls-call-duration.h"
++#include "calls-call-record.h"
++
++#include <glib.h>
++
++static GObject *
++rec (gint64 answered, gint64 end, gboolean inbound)
++{
++  g_autoptr (GDateTime) a = answered ? g_date_time_new_from_unix_utc (answered) : NULL;
++  g_autoptr (GDateTime) e = end ? g_date_time_new_from_unix_utc (end) : NULL;
++
++  return g_object_new (CALLS_TYPE_CALL_RECORD, "inbound", inbound,
++                       "answered", a, "end", e, NULL);
++}
++
++
++static GListStore *
++make_history (void)
++{
++  GListStore *s = g_list_store_new (CALLS_TYPE_CALL_RECORD);
++  GObject *r;
++
++  r = rec (1000, 1060, TRUE);  g_list_store_append (s, r); g_object_unref (r);   /* 60 in */
++  r = rec (2000, 2125, FALSE); g_list_store_append (s, r); g_object_unref (r);   /* 125 out */
++  r = rec (0, 3000, TRUE);     g_list_store_append (s, r); g_object_unref (r);   /* missed */
++  r = rec (4000, 0, FALSE);    g_list_store_append (s, r); g_object_unref (r);   /* no end */
++  r = rec (5000, 4990, TRUE);  g_list_store_append (s, r); g_object_unref (r);   /* clock jump */
++  r = rec (6000, 6010, FALSE); g_list_store_append (s, r); g_object_unref (r);   /* 10 out */
++  return s;
++}
++
++
++static void
++test_total (void)
++{
++  g_autoptr (GListStore) h = make_history ();
++
++  g_assert_cmpint (calls_call_duration_total (G_LIST_MODEL (h), 0, CALLS_DURATION_ALL), ==, 195);
++  g_assert_cmpint (calls_call_duration_total (G_LIST_MODEL (h), 0, CALLS_DURATION_INBOUND), ==, 60);
++  g_assert_cmpint (calls_call_duration_total (G_LIST_MODEL (h), 0, CALLS_DURATION_OUTBOUND), ==, 135);
++  /* after a reset only later calls count */
++  g_assert_cmpint (calls_call_duration_total (G_LIST_MODEL (h), 2001, CALLS_DURATION_ALL), ==, 10);
++  g_assert_cmpint (calls_call_duration_total (G_LIST_MODEL (h), 2000, CALLS_DURATION_ALL), ==, 135);
++  g_assert_cmpint (calls_call_duration_total (G_LIST_MODEL (h), 9999, CALLS_DURATION_ALL), ==, 0);
++}
++
++
++static void
++test_reset_setting (void)
++{
++  g_autoptr (GSettings) settings = g_settings_new ("org.gnome.Calls");
++  g_autoptr (GListStore) h = make_history ();
++
++  g_settings_reset (settings, "duration-counter-reset");
++  g_assert_cmpint (calls_call_duration_get_reset (settings), ==, 0);
++  g_assert_cmpint (calls_call_duration_total_since_reset (G_LIST_MODEL (h), settings, CALLS_DURATION_ALL), ==, 195);
++
++  calls_call_duration_reset (settings, 3000);
++  g_assert_cmpint (calls_call_duration_get_reset (settings), ==, 3000);
++  g_assert_cmpint (calls_call_duration_total_since_reset (G_LIST_MODEL (h), settings, CALLS_DURATION_ALL), ==, 10);
++  g_settings_reset (settings, "duration-counter-reset");
++}
++
++
++int
++main (int argc, char **argv)
++{
++  g_test_init (&argc, &argv, NULL);
++  g_test_add_func ("/Calls/CallDuration/total", test_total);
++  g_test_add_func ("/Calls/CallDuration/reset", test_reset_setting);
++  return g_test_run ();
++}

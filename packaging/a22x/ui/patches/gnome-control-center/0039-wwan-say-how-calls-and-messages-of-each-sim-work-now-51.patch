@@ -1,0 +1,1654 @@
+Show the state of each SIM in one place: calls and messages, why VoLTE is
+missing, when it is tried again, roaming, and the last notices of the
+network. All of it comes from GetLineStatus of the mobile service. Without
+that method the group stays hidden and nothing is guessed.
+Group: 3 (A22x, org.a22x.ModemAuthority1).
+---
+--- a/panels/wwan/cc-wwan-details-dialog.blp
++++ b/panels/wwan/cc-wwan-details-dialog.blp
+@@ -103,6 +103,75 @@
+         }
+       }
+ 
++      Adw.PreferencesGroup ims_group {
++        title: _("Calls over 4G (VoLTE)");
++        visible: false;
++
++        $CcListRow ims_voice {
++          title: _("Calls");
++
++          styles [
++            "property",
++          ]
++        }
++
++        $CcListRow ims_messages {
++          title: _("Messages");
++
++          styles [
++            "property",
++          ]
++        }
++
++        $CcListRow ims_video {
++          title: _("Video Calls");
++
++          styles [
++            "property",
++          ]
++        }
++
++        $CcListRow ims_changed {
++          title: _("Last Change");
++
++          styles [
++            "property",
++          ]
++        }
++
++        $CcListRow ims_attempt {
++          title: _("Last Try");
++
++          styles [
++            "property",
++          ]
++        }
++
++        Label ims_note {
++          visible: false;
++          wrap: true;
++          xalign: 0;
++          margin-top: 6;
++
++          styles [
++            "dim-label",
++          ]
++        }
++      }
++
++      Adw.PreferencesGroup events_group {
++        title: _("Network Notices");
++        visible: false;
++
++        ListBox events_list {
++          selection-mode: none;
++
++          styles [
++            "boxed-list",
++          ]
++        }
++      }
++
+       Adw.PreferencesGroup {
+         title: _("Device Details");
+ 
+--- a/panels/wwan/cc-wwan-details-dialog.c
++++ b/panels/wwan/cc-wwan-details-dialog.c
+@@ -34,7 +34,9 @@
+ 
+ #include "cc-list-row.h"
+ #include "cc-wwan-ims-read.h"
++#include "cc-wwan-line-state-text.h"
+ #include "cc-wwan-line-status.h"
++#include "cc-wwan-state-watch.h"
+ 
+ /**
+  * @short_description: Dialog to Show Device Details
+@@ -57,6 +59,16 @@
+     CcListRow *tech_actual;
+     CcListRow *ims_state;
+     GtkLabel *tech_note;
++    GtkWidget *ims_group;
++    CcListRow *ims_voice;
++    CcListRow *ims_messages;
++    CcListRow *ims_video;
++    CcListRow *ims_changed;
++    CcListRow *ims_attempt;
++    GtkLabel *ims_note;
++    GtkWidget *events_group;
++    GtkListBox *events_list;
++    CcWwanStateWatch *state_watch;
+ 
+     CcWwanDevice *device;
+     GCancellable *ims_cancel;
+@@ -116,6 +128,7 @@
+ {
+     CcWwanStatusInput in = { 0 };
+     CcWwanStatusRows rows;
++    const CcWwanLineState *line = cc_wwan_state_watch_get (self->state_watch);
+     CcWwanState state = cc_wwan_device_get_network_state (self->device);
+     MMModemMode preferred;
+ 
+@@ -123,6 +136,11 @@
+     in.registered = state == CC_WWAN_REGISTRATION_STATE_REGISTERED || state == CC_WWAN_REGISTRATION_STATE_ROAMING;
+     in.access_known = cc_wwan_device_get_access (self->device, &in.access);
+     in.data_elsewhere = !!g_object_get_data (G_OBJECT (self->device), "cc-wwan-data-elsewhere");
++    if (line) {
++        in.chosen_known = line->selected_known;
++        in.chosen = line->selected;
++        in.allowed_unconfirmed = line->allowed_known && !line->confirmed;
++    }
+     cc_wwan_status_build (&in, &rows);
+     gtk_widget_set_visible (GTK_WIDGET (self->tech_chosen), !!rows.chosen);
+     if (rows.chosen)
+@@ -136,10 +154,63 @@
+ }
+ 
+ static void
++details_time (CcListRow *row, guint64 at_ms, guint64 now_ms)
++{
++    g_autofree char *text = cc_wwan_since_text (at_ms, now_ms);
++
++    gtk_widget_set_visible (GTK_WIDGET (row), !!text);
++    if (text)
++        cc_list_row_set_secondary_label (row, text);
++}
++
++static void
++details_state_changed (const CcWwanLineState *state, gpointer data)
++{
++    CcWwanDetailsDialog *self = data;
++    guint64 now = cc_wwan_boottime_ms ();
++    guint shown = 0;
++
++    cc_wwan_details_update_tech (self);
++    gtk_widget_set_visible (self->ims_group, !!state);
++    gtk_list_box_remove_all (self->events_list);
++    if (state) {
++        g_autofree char *note = cc_wwan_calls_text (state, now);
++
++        cc_list_row_set_secondary_label (self->ims_state, cc_wwan_registration_text (state));
++        cc_list_row_set_secondary_label (self->ims_voice, cc_wwan_ims_service_text (state->ims_state == 1 ? "unavailable" : state->ims_voice));
++        cc_list_row_set_secondary_label (self->ims_messages, cc_wwan_ims_service_text (state->ims_messages));
++        cc_list_row_set_secondary_label (self->ims_video, cc_wwan_ims_service_text (state->ims_video));
++        details_time (self->ims_changed, state->ims_changed_ms, now);
++        details_time (self->ims_attempt, state->ims_attempt_ms, now);
++        gtk_label_set_text (self->ims_note, note);
++        gtk_widget_set_visible (GTK_WIDGET (self->ims_note), *note);
++        for (guint i = 0; i < state->n_events; i++) {
++            const char *event = cc_wwan_event_text (state->events[i].name);
++            g_autofree char *since = cc_wwan_since_text (state->events[i].at_ms, now);
++            GtkWidget *row;
++
++            if (!event)
++                continue;
++            row = adw_action_row_new ();
++            adw_preferences_row_set_use_markup (ADW_PREFERENCES_ROW (row), FALSE);
++            adw_preferences_row_set_title (ADW_PREFERENCES_ROW (row), event);
++            if (since)
++                adw_action_row_set_subtitle (ADW_ACTION_ROW (row), since);
++            gtk_list_box_append (self->events_list, row);
++            shown++;
++        }
++    }
++    gtk_widget_set_visible (self->events_group, shown > 0);
++}
++
++static void
+ cc_wwan_details_ims_done (gboolean valid, CcWwanImsState state, gpointer data)
+ {
+     CcWwanDetailsDialog *self = data;
+ 
++    /* An older service reports the registration only. */
++    if (cc_wwan_state_watch_get (self->state_watch))
++        return;
+     cc_list_row_set_secondary_label (self->ims_state, cc_wwan_ims_label (valid, state));
+ }
+ 
+@@ -261,6 +332,8 @@
+                                                                      cc_wwan_details_ims_signal, self, NULL);
+     }
+     cc_wwan_details_read_ims (self);
++    self->state_watch = cc_wwan_state_watch_new (self->ims_bus, cc_wwan_device_get_path (self->device),
++                                                 details_state_changed, self);
+ }
+ 
+ static void
+@@ -268,6 +341,7 @@
+ {
+     CcWwanDetailsDialog *self = CC_WWAN_DETAILS_DIALOG (object);
+ 
++    g_clear_pointer (&self->state_watch, cc_wwan_state_watch_free);
+     g_cancellable_cancel (self->ims_cancel);
+     g_clear_object (&self->ims_cancel);
+     if (self->ims_bus && self->ims_subscription)
+@@ -313,6 +387,15 @@
+     gtk_widget_class_bind_template_child (widget_class, CcWwanDetailsDialog, tech_actual);
+     gtk_widget_class_bind_template_child (widget_class, CcWwanDetailsDialog, ims_state);
+     gtk_widget_class_bind_template_child (widget_class, CcWwanDetailsDialog, tech_note);
++    gtk_widget_class_bind_template_child (widget_class, CcWwanDetailsDialog, ims_group);
++    gtk_widget_class_bind_template_child (widget_class, CcWwanDetailsDialog, ims_voice);
++    gtk_widget_class_bind_template_child (widget_class, CcWwanDetailsDialog, ims_messages);
++    gtk_widget_class_bind_template_child (widget_class, CcWwanDetailsDialog, ims_video);
++    gtk_widget_class_bind_template_child (widget_class, CcWwanDetailsDialog, ims_changed);
++    gtk_widget_class_bind_template_child (widget_class, CcWwanDetailsDialog, ims_attempt);
++    gtk_widget_class_bind_template_child (widget_class, CcWwanDetailsDialog, ims_note);
++    gtk_widget_class_bind_template_child (widget_class, CcWwanDetailsDialog, events_group);
++    gtk_widget_class_bind_template_child (widget_class, CcWwanDetailsDialog, events_list);
+ }
+ 
+ static void
+--- a/panels/wwan/cc-wwan-device-page.blp
++++ b/panels/wwan/cc-wwan-device-page.blp
+@@ -73,6 +73,46 @@
+           }
+         }
+ 
++        Adw.PreferencesGroup line_state_group {
++          title: _("Status");
++          margin-bottom: 32;
++          visible: false;
++
++          Adw.ActionRow calls_state_row {
++            title: _("Calls");
++
++            styles [
++              "property",
++            ]
++          }
++
++          Adw.ActionRow messages_state_row {
++            title: _("Messages");
++
++            styles [
++              "property",
++            ]
++          }
++
++          Adw.ActionRow roaming_state_row {
++            title: _("Roaming");
++            visible: false;
++
++            styles [
++              "property",
++            ]
++          }
++
++          Adw.ActionRow event_state_row {
++            title: _("Last Network Notice");
++            visible: false;
++
++            styles [
++              "property",
++            ]
++          }
++        }
++
+         Adw.PreferencesGroup {
+           margin-bottom: 32;
+ 
+--- a/panels/wwan/cc-wwan-device-page.c
++++ b/panels/wwan/cc-wwan-device-page.c
+@@ -38,6 +38,8 @@
+ #include "cc-wwan-details-dialog.h"
+ #include "cc-wwan-device-page.h"
+ #include "cc-wwan-line-services.h"
++#include "cc-wwan-line-state-text.h"
++#include "cc-wwan-state-watch.h"
+ #include "cc-wwan-mode-dialog.h"
+ #include "cc-wwan-network-dialog.h"
+ #include "cc-wwan-resources.h"
+@@ -76,6 +78,13 @@
+     GtkStringList *sim_slot_string_list;
+     GtkButton *unlock_button;
+ 
++    GtkWidget *line_state_group;
++    AdwActionRow *calls_state_row;
++    AdwActionRow *messages_state_row;
++    AdwActionRow *roaming_state_row;
++    AdwActionRow *event_state_row;
++    CcWwanStateWatch *state_watch;
++
+     AdwToastOverlay *toast_overlay;
+ 
+     CcWwanDevice *device;
+@@ -444,6 +453,50 @@
+     g_signal_handlers_unblock_by_func (self->data_enable_row, wwan_data_settings_changed_cb, self);
+ }
+ 
++/* The state of this line as the service reports it. Without such a service
++ * the rows are hidden: nothing is guessed from other properties. */
++static void
++line_state_show (const CcWwanLineState *state, gpointer data)
++{
++    CcWwanDevicePage *self = data;
++    guint64 now = cc_wwan_boottime_ms ();
++    g_autofree char *calls = NULL;
++    g_autofree char *pending = NULL;
++    const char *event = NULL;
++
++    gtk_widget_set_visible (self->line_state_group, !!state);
++    pending = state ? cc_wwan_pending_text (state) : NULL;
++    g_object_set (self->network_mode_row, "subtitle", pending ? pending : "", NULL);
++    if (!state)
++        return;
++    calls = cc_wwan_calls_text (state, now);
++    adw_action_row_set_subtitle (self->calls_state_row, calls);
++    adw_action_row_set_subtitle (self->messages_state_row, cc_wwan_messages_text (state));
++    gtk_widget_set_visible (GTK_WIDGET (self->roaming_state_row), !g_strcmp0 (state->service, "roaming"));
++    adw_action_row_set_subtitle (self->roaming_state_row,
++                                 adw_switch_row_get_active (self->data_roaming_row)
++                                     ? _("Mobile data is allowed abroad. Calls and messages do not depend on this.")
++                                     : _("Mobile data stays off abroad. Calls and messages still work if the "
++                                         "network allows them."));
++    for (guint i = 0; i < state->n_events && !event; i++) {
++        g_autofree char *since = cc_wwan_since_text (state->events[i].at_ms, now);
++        g_autofree char *text = NULL;
++
++        event = cc_wwan_event_text (state->events[i].name);
++        if (!event)
++            continue;
++        text = since ? g_strdup_printf ("%s\n%s", event, since) : g_strdup (event);
++        adw_action_row_set_subtitle (self->event_state_row, text);
++    }
++    gtk_widget_set_visible (GTK_WIDGET (self->event_state_row), !!event);
++}
++
++static void
++line_state_update (CcWwanDevicePage *self)
++{
++    line_state_show (cc_wwan_state_watch_get (self->state_watch), self);
++}
++
+ static void
+ call_services_update (CcWwanDevicePage *self)
+ {
+@@ -658,6 +711,10 @@
+     cc_wwan_locks_changed_cb (self);
+     cc_wwan_update_sim_slots_row (self);
+     call_services_update (self);
++    self->state_watch = cc_wwan_state_watch_new (cc_wwan_device_peek_connection (self->device),
++                                                 cc_wwan_device_get_path (self->device), line_state_show, self);
++    g_signal_connect_object (self->data_roaming_row, "notify::active", G_CALLBACK (line_state_update), self,
++                             G_CONNECT_SWAPPED);
+ 
+     g_signal_connect_swapped (self->sim_slot_row, "notify::selected", (GCallback) wwan_device_set_primary_sim_slot_cb,
+                               self);
+@@ -668,6 +725,7 @@
+ {
+     CcWwanDevicePage *self = (CcWwanDevicePage *) object;
+ 
++    g_clear_pointer (&self->state_watch, cc_wwan_state_watch_free);
+     g_clear_pointer (&self->sim_slot_dialog, gtk_window_destroy);
+ 
+     if (self->cancellable)
+@@ -720,6 +778,11 @@
+     gtk_widget_class_bind_template_child (widget_class, CcWwanDevicePage, data_roaming_row);
+     gtk_widget_class_bind_template_child (widget_class, CcWwanDevicePage, data_settings_list);
+     gtk_widget_class_bind_template_child (widget_class, CcWwanDevicePage, details_row);
++    gtk_widget_class_bind_template_child (widget_class, CcWwanDevicePage, line_state_group);
++    gtk_widget_class_bind_template_child (widget_class, CcWwanDevicePage, calls_state_row);
++    gtk_widget_class_bind_template_child (widget_class, CcWwanDevicePage, messages_state_row);
++    gtk_widget_class_bind_template_child (widget_class, CcWwanDevicePage, roaming_state_row);
++    gtk_widget_class_bind_template_child (widget_class, CcWwanDevicePage, event_state_row);
+     gtk_widget_class_bind_template_child (widget_class, CcWwanDevicePage, main_stack);
+     gtk_widget_class_bind_template_child (widget_class, CcWwanDevicePage, network_mode_row);
+     gtk_widget_class_bind_template_child (widget_class, CcWwanDevicePage, network_name_row);
+--- a/panels/wwan/cc-wwan-line-state.h
++++ b/panels/wwan/cc-wwan-line-state.h
+@@ -0,0 +1,104 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * One line as the mobile service sees it, from GetLineStatus of the private
++ * extension org.a22x.ModemAuthority1. A key which is absent is unknown and
++ * is never shown as "no". Pure parsing; no widget and no bus. */
++#pragma once
++
++#include <gio/gio.h>
++#include <libmm-glib.h>
++
++#define CC_WWAN_STATE_EVENTS 8
++
++typedef struct {
++    char *name;
++    guint64 at_ms;
++} CcWwanStateEvent;
++
++typedef struct {
++    guint slot;
++    guint64 epoch;
++    MMModemMode selected, allowed, actual, pending;
++    gboolean selected_known, allowed_known, confirmed, actual_known;
++    char *waits_for;   /* NULL: no change waits */
++    char *mode_result; /* NULL: no change yet */
++    guint64 mode_result_ms;
++    char *service;
++    gboolean ims_allowed_known, ims_allowed;
++    guint ims_state;   /* 0 unknown, 1 not registered, 2 registered */
++    char *ims_reason;
++    guint64 ims_changed_ms, ims_attempt_ms, ims_next_try_ms; /* 0: unknown */
++    char *ims_voice, *ims_messages, *ims_video;
++    char *voice_over;
++    gboolean sms_known, sms_ready;
++    CcWwanStateEvent events[CC_WWAN_STATE_EVENTS];
++    guint n_events;
++} CcWwanLineState;
++
++static inline void
++cc_wwan_line_state_free (CcWwanLineState *state)
++{
++    if (!state)
++        return;
++    g_free (state->waits_for);
++    g_free (state->mode_result);
++    g_free (state->service);
++    g_free (state->ims_reason);
++    g_free (state->ims_voice);
++    g_free (state->ims_messages);
++    g_free (state->ims_video);
++    g_free (state->voice_over);
++    for (guint i = 0; i < state->n_events; i++)
++        g_free (state->events[i].name);
++    g_free (state);
++}
++
++G_DEFINE_AUTOPTR_CLEANUP_FUNC (CcWwanLineState, cc_wwan_line_state_free)
++
++/* NULL when the reply has no row for @modem or another shape. */
++static inline CcWwanLineState *
++cc_wwan_line_state_parse (GVariant *reply, const char *modem)
++{
++    g_autoptr(CcWwanLineState) state = NULL;
++    g_autoptr(GVariant) rows = NULL;
++    g_autoptr(GVariant) fields = NULL;
++    g_autoptr(GVariantIter) events = NULL;
++    const char *sim, *name;
++    guint version;
++    guint64 at;
++
++    if (!reply || !modem || !g_variant_is_of_type (reply, G_VARIANT_TYPE ("(ua{o(outa{sv})})")))
++        return NULL;
++    g_variant_get (reply, "(u@a{o(outa{sv})})", &version, &rows);
++    if (version != 1 || g_variant_n_children (rows) > 2)
++        return NULL;
++    state = g_new0 (CcWwanLineState, 1);
++    if (!g_variant_lookup (rows, modem, "(&out@a{sv})", &sim, &state->slot, &state->epoch, &fields) ||
++        !state->epoch || state->slot < 1 || state->slot > 2)
++        return NULL;
++    state->selected_known = g_variant_lookup (fields, "mode_selected", "u", &state->selected);
++    state->allowed_known = g_variant_lookup (fields, "mode_allowed", "u", &state->allowed);
++    g_variant_lookup (fields, "mode_confirmed", "b", &state->confirmed);
++    state->actual_known = g_variant_lookup (fields, "mode_actual", "u", &state->actual);
++    if (g_variant_lookup (fields, "mode_pending", "u", &state->pending))
++        g_variant_lookup (fields, "mode_waits_for", "s", &state->waits_for);
++    g_variant_lookup (fields, "mode_result", "s", &state->mode_result);
++    g_variant_lookup (fields, "mode_result_ms", "t", &state->mode_result_ms);
++    g_variant_lookup (fields, "service", "s", &state->service);
++    state->ims_allowed_known = g_variant_lookup (fields, "ims_allowed", "b", &state->ims_allowed);
++    g_variant_lookup (fields, "ims_state", "u", &state->ims_state);
++    if (state->ims_state > 2)
++        state->ims_state = 0;
++    g_variant_lookup (fields, "ims_reason", "s", &state->ims_reason);
++    g_variant_lookup (fields, "ims_changed_ms", "t", &state->ims_changed_ms);
++    g_variant_lookup (fields, "ims_attempt_ms", "t", &state->ims_attempt_ms);
++    g_variant_lookup (fields, "ims_next_try_ms", "t", &state->ims_next_try_ms);
++    g_variant_lookup (fields, "ims_voice", "s", &state->ims_voice);
++    g_variant_lookup (fields, "ims_messages", "s", &state->ims_messages);
++    g_variant_lookup (fields, "ims_video", "s", &state->ims_video);
++    g_variant_lookup (fields, "voice_over", "s", &state->voice_over);
++    state->sms_known = g_variant_lookup (fields, "sms_ready", "b", &state->sms_ready);
++    if (g_variant_lookup (fields, "events", "a(st)", &events))
++        while (state->n_events < CC_WWAN_STATE_EVENTS && g_variant_iter_next (events, "(&st)", &name, &at))
++            state->events[state->n_events++] = (CcWwanStateEvent){ g_strdup (name), at };
++    return g_steal_pointer (&state);
++}
+--- a/panels/wwan/cc-wwan-line-state-text.h
++++ b/panels/wwan/cc-wwan-line-state-text.h
+@@ -0,0 +1,221 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * Sentences about one line for its owner. Every sentence follows from one
++ * reported word; an unknown word gives a general sentence or none. */
++#pragma once
++
++#include <glib/gi18n.h>
++#include <string.h>
++#include <time.h>
++#include "cc-wwan-line-state.h"
++#include "cc-wwan-line-status.h"
++
++typedef struct {
++    const char *word;
++    const char *text;
++} CcWwanWord;
++
++static inline const char *
++cc_wwan_word_text (const CcWwanWord *list, gsize n, const char *word)
++{
++    for (gsize i = 0; word && i < n; i++)
++        if (!strcmp (list[i].word, word))
++            return _(list[i].text);
++    return NULL;
++}
++
++/* CLOCK_BOOTTIME, the clock of the service. It goes on while the phone sleeps. */
++static inline guint64
++cc_wwan_boottime_ms (void)
++{
++    struct timespec t;
++
++    if (clock_gettime (CLOCK_BOOTTIME, &t))
++        return 0;
++    return (guint64) t.tv_sec * 1000 + t.tv_nsec / 1000000;
++}
++
++/* A rounded time in the past, or NULL if it is unknown. */
++static inline char *
++cc_wwan_since_text (guint64 at_ms, guint64 now_ms)
++{
++    guint64 minutes;
++
++    if (!at_ms || at_ms > now_ms)
++        return NULL;
++    minutes = (now_ms - at_ms) / 60000;
++    if (minutes < 1)
++        return g_strdup (_("Less than a minute ago"));
++    if (minutes < 60)
++        return g_strdup_printf (ngettext ("%u minute ago", "%u minutes ago", minutes), (guint) minutes);
++    if (minutes < 60 * 24)
++        return g_strdup_printf (ngettext ("%u hour ago", "%u hours ago", minutes / 60), (guint) (minutes / 60));
++    return g_strdup_printf (ngettext ("%u day ago", "%u days ago", minutes / 1440), (guint) (minutes / 1440));
++}
++
++/* The service tries by itself. The time is a plan and not a promise. */
++static inline char *
++cc_wwan_next_try_text (guint64 at_ms, guint64 now_ms)
++{
++    guint minutes;
++
++    if (!at_ms || at_ms <= now_ms)
++        return NULL;
++    minutes = (at_ms - now_ms + 59999) / 60000;
++    if (minutes <= 1)
++        return g_strdup (_("Next try within a minute."));
++    return g_strdup_printf (ngettext ("Next try in about %u minute.", "Next try in about %u minutes.", minutes),
++                            minutes);
++}
++
++static inline const char *
++cc_wwan_reason_text (const char *word)
++{
++    static const CcWwanWord words[] = {
++        { "flight", N_("The radio is off because flight mode is on.") },
++        { "switched-off", N_("VoLTE is switched off for this SIM.") },
++        { "network-mode", N_("The chosen network mode does not include 4G.") },
++        { "no-service", N_("This SIM has no network now.") },
++        { "no-lte", N_("There is no 4G here now.") },
++        { "no-connection", N_("The network has not opened a VoLTE connection.") },
++        { "call", N_("VoLTE returns after the current 2G or 3G call.") },
++        { "starting", N_("VoLTE is being set up.") },
++        { "refused", N_("The operator refused VoLTE.") },
++        { "refused-roaming", N_("The operator refused VoLTE while roaming.") },
++        { "no-answer", N_("The operator’s VoLTE service does not answer.") },
++        { "sim-refused", N_("The SIM and the network could not agree on VoLTE.") },
++        { "not-supported", N_("The operator does not offer VoLTE for this SIM.") },
++    };
++    const char *text = cc_wwan_word_text (words, G_N_ELEMENTS (words), word);
++
++    return text ? text : _("VoLTE is not available. The reason is unknown.");
++}
++
++/* What the network told or refused. NULL for a word this version does not know. */
++static inline const char *
++cc_wwan_event_text (const char *word)
++{
++    static const CcWwanWord words[] = {
++        { "peer-waiting", N_("The person you called was in another call. Your call was waiting.") },
++        { "peer-forwarded", N_("Your call was forwarded to another number.") },
++        { "peer-deflected", N_("The person you called passed your call on to another number.") },
++        { "peer-barred", N_("The number you called does not accept incoming calls.") },
++        { "own-barred", N_("Outgoing calls are barred on this SIM.") },
++        { "hiding-refused", N_("The network did not hide your number.") },
++        { "own-forward-always", N_("Call forwarding is on for this SIM.") },
++        { "own-forward-some", N_("Call forwarding is on for some calls to this SIM.") },
++        { "forwarded", N_("An incoming call was forwarded from another number.") },
++        { "deflected", N_("An incoming call was passed on from another number.") },
++        { "held-by-peer", N_("The other person put the call on hold.") },
++        { "resumed-by-peer", N_("The other person resumed the call.") },
++        { "conference", N_("The call became a conference.") },
++        { "held-ended", N_("The call on hold has ended.") },
++        { "transferring", N_("The call is being transferred.") },
++        { "transferred", N_("The call was transferred.") },
++        { "hold-refused", N_("The call could not be put on hold.") },
++        { "resume-refused", N_("The call could not be resumed.") },
++        { "registration-denied", N_("The network refused this SIM.") },
++        { "ims-registered", N_("VoLTE works again.") },
++        { "ims-lost", N_("VoLTE stopped working.") },
++        { "ims-refused", N_("The operator refused VoLTE.") },
++        { "ims-no-answer", N_("The operator’s VoLTE service does not answer.") },
++        { "ims-sim-refused", N_("The SIM and the network could not agree on VoLTE.") },
++        { "mode-refused", N_("The modem did not accept the network mode.") },
++        { "service-refused", N_("The network refused a request about call services.") },
++        { "service-no-answer", N_("The network did not answer a request about call services.") },
++        { "service-interrupted", N_("A request about call services was interrupted.") },
++        { "service-unconfirmed", N_("The network did not confirm a change of the call services.") },
++    };
++
++    return cc_wwan_word_text (words, G_N_ELEMENTS (words), word);
++}
++
++static inline void
++cc_wwan_sentence (GString *text, const char *sentence)
++{
++    if (!sentence || !*sentence)
++        return;
++    if (text->len)
++        g_string_append_c (text, ' ');
++    g_string_append (text, sentence);
++}
++
++/* How calls of this line work now and, without VoLTE, why. */
++static inline char *
++cc_wwan_calls_text (const CcWwanLineState *state, guint64 now_ms)
++{
++    GString *text = g_string_new (NULL);
++    gboolean roaming = !g_strcmp0 (state->service, "roaming");
++
++    if (!g_strcmp0 (state->service, "denied"))
++        cc_wwan_sentence (text, _("Calls are not possible now. The network refused this SIM."));
++    else if (!g_strcmp0 (state->voice_over, "ims")) {
++        cc_wwan_sentence (text, roaming ? _("Ready over 4G (VoLTE), roaming.") : _("Ready over 4G (VoLTE)."));
++        /* A call keeps the client which carries it. */
++        if (state->ims_allowed_known && !state->ims_allowed)
++            cc_wwan_sentence (text, _("VoLTE switches off after the call."));
++    } else {
++        g_autofree char *next = cc_wwan_next_try_text (state->ims_next_try_ms, now_ms);
++
++        if (!g_strcmp0 (state->voice_over, "circuit"))
++            cc_wwan_sentence (text, roaming ? _("Ready over 2G or 3G, roaming.") : _("Ready over 2G or 3G."));
++        else if (!g_strcmp0 (state->voice_over, "none"))
++            cc_wwan_sentence (text, _("Calls are not possible now."));
++        if (state->ims_state == 2)
++            cc_wwan_sentence (text, _("VoLTE is registered but not ready for calls."));
++        else {
++            cc_wwan_sentence (text, cc_wwan_reason_text (state->ims_reason));
++            cc_wwan_sentence (text, next);
++        }
++    }
++    return g_string_free (text, FALSE);
++}
++
++static inline const char *
++cc_wwan_messages_text (const CcWwanLineState *state)
++{
++    if (!state->sms_known)
++        return _("Unknown");
++    return state->sms_ready ? _("Ready") : _("Not possible now");
++}
++
++/* One service of the IMS registration. The words are independent of it:
++ * a registration can carry calls and neither messages nor video. */
++static inline const char *
++cc_wwan_ims_service_text (const char *word)
++{
++    static const CcWwanWord words[] = {
++        { "available", N_("Available") },
++        { "unavailable", N_("Not available now") },
++        { "not-offered", N_("Not supported") },
++    };
++    const char *text = cc_wwan_word_text (words, G_N_ELEMENTS (words), word);
++
++    return text ? text : _("Unknown");
++}
++
++static inline const char *
++cc_wwan_registration_text (const CcWwanLineState *state)
++{
++    switch (state->ims_state) {
++    case 2:
++        return _("Registered");
++    case 1:
++        return _("Not registered");
++    default:
++        return _("Unknown");
++    }
++}
++
++/* A choice which has not reached the modem yet. NULL: none. */
++static inline char *
++cc_wwan_pending_text (const CcWwanLineState *state)
++{
++    g_autofree char *modes = NULL;
++
++    if (!state->waits_for)
++        return NULL;
++    modes = cc_wwan_modes_label (state->pending);
++    return g_strdup_printf (!strcmp (state->waits_for, "call") ? _("Changes to %s after the call")
++                                                               : _("Changes to %s as soon as both SIMs are free"),
++                            modes);
++}
+--- a/panels/wwan/cc-wwan-line-status.h
++++ b/panels/wwan/cc-wwan-line-status.h
+@@ -24,6 +24,7 @@
+     MMModemMode chosen;      /* the user's saved selection, if a trusted source reports it */
+     gboolean allowed_known;
+     MMModemMode allowed;     /* what the modem may use now */
++    gboolean allowed_unconfirmed; /* set by the service, not yet read back from the modem */
+     gboolean registered;
+     gboolean access_known;
+     MMModemAccessTechnology access;
+@@ -118,11 +119,7 @@
+     out->tech = cc_wwan_status_classify (in->registered, in->access_known, in->access);
+     out->chosen = in->chosen_known ? cc_wwan_modes_label (in->chosen) : NULL;
+     if (in->allowed_known) {
+-        g_autofree char *label = cc_wwan_modes_label (in->allowed);
+-
+-        out->allowed = in->chosen_known && in->chosen != in->allowed
+-            ? g_strdup_printf (_("%s (differs from your choice)"), label)
+-            : g_steal_pointer (&label);
++        out->allowed = cc_wwan_modes_label (in->allowed);
+     } else
+         out->allowed = g_strdup (_("Unknown"));
+     out->actual = g_strdup (cc_wwan_tech_name (out->tech));
+@@ -141,6 +138,16 @@
+     } else if (!in->allowed_known && tech_known) {
+         out->note = g_strdup (_("The allowed technologies could not be read."));
+     }
++    if (in->chosen_known && in->allowed_known && in->chosen == (in->allowed | MM_MODEM_MODE_5G) &&
++        in->chosen != in->allowed) {
++        g_free (out->note);
++        out->note = g_strdup (_("Only the SIM with mobile data gets 5G, so this SIM uses less than you chose."));
++    }
++    if (in->allowed_known && in->allowed_unconfirmed) {
++        g_autofree char *note = g_steal_pointer (&out->note);
++
++        out->note = g_strjoin (" ", _("The modem has not confirmed the allowed technologies yet."), note, NULL);
++    }
+ }
+ 
+ static inline void
+--- a/panels/wwan/cc-wwan-state-watch.c
++++ b/panels/wwan/cc-wwan-state-watch.c
+@@ -0,0 +1,173 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * Follow GetLineStatus of the current ModemManager owner for one modem. A
++ * signal only asks for a new read. A reply of a former owner, a late reply
++ * and anything malformed count as "not reported". */
++
++#include <config.h>
++
++#include "cc-wwan-state-watch.h"
++
++#define STATE_NAME "org.freedesktop.ModemManager1"
++#define STATE_ROOT "/org/freedesktop/ModemManager1"
++#define STATE_IFACE "org.a22x.ModemAuthority1"
++/* Times in the texts are rounded to minutes. */
++#define STATE_REFRESH_S 30
++
++struct _CcWwanStateWatch {
++    GDBusConnection *bus;
++    char *modem;
++    char *owner;
++    CcWwanStateFunc changed;
++    gpointer data;
++    CcWwanLineState *state;
++    GCancellable *cancel;
++    guint name_id, signal_id, timer_id;
++    gboolean reading, again;
++};
++
++static void state_read (CcWwanStateWatch *self);
++
++static void
++state_set (CcWwanStateWatch *self, CcWwanLineState *state)
++{
++    g_clear_pointer (&self->state, cc_wwan_line_state_free);
++    self->state = state;
++    self->changed (self->state, self->data);
++}
++
++static void
++state_reply (GObject *object, GAsyncResult *result, gpointer data)
++{
++    g_autoptr(GError) error = NULL;
++    g_autoptr(GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (object), result, &error);
++    CcWwanStateWatch *self = data;
++
++    /* A freed watch or a replaced owner has cancelled the call. */
++    if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
++        return;
++    self->reading = FALSE;
++    if (self->again) {
++        self->again = FALSE;
++        state_read (self);
++        return;
++    }
++    state_set (self, cc_wwan_line_state_parse (reply, self->modem));
++}
++
++static void
++state_read (CcWwanStateWatch *self)
++{
++    if (!self->owner)
++        return;
++    if (self->reading) {
++        self->again = TRUE;
++        return;
++    }
++    self->reading = TRUE;
++    g_dbus_connection_call (self->bus, self->owner, STATE_ROOT, STATE_IFACE, "GetLineStatus", NULL,
++                            G_VARIANT_TYPE ("(ua{o(outa{sv})})"), G_DBUS_CALL_FLAGS_NO_AUTO_START, 2000,
++                            self->cancel, state_reply, self);
++}
++
++static void
++state_signal (GDBusConnection *bus, const char *sender, const char *path, const char *iface, const char *name,
++              GVariant *args, gpointer data)
++{
++    state_read (data);
++}
++
++static void
++state_stop (CcWwanStateWatch *self)
++{
++    g_cancellable_cancel (self->cancel);
++    g_clear_object (&self->cancel);
++    if (self->signal_id)
++        g_dbus_connection_signal_unsubscribe (self->bus, self->signal_id);
++    self->signal_id = 0;
++    self->reading = self->again = FALSE;
++    g_clear_pointer (&self->owner, g_free);
++}
++
++static void
++state_appeared (GDBusConnection *bus, const char *name, const char *owner, gpointer data)
++{
++    CcWwanStateWatch *self = data;
++
++    state_stop (self);
++    self->cancel = g_cancellable_new ();
++    self->owner = g_strdup (owner);
++    self->signal_id = g_dbus_connection_signal_subscribe (bus, owner, STATE_IFACE, "LineStatusChanged", STATE_ROOT,
++                                                          NULL, G_DBUS_SIGNAL_FLAGS_NONE, state_signal, self, NULL);
++    state_read (self);
++}
++
++static void
++state_vanished (GDBusConnection *bus, const char *name, gpointer data)
++{
++    CcWwanStateWatch *self = data;
++
++    state_stop (self);
++    state_set (self, NULL);
++}
++
++static gboolean
++state_minute (gpointer data)
++{
++    CcWwanStateWatch *self = data;
++
++    if (self->state)
++        self->changed (self->state, self->data);
++    return G_SOURCE_CONTINUE;
++}
++
++/**
++ * cc_wwan_state_watch_new:
++ * @modem: the object path of the line
++ * @changed: called for each new state, and twice a minute for its times
++ *
++ * The first state arrives later from the main loop.
++ */
++CcWwanStateWatch *
++cc_wwan_state_watch_new (GDBusConnection *bus, const char *modem, CcWwanStateFunc changed, gpointer data)
++{
++    CcWwanStateWatch *self;
++
++    if (!bus || !modem)
++        return NULL;
++    self = g_new0 (CcWwanStateWatch, 1);
++    self->bus = g_object_ref (bus);
++    self->modem = g_strdup (modem);
++    self->changed = changed;
++    self->data = data;
++    self->name_id = g_bus_watch_name_on_connection (bus, STATE_NAME, G_BUS_NAME_WATCHER_FLAGS_NONE, state_appeared,
++                                                    state_vanished, self, NULL);
++    self->timer_id = g_timeout_add_seconds (STATE_REFRESH_S, state_minute, self);
++    return self;
++}
++
++void
++cc_wwan_state_watch_free (CcWwanStateWatch *self)
++{
++    if (!self)
++        return;
++    g_source_remove (self->timer_id);
++    g_bus_unwatch_name (self->name_id);
++    state_stop (self);
++    cc_wwan_line_state_free (self->state);
++    g_object_unref (self->bus);
++    g_free (self->modem);
++    g_free (self);
++}
++
++const CcWwanLineState *
++cc_wwan_state_watch_get (CcWwanStateWatch *self)
++{
++    return self ? self->state : NULL;
++}
++
++void
++cc_wwan_state_watch_refresh (CcWwanStateWatch *self)
++{
++    if (self)
++        state_read (self);
++}
+--- a/panels/wwan/cc-wwan-state-watch.h
++++ b/panels/wwan/cc-wwan-state-watch.h
+@@ -0,0 +1,15 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#pragma once
++
++#include "cc-wwan-line-state.h"
++
++typedef struct _CcWwanStateWatch CcWwanStateWatch;
++
++/* @state is NULL while the service does not report the line. */
++typedef void (*CcWwanStateFunc) (const CcWwanLineState *state, gpointer data);
++
++CcWwanStateWatch *cc_wwan_state_watch_new (GDBusConnection *bus, const char *modem, CcWwanStateFunc changed,
++                                           gpointer data);
++void cc_wwan_state_watch_free (CcWwanStateWatch *watch);
++const CcWwanLineState *cc_wwan_state_watch_get (CcWwanStateWatch *watch);
++void cc_wwan_state_watch_refresh (CcWwanStateWatch *watch);
+--- a/panels/wwan/meson.build
++++ b/panels/wwan/meson.build
+@@ -42,6 +42,7 @@
+   'cc-wwan-device-page.c',
+   'cc-wwan-line-services.c',
+   'cc-wwan-mode-dialog.c',
++  'cc-wwan-state-watch.c',
+   'cc-wwan-network-dialog.c',
+   'cc-wwan-details-dialog.c',
+   'cc-wwan-sim-lock-dialog.c',
+--- a/po/de.po
++++ b/po/de.po
+@@ -12948,3 +12948,359 @@
+ #: panels/wwan/cc-wwan-mode-dialog.c
+ msgid "The network mode can’t be changed during a call."
+ msgstr "Der Netzwerkmodus kann während eines Anrufs nicht geändert werden."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "Less than a minute ago"
++msgstr "Vor weniger als einer Minute"
++
++#: panels/wwan/cc-wwan-line-state-text.h
++#, c-format
++msgid "%u minute ago"
++msgid_plural "%u minutes ago"
++msgstr[0] "Vor %u Minute"
++msgstr[1] "Vor %u Minuten"
++
++#: panels/wwan/cc-wwan-line-state-text.h
++#, c-format
++msgid "%u hour ago"
++msgid_plural "%u hours ago"
++msgstr[0] "Vor %u Stunde"
++msgstr[1] "Vor %u Stunden"
++
++#: panels/wwan/cc-wwan-line-state-text.h
++#, c-format
++msgid "%u day ago"
++msgid_plural "%u days ago"
++msgstr[0] "Vor %u Tag"
++msgstr[1] "Vor %u Tagen"
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "Next try within a minute."
++msgstr "Nächster Versuch innerhalb einer Minute."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++#, c-format
++msgid "Next try in about %u minute."
++msgid_plural "Next try in about %u minutes."
++msgstr[0] "Nächster Versuch in etwa %u Minute."
++msgstr[1] "Nächster Versuch in etwa %u Minuten."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The radio is off because flight mode is on."
++msgstr "Der Mobilfunk ist aus, weil der Flugmodus eingeschaltet ist."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "VoLTE is switched off for this SIM."
++msgstr "VoLTE ist für diese SIM ausgeschaltet."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The chosen network mode does not include 4G."
++msgstr "Der gewählte Netzwerkmodus enthält kein 4G."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "This SIM has no network now."
++msgstr "Diese SIM hat gerade kein Netz."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "There is no 4G here now."
++msgstr "Hier gibt es gerade kein 4G."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The network has not opened a VoLTE connection."
++msgstr "Das Netz hat keine VoLTE-Verbindung geöffnet."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "VoLTE returns after the current 2G or 3G call."
++msgstr "VoLTE ist nach dem laufenden 2G- oder 3G-Anruf wieder da."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "VoLTE is being set up."
++msgstr "VoLTE wird eingerichtet."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The operator refused VoLTE."
++msgstr "Der Anbieter hat VoLTE abgelehnt."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The operator refused VoLTE while roaming."
++msgstr "Der Anbieter hat VoLTE beim Roaming abgelehnt."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The operator’s VoLTE service does not answer."
++msgstr "Der VoLTE-Dienst des Anbieters antwortet nicht."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The SIM and the network could not agree on VoLTE."
++msgstr "SIM und Netz konnten sich nicht auf VoLTE einigen."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The operator does not offer VoLTE for this SIM."
++msgstr "Der Anbieter bietet für diese SIM kein VoLTE an."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "VoLTE is not available. The reason is unknown."
++msgstr "VoLTE ist nicht verfügbar. Der Grund ist unbekannt."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The person you called was in another call. Your call was waiting."
++msgstr "Die angerufene Person war in einem anderen Gespräch. Ihr Anruf hat gewartet."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "Your call was forwarded to another number."
++msgstr "Ihr Anruf wurde an eine andere Nummer weitergeleitet."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The person you called passed your call on to another number."
++msgstr "Die angerufene Person hat Ihren Anruf an eine andere Nummer übergeben."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The number you called does not accept incoming calls."
++msgstr "Die gewählte Nummer nimmt keine Anrufe an."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "Outgoing calls are barred on this SIM."
++msgstr "Ausgehende Anrufe sind für diese SIM gesperrt."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The network did not hide your number."
++msgstr "Das Netz hat Ihre Nummer nicht unterdrückt."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "Call forwarding is on for this SIM."
++msgstr "Für diese SIM ist die Rufumleitung aktiv."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "Call forwarding is on for some calls to this SIM."
++msgstr "Für manche Anrufe an diese SIM ist die Rufumleitung aktiv."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "An incoming call was forwarded from another number."
++msgstr "Ein eingehender Anruf wurde von einer anderen Nummer weitergeleitet."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "An incoming call was passed on from another number."
++msgstr "Ein eingehender Anruf wurde von einer anderen Nummer übergeben."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The other person put the call on hold."
++msgstr "Die andere Person hat das Gespräch gehalten."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The other person resumed the call."
++msgstr "Die andere Person hat das Gespräch fortgesetzt."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The call became a conference."
++msgstr "Der Anruf wurde zur Konferenz."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The call on hold has ended."
++msgstr "Der gehaltene Anruf wurde beendet."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The call is being transferred."
++msgstr "Der Anruf wird übergeben."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The call was transferred."
++msgstr "Der Anruf wurde übergeben."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The call could not be put on hold."
++msgstr "Der Anruf konnte nicht gehalten werden."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The call could not be resumed."
++msgstr "Der Anruf konnte nicht fortgesetzt werden."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The network refused this SIM."
++msgstr "Das Netz hat diese SIM abgewiesen."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "VoLTE works again."
++msgstr "VoLTE funktioniert wieder."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "VoLTE stopped working."
++msgstr "VoLTE funktioniert nicht mehr."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The modem did not accept the network mode."
++msgstr "Das Modem hat den Netzwerkmodus nicht übernommen."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The network refused a request about call services."
++msgstr "Das Netz hat eine Anfrage zu Anrufdiensten abgelehnt."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The network did not answer a request about call services."
++msgstr "Das Netz hat eine Anfrage zu Anrufdiensten nicht beantwortet."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "A request about call services was interrupted."
++msgstr "Eine Anfrage zu Anrufdiensten wurde unterbrochen."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The network did not confirm a change of the call services."
++msgstr "Das Netz hat eine Änderung der Anrufdienste nicht bestätigt."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "Calls are not possible now. The network refused this SIM."
++msgstr "Anrufe sind gerade nicht möglich. Das Netz hat diese SIM abgewiesen."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "Ready over 4G (VoLTE), roaming."
++msgstr "Bereit über 4G (VoLTE), Roaming."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "Ready over 4G (VoLTE)."
++msgstr "Bereit über 4G (VoLTE)."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "Ready over 2G or 3G, roaming."
++msgstr "Bereit über 2G oder 3G, Roaming."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "Ready over 2G or 3G."
++msgstr "Bereit über 2G oder 3G."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "Calls are not possible now."
++msgstr "Anrufe sind gerade nicht möglich."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "VoLTE is registered but not ready for calls."
++msgstr "VoLTE ist registriert, aber noch nicht für Anrufe bereit."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "Ready"
++msgstr "Bereit"
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "Not possible now"
++msgstr "Gerade nicht möglich"
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "Available"
++msgstr "Verfügbar"
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "Not available now"
++msgstr "Gerade nicht verfügbar"
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "Not supported"
++msgstr "Nicht unterstützt"
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "Not registered"
++msgstr "Nicht registriert"
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "Changes to %s after the call"
++msgstr "Wechselt nach dem Anruf zu %s"
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "Changes to %s as soon as both SIMs are free"
++msgstr "Wechselt zu %s, sobald beide SIMs frei sind"
++
++#: panels/wwan/cc-wwan-device-page.blp
++msgid "Messages"
++msgstr "Nachrichten"
++
++#: panels/wwan/cc-wwan-device-page.blp
++msgid "Last Network Notice"
++msgstr "Letzter Hinweis des Netzes"
++
++#: panels/wwan/cc-wwan-device-page.c
++msgid "Mobile data is allowed abroad. Calls and messages do not depend on this."
++msgstr "Mobile Daten sind beim Roaming erlaubt. Anrufe und Nachrichten hängen nicht davon ab."
++
++#: panels/wwan/cc-wwan-device-page.c
++msgid "Mobile data stays off abroad. Calls and messages still work if the network allows them."
++msgstr "Mobile Daten bleiben beim Roaming aus. Anrufe und Nachrichten funktionieren, wenn das Netz sie erlaubt."
++
++#: panels/wwan/cc-wwan-details-dialog.blp
++msgid "Calls over 4G (VoLTE)"
++msgstr "Anrufe über 4G (VoLTE)"
++
++#: panels/wwan/cc-wwan-details-dialog.blp
++msgid "Video Calls"
++msgstr "Videoanrufe"
++
++#: panels/wwan/cc-wwan-details-dialog.blp
++msgid "Last Change"
++msgstr "Letzte Änderung"
++
++#: panels/wwan/cc-wwan-details-dialog.blp
++msgid "Last Try"
++msgstr "Letzter Versuch"
++
++#: panels/wwan/cc-wwan-details-dialog.blp
++msgid "Network Notices"
++msgstr "Hinweise des Netzes"
++
++#: panels/wwan/cc-wwan-details-dialog.blp
++msgid "Network Technology"
++msgstr "Netzwerktechnologie"
++
++#: panels/wwan/cc-wwan-details-dialog.blp
++msgid "You Chose"
++msgstr "Ihre Auswahl"
++
++#: panels/wwan/cc-wwan-details-dialog.blp
++msgid "Allowed Now"
++msgstr "Jetzt erlaubt"
++
++#: panels/wwan/cc-wwan-details-dialog.blp
++msgid "Connected As"
++msgstr "Verbunden über"
++
++#: panels/wwan/cc-wwan-details-dialog.blp
++msgid "IMS Registration"
++msgstr "IMS-Registrierung"
++
++#: panels/wwan/cc-wwan-line-status.h
++msgid "The modem has not confirmed the allowed technologies yet."
++msgstr "Das Modem hat die erlaubten Technologien noch nicht bestätigt."
++
++#: panels/wwan/cc-wwan-line-status.h
++msgid "Only the SIM with mobile data gets 5G, so this SIM uses less than you chose."
++msgstr "Nur die SIM mit mobilen Daten erhält 5G. Diese SIM nutzt daher weniger als gewählt."
++
++#: panels/wwan/cc-wwan-line-status.h
++msgid "4G (LTE)"
++msgstr "4G (LTE)"
++
++#: panels/wwan/cc-wwan-line-status.h
++msgid "5G (non-standalone, with LTE)"
++msgstr "5G (Non-Standalone, mit LTE)"
++
++#: panels/wwan/cc-wwan-line-status.h
++msgid "5G (standalone)"
++msgstr "5G (Standalone)"
++
++#: panels/wwan/cc-wwan-line-status.h
++msgid "No network"
++msgstr "Kein Netz"
++
++#: panels/wwan/cc-wwan-line-status.h
++msgid "5G is allowed, but mobile data is on the other SIM, so this line may stay on LTE."
++msgstr "5G ist erlaubt, aber die mobilen Daten laufen über die andere SIM. Diese Leitung bleibt daher möglicherweise bei LTE."
++
++#: panels/wwan/cc-wwan-line-status.h
++msgid "5G is allowed, but this line is not on 5G now."
++msgstr "5G ist erlaubt, aber diese Leitung nutzt gerade kein 5G."
++
++#: panels/wwan/cc-wwan-line-status.h
++msgid "The network reports 5G, but 5G is not allowed. This state may be outdated."
++msgstr "Das Netz meldet 5G, aber 5G ist nicht erlaubt. Dieser Stand ist möglicherweise veraltet."
++
++#: panels/wwan/cc-wwan-line-status.h
++msgid "The allowed technologies could not be read."
++msgstr "Die erlaubten Technologien konnten nicht gelesen werden."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "VoLTE switches off after the call."
++msgstr "VoLTE wird nach dem Anruf ausgeschaltet."
+--- a/po/POTFILES.in
++++ b/po/POTFILES.in
+@@ -287,6 +287,7 @@
+ panels/wwan/cc-wwan-errors-private.h
+ panels/wwan/cc-wwan-ims-read.h
+ panels/wwan/cc-wwan-line-services.c
++panels/wwan/cc-wwan-line-state-text.h
+ panels/wwan/cc-wwan-line-status.h
+ panels/wwan/cc-wwan-mode-dialog.blp
+ panels/wwan/cc-wwan-mode-dialog.c
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -14303,8 +14303,8 @@
+ msgstr "5G (SA)"
+ 
+ #: panels/wwan/cc-wwan-line-status.h
+-msgid "%s (differs from your choice)"
+-msgstr "%s (відрізняється від вашого вибору)"
++msgid "Only the SIM with mobile data gets 5G, so this SIM uses less than you chose."
++msgstr "5G отримує лише SIM із мобільними даними, тому ця SIM використовує менше, ніж ви обрали."
+ 
+ #: panels/wwan/cc-wwan-line-status.h
+ msgid "5G is allowed, but mobile data is on the other SIM, so this line may stay on LTE."
+@@ -14437,3 +14437,307 @@
+ #: panels/wwan/cc-wwan-mode-dialog.c
+ msgid "The network mode can’t be changed during a call."
+ msgstr "Режим мережі не можна змінити під час дзвінка."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "Less than a minute ago"
++msgstr "Менше хвилини тому"
++
++#: panels/wwan/cc-wwan-line-state-text.h
++#, c-format
++msgid "%u minute ago"
++msgid_plural "%u minutes ago"
++msgstr[0] "%u хвилину тому"
++msgstr[1] "%u хвилини тому"
++msgstr[2] "%u хвилин тому"
++msgstr[3] "%u хвилину тому"
++
++#: panels/wwan/cc-wwan-line-state-text.h
++#, c-format
++msgid "%u hour ago"
++msgid_plural "%u hours ago"
++msgstr[0] "%u годину тому"
++msgstr[1] "%u години тому"
++msgstr[2] "%u годин тому"
++msgstr[3] "%u годину тому"
++
++#: panels/wwan/cc-wwan-line-state-text.h
++#, c-format
++msgid "%u day ago"
++msgid_plural "%u days ago"
++msgstr[0] "%u день тому"
++msgstr[1] "%u дні тому"
++msgstr[2] "%u днів тому"
++msgstr[3] "%u день тому"
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "Next try within a minute."
++msgstr "Наступна спроба протягом хвилини."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++#, c-format
++msgid "Next try in about %u minute."
++msgid_plural "Next try in about %u minutes."
++msgstr[0] "Наступна спроба приблизно через %u хвилину."
++msgstr[1] "Наступна спроба приблизно через %u хвилини."
++msgstr[2] "Наступна спроба приблизно через %u хвилин."
++msgstr[3] "Наступна спроба приблизно через %u хвилину."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The radio is off because flight mode is on."
++msgstr "Радіо вимкнено, бо ввімкнено режим польоту."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "VoLTE is switched off for this SIM."
++msgstr "VoLTE для цієї SIM вимкнено."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The chosen network mode does not include 4G."
++msgstr "Обраний режим мережі не містить 4G."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "This SIM has no network now."
++msgstr "У цієї SIM зараз немає мережі."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "There is no 4G here now."
++msgstr "Тут зараз немає 4G."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The network has not opened a VoLTE connection."
++msgstr "Мережа не відкрила з’єднання для VoLTE."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "VoLTE returns after the current 2G or 3G call."
++msgstr "VoLTE повернеться після поточного дзвінка через 2G або 3G."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "VoLTE is being set up."
++msgstr "VoLTE налаштовується."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The operator refused VoLTE."
++msgstr "Оператор відмовив у VoLTE."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The operator refused VoLTE while roaming."
++msgstr "Оператор відмовив у VoLTE в роумінгу."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The operator’s VoLTE service does not answer."
++msgstr "Служба VoLTE оператора не відповідає."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The SIM and the network could not agree on VoLTE."
++msgstr "SIM і мережа не змогли узгодити VoLTE."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The operator does not offer VoLTE for this SIM."
++msgstr "Оператор не надає VoLTE для цієї SIM."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "VoLTE is not available. The reason is unknown."
++msgstr "VoLTE недоступний. Причина невідома."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The person you called was in another call. Your call was waiting."
++msgstr "Абонент розмовляв з іншою людиною. Ваш дзвінок очікував."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "Your call was forwarded to another number."
++msgstr "Ваш дзвінок переадресовано на інший номер."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The person you called passed your call on to another number."
++msgstr "Абонент передав ваш дзвінок на інший номер."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The number you called does not accept incoming calls."
++msgstr "Набраний номер не приймає вхідні дзвінки."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "Outgoing calls are barred on this SIM."
++msgstr "Вихідні дзвінки з цієї SIM заборонено."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The network did not hide your number."
++msgstr "Мережа не приховала ваш номер."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "Call forwarding is on for this SIM."
++msgstr "Для цієї SIM увімкнено переадресацію."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "Call forwarding is on for some calls to this SIM."
++msgstr "Для деяких дзвінків на цю SIM увімкнено переадресацію."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "An incoming call was forwarded from another number."
++msgstr "Вхідний дзвінок переадресовано з іншого номера."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "An incoming call was passed on from another number."
++msgstr "Вхідний дзвінок передано з іншого номера."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The other person put the call on hold."
++msgstr "Співрозмовник поставив дзвінок на утримання."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The other person resumed the call."
++msgstr "Співрозмовник відновив розмову."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The call became a conference."
++msgstr "Дзвінок став конференцією."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The call on hold has ended."
++msgstr "Дзвінок на утриманні завершено."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The call is being transferred."
++msgstr "Дзвінок переводиться."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The call was transferred."
++msgstr "Дзвінок переведено."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The call could not be put on hold."
++msgstr "Не вдалося поставити дзвінок на утримання."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The call could not be resumed."
++msgstr "Не вдалося відновити розмову."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The network refused this SIM."
++msgstr "Мережа відмовила цій SIM."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "VoLTE works again."
++msgstr "VoLTE знову працює."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "VoLTE stopped working."
++msgstr "VoLTE перестав працювати."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The modem did not accept the network mode."
++msgstr "Модем не прийняв режим мережі."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The network refused a request about call services."
++msgstr "Мережа відхилила запит щодо послуг дзвінків."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The network did not answer a request about call services."
++msgstr "Мережа не відповіла на запит щодо послуг дзвінків."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "A request about call services was interrupted."
++msgstr "Запит щодо послуг дзвінків перервано."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "The network did not confirm a change of the call services."
++msgstr "Мережа не підтвердила зміну послуг дзвінків."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "Calls are not possible now. The network refused this SIM."
++msgstr "Дзвінки зараз неможливі. Мережа відмовила цій SIM."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "Ready over 4G (VoLTE), roaming."
++msgstr "Працюють через 4G (VoLTE) у роумінгу."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "Ready over 4G (VoLTE)."
++msgstr "Працюють через 4G (VoLTE)."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "Ready over 2G or 3G, roaming."
++msgstr "Працюють через 2G або 3G у роумінгу."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "Ready over 2G or 3G."
++msgstr "Працюють через 2G або 3G."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "Calls are not possible now."
++msgstr "Дзвінки зараз неможливі."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "VoLTE is registered but not ready for calls."
++msgstr "VoLTE зареєстровано, але дзвінки ще не готові."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "Ready"
++msgstr "Готово"
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "Not possible now"
++msgstr "Зараз неможливо"
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "Available"
++msgstr "Доступно"
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "Not available now"
++msgstr "Зараз недоступно"
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "Not supported"
++msgstr "Не підтримується"
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "Changes to %s after the call"
++msgstr "Зміниться на %s після дзвінка"
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "Changes to %s as soon as both SIMs are free"
++msgstr "Зміниться на %s, щойно обидві SIM будуть вільні"
++
++#: panels/wwan/cc-wwan-device-page.blp
++msgid "Messages"
++msgstr "Повідомлення"
++
++#: panels/wwan/cc-wwan-device-page.blp
++msgid "Last Network Notice"
++msgstr "Останнє повідомлення мережі"
++
++#: panels/wwan/cc-wwan-device-page.c
++msgid "Mobile data is allowed abroad. Calls and messages do not depend on this."
++msgstr "Мобільні дані в роумінгу дозволено. Дзвінки й повідомлення від цього не залежать."
++
++#: panels/wwan/cc-wwan-device-page.c
++msgid "Mobile data stays off abroad. Calls and messages still work if the network allows them."
++msgstr "Мобільні дані в роумінгу вимкнено. Дзвінки й повідомлення працюють, якщо їх дозволяє мережа."
++
++#: panels/wwan/cc-wwan-details-dialog.blp
++msgid "Calls over 4G (VoLTE)"
++msgstr "Дзвінки через 4G (VoLTE)"
++
++#: panels/wwan/cc-wwan-details-dialog.blp
++msgid "Video Calls"
++msgstr "Відеодзвінки"
++
++#: panels/wwan/cc-wwan-details-dialog.blp
++msgid "Last Change"
++msgstr "Остання зміна"
++
++#: panels/wwan/cc-wwan-details-dialog.blp
++msgid "Last Try"
++msgstr "Остання спроба"
++
++#: panels/wwan/cc-wwan-details-dialog.blp
++msgid "Network Notices"
++msgstr "Повідомлення мережі"
++
++#: panels/wwan/cc-wwan-line-status.h
++msgid "The modem has not confirmed the allowed technologies yet."
++msgstr "Модем ще не підтвердив дозволені технології."
++
++#: panels/wwan/cc-wwan-line-state-text.h
++msgid "VoLTE switches off after the call."
++msgstr "VoLTE вимкнеться після дзвінка."

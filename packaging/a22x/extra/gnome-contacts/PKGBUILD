@@ -1,0 +1,74 @@
+# Maintainer: Jan Alexander Steffens (heftig) <heftig@archlinux.org>
+# Maintainer: Fabian Bornschein <fabiscafe@archlinux.org>
+# Contributor: Ionut Biru <ibiru@archlinux.org>
+
+pkgname=gnome-contacts
+pkgver=51.0
+pkgrel=1.10
+pkgdesc="Contacts Manager for GNOME"
+url="https://apps.gnome.org/Contacts"
+arch=(aarch64)
+license=(GPL-2.0-or-later)
+depends=(
+  dconf
+  evolution-data-server
+  folks
+  gdk-pixbuf2
+  glib2
+  glibc
+  glycin
+  glycin-gtk4
+  gnome-online-accounts
+  gst-plugin-gtk4
+  gst-plugin-pipewire
+  gst-plugins-base
+  gstreamer
+  gtk4
+  hicolor-icon-theme
+  libadwaita
+  libgcc
+  libgee
+  libgoa
+  libportal
+  libportal-gtk4
+  pango
+  qrencode
+)
+makedepends=(
+  appstream
+  blueprint-compiler
+  git
+  gobject-introspection
+  meson
+  vala
+)
+groups=(gnome)
+source=(
+  'gnome-contacts_51.0.orig.tar.xz'
+  'a22x-01.patch'
+)
+sha256sums=(
+  'c8b60752f65a966e0a2c0cbf7c1e1607ee3b4a49318b50b19bdad2ab7fc6706d'
+  '3803c3123b1fc5fc90ca71f01343cdf2ed2ba89afc338bc22296fcb559a2b95f'
+)
+
+prepare() {
+  mv 'gnome-contacts-51.0' 'gnome-contacts'
+  cd 'gnome-contacts'
+  patch --forward --batch --fuzz=0 -p1 -i "$srcdir/a22x-01.patch"
+}
+
+build() {
+  arch-meson $pkgname build
+  meson compile -C build
+}
+
+check() {
+  meson test -C build --print-errorlogs
+}
+
+package() {
+  meson install -C build --no-rebuild --destdir "$pkgdir"
+}
+
+# vim:set sw=2 sts=-1 et:

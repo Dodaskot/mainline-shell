@@ -1,0 +1,148 @@
+From 76b7ace53b1602cc27d0275830528c5865f0670e Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 01:04:15 +0100
+Subject: [PATCH 1/4] mm: Let a replacing SMS take the place of the earlier one
+ in history
+
+An SMS the service marks as replacing (TS 23.040 PID 0x41..0x47) removes the earlier one of the same sender, line and type in the same history transaction and from the open chat. Without the mark every SMS is a new message.
+---
+ src/chatty-history.c       | 14 ++++++++++++++
+ src/chatty-message.h       |  4 ++++
+ src/mm/chatty-mm-account.c | 23 ++++++++++++++++++++++-
+ src/mm/chatty-mm-chat.c    | 18 ++++++++++++++++++
+ src/mm/chatty-mm-chat.h    |  2 ++
+ 5 files changed, 60 insertions(+), 1 deletion(-)
+
+diff --git a/src/chatty-history.c b/src/chatty-history.c
+index 883e35b..afab891 100644
+--- a/src/chatty-history.c
++++ b/src/chatty-history.c
+@@ -2651,6 +2651,20 @@ history_add_message (ChattyHistory *self,
+     return;
+   }
+ 
++  /* The same transaction: the earlier one is gone only if this one is saved. */
++  if (direction == CHATTY_DIRECTION_IN && uid &&
++      g_str_has_prefix (uid, CHATTY_SMS_REPLACE_UID)) {
++    sqlite3_prepare_v2 (self->db,
++                        "DELETE FROM messages WHERE uid=?1 AND thread_id=?2",
++                        -1, &stmt, NULL);
++    history_bind_text (stmt, 1, uid, "binding replaced message uid");
++    history_bind_int (stmt, 2, thread_id, "binding replaced message thread");
++    status = sqlite3_step (stmt);
++    sqlite3_finalize (stmt);
++    if (status != SQLITE_DONE)
++      goto rollback;
++  }
++
+   if (sender_id && direction == CHATTY_DIRECTION_IN) {
+     sqlite3_prepare_v2 (self->db,
+                         "INSERT OR IGNORE INTO thread_members(thread_id,user_id) "
+diff --git a/src/chatty-message.h b/src/chatty-message.h
+index 15c896a..0b50fbb 100644
+--- a/src/chatty-message.h
++++ b/src/chatty-message.h
+@@ -19,6 +19,10 @@
+ 
+ G_BEGIN_DECLS
+ 
++/* uid prefix of an SMS which replaces an earlier one of the same sender,
++ * line and replace type; the newer message takes its place in history. */
++#define CHATTY_SMS_REPLACE_UID "a22x-replace-"
++
+ #define CHATTY_TYPE_MESSAGE (chatty_message_get_type ())
+ 
+ /* Per-message origin for notifications, never inferred from chat type or history. */
+diff --git a/src/mm/chatty-mm-account.c b/src/mm/chatty-mm-account.c
+index f385e6a..5711ab3 100644
+--- a/src/mm/chatty-mm-account.c
++++ b/src/mm/chatty-mm-account.c
+@@ -1297,6 +1297,10 @@ chatty_mm_account_append_message (ChattyMmAccount *self,
+    * recover it without adding a second, untracked copy to this thread. */
+   if (!success && chatty_message_get_sms_line_id (message))
+     return FALSE;
++  if (chatty_message_get_uid (message) &&
++      g_str_has_prefix (chatty_message_get_uid (message), CHATTY_SMS_REPLACE_UID))
++    chatty_mm_chat_remove_message_with_uid (CHATTY_MM_CHAT (chat),
++                                            chatty_message_get_uid (message));
+   chatty_mm_chat_append_message (CHATTY_MM_CHAT (chat), message);
+   chatty_chat_set_unread_count (chat, chatty_chat_get_unread_count (chat) + 1);
+   g_signal_emit_by_name (chat, "changed", 0);
+@@ -1470,6 +1474,23 @@ mm_mark_received_sms (ChattyMessage *message,
+     g_object_set_data (G_OBJECT (message), CHATTY_FLASH_SMS_KEY, GINT_TO_POINTER (1));
+ }
+ 
++/* The service marks a replacing SMS (TS 23.040 PID 0x41..0x47); without the
++ * mark every received SMS is a new message. */
++static char *
++sms_history_uid (MMSms *sms, ChattyMsgDirection direction, const char *line_id)
++{
++  g_autoptr (GVariant) kind = NULL;
++
++  kind = g_dbus_proxy_get_cached_property (G_DBUS_PROXY (sms), "A22xReplaceType");
++  if (direction == CHATTY_DIRECTION_IN && kind &&
++      g_variant_is_of_type (kind, G_VARIANT_TYPE_UINT32) &&
++      g_variant_get_uint32 (kind) >= 1 && g_variant_get_uint32 (kind) <= 7)
++    return g_strdup_printf (CHATTY_SMS_REPLACE_UID "%s-%u",
++                            line_id ? line_id : "", g_variant_get_uint32 (kind));
++
++  return g_uuid_string_random ();
++}
++
+ /* A binary (8-bit data) message has no words of its sender. Say so in the
+  * user's language instead of showing whatever placeholder the service gave. */
+ static const char *
+@@ -1560,7 +1581,7 @@ mm_account_add_sms (ChattyMmAccount *self,
+   if (!unix_time)
+     unix_time = time (NULL);
+ 
+-  uuid = g_uuid_string_random ();
++  uuid = sms_history_uid (sms, direction, line_id);
+   message = chatty_message_new (CHATTY_ITEM (senderbuddy),
+                                 msg, uuid, unix_time, CHATTY_MESSAGE_TEXT, direction, 0);
+ 
+diff --git a/src/mm/chatty-mm-chat.c b/src/mm/chatty-mm-chat.c
+index 61b6b21..e42f5f2 100644
+--- a/src/mm/chatty-mm-chat.c
++++ b/src/mm/chatty-mm-chat.c
+@@ -787,6 +787,24 @@ chatty_mm_chat_append_message (ChattyMmChat  *self,
+   g_object_notify (G_OBJECT (self), "last-message-time");
+ }
+ 
++void
++chatty_mm_chat_remove_message_with_uid (ChattyMmChat *self,
++                                        const char   *uid)
++{
++  GListModel *model;
++
++  g_return_if_fail (CHATTY_IS_MM_CHAT (self));
++  g_return_if_fail (uid);
++
++  model = G_LIST_MODEL (self->message_store);
++  for (guint i = g_list_model_get_n_items (model); i > 0; i--) {
++    g_autoptr (ChattyMessage) message = g_list_model_get_item (model, i - 1);
++
++    if (g_strcmp0 (chatty_message_get_uid (message), uid) == 0)
++      g_list_store_remove (self->message_store, i - 1);
++  }
++}
++
+ void
+ chatty_mm_chat_prepend_messages (ChattyMmChat *self,
+                                  GPtrArray    *messages)
+diff --git a/src/mm/chatty-mm-chat.h b/src/mm/chatty-mm-chat.h
+index e329188..cb25616 100644
+--- a/src/mm/chatty-mm-chat.h
++++ b/src/mm/chatty-mm-chat.h
+@@ -45,6 +45,8 @@ void              chatty_mm_chat_append_message         (ChattyMmChat   *self,
+                                                          ChattyMessage  *message);
+ void              chatty_mm_chat_prepend_messages       (ChattyMmChat   *self,
+                                                          GPtrArray      *messages);
++void              chatty_mm_chat_remove_message_with_uid (ChattyMmChat  *self,
++                                                          const char    *uid);
+ ChattyMessage    *chatty_mm_chat_find_message_with_uid  (ChattyMmChat   *self,
+                                                          const char     *uid);
+ ChattyMmBuddy    *chatty_mm_chat_find_user              (ChattyMmChat   *self,
+-- 
+2.56.1
+

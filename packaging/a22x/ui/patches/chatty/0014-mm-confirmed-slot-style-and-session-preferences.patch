@@ -1,0 +1,550 @@
+Description: Show verified slot names and guard SMS choices after a SIM swap
+ Apply optional MobileLines settings to confirmed physical slots only.
+ Keep slot aliases out of persistent line selection and revalidate the
+ conversation before using even a single remaining line. Preserve the
+ numeric slot and colour on compact labels.
+Forwarded: no
+Last-Update: 2026-12-20
+---
+diff --git a/src/chatty-message-bar.c b/src/chatty-message-bar.c
+index c90d52d037b950291d9c48a322977a82c58c45c3..bc457bf13988ad1df1ed53a30179f52a89d833fb 100644
+--- a/src/chatty-message-bar.c
++++ b/src/chatty-message-bar.c
+@@ -55,6 +55,7 @@ struct _ChattyMessageBar
+   GtkWidget     *sim_box;
+   GListModel    *sim_devices;
+   GListModel    *sim_messages;
++  ChattyAccount *sim_account;
+
+   ChattyHistory *history;
+   ChattyChat    *chat;
+@@ -435,6 +436,18 @@ message_bar_selected_route (ChattyMessageBar *self, GPtrArray *routes)
+   return NULL;
+ }
+
++/* A single remaining line is not a substitute for an explicit choice
++ * or a conversation tied to another subscription. This also applies
++ * after a restart when this process has only ever seen one modem. */
++static gboolean
++message_bar_stale_selection (ChattyMessageBar *self, GPtrArray *routes)
++{
++  const char *choice = g_object_get_data (G_OBJECT (self->chat), MM_LINE_CHOICE);
++  g_autofree char *line = choice ? NULL : message_bar_conversation_line (self->chat);
++
++  return (choice || line) && !message_bar_find_route (routes, choice ?: line);
++}
++
+ static void
+ message_bar_sim_chosen_cb (ChattyMessageBar *self, GtkButton *button)
+ {
+@@ -503,6 +516,8 @@ message_bar_update_sim_button (ChattyMessageBar *self)
+     return;
+
+   routes = message_bar_sms_routes (self, &ask);
++  if (routes && !ask && routes->len == 1)
++    ask = message_bar_stale_selection (self, routes);
+   if (!message_bar_offers_choice (routes, ask)) {
+     gtk_widget_set_visible (self->sim_button, FALSE);
+     return;
+@@ -517,6 +532,8 @@ message_bar_update_sim_button (ChattyMessageBar *self)
+                                route ? chatty_mm_route_label (route) :
+                                        _("Choose the SIM card to send from."));
+   gtk_widget_set_visible (self->sim_button, TRUE);
++  if (gtk_widget_get_mapped (self->sim_box))
++    message_bar_fill_sim_popover (self);
+ }
+
+ static void
+@@ -530,6 +547,16 @@ message_bar_watch_sim_sources (ChattyMessageBar *self)
+     messages = chatty_chat_get_messages (self->chat);
+   }
+
++  if (!devices)
++    account = NULL;
++  if (self->sim_account != account) {
++    if (self->sim_account)
++      g_signal_handlers_disconnect_by_func (self->sim_account, message_bar_update_sim_button, self);
++    g_set_object (&self->sim_account, account);
++    if (account)
++      g_signal_connect_object (account, "sms-lines-changed",
++                               G_CALLBACK (message_bar_update_sim_button), self, G_CONNECT_SWAPPED);
++  }
+   if (self->sim_devices != devices) {
+     if (self->sim_devices)
+       g_signal_handlers_disconnect_by_func (self->sim_devices, message_bar_update_sim_button, self);
+@@ -654,7 +681,7 @@ mm_choose (ChattyMessageBar *self, ChattyMessage *message)
+ {
+   ChattyMmAccount *account = CHATTY_MM_ACCOUNT (chatty_chat_get_account (self->chat));
+   gboolean mms = chatty_mm_chat_is_mms (CHATTY_MM_CHAT (self->chat), message);
+-  gboolean ask;
++  gboolean ask, stale;
+   MmComposition *pending = g_new0 (MmComposition, 1);
+   AdwAlertDialog *dialog;
+
+@@ -670,7 +697,8 @@ mm_choose (ChattyMessageBar *self, ChattyMessage *message)
+                                        _("No unambiguous SIM card is available for SMS."));
+     return;
+   }
+-  if (!ask && pending->routes->len == 1) {
++  stale = !mms && message_bar_stale_selection (self, pending->routes);
++  if (!ask && !stale && pending->routes->len == 1) {
+     mm_submit (pending, g_ptr_array_index (pending->routes, 0));
+     return;
+   }
+@@ -701,8 +729,11 @@ mm_choose (ChattyMessageBar *self, ChattyMessage *message)
+     g_autofree char *key = g_strdup_printf ("%u", i);
+     ChattyMmRoute *route = g_ptr_array_index (pending->routes, i);
+
+-    adw_alert_dialog_add_response (dialog, key, chatty_mm_route_label (route));
+-    if (chatty_mm_route_preferred (route)) {
++    g_auto(GStrv) parts = g_strsplit (chatty_mm_route_label (route), "_", -1);
++    g_autofree char *label = g_strjoinv ("__", parts);
++
++    adw_alert_dialog_add_response (dialog, key, label);
++    if (!stale && chatty_mm_route_preferred (route)) {
+       adw_alert_dialog_set_response_appearance (dialog, key, ADW_RESPONSE_SUGGESTED);
+       adw_alert_dialog_set_default_response (dialog, key);
+     }
+@@ -954,6 +985,7 @@ chatty_message_bar_finalize (GObject *object)
+   g_clear_object (&self->history);
+   g_clear_object (&self->sim_devices);
+   g_clear_object (&self->sim_messages);
++  g_clear_object (&self->sim_account);
+ #ifdef LIBSPELL_ENABLED
+   g_clear_object (&self->checker);
+ #endif
+diff --git a/src/mm/a22x-line-style.h b/src/mm/a22x-line-style.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..2a87cf61a9fcd0616ab59477cc2525747094bf6e
+--- /dev/null
++++ b/src/mm/a22x-line-style.h
+@@ -0,0 +1,88 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#pragma once
++
++#include <gio/gio.h>
++
++/* A label describes a physical tray position, never a subscription. It is
++ * never a lookup key, an authorization, a number, or a routing preference.
++ * Keep the original label on systems with older or missing Calls packages. */
++static inline GSettings *
++a22x_line_styles (void)
++{
++  GSettingsSchemaSource *source = g_settings_schema_source_get_default ();
++  g_autoptr (GSettingsSchema) schema = NULL;
++
++  if (!source)
++    return NULL;
++  schema = g_settings_schema_source_lookup (source, "org.gnome.Calls.MobileLines", TRUE);
++  if (!schema)
++    return NULL;
++  return g_settings_new_full (schema, NULL, NULL);
++}
++
++static inline const char *
++a22x_slot_name_key (guint slot)
++{
++  return slot == 1 ? "sim1-name" : "sim2-name";
++}
++
++static inline const char *
++a22x_slot_color_key (guint slot)
++{
++  return slot == 1 ? "sim1-color" : "sim2-color";
++}
++
++static inline gboolean
++a22x_line_name_valid (const char *name)
++{
++  if (!name || !g_utf8_validate (name, -1, NULL) || g_utf8_strlen (name, -1) > 24)
++    return FALSE;
++  for (const char *p = name; *p; p = g_utf8_next_char (p)) {
++    gunichar c = g_utf8_get_char (p);
++    /* Plain text only. Direction overrides must not disguise the slot. */
++    if (!g_unichar_isprint (c) || g_unichar_type (c) == G_UNICODE_FORMAT ||
++        c == 0x2028 || c == 0x2029 || c == '<' || c == '>' || c == '&')
++      return FALSE;
++  }
++  return TRUE;
++}
++
++static inline char *
++a22x_slot_name (GSettings *settings, guint slot)
++{
++  g_autofree char *name = NULL;
++
++  if (!settings || slot < 1 || slot > 2)
++    return NULL;
++  name = g_settings_get_string (settings, a22x_slot_name_key (slot));
++  g_strstrip (name);
++  if (!*name || !a22x_line_name_valid (name))
++    return NULL;
++  return g_steal_pointer (&name);
++}
++
++static inline guint
++a22x_slot_color (GSettings *settings, guint slot)
++{
++  guint value;
++
++  if (!settings || slot < 1 || slot > 2)
++    return 0;
++  value = g_settings_get_uint (settings, a22x_slot_color_key (slot));
++  return value <= 6 ? value : 0;
++}
++
++/* Plain text travels through both the accessible label and notifications.
++ * Always keep a numeric slot next to its optional colour. */
++static inline char *
++a22x_style_label (GSettings *settings, guint slot, const char *sim, const char *network)
++{
++  static const char * const marks[] = {"", "🔵 ", "🟢 ", "🟠 ", "🔴 ", "🟣 ", "🟤 "};
++  g_autofree char *name = a22x_slot_name (settings, slot);
++  const char *mark = marks[a22x_slot_color (settings, slot)];
++  const char *suffix = name ? name : network;
++
++  if (suffix && *suffix)
++    return g_strdup_printf ("%s%s · %s", mark, sim, suffix);
++  return g_strconcat (mark, sim, NULL);
++}
+diff --git a/src/mm/chatty-mm-account.c b/src/mm/chatty-mm-account.c
+index 0a9a42adc0906cf5e58ecd2b2da9b001b2f2329d..7e67995fd3838a8fae20060ad8e0f0ce6b9d4bdf 100644
+--- a/src/mm/chatty-mm-account.c
++++ b/src/mm/chatty-mm-account.c
+@@ -22,6 +22,8 @@
+ #include "itu-e212-iso.h"
+ #include "chatty-mm-account-private.h"
+ #include "chatty-mm-line-label.h"
++#include "a22x-line-style.h"
++#include "mobile-line-identity.h"
+ #include "chatty-mm-account.h"
+ #include "chatty-log.h"
+ #include "chatty-mmsd.h"
+@@ -144,6 +146,7 @@ struct _ChattyMmAccount
+   guint64           topology;
+   gboolean          several_seen;
+   char             *session_preference;
++  GSettings        *line_styles;
+   GHashTable       *stuck_sms;
+   GCancellable     *cancellable;
+
+@@ -197,6 +200,13 @@ mm_topology_changed (GListModel      *devices,
+
+ static void mm_account_list_messages (ChattyMmDevice *device);
+
++static void
++mm_lines_changed (ChattyMmAccount *self)
++{
++  if (self)
++    g_signal_emit_by_name (self, "sms-lines-changed");
++}
++
+ static void
+ mm_device_new_generation (ChattyMmDevice *device)
+ {
+@@ -223,6 +233,7 @@ mm_sim_changed (GDBusProxy          *proxy,
+                 ChattyMmDevice      *device)
+ {
+   const char *keys[] = {"SimIdentifier", "Active", NULL};
++  g_autoptr(GVariant) operator_name = NULL;
+
+   if (proxy != G_DBUS_PROXY (device->sim))
+     return;
+@@ -232,9 +243,13 @@ mm_sim_changed (GDBusProxy          *proxy,
+     if (value || (invalidated && g_strv_contains (invalidated, keys[i]))) {
+       mm_device_new_generation (device);
+       mm_account_list_messages (device);
++      mm_lines_changed (device->account);
+       return;
+     }
+   }
++  operator_name = g_variant_lookup_value (changed, "OperatorName", NULL);
++  if (operator_name || (invalidated && g_strv_contains (invalidated, "OperatorName")))
++    mm_lines_changed (device->account);
+ }
+
+ static void
+@@ -247,9 +262,11 @@ mm_device_bind_sim (ChattyMmDevice *device,
+   if (!owner || g_strcmp0 (owner, sim_owner) ||
+       g_strcmp0 (mm_sim_get_path (sim), mm_modem_get_sim_path (device->modem)))
+     return;
+-  if (g_set_object (&device->sim, sim))
++  if (g_set_object (&device->sim, sim)) {
+     g_signal_connect_object (sim, "g-properties-changed",
+                              G_CALLBACK (mm_sim_changed), device, 0);
++    mm_lines_changed (device->account);
++  }
+ }
+
+ typedef struct {
+@@ -295,6 +312,7 @@ mm_device_changed (GDBusProxy          *proxy,
+
+       mm_device_new_generation (device);
+       g_clear_object (&device->sim);
++      mm_lines_changed (device->account);
+       request->generation = device->generation;
+       request->device = g_object_ref (device);
+       mm_modem_get_sim (device->modem, NULL, mm_device_sim_cb, request);
+@@ -312,6 +330,8 @@ mm_device_changed (GDBusProxy          *proxy,
+       mm_device_new_generation (device);
+     if (state || lock)
+       mm_account_list_messages (device);
++    if (state || lock || (invalidated && *invalidated))
++      mm_lines_changed (device->account);
+   }
+ }
+
+@@ -321,6 +341,7 @@ mm_device_owner_changed (GDBusProxy *proxy, GParamSpec *pspec, ChattyMmDevice *d
+   mm_device_new_generation (device);
+   g_clear_object (&device->sim);
+   device->create_supported = -1;
++  mm_lines_changed (device->account);
+ }
+
+ /* A messaging interface may only offer List and Delete.
+@@ -360,6 +381,14 @@ mm_same_owner (GDBusProxy *proxy, const char *owner)
+   return current && owner && g_str_equal (current, owner);
+ }
+
++static int
++mm_device_slot (ChattyMmDevice *device)
++{
++  return mobile_line_slot (mm_modem_get_sim_slot_paths (device->modem),
++                           mm_modem_get_primary_sim_slot (device->modem),
++                           mm_modem_get_sim_path (device->modem));
++}
++
+ /* Without a stable subscriber identifier use a per-generation token.
+  * An object path may be recycled, including by the same service owner. */
+ static char *
+@@ -367,7 +396,8 @@ mm_device_line_id (ChattyMmAccount *self, ChattyMmDevice *device)
+ {
+   char *id = NULL;
+
+-  if (self->history_db && device->sim)
++  if (self->history_db && device->sim && mm_device_slot (device) >= 0 &&
++      mobile_line_can_persist (mm_sim_get_identifier (device->sim)))
+     id = chatty_history_sms_line_id (self->history_db,
+                                      mm_modem_get_device_identifier (device->modem),
+                                      mm_sim_get_identifier (device->sim),
+@@ -380,7 +410,7 @@ mm_device_usable (ChattyMmDevice *device)
+ {
+   MMModemLock lock = mm_modem_get_unlock_required (device->modem);
+
+-  if (!device->sim ||
++  if (!device->sim || mm_device_slot (device) < 0 ||
+       !mm_same_owner (G_DBUS_PROXY (device->sim), device->owner) ||
+       mm_modem_get_state (device->modem) < MM_MODEM_STATE_ENABLED ||
+       (lock != MM_MODEM_LOCK_UNKNOWN && !mm_lock_allows_service (lock)))
+@@ -481,10 +511,17 @@ mm_device_base_label (ChattyMmAccount *self, ChattyMmDevice *device)
+ {
+   MMModem3gpp *modem_3gpp = mm_object_peek_modem_3gpp (device->mm_object);
+
+-  return chatty_mm_line_label (mm_device_line_number (self, device),
+-                               device->sim ? mm_sim_get_operator_name (device->sim) : NULL,
+-                               modem_3gpp ? mm_modem_3gpp_get_operator_name (modem_3gpp) : NULL,
+-                               mm_modem_get_model (device->modem));
++  int slot = mm_device_slot (device);
++  guint number = slot > 0 ? (guint) slot : mm_device_line_number (self, device);
++
++  if (slot < 0)
++    return g_strdup (_("SIM"));
++
++  return chatty_mm_line_label_styled (number,
++                                      device->sim ? mm_sim_get_operator_name (device->sim) : NULL,
++                                      modem_3gpp ? mm_modem_3gpp_get_operator_name (modem_3gpp) : NULL,
++                                      mm_modem_get_model (device->modem),
++                                      slot > 0 ? self->line_styles : NULL);
+ }
+
+ /* Append the short local tag only if another current line would look the
+@@ -1897,6 +1934,7 @@ chatty_mm_account_finalize (GObject *object)
+   g_clear_object (&self->mmsd);
+   g_clear_object (&self->blocked_chat_list);
+   g_clear_pointer (&self->session_preference, g_free);
++  g_clear_object (&self->line_styles);
+   g_hash_table_remove_all (self->stuck_sms);
+   g_hash_table_destroy (self->stuck_sms);
+
+@@ -1912,6 +1950,9 @@ chatty_mm_account_class_init (ChattyMmAccountClass *klass)
+
+   object_class->finalize = chatty_mm_account_finalize;
+
++  g_signal_new ("sms-lines-changed", G_TYPE_FROM_CLASS (klass),
++                G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL, G_TYPE_NONE, 0);
++
+   item_class->get_protocols = chatty_mm_account_get_protocols;
+   item_class->get_username = chatty_mm_account_get_username;
+
+@@ -1922,6 +1963,10 @@ chatty_mm_account_class_init (ChattyMmAccountClass *klass)
+ static void
+ chatty_mm_account_init (ChattyMmAccount *self)
+ {
++  self->line_styles = a22x_line_styles ();
++  if (self->line_styles)
++    g_signal_connect_object (self->line_styles, "changed", G_CALLBACK (mm_lines_changed),
++                             self, G_CONNECT_SWAPPED);
+   self->blocked_chat_list = g_list_store_new (CHATTY_TYPE_MM_CHAT);
+   self->chat_list = g_list_store_new (CHATTY_TYPE_MM_CHAT);
+   self->device_list = g_list_store_new (CHATTY_TYPE_MM_DEVICE);
+diff --git a/src/mm/chatty-mm-line-label.c b/src/mm/chatty-mm-line-label.c
+index 18ffe9614009df9f4b4b48c0cc1ac73e45180b26..7c2ffdf4aef195aea377aa38c72f6602e1396466 100644
+--- a/src/mm/chatty-mm-line-label.c
++++ b/src/mm/chatty-mm-line-label.c
+@@ -11,6 +11,7 @@
+ #include <glib/gi18n.h>
+
+ #include "chatty-mm-line-label.h"
++#include "a22x-line-style.h"
+
+ #define MAX_LINES 9
+
+@@ -155,6 +156,16 @@ chatty_mm_line_label (guint       number,
+                       const char *sim_operator,
+                       const char *network_operator,
+                       const char *model)
++{
++  return chatty_mm_line_label_styled (number, sim_operator, network_operator, model, NULL);
++}
++
++char *
++chatty_mm_line_label_styled (guint       number,
++                             const char *sim_operator,
++                             const char *network_operator,
++                             const char *model,
++                             GSettings  *styles)
+ {
+   g_autofree char *carrier = line_label_part (sim_operator);
+   g_autofree char *clean_model = NULL;
+@@ -168,9 +179,7 @@ chatty_mm_line_label (guint       number,
+     /* Translators: a SIM card slot number, as in "SIM 1" */
+     g_autofree char *sim = g_strdup_printf (_("SIM %u"), number);
+
+-    if (*carrier)
+-      return g_strdup_printf ("%s · %s", sim, carrier);
+-    return g_steal_pointer (&sim);
++    return a22x_style_label (styles, number, sim, carrier);
+   }
+
+   if (*carrier)
+@@ -200,11 +209,20 @@ chatty_mm_line_short_label (const char *label)
+
+   parts = g_strsplit (label, " · ", -1);
+   for (guint i = 0; parts[i]; i++) {
++    const char *part = g_strstrip (parts[i]);
++    const char *plain = part;
++
++    /* Keep the colour with the physical slot. An alias can itself
++     * contain "SIM n" and must never override the first component. */
++    if (*part && g_utf8_strchr ("🔵🟢🟠🔴🟣🟤", -1, g_utf8_get_char (part)))
++      plain = g_utf8_next_char (part);
++    while (g_ascii_isspace (*plain))
++      plain++;
+     for (guint n = 1; n <= MAX_LINES; n++) {
+       g_autofree char *sim = g_strdup_printf (_("SIM %u"), n);
+
+-      if (g_str_equal (g_strstrip (parts[i]), sim))
+-        return g_steal_pointer (&sim);
++      if (g_str_equal (plain, sim))
++        return g_strdup (part);
+     }
+   }
+
+diff --git a/src/mm/chatty-mm-line-label.h b/src/mm/chatty-mm-line-label.h
+index 61a9452016aca5238b7addba2f3e563d48627659..6ad559669b7a35c8c72ac5c38af89c9e3552dbff 100644
+--- a/src/mm/chatty-mm-line-label.h
++++ b/src/mm/chatty-mm-line-label.h
+@@ -5,12 +5,12 @@
+
+ #pragma once
+
+-#include <glib.h>
++#include <gio/gio.h>
+
+ G_BEGIN_DECLS
+
+ /* Display labels for SMS lines: "SIM n · Operator" like dual-SIM phones.
+- * Only ModemManager properties feed these helpers. The number never
++ * Only a confirmed slot may be styled. The number never
+  * identifies a subscription and never selects a line on its own. */
+ guint  chatty_mm_line_slot_hint      (guint               n_slots,
+                                       guint               primary_slot,
+@@ -22,6 +22,11 @@ char  *chatty_mm_line_label          (guint               number,
+                                       const char         *sim_operator,
+                                       const char         *network_operator,
+                                       const char         *model);
++char  *chatty_mm_line_label_styled   (guint               number,
++                                      const char         *sim_operator,
++                                      const char         *network_operator,
++                                      const char         *model,
++                                      GSettings          *styles);
+ char  *chatty_mm_line_short_label    (const char         *label);
+
+ G_END_DECLS
+diff --git a/src/mm/mobile-line-identity.h b/src/mm/mobile-line-identity.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..1bc63005b9250b4a841b01f8cc871f8432be7de8
+--- /dev/null
++++ b/src/mm/mobile-line-identity.h
+@@ -0,0 +1,61 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#pragma once
++
++#include <glib.h>
++#include <string.h>
++
++/* Zero is a legacy service with no physical tray map. It may still be
++ * usable, but its model name or enumeration order cannot grant a style.
++ * A contradictory map must not be used, even for an explicit selection. */
++static inline int
++mobile_line_slot (const char * const *paths,
++                  guint               primary,
++                  const char         *sim)
++{
++  guint found = 0;
++
++  if (!paths || !paths[0])
++    return 0;
++  if (!sim || !g_variant_is_object_path (sim) || g_str_equal (sim, "/"))
++    return -1;
++  for (guint i = 0; paths[i]; i++) {
++    if (g_str_equal (paths[i], sim)) {
++      if (found)
++        return -1;
++      found = i + 1;
++    }
++  }
++  if (!found || (primary && primary != found))
++    return -1;
++  if (!paths[1])
++    return 0;
++  return primary ? (int) found : -1;
++}
++
++/* Some services use an identifier such as "modem-slot2" for every card
++ * inserted into the same tray. A keyed digest of it would still follow
++ * the tray. Keep only the existing per-generation token in this case. */
++static inline gboolean
++mobile_line_can_persist (const char *id)
++{
++  const char *end;
++  const char *p;
++
++  if (!id || !*id || *id == '/' || g_ascii_isspace (*id))
++    return FALSE;
++  end = id + strlen (id);
++  if (g_ascii_isspace (end[-1]))
++    return FALSE;
++  p = end;
++  while (p > id && g_ascii_isdigit (p[-1]))
++    p--;
++  if (p == id)
++    return end - id > 2;
++  while (p > id && (g_ascii_isspace (p[-1]) || strchr ("-_:./", p[-1])))
++    p--;
++  if ((p - id >= 4 && g_ascii_strncasecmp (p - 4, "slot", 4) == 0) ||
++      (p - id >= 3 && g_ascii_strncasecmp (p - 3, "sim", 3) == 0))
++    return FALSE;
++
++  return TRUE;
++}

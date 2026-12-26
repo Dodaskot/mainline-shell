@@ -1,0 +1,129 @@
+From c260ef115abbcfefabca70d98bf29790b1278e5e Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Tue, 22 Dec 2026 11:06:33 +0100
+Subject: [PATCH] tests: check the missed-call reminder menu
+
+The main menu offers the delays 0, 5, 15 and 30 minutes and each choice
+sets missed-call-reminder-minutes.
+---
+ tests/meson.build          | 12 ++++++
+ tests/test-reminder-menu.c | 87 ++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 99 insertions(+)
+ create mode 100644 tests/test-reminder-menu.c
+
+diff --git a/tests/meson.build b/tests/meson.build
+index 045f01d..ec30a01 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -200,6 +200,18 @@ test(
+   env: test_env,
+   depends: [speed_dial_ui, compiled],
+ )
++
++reminder_menu = executable(
++  'reminder-menu',
++  'test-reminder-menu.c',
++  calls_resources,
++  link_args: test_link_args,
++  pie: true,
++  link_with: [calls_vala, libcalls],
++  dependencies: calls_deps,
++  include_directories: [calls_includes],
++)
++test('reminder-menu', reminder_menu, env: test_env, depends: [compiled])
+ mm_call_test = executable(
+   'mm-call',
+   'test-mm-call.c',
+diff --git a/tests/test-reminder-menu.c b/tests/test-reminder-menu.c
+new file mode 100644
+index 0000000..ddf481d
+--- /dev/null
++++ b/tests/test-reminder-menu.c
+@@ -0,0 +1,87 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++
++#include <gio/gio.h>
++#include <gtk/gtk.h>
++#include <string.h>
++
++/* The main menu offers the reminder delays and each choice reaches the setting
++ * that the notifier reads. */
++static void
++test_reminder_menu (void)
++{
++  g_autoptr (GBytes) ui = g_resources_lookup_data ("/org/gnome/Calls/ui/main-window.ui", 0, NULL);
++  g_autoptr (GtkBuilder) builder = gtk_builder_new ();
++  g_autoptr (GSettings) settings = g_settings_new ("org.gnome.Calls");
++  g_autoptr (GSimpleActionGroup) group = g_simple_action_group_new ();
++  g_autoptr (GAction) action = g_settings_create_action (settings, "missed-call-reminder-minutes");
++  g_autoptr (GError) error = NULL;
++  const char *text, *start, *end;
++  g_autofree char *menu_xml = NULL;
++  GMenuModel *menu, *section = NULL;
++  g_autoptr (GArray) targets = g_array_new (FALSE, FALSE, sizeof (guint));
++  guint expected[] = { 0, 5, 15, 30 };
++
++  g_assert_nonnull (ui);
++  text = g_bytes_get_data (ui, NULL);
++  start = strstr (text, "<menu id=\"app-menu\">");
++  end = strstr (start, "</menu>");
++  g_assert_nonnull (start);
++  g_assert_nonnull (end);
++  menu_xml = g_strdup_printf ("<interface>%.*s</menu></interface>", (int) (end - start), start);
++  g_assert_true (gtk_builder_add_from_string (builder, menu_xml, -1, &error));
++  g_assert_no_error (error);
++  menu = G_MENU_MODEL (gtk_builder_get_object (builder, "app-menu"));
++  g_assert_nonnull (menu);
++
++  /* find the submenu with the reminder items */
++  for (int i = 0; i < g_menu_model_get_n_items (menu) && !section; i++) {
++    g_autoptr (GMenuModel) sec = g_menu_model_get_item_link (menu, i, G_MENU_LINK_SECTION);
++
++    for (int j = 0; sec && j < g_menu_model_get_n_items (sec); j++) {
++      GMenuModel *sub = g_menu_model_get_item_link (sec, j, G_MENU_LINK_SUBMENU);
++
++      if (sub)
++        section = sub;
++    }
++  }
++  g_assert_nonnull (section);
++  for (int i = 0; i < g_menu_model_get_n_items (section); i++) {
++    g_autofree char *act = NULL;
++    g_autoptr (GVariant) target = NULL;
++    guint value;
++
++    g_assert_true (g_menu_model_get_item_attribute (section, i, "action", "s", &act));
++    g_assert_cmpstr (act, ==, "app.missed-call-reminder-minutes");
++    target = g_menu_model_get_item_attribute_value (section, i, "target", G_VARIANT_TYPE_UINT32);
++    g_assert_nonnull (target);
++    value = g_variant_get_uint32 (target);
++    g_array_append_val (targets, value);
++  }
++  g_assert_cmpuint (targets->len, ==, G_N_ELEMENTS (expected));
++  for (guint i = 0; i < targets->len; i++)
++    g_assert_cmpuint (g_array_index (targets, guint, i), ==, expected[i]);
++
++  /* activating a choice sets the setting and the action state follows */
++  g_action_map_add_action (G_ACTION_MAP (group), action);
++  g_settings_reset (settings, "missed-call-reminder-minutes");
++  g_assert_cmpuint (g_settings_get_uint (settings, "missed-call-reminder-minutes"), ==, 0);
++  g_action_group_activate_action (G_ACTION_GROUP (group), "missed-call-reminder-minutes",
++                                  g_variant_new_uint32 (15));
++  g_assert_cmpuint (g_settings_get_uint (settings, "missed-call-reminder-minutes"), ==, 15);
++  {
++    g_autoptr (GVariant) state = g_action_group_get_action_state (G_ACTION_GROUP (group),
++                                                                  "missed-call-reminder-minutes");
++
++    g_assert_cmpuint (g_variant_get_uint32 (state), ==, 15);
++  }
++  g_settings_reset (settings, "missed-call-reminder-minutes");
++}
++
++
++int
++main (int argc, char **argv)
++{
++  g_test_init (&argc, &argv, NULL);
++  g_test_add_func ("/Calls/ReminderMenu/menu", test_reminder_menu);
++  return g_test_run ();
++}

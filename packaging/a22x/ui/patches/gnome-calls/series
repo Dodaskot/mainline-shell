@@ -11,3 +11,10 @@
 0015-history-save-line-labels-and-protect-callbacks.patch
 0016-i18n-fix-empty-desktop-keyword.patch
 0017-gnome-calls-distinguish-secondary-SIM-locks.patch
+0019-mm-number-SIM-lines-like-a-dual-SIM-phone.patch
+0020-ui-ask-which-SIM-to-call-with-and-add-SIM-for-calls-menu.patch
+0021-mm-tolerate-modem-interfaces-without-introspection-data.patch
+0022-schema-share-mobile-line-styles.patch
+0023-mm-confirmed-slot-style-and-session-contact.patch
+0024-schema-share-session-mobile-defaults.patch
+0032-mm-read-the-number-from-the-call-proxy.patch

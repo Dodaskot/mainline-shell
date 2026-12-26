@@ -1,0 +1,394 @@
+From 5e09385b28795275dd8e92c2ca039539f62ba83c Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Tue, 22 Dec 2026 10:52:21 +0100
+Subject: [PATCH] a22x: start a call while the line map is read again
+
+The service announces its lines again for every new call. Between that
+signal and the end of the new reading the origin counts as unavailable,
+and the answer to CreateCall was dropped there: no Start, no message, and
+a draft that held the conversation of both SIMs.
+
+Reading the map takes no right away, and the service checks the Start
+itself. Go on in that moment, delete a draft that cannot be started, and
+say so. Show one translated message when the service refuses the Start.
+---
+ plugins/provider/mm/calls-mm-origin.c |  39 +++++--
+ po/uk.po                              |   5 +
+ tests/test-mm-draft.c                 | 145 ++++++++++++++++++++++++--
+ 3 files changed, 174 insertions(+), 15 deletions(-)
+
+diff --git a/plugins/provider/mm/calls-mm-origin.c b/plugins/provider/mm/calls-mm-origin.c
+index 0caeb6a..5526cfd 100644
+--- a/plugins/provider/mm/calls-mm-origin.c
++++ b/plugins/provider/mm/calls-mm-origin.c
+@@ -397,15 +397,17 @@ same_subscription (CallsMMOrigin *self)
+ }
+ 
+ 
++/* @refreshing: whether the line map may be on its way at this moment */
+ static gboolean
+-is_available (CallsOrigin *origin)
++line_usable (CallsMMOrigin *self,
++             gboolean       refreshing)
+ {
+-  CallsMMOrigin *self = CALLS_MM_ORIGIN (origin);
+   g_autoptr (MMModem) modem = NULL;
+   g_autoptr (MMModem3gpp) gpp = NULL;
+ 
+   if (!same_subscription (self) ||
+-      (self->authority && (self->authority->closed || self->authority->pending)))
++      (self->authority && (self->authority->closed ||
++                           (self->authority->pending && !refreshing))))
+     return FALSE;
+   if (self->authority && self->authority->lines) {
+     g_autofree char *allowed = line_authority_key (self->authority, self->authority->modem,
+@@ -436,6 +438,13 @@ is_available (CallsOrigin *origin)
+ }
+ 
+ 
++static gboolean
++is_available (CallsOrigin *origin)
++{
++  return line_usable (CALLS_MM_ORIGIN (origin), FALSE);
++}
++
++
+ static char *
+ dup_voice_key (CallsOrigin *origin,
+                const char  *salt)
+@@ -462,12 +471,19 @@ start_cb (MMCall        *call,
+   g_autoptr (GError) error = NULL;
+ 
+   self->creating = FALSE;
+-  if (!mm_call_start_finish (call, res, &error) && !self->retired)
++  if (mm_call_start_finish (call, res, &error) || self->retired)
++    return;
++  if (self->a22x_audio) {
++    g_warning ("Error starting a call: %s", error->message);
++    CALLS_EMIT_MESSAGE (self, _("The call could not be started"), GTK_MESSAGE_ERROR);
++  } else {
+     CALLS_ERROR (self, error);
++  }
+ }
+ 
+ 
+ static void claim_started_draft (CallsMMOrigin *self, const char *path);
++static void delete_call (CallsMMOrigin *self, const char *path);
+ 
+ 
+ static void
+@@ -481,7 +497,7 @@ dial_cb (MMModemVoice  *voice,
+   g_autofree char *owner = NULL;
+ 
+   self->creating = FALSE;
+-  if (!is_available (CALLS_ORIGIN (self)) || voice != self->voice)
++  if (self->retired || voice != self->voice)
+     return;
+   if (!call) {
+     CALLS_ERROR (self, error);
+@@ -493,6 +509,17 @@ dial_cb (MMModemVoice  *voice,
+       mm_call_get_state (call) != MM_CALL_STATE_UNKNOWN)
+     return;
+ 
++  /* The new call itself makes the service announce its lines again. Reading
++   * them takes no right away, and the service checks this Start once more. A
++   * draft that nobody starts would hold the conversation of both SIMs. */
++  if (!line_usable (self, TRUE)) {
++    g_warning ("A new call was not started, its line is not available any more");
++    if (same_subscription (self))
++      delete_call (self, mm_call_get_path (call));
++    CALLS_EMIT_MESSAGE (self, _("The call could not be started"), GTK_MESSAGE_ERROR);
++    return;
++  }
++
+   if (self->can_claim_draft)
+     claim_started_draft (self, mm_call_get_path (call));
+ 
+@@ -944,7 +971,7 @@ draft_changed_cb (MMCall        *proxy,
+       mm_call_get_state_reason (call) == MM_CALL_STATE_REASON_ERROR &&
+       g_strcmp0 (self->owner, g_dbus_proxy_get_name (G_DBUS_PROXY (self->voice))) == 0 &&
+       g_strcmp0 (self->owner, g_dbus_proxy_get_name (G_DBUS_PROXY (call))) == 0 &&
+-      is_available (CALLS_ORIGIN (self))) {
++      line_usable (self, TRUE)) {
+     const char * const *paths = mm_gdbus_modem_voice_get_calls (MM_GDBUS_MODEM_VOICE (self->voice));
+     guint matches = 0;
+ 
+diff --git a/po/uk.po b/po/uk.po
+index 5f49d2f..b1b814f 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -491,6 +491,11 @@ msgstr "Немає модема із голосовими можливостям
+ msgid "Normal"
+ msgstr "Звичайний"
+ 
++#: plugins/provider/mm/calls-mm-origin.c:478
++#: plugins/provider/mm/calls-mm-origin.c:519
++msgid "The call could not be started"
++msgstr "Не вдалося почати виклик"
++
+ #: plugins/provider/mm/calls-mm-provider.c:458
+ #: plugins/provider/ofono/calls-ofono-provider.c:544
+ msgid "Initialized"
+diff --git a/tests/test-mm-draft.c b/tests/test-mm-draft.c
+index 077db14..b087863 100644
+--- a/tests/test-mm-draft.c
++++ b/tests/test-mm-draft.c
+@@ -1,5 +1,6 @@
+ /* SPDX-License-Identifier: GPL-3.0-or-later */
+ /* A failed outgoing draft must never become a visible call. */
++#include "calls-message-source.h"
+ #include "calls-mm-origin.h"
+ #include "calls-origin.h"
+ 
+@@ -25,9 +26,23 @@ typedef struct {
+   guint      started;
+   guint      deleted;
+   guint      visible;
++  gboolean   refreshing;
++  gboolean   refused;
++  guint      created;
++  guint      errors;
++  GDBusMethodInvocation *lines;
+ } Fixture;
+ 
+ 
++static const char lines_xml[] =
++  "<node>"
++  " <interface name='org.a22x.ModemAuthority1'>"
++  "  <method name='GetMobileLines'/>"
++  "  <signal name='Changed'/>"
++  " </interface>"
++  "</node>";
++
++
+ static void
+ on_manager (GObject *object, GAsyncResult *result, gpointer user_data)
+ {
+@@ -46,11 +61,26 @@ on_create (MmGdbusModemVoice     *voice,
+            gpointer               user_data)
+ {
+   const char *paths[] = { OWN_PATH, OTHER_PATH, NULL };
++  Fixture *f = user_data;
+ 
++  if (f->created++) {
++    /* A second press is a call of its own. The fixture has no room for it. */
++    g_dbus_method_invocation_return_dbus_error (invocation, "org.example.Busy", "second");
++    return TRUE;
++  }
+   mm_gdbus_modem_voice_set_calls (voice, paths);
+   g_dbus_interface_skeleton_flush (G_DBUS_INTERFACE_SKELETON (voice));
+   mm_gdbus_modem_voice_emit_call_added (voice, OWN_PATH);
+   mm_gdbus_modem_voice_emit_call_added (voice, OTHER_PATH);
++  if (f->refreshing) {
++    /* As the service does for every new call, before it answers. */
++    g_autoptr (GError) error = NULL;
++
++    g_dbus_connection_emit_signal (g_dbus_method_invocation_get_connection (invocation), NULL,
++                                   MM_DBUS_PATH, "org.a22x.ModemAuthority1", "Changed",
++                                   NULL, &error);
++    g_assert_no_error (error);
++  }
+   mm_gdbus_modem_voice_complete_create_call (voice, invocation, OWN_PATH);
+   return TRUE;
+ }
+@@ -107,7 +137,41 @@ on_start (GDBusConnection       *bus,
+   g_assert_cmpstr (method, ==, "Start");
+   g_assert_cmpstr (path, ==, OWN_PATH);
+   f->started++;
+-  g_dbus_method_invocation_return_value (invocation, NULL);
++  if (f->refused)
++    g_dbus_method_invocation_return_dbus_error (invocation, "org.example.Timeout", "draft over");
++  else
++    g_dbus_method_invocation_return_value (invocation, NULL);
++}
++
++
++static void
++on_message (CallsMessageSource *source, const char *text, GtkMessageType type, Fixture *f)
++{
++  g_assert_cmpint (type, ==, GTK_MESSAGE_ERROR);
++  if (!f->errors++)
++    g_assert_cmpstr (text, ==, "The call could not be started");
++}
++
++
++/* The line map stays on its way until the call was started. */
++static void
++on_lines (GDBusConnection       *bus,
++          const char            *sender,
++          const char            *path,
++          const char            *interface,
++          const char            *method,
++          GVariant              *parameters,
++          GDBusMethodInvocation *invocation,
++          gpointer               user_data)
++{
++  Fixture *f = user_data;
++
++  if (f->refreshing && f->created && !f->started) {
++    g_assert_null (f->lines);
++    f->lines = invocation;
++    return;
++  }
++  g_dbus_method_invocation_return_dbus_error (invocation, "org.example.Unknown", "no map");
+ }
+ 
+ 
+@@ -153,9 +217,11 @@ expire (gpointer data)
+ 
+ 
+ static void
+-test_failed_draft (gconstpointer data)
++run_failed_draft (GDBusConnection *bus,
++                  guint            slot,
++                  gboolean         refreshing,
++                  gboolean         refused)
+ {
+-  GDBusConnection *bus = (GDBusConnection *) data;
+   g_autoptr (GDBusObjectManagerServer) server = g_dbus_object_manager_server_new (MM_DBUS_PATH);
+   g_autoptr (MmGdbusObjectSkeleton) object = mm_gdbus_object_skeleton_new (MODEM_PATH);
+   g_autoptr (GDBusInterfaceSkeleton) sim = G_DBUS_INTERFACE_SKELETON (mm_gdbus_sim_skeleton_new ());
+@@ -167,10 +233,12 @@ test_failed_draft (gconstpointer data)
+   MmGdbusModem *modem = mm_gdbus_modem_skeleton_new ();
+   MmGdbusModemVoice *voice = mm_gdbus_modem_voice_skeleton_new ();
+   const GDBusInterfaceVTable handlers = { .method_call = on_start, .get_property = on_property };
+-  Fixture f = { 0 };
++  const GDBusInterfaceVTable map = { .method_call = on_lines };
++  g_autoptr (GDBusNodeInfo) map_node = NULL;
++  Fixture f = { .refreshing = refreshing, .refused = refused };
+   gpointer alive = NULL;
+   gboolean expired = FALSE;
+-  guint deadline, own, other;
++  guint deadline, own, other, lines;
+ 
+   reply = g_dbus_connection_call_sync (bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
+                                        "org.freedesktop.DBus", "RequestName",
+@@ -184,10 +252,10 @@ test_failed_draft (gconstpointer data)
+   mm_gdbus_modem_set_sim (modem, SIM_PATH);
+ #if MM_CHECK_VERSION (1, 16, 0)
+   {
+-    const char *slots[] = { SIM_PATH, NULL };
++    const char *slots[] = { slot == 1 ? SIM_PATH : "/", slot == 2 ? SIM_PATH : "/", NULL };
+ 
+     mm_gdbus_modem_set_sim_slots (modem, slots);
+-    mm_gdbus_modem_set_primary_sim_slot (modem, 1);
++    mm_gdbus_modem_set_primary_sim_slot (modem, slot);
+   }
+ #endif
+   if (g_object_class_find_property (G_OBJECT_GET_CLASS (sim), "active"))
+@@ -212,6 +280,12 @@ test_failed_draft (gconstpointer data)
+                                              &handlers, &f, NULL, &error);
+   g_assert_no_error (error);
+ 
++  map_node = g_dbus_node_info_new_for_xml (lines_xml, &error);
++  g_assert_no_error (error);
++  lines = g_dbus_connection_register_object (bus, MM_DBUS_PATH, map_node->interfaces[0],
++                                             &map, &f, NULL, &error);
++  g_assert_no_error (error);
++
+   deadline = g_timeout_add_seconds (5, expire, &expired);
+   mm_manager_new (bus, G_DBUS_OBJECT_MANAGER_CLIENT_FLAGS_DO_NOT_AUTO_START, NULL, on_manager, &f);
+   while (!expired && !f.manager)
+@@ -221,19 +295,40 @@ test_failed_draft (gconstpointer data)
+   g_assert_nonnull (proxy);
+   origin = calls_mm_origin_new (MM_OBJECT (proxy), "fixture");
+   g_signal_connect (origin, "call-added", G_CALLBACK (on_visible), &f);
++  g_signal_connect (origin, "message", G_CALLBACK (on_message), &f);
+   while (!expired && !calls_origin_is_available (CALLS_ORIGIN (origin)))
+     g_main_context_iteration (NULL, TRUE);
+   g_assert_false (expired);
++  if (refused)
++    g_test_expect_message ("CallsMMOrigin", G_LOG_LEVEL_WARNING, "*Error starting a call*");
+   calls_origin_dial (CALLS_ORIGIN (origin), "fixture");
+   /* CreateCall and CallAdded resolve two proxies for the local path. */
+   while (!expired && (!f.started || f.own_reads < 2 || !f.other_reads))
+     g_main_context_iteration (NULL, TRUE);
+   g_assert_false (expired);
++  /* The failed draft is deleted while the map is still being read, too. */
++  g_assert_cmpint (!!f.lines, ==, refreshing);
+   fail_draft (bus, OTHER_PATH);
+   fail_draft (bus, OWN_PATH);
+-  while (!expired && !f.deleted)
++  while (!expired && (!f.deleted || (refused && !f.errors)))
+     g_main_context_iteration (NULL, TRUE);
+   g_assert_cmpuint (f.deleted, ==, 1);
++  g_assert_cmpuint (f.errors, ==, refused);
++  if (refused)
++    g_test_assert_expected_messages ();
++  if (f.lines)
++    g_dbus_method_invocation_return_dbus_error (g_steal_pointer (&f.lines),
++                                                "org.example.Unknown", "no map");
++  if (refused) {
++    /* Nothing is dialed again until the user asks for it. */
++    while (!expired && !calls_origin_is_available (CALLS_ORIGIN (origin)))
++      g_main_context_iteration (NULL, TRUE);
++    g_assert_cmpuint (f.created, ==, 1);
++    calls_origin_dial (CALLS_ORIGIN (origin), "fixture");
++    while (!expired && f.errors < 2)
++      g_main_context_iteration (NULL, TRUE);
++    g_assert_cmpuint (f.created, ==, 2);
++  }
+ 
+   /* Wait for DeleteCall's asynchronous completion and its reference. */
+   alive = origin;
+@@ -248,6 +343,7 @@ test_failed_draft (gconstpointer data)
+   g_assert_cmpuint (f.started, ==, 1);
+   g_assert_cmpuint (f.deleted, ==, 1);
+   g_assert_cmpuint (f.visible, ==, 0);
++  g_dbus_connection_unregister_object (bus, lines);
+   g_dbus_connection_unregister_object (bus, other);
+   g_dbus_connection_unregister_object (bus, own);
+   g_dbus_interface_skeleton_unexport (sim);
+@@ -256,12 +352,40 @@ test_failed_draft (gconstpointer data)
+ }
+ 
+ 
++typedef struct {
++  const char      *path;
++  guint            slot;
++  gboolean         refreshing;
++  gboolean         refused;
++  GDBusConnection *bus;
++} Case;
++
++
++static void
++test_draft (gconstpointer data)
++{
++  const Case *c = data;
++
++  run_failed_draft (c->bus, c->slot, c->refreshing, c->refused);
++}
++
++
+ int
+ main (int argc, char **argv)
+ {
+   g_autoptr (GTestDBus) sandbox = NULL;
+   g_autoptr (GDBusConnection) bus = NULL;
+   g_autoptr (GError) error = NULL;
++  Case cases[] = {
++    { "/mm/failed-outgoing-draft/sim1", 1, FALSE, FALSE },
++    { "/mm/failed-outgoing-draft/sim2", 2, FALSE, FALSE },
++    { "/mm/draft-while-the-lines-are-read/sim1", 1, TRUE, FALSE },
++    { "/mm/draft-while-the-lines-are-read/sim2", 2, TRUE, FALSE },
++    { "/mm/refused-start-is-shown-once/sim1", 1, FALSE, TRUE },
++    { "/mm/refused-start-is-shown-once/sim2", 2, FALSE, TRUE },
++    { "/mm/refused-start-while-the-lines-are-read/sim1", 1, TRUE, TRUE },
++    { "/mm/refused-start-while-the-lines-are-read/sim2", 2, TRUE, TRUE },
++  };
+   int result;
+ 
+   g_test_init (&argc, &argv, NULL);
+@@ -272,7 +396,10 @@ main (int argc, char **argv)
+                                                 G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION,
+                                                 NULL, NULL, &error);
+   g_assert_no_error (error);
+-  g_test_add_data_func ("/mm/failed-outgoing-draft", bus, test_failed_draft);
++  for (guint i = 0; i < G_N_ELEMENTS (cases); i++) {
++    cases[i].bus = bus;
++    g_test_add_data_func (cases[i].path, &cases[i], test_draft);
++  }
+   result = g_test_run ();
+   g_dbus_connection_close_sync (bus, NULL, &error);
+   g_assert_no_error (error);

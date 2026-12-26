@@ -1,0 +1,486 @@
+From 117c716c7f66488e626dc7cfcf0c14fed2b1cab0 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Thu, 24 Dec 2026 17:54:35 +0100
+Subject: [PATCH 74/74] a22x: tiles which say what they are
+
+A tile said only "On" or "Off", in Ukrainian even a bar or a circle. Say what
+it is for, the colour and the icon tell whether it is on. A long name takes a
+second line instead of losing its middle. The technology of the second line in
+the top bar gets the same distance from its bars as that of the first one.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../caffeine-quick-setting.c                  |  6 +-
+ .../location-quick-setting.c                  |  6 +-
+ .../mobile-data-quick-setting.c               |  6 +-
+ .../wifi-hotspot-quick-setting.c              |  7 +-
+ po/de.po                                      | 75 +++++-------------
+ po/uk.po                                      | 79 ++++++-------------
+ src/bt-info.c                                 |  2 +-
+ src/feedbackinfo.c                            |  4 +-
+ src/rotateinfo.c                              | 10 +--
+ src/stylesheet/common.css                     |  4 +-
+ src/ui/quick-setting.ui                       |  6 +-
+ src/wwan-info.c                               |  5 +-
+ 12 files changed, 66 insertions(+), 144 deletions(-)
+
+diff --git a/plugins/caffeine-quick-setting/caffeine-quick-setting.c b/plugins/caffeine-quick-setting/caffeine-quick-setting.c
+index e60845c..064062a 100644
+--- a/plugins/caffeine-quick-setting/caffeine-quick-setting.c
++++ b/plugins/caffeine-quick-setting/caffeine-quick-setting.c
+@@ -301,13 +301,11 @@ transform_to_label (GBinding     *binding,
+   PhoshCaffeineQuickSetting *self = PHOSH_CAFFEINE_QUICK_SETTING (user_data);
+   gboolean inhibited = g_value_get_boolean (from_value);
+ 
+-  if (!inhibited) {
+-    g_value_set_string (to_value, C_("caffeine-disabled", "Off"));
+-  } else if (self->update_id) {
++  if (inhibited && self->update_id) {
+     g_autofree char *label = cui_call_format_duration ((uint) self->remaining);
+     g_value_set_string (to_value, label);
+   } else {
+-    g_value_set_string (to_value, C_("caffeine-enabled", "On"));
++    g_value_set_string (to_value, _("Stay Awake"));
+   }
+ 
+   return TRUE;
+diff --git a/plugins/location-quick-setting/location-quick-setting.c b/plugins/location-quick-setting/location-quick-setting.c
+index 40a32bd..2259943 100644
+--- a/plugins/location-quick-setting/location-quick-setting.c
++++ b/plugins/location-quick-setting/location-quick-setting.c
+@@ -85,11 +85,7 @@ transform_to_label (GBinding     *binding,
+                     GValue       *to_value,
+                     gpointer      user_data)
+ {
+-  gboolean enabled = g_value_get_boolean (from_value);
+-  const char *label;
+-
+-  label = enabled ? _("Location On") : _("Location Off");
+-  g_value_set_string (to_value, label);
++  g_value_set_string (to_value, _("Location"));
+   return TRUE;
+ }
+ 
+diff --git a/plugins/mobile-data-quick-setting/mobile-data-quick-setting.c b/plugins/mobile-data-quick-setting/mobile-data-quick-setting.c
+index ec7b095..5cb4329 100644
+--- a/plugins/mobile-data-quick-setting/mobile-data-quick-setting.c
++++ b/plugins/mobile-data-quick-setting/mobile-data-quick-setting.c
+@@ -73,11 +73,7 @@ transform_to_label (GBinding     *binding,
+                     GValue       *to_value,
+                     gpointer      user_data)
+ {
+-  gboolean enabled = g_value_get_boolean (from_value);
+-  const char *label;
+-
+-  label = enabled ? _("Mobile Data On") : _("Mobile Data Off");
+-  g_value_set_string (to_value, label);
++  g_value_set_string (to_value, _("Mobile Data"));
+   return TRUE;
+ }
+ 
+diff --git a/plugins/wifi-hotspot-quick-setting/wifi-hotspot-quick-setting.c b/plugins/wifi-hotspot-quick-setting/wifi-hotspot-quick-setting.c
+index 5439ff9..335f1ce 100644
+--- a/plugins/wifi-hotspot-quick-setting/wifi-hotspot-quick-setting.c
++++ b/plugins/wifi-hotspot-quick-setting/wifi-hotspot-quick-setting.c
+@@ -75,11 +75,8 @@ update_info_cb (PhoshWifiHotspotQuickSetting *self)
+ 
+   g_debug ("State: %d, Hotspot: %d Wi-Fi: %d", state, hotspot_enabled, wifi_enabled);
+ 
+-  /* Translators: A Wi-Fi hotspot */
+-  if (hotspot_enabled)
+-    info = _("Hotspot On");
+-  else
+-    info = _("Hotspot Off");
++  /* Translators: A Wi-Fi hotspot. The colour of the tile tells whether it is on. */
++  info = _("Hotspot");
+ 
+   /* Show the acquiring icon only if the state change occurred
+    * through user clicking the quick setting */
+diff --git a/po/de.po b/po/de.po
+index f425cac..3927cab 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -294,11 +294,6 @@ msgstr "Akku %.0f%%"
+ msgid "Bluetooth"
+ msgstr "Bluetooth"
+ 
+-#: src/bt-info.c:123
+-msgctxt "bluetooth:enabled"
+-msgid "On"
+-msgstr "An"
+-
+ #: src/bt-status-page.c:123
+ msgid "No connectable Bluetooth Devices found"
+ msgstr "Keine verbindbaren Bluetooth-Geräte gefunden"
+@@ -392,12 +387,6 @@ msgstr "Leise"
+ msgid "Silent"
+ msgstr "Lautlos"
+ 
+-#. Translators: Enable LED, haptic and audio feedback
+-#: src/feedbackinfo.c:108
+-msgctxt "feedback:enabled"
+-msgid "On"
+-msgstr "An"
+-
+ #: src/location-manager.c:266
+ #, c-format
+ msgid "Allow '%s' to access your location information?"
+@@ -658,16 +647,6 @@ msgstr "Hochformat"
+ msgid "Landscape"
+ msgstr "Querformat"
+ 
+-#: src/rotateinfo.c:125 src/rotateinfo.c:230
+-msgctxt "automatic-screen-rotation-disabled"
+-msgid "Off"
+-msgstr "Aus"
+-
+-#: src/rotateinfo.c:126
+-msgctxt "automatic-screen-rotation-enabled"
+-msgid "On"
+-msgstr "An"
+-
+ #: src/run-command-dialog.c:129
+ msgid "Press ESC to close"
+ msgstr "Drücken Sie Esc zum Schließen"
+@@ -957,16 +936,6 @@ msgstr "Mobilfunk"
+ msgid "Phosh on caffeine"
+ msgstr "Phosh auf Koffein"
+ 
+-#: plugins/caffeine-quick-setting/caffeine-quick-setting.c:245
+-msgctxt "caffeine-disabled"
+-msgid "Off"
+-msgstr "Aus"
+-
+-#: plugins/caffeine-quick-setting/caffeine-quick-setting.c:250
+-msgctxt "caffeine-enabled"
+-msgid "On"
+-msgstr "An"
+-
+ #: plugins/caffeine-quick-setting/qs.ui:15
+ msgid "Caffeine timers"
+ msgstr "Koffein-Timer"
+@@ -1196,14 +1165,6 @@ msgstr "Straße"
+ msgid "Exact"
+ msgstr "Exakt"
+ 
+-#: plugins/location-quick-setting/location-quick-setting.c:91
+-msgid "Location On"
+-msgstr "Standort ein"
+-
+-#: plugins/location-quick-setting/location-quick-setting.c:91
+-msgid "Location Off"
+-msgstr "Standort aus"
+-
+ #: plugins/location-quick-setting/qs.ui:15
+ msgid "Location Accuracy"
+ msgstr "Standortgenauigkeit"
+@@ -1224,14 +1185,6 @@ msgstr "Einstellungen der Ortungsdienste"
+ msgid "No running media players"
+ msgstr "Keine laufenden Medienspieler"
+ 
+-#: plugins/mobile-data-quick-setting/mobile-data-quick-setting.c:79
+-msgid "Mobile Data On"
+-msgstr "Mobile Daten an"
+-
+-#: plugins/mobile-data-quick-setting/mobile-data-quick-setting.c:79
+-msgid "Mobile Data Off"
+-msgstr "Mobile Daten aus"
+-
+ #: plugins/night-light-quick-setting/night-light-quick-setting.c:63
+ msgid "Night Light On"
+ msgstr "Nachtmodus an"
+@@ -1459,14 +1412,6 @@ msgstr "WLAN-Hotspot"
+ msgid "Turn On"
+ msgstr "Einschalten"
+ 
+-#: plugins/wifi-hotspot-quick-setting/wifi-hotspot-quick-setting.c:80
+-msgid "Hotspot On"
+-msgstr "Hotspot an"
+-
+-#: plugins/wifi-hotspot-quick-setting/wifi-hotspot-quick-setting.c:82
+-msgid "Hotspot Off"
+-msgstr "Hotspot aus"
+-
+ #, c-format
+ #~ msgid "In %u day"
+ #~ msgid_plural "In %u days"
+@@ -1711,6 +1656,26 @@ msgstr "Nicht verbunden, neuer Versuch folgt"
+ msgid "Not available with this SIM card"
+ msgstr "Mit dieser SIM-Karte nicht verfügbar"
+ 
++#: src/feedbackinfo.c
++msgid "Sound"
++msgstr "Ton"
++
++#: src/rotateinfo.c
++msgid "Auto-Rotate"
++msgstr "Drehen"
++
++#: plugins/caffeine-quick-setting/caffeine-quick-setting.c
++msgid "Stay Awake"
++msgstr "Wach bleiben"
++
++#: plugins/wifi-hotspot-quick-setting/wifi-hotspot-quick-setting.c
++msgid "Hotspot"
++msgstr "Hotspot"
++
++#: plugins/location-quick-setting/location-quick-setting.c
++msgid "Location"
++msgstr "Standort"
++
+ #: src/notifications/mobile-data-notifier.c
+ #, c-format
+ msgid "Use mobile data of SIM %u during this call?"
+diff --git a/po/uk.po b/po/uk.po
+index 08ba63e..51d0a8b 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -322,11 +322,6 @@ msgstr "Акумулятор %.0f%%"
+ msgid "Bluetooth"
+ msgstr "Bluetooth"
+ 
+-#: src/bt-info.c:123
+-msgctxt "bluetooth:enabled"
+-msgid "On"
+-msgstr "❙"
+-
+ #: src/bt-status-page.c:123
+ msgid "No connectable Bluetooth Devices found"
+ msgstr "Не знайдено придатних до з'єднання пристроїв Bluetooth"
+@@ -421,13 +416,7 @@ msgstr "Тихо"
+ #. for details
+ #: src/feedbackinfo.c:104
+ msgid "Silent"
+-msgstr "Беззвучно"
+-
+-#. Translators: Enable LED, haptic and audio feedback
+-#: src/feedbackinfo.c:108
+-msgctxt "feedback:enabled"
+-msgid "On"
+-msgstr "❙"
++msgstr "Без звуку"
+ 
+ #: src/location-manager.c:266
+ #, c-format
+@@ -706,16 +695,6 @@ msgstr "Книжкова"
+ msgid "Landscape"
+ msgstr "Альбомна"
+ 
+-#: src/rotateinfo.c:125 src/rotateinfo.c:230
+-msgctxt "automatic-screen-rotation-disabled"
+-msgid "Off"
+-msgstr "○"
+-
+-#: src/rotateinfo.c:126
+-msgctxt "automatic-screen-rotation-enabled"
+-msgid "On"
+-msgstr "❙"
+-
+ #: src/run-command-dialog.c:129
+ msgid "Press ESC to close"
+ msgstr "Натисніть клавішу «Esc», щоб закрити"
+@@ -1013,16 +992,6 @@ msgstr "Зв’язок"
+ msgid "Phosh on caffeine"
+ msgstr "Phosh на caffeine"
+ 
+-#: plugins/caffeine-quick-setting/caffeine-quick-setting.c:305
+-msgctxt "caffeine-disabled"
+-msgid "Off"
+-msgstr "○"
+-
+-#: plugins/caffeine-quick-setting/caffeine-quick-setting.c:310
+-msgctxt "caffeine-enabled"
+-msgid "On"
+-msgstr "❙"
+-
+ #: plugins/caffeine-quick-setting/qs.ui:15
+ msgid "Caffeine timers"
+ msgstr "Таймери caffeine"
+@@ -1277,14 +1246,6 @@ msgstr "Вулиця"
+ msgid "Exact"
+ msgstr "Точно"
+ 
+-#: plugins/location-quick-setting/location-quick-setting.c:91
+-msgid "Location On"
+-msgstr "Позиціювання увімкнено"
+-
+-#: plugins/location-quick-setting/location-quick-setting.c:91
+-msgid "Location Off"
+-msgstr "Позиціювання вимкнено"
+-
+ #: plugins/location-quick-setting/qs.ui:15
+ msgid "Location Accuracy"
+ msgstr "Точність розташування"
+@@ -1305,14 +1266,6 @@ msgstr "Параметри розташування"
+ msgid "No running media players"
+ msgstr "Немає запущених програвачів"
+ 
+-#: plugins/mobile-data-quick-setting/mobile-data-quick-setting.c:79
+-msgid "Mobile Data On"
+-msgstr "Мобільні дані увімкнено"
+-
+-#: plugins/mobile-data-quick-setting/mobile-data-quick-setting.c:79
+-msgid "Mobile Data Off"
+-msgstr "Мобільні дані вимкнено"
+-
+ #: plugins/night-light-quick-setting/night-light-quick-setting.c:63
+ msgid "Night Light On"
+ msgstr "Нічні кольори увімкнено"
+@@ -1635,14 +1588,6 @@ msgstr "Хот-спот Wi-Fi"
+ msgid "Turn On"
+ msgstr "Увімкнути"
+ 
+-#: plugins/wifi-hotspot-quick-setting/wifi-hotspot-quick-setting.c:80
+-msgid "Hotspot On"
+-msgstr "Точку доступу увімкнено"
+-
+-#: plugins/wifi-hotspot-quick-setting/wifi-hotspot-quick-setting.c:82
+-msgid "Hotspot Off"
+-msgstr "Точку доступу вимкнено"
+-
+ #~ msgid "A quick setting for Syncthing."
+ #~ msgstr "Параметр для Syncthing."
+ 
+@@ -1826,7 +1771,7 @@ msgstr "Перевірте в Налаштуваннях, яку SIM вибра
+ 
+ #: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.desktop.in.in
+ msgid "Wi-Fi Calling"
+-msgstr "Дзвінки через Wi-Fi"
++msgstr "Дзвінки Wi‑Fi"
+ 
+ #: plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.desktop.in.in
+ msgid "Turn calls over Wi-Fi on or off for each SIM"
+@@ -1912,6 +1857,26 @@ msgstr "Немає з’єднання, буде нова спроба"
+ msgid "Not available with this SIM card"
+ msgstr "Недоступно з цією SIM-карткою"
+ 
++#: src/feedbackinfo.c
++msgid "Sound"
++msgstr "Звук"
++
++#: src/rotateinfo.c
++msgid "Auto-Rotate"
++msgstr "Автоповорот"
++
++#: plugins/caffeine-quick-setting/caffeine-quick-setting.c
++msgid "Stay Awake"
++msgstr "Не засинати"
++
++#: plugins/wifi-hotspot-quick-setting/wifi-hotspot-quick-setting.c
++msgid "Hotspot"
++msgstr "Точка доступу"
++
++#: plugins/location-quick-setting/location-quick-setting.c
++msgid "Location"
++msgstr "Геодані"
++
+ #: src/notifications/mobile-data-notifier.c
+ #, c-format
+ msgid "Use mobile data of SIM %u during this call?"
+diff --git a/src/bt-info.c b/src/bt-info.c
+index f904f13..fb97d48 100644
+--- a/src/bt-info.c
++++ b/src/bt-info.c
+@@ -120,7 +120,7 @@ update_info (PhoshBtInfo *self)
+     return;
+   }
+ 
+-  phosh_status_icon_set_info (PHOSH_STATUS_ICON (self), C_("bluetooth:enabled", "On"));
++  phosh_status_icon_set_info (PHOSH_STATUS_ICON (self), _("Bluetooth"));
+ }
+ 
+ 
+diff --git a/src/feedbackinfo.c b/src/feedbackinfo.c
+index 17d75bc..552cdea 100644
+--- a/src/feedbackinfo.c
++++ b/src/feedbackinfo.c
+@@ -104,8 +104,8 @@ on_profile_changed (PhoshFeedbackInfo *self, GParamSpec *psepc, gpointer unused)
+     name = _("Silent");
+     muted = TRUE;
+   } else {
+-    /* Translators: Enable LED, haptic and audio feedback */
+-    name = C_("feedback:enabled", "On");
++    /* Translators: LED, haptic and audio feedback are all on */
++    name = _("Sound");
+     enabled = TRUE;
+   }
+ 
+diff --git a/src/rotateinfo.c b/src/rotateinfo.c
+index 7d0f3a1..aa35eac 100644
+--- a/src/rotateinfo.c
++++ b/src/rotateinfo.c
+@@ -120,10 +120,8 @@ on_orientation_lock_changed (PhoshRotateInfo *self)
+ 
+   icon_name = locked ? "rotation-locked-symbolic" : "rotation-allowed-symbolic";
+   phosh_status_icon_set_icon_name (PHOSH_STATUS_ICON (self), icon_name);
+-  /* Translators: Automatic screen orientation is either on (enabled) or off (locked/disabled) */
+-  phosh_status_icon_set_info (PHOSH_STATUS_ICON (self), locked ?
+-                              C_("automatic-screen-rotation-disabled", "Off") :
+-                              C_("automatic-screen-rotation-enabled", "On"));
++  /* The icon and the colour of the tile tell whether it is on */
++  phosh_status_icon_set_info (PHOSH_STATUS_ICON (self), _("Auto-Rotate"));
+   phosh_rotation_info_check_enabled (self);
+ 
+   return;
+@@ -225,9 +223,7 @@ phosh_rotate_info_init (PhoshRotateInfo *self)
+   self->manager = phosh_shell_get_rotation_manager (phosh_shell_get_default());
+ 
+   phosh_status_icon_set_icon_name (PHOSH_STATUS_ICON (self), "rotation-locked-symbolic");
+-  /* Translators: Automatic screen orientation is off (locked/disabled) */
+-  phosh_status_icon_set_info (PHOSH_STATUS_ICON (self),
+-                              C_("automatic-screen-rotation-disabled", "Off"));
++  phosh_status_icon_set_info (PHOSH_STATUS_ICON (self), _("Auto-Rotate"));
+ 
+   /* We don't use property bindings since we flip info/icon based on rotation and lock */
+   g_signal_connect_object (self->manager,
+diff --git a/src/stylesheet/common.css b/src/stylesheet/common.css
+index 516f27d..c5b14dd 100644
+--- a/src/stylesheet/common.css
++++ b/src/stylesheet/common.css
+@@ -157,7 +157,9 @@ phosh-quick-setting button {
+   -gtk-icon-shadow: none;
+   padding: 0;
+   text-shadow: none;
+-  padding: 8px 12px;
++  /* As high as with one line and 8px, so that two lines fit in too */
++  min-height: 36px;
++  padding: 2px 12px;
+ }
+ 
+ /* Keep the grid's 150px column threshold even with compact padding. */
+diff --git a/src/ui/quick-setting.ui b/src/ui/quick-setting.ui
+index 88b7c99..0314786 100644
+--- a/src/ui/quick-setting.ui
++++ b/src/ui/quick-setting.ui
+@@ -18,7 +18,11 @@
+                 <property name="visible">1</property>
+                 <property name="halign">start</property>
+                 <property name="hexpand">1</property>
+-                <property name="ellipsize">middle</property>
++                <property name="xalign">0</property>
++                <property name="wrap">1</property>
++                <property name="wrap-mode">word-char</property>
++                <property name="lines">2</property>
++                <property name="ellipsize">end</property>
+               </object>
+             </child>
+           </object>
+diff --git a/src/wwan-info.c b/src/wwan-info.c
+index 1a0b872..cb2d1b0 100644
+--- a/src/wwan-info.c
++++ b/src/wwan-info.c
+@@ -363,10 +363,13 @@ update_extra_widgets (PhoshWWanInfo *self, GArray *extras, guint first)
+   while (self->extra_boxes->len < shown) {
+     GtkWidget *box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+     GtkWidget *icon = gtk_image_new ();
++    GtkWidget *label = gtk_label_new (NULL);
+ 
+     gtk_widget_set_margin_start (icon, 4);
++    /* As far as from the icon of the first line, see status-icon.ui */
++    gtk_widget_set_margin_start (label, 6);
+     gtk_box_pack_start (GTK_BOX (box), icon, FALSE, FALSE, 0);
+-    gtk_box_pack_start (GTK_BOX (box), gtk_label_new (NULL), FALSE, FALSE, 0);
++    gtk_box_pack_start (GTK_BOX (box), label, FALSE, FALSE, 0);
+     gtk_box_pack_start (GTK_BOX (box), wifi_icon_new (), FALSE, FALSE, 0);
+     gtk_widget_show_all (box);
+     gtk_box_pack_start (GTK_BOX (self->details), box, FALSE, FALSE, 0);

@@ -49,6 +49,8 @@ mv generated subprojects/
 %meson
 %build
 %meson_build
+%files
+%{{_sysconfdir}}/xdg/autostart/sm.puri.Chatty-daemon.desktop
 %check
 {check}
 """
@@ -82,7 +84,9 @@ class NativeRecipes(unittest.TestCase):
         for item in ui.ITEMS:
             patches = ui.materialize_patches(item, self.work, True)
             spec = ui.fedora_recipe(fedora_source(item), item, patches)
-            self.assertIn("%{?dist}.a22x2", spec)
+            self.assertIn("%{?dist}.a22x10", spec)
+            helper = "%{_libexecdir}/chatty-sim-contacts\n"
+            self.assertEqual(spec.count(helper), int(item["source"] == "chatty"))
             self.assertLess(spec.index("mv generated"), spec.index("patch --forward"))
             self.assertLess(spec.rindex("--fuzz=0"), spec.index("%conf"))
             self.assertEqual(spec.count("--fuzz=0"), len(patches))
@@ -145,7 +149,7 @@ class NativeRecipes(unittest.TestCase):
                 )
             self.assertTrue(result.endswith(expected))
             self.assertIn("arch=(aarch64)", result)
-            self.assertIn("pkgrel=" + item["arch"]["version"].split("-")[1] + ".2\n", result)
+            self.assertIn("pkgrel=" + item["arch"]["version"].split("-")[1] + ".10\n", result)
             self.assertNotIn("git+", result)
             self.assertNotIn("SKIP", result)
             self.assertNotIn("git-checkout", result)

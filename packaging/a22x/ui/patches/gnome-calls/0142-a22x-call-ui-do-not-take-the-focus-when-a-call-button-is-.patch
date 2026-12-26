@@ -1,0 +1,120 @@
+From 16f34fec92a6f7cbf86b2b56ca916ff56578fb4e Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Tue, 22 Dec 2026 11:48:35 +0100
+Subject: [PATCH] call-ui: do not take the focus when a call button is tapped
+
+The buttons of the call screen (accept, hang up, accept and hold, silence,
+mute, speaker, audio route, hold, dial pad, hide keypad) and of the dial pad
+(call, backspace) took the focus on a tap. A theme that draws the focus ring,
+like HighContrast, then left a dark outline on the button after the touch.
+The keypad keys already did not take the focus. Keyboard focus with Tab is
+not affected, and the checked look of the toggles is untouched.
+---
+ subprojects/libcall-ui/src/cui-call-display.ui | 10 ++++++++++
+ subprojects/libcall-ui/src/cui-dialpad.ui      |  2 ++
+ 2 files changed, 12 insertions(+)
+
+diff --git a/subprojects/libcall-ui/src/cui-call-display.ui b/subprojects/libcall-ui/src/cui-call-display.ui
+index e1fab71..ee4efbb 100644
+--- a/subprojects/libcall-ui/src/cui-call-display.ui
++++ b/subprojects/libcall-ui/src/cui-call-display.ui
+@@ -77,6 +77,7 @@
+                     </child>
+                     <child>
+                       <object class="GtkButton" id="silence">
++                        <property name="focus-on-click">False</property>
+                         <property name="visible">False</property>
+                         <property name="halign">center</property>
+                         <property name="label" translatable="yes">Silence</property>
+@@ -111,6 +112,7 @@
+                     <property name="column-homogeneous">True</property>
+                     <child>
+                       <object class="GtkToggleButton" id="mute">
++                        <property name="focus-on-click">False</property>
+                         <property name="width-request">72</property>
+                         <property name="height-request">72</property>
+                         <property name="halign">center</property>
+@@ -134,6 +136,7 @@
+                     </child>
+                     <child>
+                       <object class="GtkToggleButton" id="speaker">
++                        <property name="focus-on-click">False</property>
+                         <property name="width-request">72</property>
+                         <property name="height-request">72</property>
+                         <property name="halign">center</property>
+@@ -157,6 +160,7 @@
+                     </child>
+                     <child>
+                       <object class="GtkToggleButton" id="audio_route">
++                        <property name="focus-on-click">False</property>
+                         <property name="width-request">72</property>
+                         <property name="height-request">72</property>
+                         <property name="sensitive">False</property>
+@@ -232,6 +236,7 @@
+                     <property name="column-homogeneous">True</property>
+                     <child>
+                       <object class="GtkToggleButton" id="hold">
++                        <property name="focus-on-click">False</property>
+                         <property name="width-request">72</property>
+                         <property name="height-request">72</property>
+                         <property name="sensitive">False</property>
+@@ -271,6 +276,7 @@
+                     </child>
+                     <child>
+                       <object class="GtkToggleButton" id="dial_pad">
++                        <property name="focus-on-click">False</property>
+                         <property name="width-request">72</property>
+                         <property name="height-request">72</property>
+                         <property name="halign">center</property>
+@@ -330,6 +336,7 @@
+                 <property name="homogeneous">True</property>
+                 <child>
+                   <object class="GtkButton" id="hang_up">
++                    <property name="focus-on-click">False</property>
+                     <property name="width-request">112</property>
+                     <property name="height-request">72</property>
+                     <property name="halign">center</property>
+@@ -349,6 +356,7 @@
+                 </child>
+                 <child>
+                   <object class="GtkButton" id="answer_waiting">
++                    <property name="focus-on-click">False</property>
+                     <property name="visible">False</property>
+                     <property name="width-request">112</property>
+                     <property name="height-request">72</property>
+@@ -370,6 +378,7 @@
+                 </child>
+                 <child>
+                   <object class="GtkButton" id="answer">
++                    <property name="focus-on-click">False</property>
+                     <property name="width-request">112</property>
+                     <property name="height-request">72</property>
+                     <property name="halign">center</property>
+@@ -409,6 +418,7 @@
+                     <property name="spacing">12</property>
+                     <child>
+                       <object class="GtkButton">
++                        <property name="focus-on-click">False</property>
+                         <property name="width-request">160</property>
+                         <property name="height-request">34</property>
+                         <property name="halign">center</property>
+diff --git a/subprojects/libcall-ui/src/cui-dialpad.ui b/subprojects/libcall-ui/src/cui-dialpad.ui
+index ce5d6bc..8fa723d 100644
+--- a/subprojects/libcall-ui/src/cui-dialpad.ui
++++ b/subprojects/libcall-ui/src/cui-dialpad.ui
+@@ -40,6 +40,7 @@
+                 <property name="hexpand">True</property>
+                 <child type="center">
+                   <object class="GtkButton" id="dial">
++                    <property name="focus-on-click">False</property>
+                     <property name="receives-default">True</property>
+                     <property name="tooltip-text" translatable="yes">Call that phone number</property>
+                     <signal name="clicked" handler="dial_clicked_or_activated_cb" swapped="yes"/>
+@@ -58,6 +59,7 @@
+                 </child>
+                 <child type="end">
+                   <object class="GtkButton" id="backspace">
++                    <property name="focus-on-click">False</property>
+                     <property name="receives-default">True</property>
+                     <property name="halign">center</property>
+                     <property name="valign">center</property>

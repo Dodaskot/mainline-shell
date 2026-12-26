@@ -1,0 +1,88 @@
+--- a/src/calls-record-store.c
++++ b/src/calls-record-store.c
+@@ -514,14 +514,15 @@
+
+
+ static void
+-update_cb (GomResource  *resource,
++update_cb (GObject      *source,
+            GAsyncResult *res,
+-           gpointer     *unused)
+-{
++           gpointer      user_data)
++{
++  g_autoptr (CallsRecordStore) self = user_data;
+   g_autoptr (GError) error = NULL;
+   gboolean ok;
+
+-  ok = gom_resource_save_finish (resource, res, &error);
++  ok = gom_resource_save_finish (GOM_RESOURCE (source), res, &error);
+   if (!ok) {
+     if (error)
+       g_warning ("Error updating call record in database: %s",
+@@ -532,12 +533,15 @@
+   } else {
+     g_debug ("Successfully updated call record in database");
+   }
+-}
+-
+-
+-static void
+-stamp_call (CallsCallRecord *record,
+-            const char      *stamp_name)
++
++  self->busy--;
++}
++
++
++static void
++stamp_call (CallsRecordStore *self,
++            CallsCallRecord  *record,
++            const char       *stamp_name)
+ {
+   g_autoptr (GDateTime) stamp = NULL;
+
+@@ -555,9 +559,8 @@
+                 stamp_name, stamp,
+                 NULL);
+
+-  gom_resource_save_async (GOM_RESOURCE (record),
+-                           (GAsyncReadyCallback) update_cb,
+-                           NULL);
++  self->busy++;
++  gom_resource_save_async (GOM_RESOURCE (record), update_cb, g_object_ref (self));
+ }
+
+
+@@ -597,11 +600,11 @@
+   case STARTED:
+     switch (new_rec_state) {
+     case ANSWERED:
+-      stamp_call (record, "answered");
++      stamp_call (self, record, "answered");
+       break;
+
+     case ENDED:
+-      stamp_call (record, "end");
++      stamp_call (self, record, "end");
+       break;
+
+     case STARTED:
+@@ -613,7 +616,7 @@
+   case ANSWERED:
+     switch (new_rec_state) {
+     case ENDED:
+-      stamp_call (record, "end");
++      stamp_call (self, record, "end");
+       break;
+
+     case STARTED:
+@@ -675,7 +678,7 @@
+     g_object_get_data (G_OBJECT (call), "calls-call-record");
+
+   if (record)
+-    stamp_call (record, "end");
++    stamp_call (self, record, "end");
+
+   g_signal_handlers_disconnect_by_data (call, self);
+ }

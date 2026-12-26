@@ -1,0 +1,126 @@
+From b7c25ced671f69b18009011ca0217fbfc0384cd3 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Tue, 22 Dec 2026 10:47:52 +0100
+Subject: [PATCH] calls: choose the missed-call reminder in the main menu
+
+A radio group in the menu (off, 5, 15 or 30 minutes) bound to the
+missed-call-reminder-minutes setting.
+---
+ po/de.po                | 20 ++++++++++++++++++++
+ po/uk.po                | 20 ++++++++++++++++++++
+ src/calls-application.c |  9 +++++++++
+ src/ui/main-window.ui   | 25 +++++++++++++++++++++++++
+ 4 files changed, 74 insertions(+)
+
+diff --git a/po/de.po b/po/de.po
+index b89361f..80e9739 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -822,3 +822,23 @@ msgstr "Kurz- und Notrufnummern können keine Kurzwahlziele sein"
+ #: src/calls-speed-dial.c
+ msgid "Speed dial uses the digits 2 to 9"
+ msgstr "Kurzwahl verwendet die Ziffern 2 bis 9"
++
++#: src/ui/main-window.ui
++msgid "_Remind About Missed Calls"
++msgstr "An verpasste Anrufe _erinnern"
++
++#: src/ui/main-window.ui
++msgid "Off"
++msgstr "Aus"
++
++#: src/ui/main-window.ui
++msgid "After 5 minutes"
++msgstr "Nach 5 Minuten"
++
++#: src/ui/main-window.ui
++msgid "After 15 minutes"
++msgstr "Nach 15 Minuten"
++
++#: src/ui/main-window.ui
++msgid "After 30 minutes"
++msgstr "Nach 30 Minuten"
+diff --git a/po/uk.po b/po/uk.po
+index 8482101..013f0ef 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -962,3 +962,23 @@ msgstr "Короткі й екстрені номери не можна приз
+ #: src/calls-speed-dial.c
+ msgid "Speed dial uses the digits 2 to 9"
+ msgstr "Швидкий набір використовує цифри від 2 до 9"
++
++#: src/ui/main-window.ui
++msgid "_Remind About Missed Calls"
++msgstr "На_гадувати про пропущені"
++
++#: src/ui/main-window.ui
++msgid "Off"
++msgstr "Вимкнено"
++
++#: src/ui/main-window.ui
++msgid "After 5 minutes"
++msgstr "Через 5 хвилин"
++
++#: src/ui/main-window.ui
++msgid "After 15 minutes"
++msgstr "Через 15 хвилин"
++
++#: src/ui/main-window.ui
++msgid "After 30 minutes"
++msgstr "Через 30 хвилин"
+diff --git a/src/calls-application.c b/src/calls-application.c
+index e12f43a..8e87cf5 100644
+--- a/src/calls-application.c
++++ b/src/calls-application.c
+@@ -519,6 +519,15 @@ startup (GApplication *application)
+                                    G_N_ELEMENTS (actions),
+                                    application);
+ 
++  {
++    /* app.missed-call-reminder-minutes is the radio group in the main menu */
++    g_autoptr (GSettings) preferences = g_settings_new ("org.gnome.Calls");
++    g_autoptr (GAction) reminder = g_settings_create_action (preferences,
++                                                             "missed-call-reminder-minutes");
++
++    g_action_map_add_action (G_ACTION_MAP (application), reminder);
++  }
++
+   g_signal_connect_object (calls_manager_get_default (),
+                            "notify::state",
+                            G_CALLBACK (manager_state_changed_cb),
+diff --git a/src/ui/main-window.ui b/src/ui/main-window.ui
+index 2a95c8f..2c4d726 100644
+--- a/src/ui/main-window.ui
++++ b/src/ui/main-window.ui
+@@ -163,6 +163,31 @@
+         <attribute name="action">app.accounts</attribute>
+       </item>
+     </section>
++    <section>
++      <submenu>
++        <attribute name="label" translatable="yes">_Remind About Missed Calls</attribute>
++        <item>
++          <attribute name="label" translatable="yes">Off</attribute>
++          <attribute name="action">app.missed-call-reminder-minutes</attribute>
++          <attribute name="target" type="u">0</attribute>
++        </item>
++        <item>
++          <attribute name="label" translatable="yes">After 5 minutes</attribute>
++          <attribute name="action">app.missed-call-reminder-minutes</attribute>
++          <attribute name="target" type="u">5</attribute>
++        </item>
++        <item>
++          <attribute name="label" translatable="yes">After 15 minutes</attribute>
++          <attribute name="action">app.missed-call-reminder-minutes</attribute>
++          <attribute name="target" type="u">15</attribute>
++        </item>
++        <item>
++          <attribute name="label" translatable="yes">After 30 minutes</attribute>
++          <attribute name="action">app.missed-call-reminder-minutes</attribute>
++          <attribute name="target" type="u">30</attribute>
++        </item>
++      </submenu>
++    </section>
+     <section>
+       <!--item>
+           <attribute name="label" translatable="yes">_Keyboard shortcuts</attribute>

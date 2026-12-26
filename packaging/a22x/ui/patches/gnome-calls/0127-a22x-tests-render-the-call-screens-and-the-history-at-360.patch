@@ -1,0 +1,296 @@
+From fcbbc6c4ceb595785746da27f184064e9a0bff0e Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Tue, 22 Dec 2026 10:47:52 +0100
+Subject: [PATCH] tests: render the call screens and the history at 360 px
+
+The tests draw the incoming and active call screens, the dial pad and
+the history with a search to PNG files (CUI_SNAPSHOT_DIR,
+CALLS_SNAPSHOT_DIR) and check that nothing is wider than 360 px.
+---
+ subprojects/libcall-ui/tests/meson.build      |  10 ++
+ subprojects/libcall-ui/tests/test-snapshots.c | 128 ++++++++++++++++++
+ tests/test-history-search.c                   | 104 ++++++++++++++
+ 3 files changed, 242 insertions(+)
+ create mode 100644 subprojects/libcall-ui/tests/test-snapshots.c
+
+diff --git a/subprojects/libcall-ui/tests/meson.build b/subprojects/libcall-ui/tests/meson.build
+index 0fba90c..18252fa 100644
+--- a/subprojects/libcall-ui/tests/meson.build
++++ b/subprojects/libcall-ui/tests/meson.build
+@@ -58,4 +58,14 @@ test ('keypad', keypad_test, env: test_env)
+ 
+ test ('call', call_test, env: test_env)
+ 
++snapshot_test = executable('snapshots', ['test-snapshots.c', 'dummy-call.c', 'dummy-call.h'],
++               call_ui_resources,
++               pie: true,
++               link_with : call_ui_lib,
++               dependencies : libcall_ui_dep,
++               include_directories : [src_inc, tests_inc]
++)
++
++test ('snapshots', snapshot_test, env: test_env)
++
+ endif
+diff --git a/subprojects/libcall-ui/tests/test-snapshots.c b/subprojects/libcall-ui/tests/test-snapshots.c
+new file mode 100644
+index 0000000..02e17a6
+--- /dev/null
++++ b/subprojects/libcall-ui/tests/test-snapshots.c
+@@ -0,0 +1,128 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * Renders the call screens at 360 px width and writes PNG files to
++ * $CUI_SNAPSHOT_DIR (default: the temporary directory). The test fails when a
++ * screen is wider than its allocation or nothing could be drawn. */
++
++#include "dummy-call.h"
++
++#include <call-ui.h>
++#include <gtk/gtk.h>
++
++#define WIDTH 360
++#define HEIGHT 640
++
++static void
++pump (guint ms)
++{
++  gint64 end = g_get_monotonic_time () + (gint64) ms * 1000;
++
++  while (g_get_monotonic_time () < end)
++    g_main_context_iteration (NULL, FALSE);
++}
++
++
++static void
++save_window (GtkWidget *window, const char *name)
++{
++  const char *dir = g_getenv ("CUI_SNAPSHOT_DIR") ?: g_get_tmp_dir ();
++  g_autofree char *path = g_strdup_printf ("%s/%s.png", dir, name);
++  g_autoptr (GdkPaintable) paintable = gtk_widget_paintable_new (window);
++  g_autoptr (GtkSnapshot) snapshot = gtk_snapshot_new ();
++  g_autoptr (GskRenderNode) node = NULL;
++  g_autoptr (GdkTexture) texture = NULL;
++  GskRenderer *renderer = gtk_native_get_renderer (GTK_NATIVE (window));
++  int w = gtk_widget_get_width (window), h = gtk_widget_get_height (window);
++
++  g_assert_cmpint (w, ==, WIDTH);
++  g_assert_cmpint (h, >, 100);
++  gdk_paintable_snapshot (paintable, snapshot, w, h);
++  node = gtk_snapshot_free_to_node (g_steal_pointer (&snapshot));
++  g_assert_nonnull (node);
++  texture = gsk_renderer_render_texture (renderer, node, NULL);
++  g_assert_nonnull (texture);
++  g_assert_true (gdk_texture_save_to_png (texture, path));
++}
++
++
++static GtkWidget *
++show (GtkWidget *child)
++{
++  GtkWidget *window = gtk_window_new ();
++
++  gtk_window_set_default_size (GTK_WINDOW (window), WIDTH, HEIGHT);
++  gtk_window_set_resizable (GTK_WINDOW (window), FALSE);
++  gtk_window_set_child (GTK_WINDOW (window), child);
++  gtk_window_present (GTK_WINDOW (window));
++  pump (400);
++  return window;
++}
++
++
++static void
++check_fits (GtkWidget *window)
++{
++  int minimum = 0;
++
++  gtk_widget_measure (gtk_window_get_child (GTK_WINDOW (window)), GTK_ORIENTATION_HORIZONTAL,
++                      -1, &minimum, NULL, NULL, NULL);
++  g_assert_cmpint (minimum, <=, WIDTH);
++}
++
++
++static void
++test_call_screens (void)
++{
++  struct { const char *name; CuiCallState state; guint accent; } shots[] = {
++    { "call-incoming", CUI_CALL_STATE_INCOMING, 0 },
++    { "call-incoming-sim2-accent", CUI_CALL_STATE_INCOMING, 2 },
++    { "call-active-sim1-accent", CUI_CALL_STATE_ACTIVE, 1 },
++  };
++
++  for (guint i = 0; i < G_N_ELEMENTS (shots); i++) {
++    CuiDummyCall *call = cui_dummy_call_new ();
++    CuiCallDisplay *display;
++    GtkWidget *window;
++
++    g_test_expect_message ("Cui", G_LOG_LEVEL_WARNING, "libcallaudio not initialized");
++    display = cui_call_display_new (CUI_CALL (call));
++    g_object_set (display, "accent", shots[i].accent, NULL);
++    cui_dummy_call_set_display_name (call, "Anna Müller-Lüdenscheidt der Dritte");
++    cui_dummy_call_set_state (call, shots[i].state);
++    window = show (GTK_WIDGET (display));
++    check_fits (window);
++    save_window (window, shots[i].name);
++    gtk_window_destroy (GTK_WINDOW (window));
++    g_object_unref (call);
++  }
++}
++
++
++static void
++test_dialpad (void)
++{
++  CuiDialpad *dialpad = cui_dialpad_new ();
++  GtkWidget *window;
++
++  g_object_set (dialpad, "pause-keys", TRUE, "long-press-digits", TRUE, NULL);
++  cui_dialpad_set_number (dialpad, "0301234567,,1");
++  window = show (GTK_WIDGET (dialpad));
++  check_fits (window);
++  save_window (window, "dialpad-pause");
++  gtk_window_destroy (GTK_WINDOW (window));
++}
++
++
++int
++main (int argc, char **argv)
++{
++  int status;
++
++  gtk_test_init (&argc, &argv, NULL);
++  cui_init (FALSE);
++  g_test_add_func ("/CallUI/snapshots/call-screens", test_call_screens);
++  g_test_add_func ("/CallUI/snapshots/dialpad", test_dialpad);
++  status = g_test_run ();
++  cui_uninit ();
++  return status;
++}
+diff --git a/tests/test-history-search.c b/tests/test-history-search.c
+index 8774a0b..62ba85d 100644
+--- a/tests/test-history-search.c
++++ b/tests/test-history-search.c
+@@ -2,6 +2,7 @@
+ 
+ #include "calls-call-record.h"
+ #include "calls-call-record-row.h"
++#include "calls-history-box.h"
+ 
+ #include <adwaita.h>
+ 
+@@ -43,12 +44,115 @@ test_row_filter (void)
+ }
+ 
+ 
++static void
++pump (guint ms)
++{
++  gint64 end = g_get_monotonic_time () + (gint64) ms * 1000;
++
++  while (g_get_monotonic_time () < end)
++    g_main_context_iteration (NULL, FALSE);
++}
++
++
++static guint
++count_visible_rows (GtkWidget *list)
++{
++  guint n = 0;
++
++  for (GtkWidget *c = gtk_widget_get_first_child (list); c; c = gtk_widget_get_next_sibling (c)) {
++    if (CALLS_IS_CALL_RECORD_ROW (c) && gtk_widget_get_visible (c))
++      n++;
++  }
++  return n;
++}
++
++
++static void
++save_png (GtkWidget *window, const char *name)
++{
++  const char *dir = g_getenv ("CALLS_SNAPSHOT_DIR") ?: g_get_tmp_dir ();
++  g_autofree char *path = g_strdup_printf ("%s/%s.png", dir, name);
++  g_autoptr (GdkPaintable) paintable = gtk_widget_paintable_new (window);
++  g_autoptr (GtkSnapshot) snapshot = gtk_snapshot_new ();
++  g_autoptr (GskRenderNode) node = NULL;
++  g_autoptr (GdkTexture) texture = NULL;
++  int w = gtk_widget_get_width (window), h = gtk_widget_get_height (window);
++
++  g_assert_cmpint (w, ==, 360);
++  gdk_paintable_snapshot (paintable, snapshot, w, h);
++  node = gtk_snapshot_free_to_node (g_steal_pointer (&snapshot));
++  texture = gsk_renderer_render_texture (gtk_native_get_renderer (GTK_NATIVE (window)), node, NULL);
++  g_assert_nonnull (texture);
++  g_assert_true (gdk_texture_save_to_png (texture, path));
++}
++
++
++/* The whole history box at 360 px: the search narrows the list. */
++static void
++test_history_box (void)
++{
++  const char *numbers[] = { "+49 30 1234567", "0401112223", "+49 30 7654321", "089555666" };
++  g_autoptr (GListStore) store = g_list_store_new (CALLS_TYPE_CALL_RECORD);
++  GtkWidget *box, *window, *entry, *list;
++
++  for (guint i = 0; i < G_N_ELEMENTS (numbers); i++) {
++    g_autoptr (CallsCallRecord) r = make_record (numbers[i]);
++
++    g_list_store_append (store, r);
++  }
++
++  box = GTK_WIDGET (calls_history_box_new (G_LIST_MODEL (store)));
++  window = gtk_window_new ();
++  gtk_window_set_default_size (GTK_WINDOW (window), 360, 640);
++  gtk_window_set_resizable (GTK_WINDOW (window), FALSE);
++  gtk_window_set_child (GTK_WINDOW (window), box);
++  gtk_window_present (GTK_WINDOW (window));
++  pump (500);
++
++  entry = GTK_WIDGET (gtk_widget_get_template_child (box, CALLS_TYPE_HISTORY_BOX, "search_entry"));
++  list = GTK_WIDGET (gtk_widget_get_template_child (box, CALLS_TYPE_HISTORY_BOX, "history"));
++  g_assert_true (gtk_widget_get_visible (entry));
++  g_assert_cmpuint (count_visible_rows (list), ==, G_N_ELEMENTS (numbers));
++  save_png (window, "history-all");
++
++  gtk_editable_set_text (GTK_EDITABLE (entry), "30 12");
++  gtk_search_entry_set_search_delay (GTK_SEARCH_ENTRY (entry), 0);
++  g_signal_emit_by_name (entry, "search-changed");
++  pump (300);
++  g_assert_cmpuint (count_visible_rows (list), ==, 1);
++  save_png (window, "history-search-hit");
++
++  gtk_editable_set_text (GTK_EDITABLE (entry), "99999");
++  g_signal_emit_by_name (entry, "search-changed");
++  pump (300);
++  g_assert_cmpuint (count_visible_rows (list), ==, 0);
++  save_png (window, "history-search-none");
++
++  gtk_editable_set_text (GTK_EDITABLE (entry), "");
++  g_signal_emit_by_name (entry, "search-changed");
++  pump (300);
++  g_assert_cmpuint (count_visible_rows (list), ==, G_N_ELEMENTS (numbers));
++
++  gtk_window_destroy (GTK_WINDOW (window));
++}
++
++
+ int
+ main (int argc, char **argv)
+ {
++  const char *const *system_dirs = g_get_system_data_dirs ();
++  g_autoptr (GPtrArray) dirs = g_ptr_array_new_with_free_func (g_free);
++
++  /* Keep the system SVG type definitions when GTest isolates our home directories. */
++  for (guint i = 0; system_dirs[i]; i++)
++    g_ptr_array_add (dirs, g_build_filename (system_dirs[i], "mime", NULL));
++  g_ptr_array_add (dirs, NULL);
++  g_content_type_set_mime_dirs ((const char *const *) dirs->pdata);
++
+   g_test_init (&argc, &argv, G_TEST_OPTION_ISOLATE_DIRS, NULL);
+   g_assert_true (g_setenv ("GDK_DISABLE", "gl,vulkan", TRUE));
+   adw_init ();
+   g_test_add_func ("/Calls/HistorySearch/row-filter", test_row_filter);
++  g_test_add_func ("/Calls/HistorySearch/history-box", test_history_box);
+   return g_test_run ();
+ }

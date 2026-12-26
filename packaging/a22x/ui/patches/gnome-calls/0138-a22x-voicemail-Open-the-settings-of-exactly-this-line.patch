@@ -1,0 +1,112 @@
+From 090e3e98e5a6ed0bdd674cb51dfc21a1c7b8d417 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Tue, 22 Dec 2026 11:22:16 +0100
+Subject: [PATCH] voicemail: Open the settings of exactly this line
+
+Name the modem and its epoch, so that Settings can refuse a replaced card.
+---
+ po/de.po                |  4 ++++
+ po/uk.po                |  4 ++++
+ src/calls-voicemail.inc | 52 +++++++++++++++++++++++++++++++++++++++++
+ 3 files changed, 60 insertions(+)
+
+diff --git a/po/de.po b/po/de.po
+index 8e93789..f0bec16 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -404,6 +404,10 @@ msgstr "Keine Nummer"
+ msgid "Number not known"
+ msgstr "Nummer nicht bekannt"
+ 
++#: src/calls-voicemail.inc
++msgid "Settings could not be opened."
++msgstr "Die Einstellungen konnten nicht geöffnet werden."
++
+ #: src/ui/main-window.ui:78
+ msgid "_Cancel"
+ msgstr "_Abbrechen"
+diff --git a/po/uk.po b/po/uk.po
+index 65ad212..7c39300 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -890,6 +890,10 @@ msgstr "Немає номера"
+ msgid "Number not known"
+ msgstr "Номер невідомий"
+ 
++#: src/calls-voicemail.inc
++msgid "Settings could not be opened."
++msgstr "Не вдалося відкрити Налаштування."
++
+ msgid "_Remove"
+ msgstr "_Вилучити"
+ 
+diff --git a/src/calls-voicemail.inc b/src/calls-voicemail.inc
+index 3dcc5f7..e40d29c 100644
+--- a/src/calls-voicemail.inc
++++ b/src/calls-voicemail.inc
+@@ -285,6 +285,54 @@ mail_response (CallsNewCallBox *self, const char *response, AdwAlertDialog *dial
+ }
+ 
+ 
++static void
++mail_settings_reply (GObject *object, GAsyncResult *result, gpointer unused)
++{
++  g_autoptr (GError) error = NULL;
++  g_autoptr (GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (object), result, &error);
++
++  if (!reply && !g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
++    calls_message_source_emit_message (CALLS_MESSAGE_SOURCE (calls_manager_get_default ()),
++                                      _("Settings could not be opened."), GTK_MESSAGE_WARNING);
++}
++
++
++/* The service keeps the number, Settings changes it. Name the line by its
++ * modem and epoch, so that Settings can refuse a card replaced meanwhile. */
++static void
++mail_open_settings (CallsNewCallBox *self, MailLine *line)
++{
++  MailView *view = self->mail;
++  LineAuthority *auth = voice_authority (line->origin);
++  const char *modem = g_dbus_proxy_get_object_path (auth->modem);
++  GDBusConnection *session = g_application_get_dbus_connection (g_application_get_default ());
++  g_autoptr (GdkAppLaunchContext) context =
++    gdk_display_get_app_launch_context (gtk_widget_get_display (GTK_WIDGET (self)));
++  g_autofree char *token = g_app_launch_context_get_startup_notify_id (G_APP_LAUNCH_CONTEXT (context), NULL, NULL);
++  g_autofree char *id = NULL;
++  GVariantBuilder arguments, action, platform;
++  guint64 epoch;
++
++  if (!session || !g_variant_lookup (view->lines, modem, "(&outu)", NULL, NULL, &epoch, NULL))
++    return;
++  id = g_strdup_printf ("%" G_GUINT64_FORMAT, epoch);
++  g_variant_builder_init (&arguments, G_VARIANT_TYPE ("av"));
++  g_variant_builder_add (&arguments, "v", g_variant_new_string ("show-voicemail"));
++  g_variant_builder_add (&arguments, "v", g_variant_new_string (modem));
++  g_variant_builder_add (&arguments, "v", g_variant_new_string (id));
++  g_variant_builder_init (&action, G_VARIANT_TYPE ("av"));
++  g_variant_builder_add (&action, "v", g_variant_new ("(sav)", "wwan", &arguments));
++  g_variant_builder_init (&platform, G_VARIANT_TYPE_VARDICT);
++  if (token) {
++    g_variant_builder_add (&platform, "{sv}", "desktop-startup-id", g_variant_new_string (token));
++    g_variant_builder_add (&platform, "{sv}", "activation-token", g_variant_new_string (token));
++  }
++  g_dbus_connection_call (session, "org.gnome.Settings", "/org/gnome/Settings", "org.freedesktop.Application",
++                          "ActivateAction", g_variant_new ("(sava{sv})", "launch-panel", &action, &platform),
++                          NULL, G_DBUS_CALL_FLAGS_NONE, -1, view->cancel, mail_settings_reply, NULL);
++}
++
++
+ static void
+ mail_edit (CallsNewCallBox *self, GtkButton *button)
+ {
+@@ -303,6 +351,10 @@ mail_edit (CallsNewCallBox *self, GtkButton *button)
+       continue;
+ 
+     self->dial_revision++;
++    if (view->numbers != MAIL_NUMBERS_ABSENT) {
++      mail_open_settings (self, line);
++      return;
++    }
+     name = calls_origin_get_name (line->origin);
+     dialog = ADW_ALERT_DIALOG (adw_alert_dialog_new (name ?: _("Voicemail"),
+                              _("Enter the voicemail access number without a passcode. "

@@ -1,0 +1,36 @@
+From a893a05c8b81754360b14cfa8cf41fc14a659bf5 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 02:45:10 +0100
+Subject: [PATCH 4/4] history: Release the read marker before replacing a
+ message
+
+threads.last_read_id refers to a message without ON DELETE, so replacing the last read SMS failed and the new one was not saved. Found on the private-bus run.
+---
+ src/chatty-history.c | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/src/chatty-history.c b/src/chatty-history.c
+index afab891..9df8f46 100644
+--- a/src/chatty-history.c
++++ b/src/chatty-history.c
+@@ -2654,6 +2654,17 @@ history_add_message (ChattyHistory *self,
+   /* The same transaction: the earlier one is gone only if this one is saved. */
+   if (direction == CHATTY_DIRECTION_IN && uid &&
+       g_str_has_prefix (uid, CHATTY_SMS_REPLACE_UID)) {
++    /* threads.last_read_id refers to a message without ON DELETE. */
++    sqlite3_prepare_v2 (self->db,
++                        "UPDATE threads SET last_read_id=NULL WHERE id=?2 AND last_read_id IN "
++                        "(SELECT id FROM messages WHERE uid=?1 AND thread_id=?2)",
++                        -1, &stmt, NULL);
++    history_bind_text (stmt, 1, uid, "binding replaced message uid");
++    history_bind_int (stmt, 2, thread_id, "binding replaced message thread");
++    status = sqlite3_step (stmt);
++    sqlite3_finalize (stmt);
++    if (status != SQLITE_DONE)
++      goto rollback;
+     sqlite3_prepare_v2 (self->db,
+                         "DELETE FROM messages WHERE uid=?1 AND thread_id=?2",
+                         -1, &stmt, NULL);
+-- 
+2.56.1
+

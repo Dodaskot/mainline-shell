@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.a22x.alarm" path="/org/a22x/alarm/">
+    <key name="volume" type="i">
+      <range min="10" max="100"/>
+      <default>80</default>
+      <summary>Loudness of the alarm in percent</summary>
+      <description>Its own, whatever the volume of music and calls is. It rises to this within half a minute.</description>
+    </key>
+  </schema>
+</schemalist>

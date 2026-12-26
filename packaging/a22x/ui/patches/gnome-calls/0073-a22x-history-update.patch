@@ -1,0 +1,155 @@
+--- a/src/calls-record-store.c
++++ b/src/calls-record-store.c
+@@ -457,6 +457,51 @@
+
+
+ static void
++start_write (CallsRecordStore    *self,
++             CallsCallRecord     *record,
++             CallsUiCallData     *call,
++             GAsyncReadyCallback  callback)
++{
++  struct CallsRecordCallData *data = g_new0 (struct CallsRecordCallData, 1);
++
++  data->self = g_object_ref (self);
++  if (call)
++    data->call = g_object_ref (call);
++
++  /* Borrowed by stamp_call until the INSERT or UPDATE finishes. */
++  g_object_set_data (G_OBJECT (record), "calls-writing", data);
++  self->busy++;
++  gom_resource_save_async (GOM_RESOURCE (record), callback, data);
++}
++
++
++static gboolean
++apply_pending_stamps (GObject                    *source,
++                      struct CallsRecordCallData *data)
++{
++  g_object_set_data (source, "calls-writing", NULL);
++  if (data->answered)
++    g_object_set (source, "answered", data->answered, NULL);
++  if (data->end)
++    g_object_set (source, "end", data->end, NULL);
++
++  return data->answered != NULL || data->end != NULL;
++}
++
++
++static void
++finish_write (struct CallsRecordCallData *data)
++{
++  g_clear_pointer (&data->answered, g_date_time_unref);
++  g_clear_pointer (&data->end, g_date_time_unref);
++  g_clear_object (&data->call);
++  data->self->busy--;
++  g_object_unref (data->self);
++  g_free (data);
++}
++
++
++static void
+ record_call_save_cb (GObject      *source,
+                      GAsyncResult *res,
+                      gpointer      user_data)
+@@ -465,15 +510,11 @@
+   GObject * const call_obj = G_OBJECT (data->call);
+   GomResource *resource = GOM_RESOURCE (source);
+   g_autoptr (GError) error = NULL;
+-  gboolean changed = data->answered != NULL || data->end != NULL;
++  gboolean changed;
+   gboolean ok;
+
+   ok = gom_resource_save_finish (resource, res, &error);
+-  g_object_set_data (source, "calls-inserting", NULL);
+-  if (data->answered)
+-    g_object_set (source, "answered", data->answered, NULL);
+-  if (data->end)
+-    g_object_set (source, "end", data->end, NULL);
++  changed = apply_pending_stamps (source, data);
+   if (ok && changed)
+     update_record (data->self, CALLS_CALL_RECORD (resource));
+
+@@ -512,12 +553,7 @@
+     g_object_set_data (call_obj, "calls-call-start", NULL);
+   }
+
+-  g_clear_pointer (&data->answered, g_date_time_unref);
+-  g_clear_pointer (&data->end, g_date_time_unref);
+-  g_object_unref (data->call);
+-  data->self->busy--;
+-  g_object_unref (data->self);
+-  g_free (data);
++  finish_write (data);
+ }
+
+
+@@ -528,7 +564,6 @@
+   GObject * const call_obj = G_OBJECT (call);
+   GDateTime *start;
+   CallsCallRecord *record;
+-  struct CallsRecordCallData *data;
+   g_autoptr (GDateTime) answered = NULL;
+   g_autoptr (GDateTime) end = NULL;
+   CuiCallState state;
+@@ -574,14 +609,7 @@
+   g_object_set_data_full (call_obj, "calls-call-record",
+                           record, g_object_unref);
+
+-  data = g_new0 (struct CallsRecordCallData, 1);
+-  data->self = g_object_ref (self);
+-  data->call = g_object_ref (call);
+-
+-  /* Borrowed by stamp_call until record_call_save_cb clears it. */
+-  g_object_set_data (G_OBJECT (record), "calls-inserting", data);
+-  self->busy++;
+-  gom_resource_save_async (GOM_RESOURCE (record), record_call_save_cb, data);
++  start_write (self, record, call, record_call_save_cb);
+ }
+
+
+@@ -590,7 +618,7 @@
+            GAsyncResult *res,
+            gpointer      user_data)
+ {
+-  g_autoptr (CallsRecordStore) self = user_data;
++  struct CallsRecordCallData *data = user_data;
+   g_autoptr (GError) error = NULL;
+   gboolean ok;
+
+@@ -606,7 +634,11 @@
+     g_debug ("Successfully updated call record in database");
+   }
+
+-  self->busy--;
++  /* Only a later transition can schedule another write. The new
++   * snapshot includes the answer even if the previous UPDATE failed. */
++  if (apply_pending_stamps (source, data))
++    update_record (data->self, CALLS_CALL_RECORD (source));
++  finish_write (data);
+ }
+
+
+@@ -614,8 +646,7 @@
+ update_record (CallsRecordStore *self,
+                CallsCallRecord  *record)
+ {
+-  self->busy++;
+-  gom_resource_save_async (GOM_RESOURCE (record), update_cb, g_object_ref (self));
++  start_write (self, record, NULL, update_cb);
+ }
+
+
+@@ -634,9 +665,9 @@
+   if (stamp)
+     return;
+
+-  /* A row without an assigned id cannot be updated yet. Preserve
+-   * the time of each first transition without modifying the resource. */
+-  pending = g_object_get_data (G_OBJECT (record), "calls-inserting");
++  /* Keep the resource stable until its previous save finishes.
++   * Preserve the time of each first transition. */
++  pending = g_object_get_data (G_OBJECT (record), "calls-writing");
+   if (pending) {
+     GDateTime **slot = g_str_equal (stamp_name, "answered") ?
+                        &pending->answered : &pending->end;

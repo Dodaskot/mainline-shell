@@ -1,0 +1,2540 @@
+From: a22x <a22x@localhost>
+Subject: [PATCH] network: One Wi-Fi page, with the hotspot on it
+
+Three interfaces of one chip were three tabs with their names, too wide for a
+phone, and the first one was that of the hotspot, which finds no networks. All
+interfaces of a phy80211 are one page now, about the one which is connected,
+else the main one. A real second adapter is chosen in a row below the title.
+
+The hotspot has a switch on the page, with its name, password, speed and the
+code to scan. It is the profile which Phosh starts too, on an interface which
+the connection does not need. Without mobile data the row says why it is off.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+diff --git a/panels/network/cc-wifi-hotspot-dialog.blp b/panels/network/cc-wifi-hotspot-dialog.blp
+index 4481f74..66f50d3 100644
+--- a/panels/network/cc-wifi-hotspot-dialog.blp
++++ b/panels/network/cc-wifi-hotspot-dialog.blp
+@@ -2,169 +2,62 @@ using Gtk 4.0;
+ using Adw 1;
+ 
+ template $CcWifiHotspotDialog: Adw.Dialog {
+-  title: _("Turn On Wi-Fi Hotspot?");
++  title: _("Wi-Fi Hotspot");
++  content-width: 360;
+ 
+   child: Adw.ToolbarView {
+     [top]
+-    Adw.HeaderBar {
+-      show-start-title-buttons: false;
+-      show-end-title-buttons: false;
++    Adw.HeaderBar {}
+ 
+-      [start]
+-      Button cancel_button {
+-        use-underline: true;
+-        label: _("_Cancel");
+-        clicked => $adw_dialog_close(template);
+-      }
+-
+-      [end]
+-      Button ok_button {
+-        use-underline: true;
+-        label: _("_Turn On");
+-        receives-default: true;
+-        clicked => $on_turn_on_button_clicked_cb(template);
+-
+-        styles [
+-          "suggested-action",
+-        ]
+-      }
+-    }
+-
+-    content: Box {
+-      orientation: vertical;
+-      margin-top: 30;
+-      margin-bottom: 30;
+-      margin-start: 30;
+-      margin-end: 30;
+-      spacing: 20;
+-
+-      Label label {
+-        wrap: true;
+-        max-width-chars: 50;
+-        label: _("Wi-Fi hotspot allows others to share your internet connection, by creating a Wi-Fi network that they can connect to. To do this, you must have an internet connection through a source other than Wi-Fi.");
+-        xalign: 0.0;
+-      }
+-
+-      Label connection_label {
+-        margin-bottom: 18;
+-        wrap: true;
+-        max-width-chars: 40;
+-        use-markup: true;
+-        xalign: 0.0;
+-      }
+-
+-      Grid {
+-        row-spacing: 6;
+-        column-spacing: 12;
+-
+-        Label {
+-          label: _("Network Name");
+-          halign: end;
+-          mnemonic-widget: name_entry;
+-
+-          layout {
+-            column: 0;
+-            row: 0;
+-          }
++    content: Adw.PreferencesPage {
++      Adw.PreferencesGroup {
++        Adw.EntryRow name_entry {
++          title: _("Name");
++          changed => $hotspot_entry_changed_cb(template);
+         }
+ 
+-        Entry name_entry {
+-          hexpand: true;
+-          max-length: 64;
++        Adw.EntryRow password_entry {
++          title: _("Password");
++          input-purpose: password;
++          input-hints: no_spellcheck | private;
+           changed => $hotspot_entry_changed_cb(template);
+ 
+-          accessibility {
+-            error-message: name_error_label;
+-            required: true;
+-          }
++          [suffix]
++          Button {
++            valign: center;
++            icon-name: "view-refresh-symbolic";
++            tooltip-text: _("Generate Random Password");
++            clicked => $generate_password_clicked_cb(template);
+ 
+-          layout {
+-            column: 1;
+-            row: 0;
++            styles [
++              "flat",
++            ]
+           }
+         }
++      }
+ 
+-        Label name_error_label {
+-          halign: start;
+-
+-          layout {
+-            column: 1;
+-            row: 1;
+-          }
++      Adw.PreferencesGroup {
++        Label error_label {
++          wrap: true;
++          xalign: 0;
++          visible: false;
+ 
+           styles [
+-            "dim-label",
+-            "caption",
++            "error",
+           ]
+         }
++      }
+ 
+-        Label {
+-          label: _("Password");
+-          halign: end;
+-          mnemonic-widget: password_entry;
+-
+-          layout {
+-            column: 0;
+-            row: 2;
+-          }
+-        }
+-
+-        Entry password_entry {
+-          max-length: 64;
+-          secondary-icon-name: "view-refresh-symbolic";
+-          secondary-icon-tooltip-text: _("Generate Random Password");
+-          placeholder-text: _("Autogenerate Password");
+-          icon-press => $generate_password_clicked_cb(template);
+-          changed => $hotspot_entry_changed_cb(template);
+-
+-          accessibility {
+-            error-message: password_error_label;
+-          }
+-
+-          layout {
+-            column: 1;
+-            row: 2;
+-          }
+-        }
+-
+-        Label password_error_label {
+-          halign: start;
+-
+-          layout {
+-            column: 1;
+-            row: 3;
+-          }
++      Adw.PreferencesGroup {
++        Adw.ButtonRow save_row {
++          title: _("_Save");
++          use-underline: true;
++          activated => $on_save_activated_cb(template);
+ 
+           styles [
+-            "dim-label",
+-            "caption",
++            "suggested-action",
+           ]
+         }
+-
+-        Label band_label {
+-          label: _("Speed");
+-          halign: end;
+-          mnemonic-widget: band_combo;
+-
+-          layout {
+-            column: 0;
+-            row: 4;
+-          }
+-        }
+-
+-        DropDown band_combo {
+-          model: StringList {
+-            strings [
+-              _("Faster (5 GHz)"),
+-              _("More Compatible (2.4 GHz)"),
+-            ]
+-          };
+-
+-          layout {
+-            column: 1;
+-            row: 4;
+-          }
+-        }
+       }
+     };
+   };
+diff --git a/panels/network/cc-wifi-hotspot-dialog.c b/panels/network/cc-wifi-hotspot-dialog.c
+index 61a1cf4..f21a3e2 100644
+--- a/panels/network/cc-wifi-hotspot-dialog.c
++++ b/panels/network/cc-wifi-hotspot-dialog.c
+@@ -27,37 +27,27 @@
+ 
+ #include <config.h>
+ #include <glib/gi18n.h>
+-#include <libmm-glib.h>
++#include <string.h>
+ 
+ #include "cc-network-resources.h"
+ #include "cc-wifi-hotspot-dialog.h"
+-#include "hotspot-start.h"
+ #include "ui-helpers.h"
+ 
++/* The name and the password of the hotspot. What is done with them is the
++ * business of the page. */
+ struct _CcWifiHotspotDialog {
+     AdwDialog parent_instance;
+ 
+-    GtkLabel *connection_label;
+-    GtkEntry *name_entry;
+-    GtkLabel *name_error_label;
+-    GtkEntry *password_entry;
+-    GtkLabel *password_error_label;
+-    GtkButton *ok_button;
+-    GtkLabel *band_label;
+-    GtkDropDown *band_combo;
+-    guint band_shown; /* before the user could change it */
+-
+-    GCancellable *cancellable;
+-
+-    NMDeviceWifi *device;
+-    NMConnection *connection;
+-    gchar *host_name;
++    AdwEntryRow *name_entry;
++    AdwEntryRow *password_entry;
++    GtkLabel *error_label;
++    AdwButtonRow *save_row;
+ };
+ 
+ G_DEFINE_FINAL_TYPE (CcWifiHotspotDialog, cc_wifi_hotspot_dialog, ADW_TYPE_DIALOG)
+ 
+ enum {
+-    SIGNAL_HOTSPOT_ENABLED,
++    SIGNAL_SAVED,
+     SIGNAL_LAST
+ };
+ 
+@@ -65,351 +55,59 @@ static guint signals[SIGNAL_LAST] = {
+     0,
+ };
+ 
+-static gchar *
+-get_random_wpa_key (void)
++char *
++cc_wifi_hotspot_random_password (void)
+ {
+-    gchar *key;
+-    gint i;
++    char *key = g_new0 (char, 9);
+ 
+-    key = g_malloc (10 * sizeof (key));
+-    for (i = 0; i < 8; i++) {
+-        gint c = 0;
++    for (guint i = 0; i < 8; i++) {
+         /* too many non alphanumeric characters are hard to remember for humans */
+-        while (!g_ascii_isalnum (c))
+-            c = g_random_int_range (33, 126);
+-
+-        key[i] = (gchar) c;
++        while (!g_ascii_isalnum (key[i]))
++            key[i] = (char) g_random_int_range (33, 126);
+     }
+-    key[i] = '\0';
+-
+     return key;
+ }
+ 
+-static void
+-wifi_hotspot_dialog_update_main_label (CcWifiHotspotDialog *self)
+-{
+-    NMAccessPoint *ap;
+-    GBytes *ssid = NULL;
+-    g_autofree gchar *active_ssid = NULL;
+-    g_autofree gchar *escape = NULL;
+-    g_autofree gchar *ssid_text = NULL;
+-    g_autofree gchar *label = NULL;
+-
+-    g_assert (CC_IS_WIFI_HOTSPOT_DIALOG (self));
+-
+-    gtk_label_set_markup (self->connection_label, "");
+-
+-    if (!self->device)
+-        return;
+-
+-    ap = nm_device_wifi_get_active_access_point (self->device);
+-
+-    if (ap)
+-        ssid = nm_access_point_get_ssid (ap);
+-    if (ssid)
+-        active_ssid = nm_utils_ssid_to_utf8 (g_bytes_get_data (ssid, NULL), g_bytes_get_size (ssid));
+-
+-    if (!active_ssid || !*active_ssid)
+-        return;
+-
+-    escape = g_markup_escape_text (active_ssid, -1);
+-    ssid_text = g_strdup_printf ("<b>%s</b>", escape);
+-    /* TRANSLATORS: ‘%s’ is a Wi-Fi Network(SSID) name */
+-    label = g_strdup_printf (_("Turning on the hotspot will disconnect from %s, "
+-                             "and it will not be possible to access the internet through Wi-Fi."),
+-                               ssid_text);
+-    gtk_label_set_markup (self->connection_label, label);
+-}
+-
+-static void
+-get_secrets_cb (GObject *source_object, GAsyncResult *res, gpointer data)
+-{
+-    CcWifiHotspotDialog *self;
+-    g_autoptr(GVariant) secrets = NULL;
+-    NMSettingWirelessSecurity *security_setting;
+-    const gchar *key;
+-    g_autoptr(GError) error = NULL;
+-
+-    secrets = nm_remote_connection_get_secrets_finish (NM_REMOTE_CONNECTION (source_object), res, &error);
+-    if (!secrets) {
+-        if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+-            g_warning ("Could not get secrets: %s", error->message);
+-        return;
+-    }
+-
+-    self = CC_WIFI_HOTSPOT_DIALOG (data);
+-
+-    nm_connection_update_secrets (self->connection, NM_SETTING_WIRELESS_SECURITY_SETTING_NAME, secrets, &error);
+-    if (error) {
+-        g_warning ("Error updating secrets: %s", error->message);
+-        return;
+-    }
+-
+-    security_setting = nm_connection_get_setting_wireless_security (self->connection);
+-    key = nm_setting_wireless_security_get_psk (security_setting);
+-
+-    if (key)
+-        gtk_editable_set_text (GTK_EDITABLE (self->password_entry), key);
+-
+-    nm_connection_clear_secrets (self->connection);
+-}
+-
+-static void
+-wifi_hotspot_dialog_update_entries (CcWifiHotspotDialog *self)
+-{
+-    NMSettingWireless *setting;
+-    GBytes *ssid;
+-    g_autofree gchar *ssid_text = NULL;
+-
+-    g_assert (CC_IS_WIFI_HOTSPOT_DIALOG (self));
+-
+-    gtk_editable_set_text (GTK_EDITABLE (self->name_entry), "");
+-    gtk_editable_set_text (GTK_EDITABLE (self->password_entry), "");
+-
+-    if (!self->connection)
+-        return;
+-
+-    setting = nm_connection_get_setting_wireless (self->connection);
+-
+-    ssid = nm_setting_wireless_get_ssid (setting);
+-    ssid_text = nm_utils_ssid_to_utf8 (g_bytes_get_data (ssid, NULL), g_bytes_get_size (ssid));
+-
+-    if (!ssid_text && self->host_name)
+-        ssid_text = g_strdup (self->host_name);
+-
+-    if (ssid_text)
+-        gtk_editable_set_text (GTK_EDITABLE (self->name_entry), ssid_text);
+-
+-    if (!NM_IS_REMOTE_CONNECTION (self->connection))
+-        return;
+-
+-    /* Secrets may not be already loaded, we have to manually load it. */
+-    nm_remote_connection_get_secrets_async (NM_REMOTE_CONNECTION (self->connection),
+-                                            NM_SETTING_WIRELESS_SECURITY_SETTING_NAME, self->cancellable,
+-                                            get_secrets_cb, self);
+-}
+-
+-static gboolean
+-hotspot_password_is_valid (CcWifiHotspotDialog *self, const gchar *password)
+-{
+-    g_assert (CC_IS_WIFI_HOTSPOT_DIALOG (self));
+-
+-    if (!self->device)
+-        return FALSE;
+-
+-    if (!password || !*password)
+-        return TRUE;
+-
+-    return nm_utils_wpa_psk_valid (password);
+-}
+-
+ static void
+ hotspot_entry_changed_cb (CcWifiHotspotDialog *self)
+ {
+-    const gchar *ssid, *ssid_error_label, *password, *password_error_label;
+-    gboolean valid_ssid, valid_password;
++    const char *ssid = gtk_editable_get_text (GTK_EDITABLE (self->name_entry));
++    const char *password = gtk_editable_get_text (GTK_EDITABLE (self->password_entry));
++    const char *name_error = NULL, *password_error = NULL;
+ 
+-    g_assert (CC_IS_WIFI_HOTSPOT_DIALOG (self));
++    if (!*ssid)
++        name_error = _("Network name cannot be empty");
++    else if (strlen (ssid) > 32) /* bytes */
++        name_error = _("Network name is too long");
++    if (!nm_utils_wpa_psk_valid (password))
++        password_error = strlen (password) < 8 ? _("The password needs at least 8 characters")
++                                               : _("The password can have up to 63 Latin characters");
+ 
+-    valid_ssid = FALSE;
+-    ssid = gtk_editable_get_text (GTK_EDITABLE (self->name_entry));
+-    password = gtk_editable_get_text (GTK_EDITABLE (self->password_entry));
+-
+-    if (!ssid || !*ssid) {
+-        ssid_error_label = _("Network name cannot be empty");
+-        widget_set_error (GTK_WIDGET (self->name_entry));
+-    } else if (strlen (ssid) > 32) {
+-        /* SSID length needs to be in the 1-32 byte range */
+-        ssid_error_label = _("Network name is too long");
++    if (name_error)
+         widget_set_error (GTK_WIDGET (self->name_entry));
+-    } else {
+-        valid_ssid = TRUE;
+-        ssid_error_label = "";
++    else
+         widget_unset_error (GTK_WIDGET (self->name_entry));
+-    }
+-
+-    valid_password = hotspot_password_is_valid (self, password);
+-
+-    if (valid_password) {
+-        password_error_label = "";
+-        widget_unset_error (GTK_WIDGET (self->password_entry));
+-    } else {
+-        if (strlen (password) < 8) {
+-            password_error_label = _("Must have a minimum of 8 characters");
+-        } else {
+-            /* 63 is the maximum WPA-PSK passphrase length (IEEE 802.11 / WPA spec). */
+-            guint max_chars = 63;
+-
+-            password_error_label = g_strdup_printf (
+-                ngettext ("Must have a maximum of %d character", "Must have a maximum of %d characters", max_chars),
+-                max_chars);
+-        }
+-
++    if (password_error)
+         widget_set_error (GTK_WIDGET (self->password_entry));
+-    }
+-
+-    gtk_label_set_label (self->name_error_label, ssid_error_label);
+-    gtk_label_set_label (self->password_error_label, password_error_label);
+-    gtk_widget_set_sensitive (GTK_WIDGET (self->ok_button), valid_ssid && valid_password);
++    else
++        widget_unset_error (GTK_WIDGET (self->password_entry));
++    gtk_label_set_label (self->error_label, name_error ? name_error : password_error ? password_error : "");
++    gtk_widget_set_visible (GTK_WIDGET (self->error_label), name_error || password_error);
++    gtk_widget_set_sensitive (GTK_WIDGET (self->save_row), !name_error && !password_error);
+ }
+ 
+ static void
+ generate_password_clicked_cb (CcWifiHotspotDialog *self)
+ {
+-    g_autofree gchar *key = NULL;
+-
+-    g_assert (CC_IS_WIFI_HOTSPOT_DIALOG (self));
+-
+-    key = get_random_wpa_key ();
++    g_autofree char *key = cc_wifi_hotspot_random_password ();
+ 
+     gtk_editable_set_text (GTK_EDITABLE (self->password_entry), key);
+ }
+ 
+ static void
+-hotspot_update_wireless_settings (CcWifiHotspotDialog *self)
+-{
+-    NMSettingWireless *setting;
+-    g_autoptr(GBytes) ssid = NULL;
+-    const gchar *ssid_text;
+-    NMDeviceWifiCapabilities capabilities;
+-
+-    g_assert (CC_IS_WIFI_HOTSPOT_DIALOG (self));
+-
+-    if (nm_connection_get_setting_wireless (self->connection) == NULL)
+-        nm_connection_add_setting (self->connection, nm_setting_wireless_new ());
+-
+-    setting = nm_connection_get_setting_wireless (self->connection);
+-
+-    capabilities = nm_device_wifi_get_capabilities (self->device);
+-    if (capabilities & NM_WIFI_DEVICE_CAP_AP)
+-        g_object_set (setting, "mode", "ap", NULL);
+-    else
+-        g_object_set (setting, "mode", "adhoc", NULL);
+-
+-    ssid_text = gtk_editable_get_text (GTK_EDITABLE (self->name_entry));
+-    ssid = g_bytes_new (ssid_text, strlen (ssid_text));
+-    g_object_set (setting, "ssid", ssid, NULL);
+-
+-    /* A band which was set by hand stays until another one is chosen here. */
+-    if (gtk_drop_down_get_selected (self->band_combo) != self->band_shown ||
+-        hotspot_band_get (self->connection) != HOTSPOT_BAND_FOREIGN)
+-        hotspot_band_set (self->connection, gtk_drop_down_get_selected (self->band_combo) ? HOTSPOT_BAND_COMPATIBLE
+-                                                                                          : HOTSPOT_BAND_FASTER);
+-}
+-
+-static void
+-hotspot_update_wireless_security_settings (CcWifiHotspotDialog *self)
+-{
+-    NMSettingWirelessSecurity *setting;
+-    const gchar *value;
+-    NMDeviceWifiCapabilities caps;
+-
+-    g_assert (CC_IS_WIFI_HOTSPOT_DIALOG (self));
+-
+-    caps = nm_device_wifi_get_capabilities (self->device);
+-
+-    if (nm_connection_get_setting_wireless_security (self->connection) == NULL)
+-        nm_connection_add_setting (self->connection, nm_setting_wireless_security_new ());
+-
+-    setting = nm_connection_get_setting_wireless_security (self->connection);
+-    nm_setting_wireless_security_clear_protos (setting);
+-    nm_setting_wireless_security_clear_pairwise (setting);
+-    nm_setting_wireless_security_clear_groups (setting);
+-    value = gtk_editable_get_text (GTK_EDITABLE (self->password_entry));
+-
+-    g_object_set (setting, "key-mgmt", "wpa-psk", NULL);
+-
+-    if (!value || !*value) {
+-        g_autofree gchar *key = NULL;
+-
+-        key = get_random_wpa_key ();
+-        g_object_set (setting, "psk", key, NULL);
+-    } else
+-        g_object_set (setting, "psk", value, NULL);
+-
+-    if (caps & NM_WIFI_DEVICE_CAP_RSN) {
+-        nm_setting_wireless_security_add_proto (setting, "rsn");
+-        nm_setting_wireless_security_add_pairwise (setting, "ccmp");
+-        nm_setting_wireless_security_add_group (setting, "ccmp");
+-    } else if (caps & NM_WIFI_DEVICE_CAP_WPA) {
+-        nm_setting_wireless_security_add_proto (setting, "wpa");
+-        nm_setting_wireless_security_add_pairwise (setting, "tkip");
+-        nm_setting_wireless_security_add_group (setting, "tkip");
+-    }
+-}
+-
+-static void
+-cc_wifi_hotspot_dialog_finalize (GObject *object)
+-{
+-    CcWifiHotspotDialog *self = (CcWifiHotspotDialog *) object;
+-
+-    g_cancellable_cancel (self->cancellable);
+-    g_clear_object (&self->cancellable);
+-    g_clear_pointer (&self->host_name, g_free);
+-    g_clear_object (&self->device);
+-    g_clear_object (&self->connection);
+-
+-    G_OBJECT_CLASS (cc_wifi_hotspot_dialog_parent_class)->finalize (object);
+-}
+-
+-static void
+-wifi_hotspot_dialog_update_band (CcWifiHotspotDialog *self)
+-{
+-    NMSettingWireless *setting = self->connection ? nm_connection_get_setting_wireless (self->connection) : NULL;
+-    HotspotBand band = setting ? hotspot_band_get (self->connection) : HOTSPOT_BAND_FASTER;
+-    gboolean possible = !self->device || hotspot_band_possible (self->device);
+-
+-    if (band == HOTSPOT_BAND_FOREIGN)
+-        band = g_strcmp0 (nm_setting_wireless_get_band (setting), "bg") ? HOTSPOT_BAND_FASTER : HOTSPOT_BAND_COMPATIBLE;
+-    self->band_shown = band == HOTSPOT_BAND_COMPATIBLE;
+-    gtk_drop_down_set_selected (self->band_combo, self->band_shown);
+-    gtk_widget_set_visible (GTK_WIDGET (self->band_combo), possible);
+-    gtk_widget_set_visible (GTK_WIDGET (self->band_label), possible);
+-}
+-
+-static void
+-cc_wifi_hotspot_dialog_realize (GtkWidget *widget)
++on_save_activated_cb (CcWifiHotspotDialog *self)
+ {
+-    CcWifiHotspotDialog *self = (CcWifiHotspotDialog *) widget;
+-    g_warn_if_fail (self->device != NULL);
+-
+-    wifi_hotspot_dialog_update_band (self);
+-
+-    gtk_widget_grab_focus (GTK_WIDGET (self->ok_button));
+-    wifi_hotspot_dialog_update_entries (self);
+-
+-    if (!self->connection)
+-        if (self->host_name)
+-            gtk_editable_set_text (GTK_EDITABLE (self->name_entry), self->host_name);
+-
+-    GTK_WIDGET_CLASS (cc_wifi_hotspot_dialog_parent_class)->realize (widget);
+-}
+-
+-static void
+-on_turn_on_button_clicked_cb (CcWifiHotspotDialog *self)
+-{
+-    NMSetting *setting;
+-
+-    if (!self->connection)
+-        self->connection = NM_CONNECTION (nm_simple_connection_new ());
+-
+-    if (nm_connection_get_setting_connection (self->connection) == NULL) {
+-        setting = nm_setting_connection_new ();
+-        g_object_set (setting, "type", "802-11-wireless", "id", "Hotspot", "autoconnect", FALSE, NULL);
+-        nm_connection_add_setting (self->connection, setting);
+-    }
+-
+-    if (nm_connection_get_setting_ip4_config (self->connection) == NULL) {
+-        setting = nm_setting_ip4_config_new ();
+-        g_object_set (setting, "method", "shared", NULL);
+-        nm_connection_add_setting (self->connection, setting);
+-    }
+-
+-    hotspot_update_wireless_settings (self);
+-    hotspot_update_wireless_security_settings (self);
+-
+-    g_signal_emit (self, signals[SIGNAL_HOTSPOT_ENABLED], 0);
+-
++    g_signal_emit (self, signals[SIGNAL_SAVED], 0);
+     adw_dialog_close (ADW_DIALOG (self));
+ }
+ 
+@@ -417,83 +115,59 @@ static void
+ cc_wifi_hotspot_dialog_class_init (CcWifiHotspotDialogClass *klass)
+ {
+     GtkWidgetClass *widget_class = GTK_WIDGET_CLASS (klass);
+-    GObjectClass *object_class = G_OBJECT_CLASS (klass);
+-
+-    object_class->finalize = cc_wifi_hotspot_dialog_finalize;
+-
+-    widget_class->realize = cc_wifi_hotspot_dialog_realize;
+ 
+     gtk_widget_class_set_template_from_resource (widget_class,
+                                                  "/org/gnome/control-center/network/cc-wifi-hotspot-dialog.ui");
+ 
+-    signals[SIGNAL_HOTSPOT_ENABLED] = g_signal_new ("hotspot-enabled", CC_TYPE_WIFI_HOTSPOT_DIALOG, G_SIGNAL_RUN_LAST,
+-                                                    0, NULL, NULL, NULL, G_TYPE_NONE, 0, NULL);
++    signals[SIGNAL_SAVED] =
++        g_signal_new ("saved", CC_TYPE_WIFI_HOTSPOT_DIALOG, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL, G_TYPE_NONE, 0);
+ 
+-    gtk_widget_class_bind_template_child (widget_class, CcWifiHotspotDialog, connection_label);
+     gtk_widget_class_bind_template_child (widget_class, CcWifiHotspotDialog, name_entry);
+-    gtk_widget_class_bind_template_child (widget_class, CcWifiHotspotDialog, name_error_label);
+     gtk_widget_class_bind_template_child (widget_class, CcWifiHotspotDialog, password_entry);
+-    gtk_widget_class_bind_template_child (widget_class, CcWifiHotspotDialog, password_error_label);
+-    gtk_widget_class_bind_template_child (widget_class, CcWifiHotspotDialog, ok_button);
+-    gtk_widget_class_bind_template_child (widget_class, CcWifiHotspotDialog, band_label);
+-    gtk_widget_class_bind_template_child (widget_class, CcWifiHotspotDialog, band_combo);
++    gtk_widget_class_bind_template_child (widget_class, CcWifiHotspotDialog, error_label);
++    gtk_widget_class_bind_template_child (widget_class, CcWifiHotspotDialog, save_row);
+ 
+     gtk_widget_class_bind_template_callback (widget_class, hotspot_entry_changed_cb);
+     gtk_widget_class_bind_template_callback (widget_class, generate_password_clicked_cb);
+-    gtk_widget_class_bind_template_callback (widget_class, on_turn_on_button_clicked_cb);
++    gtk_widget_class_bind_template_callback (widget_class, on_save_activated_cb);
+ }
+ 
+ static void
+ cc_wifi_hotspot_dialog_init (CcWifiHotspotDialog *self)
+ {
+-    self->cancellable = g_cancellable_new ();
+-
+     gtk_widget_init_template (GTK_WIDGET (self));
+ }
+ 
++/**
++ * cc_wifi_hotspot_dialog_new:
++ * @name: the name now
++ * @password: (nullable): the password now, or %NULL for a new one
++ */
+ CcWifiHotspotDialog *
+-cc_wifi_hotspot_dialog_new (void)
+-{
+-    return g_object_new (CC_TYPE_WIFI_HOTSPOT_DIALOG, NULL);
+-}
+-
+-void
+-cc_wifi_hotspot_dialog_set_hostname (CcWifiHotspotDialog *self, const gchar *host_name)
+-{
+-    g_return_if_fail (CC_IS_WIFI_HOTSPOT_DIALOG (self));
+-
+-    g_set_str (&self->host_name, host_name);
+-}
+-
+-void
+-cc_wifi_hotspot_dialog_set_device (CcWifiHotspotDialog *self, NMDeviceWifi *device)
++cc_wifi_hotspot_dialog_new (const char *name, const char *password)
+ {
+-    g_return_if_fail (CC_IS_WIFI_HOTSPOT_DIALOG (self));
+-    g_return_if_fail (NM_IS_DEVICE_WIFI (device));
+-
+-    g_set_object (&self->device, device);
++    CcWifiHotspotDialog *self = g_object_new (CC_TYPE_WIFI_HOTSPOT_DIALOG, NULL);
+ 
+-    wifi_hotspot_dialog_update_main_label (self);
++    gtk_editable_set_text (GTK_EDITABLE (self->name_entry), name ? name : "");
++    if (password)
++        gtk_editable_set_text (GTK_EDITABLE (self->password_entry), password);
++    else
++        generate_password_clicked_cb (self);
++    return self;
+ }
+ 
+-NMConnection *
+-cc_wifi_hotspot_dialog_get_connection (CcWifiHotspotDialog *self)
++const char *
++cc_wifi_hotspot_dialog_get_name (CcWifiHotspotDialog *self)
+ {
+     g_return_val_if_fail (CC_IS_WIFI_HOTSPOT_DIALOG (self), NULL);
+ 
+-    return self->connection;
++    return gtk_editable_get_text (GTK_EDITABLE (self->name_entry));
+ }
+ 
+-void
+-cc_wifi_hotspot_dialog_set_connection (CcWifiHotspotDialog *self, NMConnection *connection)
++const char *
++cc_wifi_hotspot_dialog_get_password (CcWifiHotspotDialog *self)
+ {
+-    NMSettingWireless *setting;
+-
+-    g_return_if_fail (CC_IS_WIFI_HOTSPOT_DIALOG (self));
+-    g_return_if_fail (NM_IS_CONNECTION (connection));
+-
+-    setting = nm_connection_get_setting_wireless (connection);
+-    g_return_if_fail (setting);
++    g_return_val_if_fail (CC_IS_WIFI_HOTSPOT_DIALOG (self), NULL);
+ 
+-    g_set_object (&self->connection, connection);
++    return gtk_editable_get_text (GTK_EDITABLE (self->password_entry));
+ }
+diff --git a/panels/network/cc-wifi-hotspot-dialog.h b/panels/network/cc-wifi-hotspot-dialog.h
+index d32d093..99cab3e 100644
+--- a/panels/network/cc-wifi-hotspot-dialog.h
++++ b/panels/network/cc-wifi-hotspot-dialog.h
+@@ -32,10 +32,9 @@ G_BEGIN_DECLS
+ #define CC_TYPE_WIFI_HOTSPOT_DIALOG (cc_wifi_hotspot_dialog_get_type ())
+ G_DECLARE_FINAL_TYPE (CcWifiHotspotDialog, cc_wifi_hotspot_dialog, CC, WIFI_HOTSPOT_DIALOG, AdwDialog)
+ 
+-CcWifiHotspotDialog *cc_wifi_hotspot_dialog_new (void);
+-void cc_wifi_hotspot_dialog_set_hostname (CcWifiHotspotDialog *self, const gchar *host_name);
+-void cc_wifi_hotspot_dialog_set_device (CcWifiHotspotDialog *self, NMDeviceWifi *device);
+-NMConnection *cc_wifi_hotspot_dialog_get_connection (CcWifiHotspotDialog *self);
+-void cc_wifi_hotspot_dialog_set_connection (CcWifiHotspotDialog *self, NMConnection *connection);
++CcWifiHotspotDialog *cc_wifi_hotspot_dialog_new (const char *name, const char *password);
++const char *cc_wifi_hotspot_dialog_get_name (CcWifiHotspotDialog *self);
++const char *cc_wifi_hotspot_dialog_get_password (CcWifiHotspotDialog *self);
++char *cc_wifi_hotspot_random_password (void);
+ 
+ G_END_DECLS
+diff --git a/panels/network/cc-wifi-panel.blp b/panels/network/cc-wifi-panel.blp
+index 7f18bad..94f30cb 100644
+--- a/panels/network/cc-wifi-panel.blp
++++ b/panels/network/cc-wifi-panel.blp
+@@ -13,22 +13,36 @@ template $CcWifiPanel: $CcPanel {
+         StackPage {
+           name: "many";
+ 
+-          child: StackSwitcher {
+-            stack: stack;
++          child: Adw.WindowTitle {
++            title: _("Wi-Fi");
+           };
+         }
+       };
+     }
+ 
+     content: Adw.PreferencesPage {
++      Adw.PreferencesGroup adapter_group {
++        visible: false;
++
++        Adw.ComboRow adapter_row {
++          title: _("Wi-Fi Adapter");
++          use-subtitle: true;
++          notify::selected => $on_adapter_selected_cb(template);
++          model: StringList adapters {};
++        }
++      }
++
+       Adw.PreferencesGroup {
+-        Stack device_stack {}
++        Stack device_stack {
++          hhomogeneous: false;
++          vhomogeneous: false;
++        }
+       }
+ 
+       Adw.PreferencesGroup rfkill_widget {
+         Adw.SwitchRow rfkill_row {
+           title: _("Airplane Mode");
+-          subtitle: _("Disables Wi-Fi, Bluetooth and mobile broadband");
++          subtitle: _("Turns off Wi-Fi, Bluetooth and the mobile network");
+           notify::active => $rfkill_switch_notify_activate_cb(template);
+         }
+       }
+@@ -66,7 +80,7 @@ template $CcWifiPanel: $CcPanel {
+             child: Adw.StatusPage {
+               icon-name: "airplane-mode-symbolic";
+               title: _("Airplane Mode On");
+-              description: _("Turn off to use Wi-Fi");
++              description: _("Wi-Fi can be turned on again on its own");
+             };
+           }
+ 
+@@ -80,14 +94,14 @@ template $CcWifiPanel: $CcPanel {
+                 orientation: vertical;
+                 margin-start: 12;
+                 margin-end: 12;
+-                margin-top: 36;
+-                margin-bottom: 24;
++                margin-top: 12;
++                margin-bottom: 12;
+ 
+                 GnomeQRGtk.Widget wifi_qr {
+                   halign: center;
+                   width-request: 180;
+                   height-request: 180;
+-                  margin-bottom: 36;
++                  margin-bottom: 24;
+ 
+                   styles [
+                     "card",
+@@ -96,46 +110,20 @@ template $CcWifiPanel: $CcPanel {
+                 }
+ 
+                 Label {
+-                  label: _("Wi-Fi Hotspot Active");
+-                  margin-bottom: 12;
++                  label: _("Scan with another device to connect to the hotspot.");
+                   justify: center;
+                   wrap: true;
+                   wrap-mode: word_char;
+-
+-                  styles [
+-                    "title",
+-                    "title-1",
+-                  ]
+-                }
+-
+-                Label {
+-                  label: _("Scan with another device to connect to the hotspot.\nTurn off the hotspot to use Wi-Fi with this device.");
+-                  justify: center;
+-                  wrap: true;
+-                  wrap-mode: word_char;
+-                  margin-bottom: 36;
+-                }
+-
+-                Button hotspot_off_button {
+-                  halign: center;
+-                  label: _("T_urn Off Hotspot…");
+-                  use-underline: true;
+-                  clicked => $adw_dialog_present(stop_hotspot_dialog);
+-
+-                  styles [
+-                    "destructive-action",
+-                    "pill",
+-                  ]
+                 }
+               }
+ 
+-              Box {
++              Box list_header {
+                 hexpand: true;
+                 halign: start;
+                 spacing: 6;
+                 margin-bottom: 12;
+ 
+-                Label list_label {
++                Label {
+                   label: _("Visible Networks");
+                   xalign: 0.0;
+ 
+@@ -170,16 +158,3 @@ template $CcWifiPanel: $CcPanel {
+     };
+   };
+ }
+-
+-Adw.AlertDialog stop_hotspot_dialog {
+-  heading: _("Turn Off Hotspot?");
+-  body: _("Turning off will disconnect any devices that are using the hotspot.");
+-  default-response: "cancel";
+-  close-response: "cancel";
+-  response::turn-off => $on_stop_hotspot_dialog_response_cb(template);
+-
+-  responses [
+-    cancel: _("_Cancel"),
+-    turn-off: _("_Turn Off") destructive,
+-  ]
+-}
+diff --git a/panels/network/cc-wifi-panel.c b/panels/network/cc-wifi-panel.c
+index abf276e..8735a54 100644
+--- a/panels/network/cc-wifi-panel.c
++++ b/panels/network/cc-wifi-panel.c
+@@ -18,6 +18,7 @@
+  */
+ 
+ #include "cc-wifi-panel.h"
++#include "hotspot-start.h"
+ #include "cc-network-resources.h"
+ #include "cc-qr-code.h"
+ #include "net-device-wifi.h"
+@@ -52,13 +53,15 @@ struct _CcWifiPanel {
+     /* Main widgets */
+     GtkStack *center_stack;
+     GtkStack *device_stack;
++    GtkWidget *adapter_group;
++    AdwComboRow *adapter_row;
++    GtkStringList *adapters;
++    gboolean syncing_adapters;
+     GtkBox *hotspot_box;
+-    GtkButton *hotspot_off_button;
+-    GtkLabel *list_label;
++    GtkWidget *list_header;
+     GtkStack *main_stack;
+     GtkWidget *spinner;
+     GtkStack *stack;
+-    AdwDialog *stop_hotspot_dialog;
+     GnomeQrWidget *wifi_qr;
+ 
+     NMClient *client;
+@@ -77,6 +80,8 @@ static void rfkill_switch_notify_activate_cb (CcWifiPanel *self);
+ 
+ static void update_devices_names (CcWifiPanel *self);
+ 
++static void device_added_cb (CcWifiPanel *self, NMDevice *device);
++
+ G_DEFINE_FINAL_TYPE (CcWifiPanel, cc_wifi_panel, CC_TYPE_PANEL)
+ 
+ enum {
+@@ -146,24 +151,13 @@ cc_wifi_panel_static_init_func (void)
+ static NMConnection *
+ wifi_device_get_hotspot (CcWifiPanel *self, NMDevice *device)
+ {
+-    NMSettingIPConfig *ip4_setting;
+-    NMConnection *c;
+-
+     g_assert (CC_IS_WIFI_PANEL (self));
+     g_assert (NM_IS_DEVICE (device));
+ 
+-    if (nm_device_get_active_connection (device) == NULL)
+-        return NULL;
+-
+-    c = net_device_get_find_connection (self->client, device);
+-    if (c == NULL)
+-        return NULL;
+-
+-    ip4_setting = nm_connection_get_setting_ip4_config (c);
+-    if (g_strcmp0 (nm_setting_ip_config_get_method (ip4_setting), NM_SETTING_IP4_CONFIG_METHOD_SHARED) != 0)
++    if (!hotspot_is_on (device))
+         return NULL;
+ 
+-    return c;
++    return NM_CONNECTION (nm_active_connection_get_connection (nm_device_get_active_connection (device)));
+ }
+ 
+ static void
+@@ -176,8 +170,10 @@ wifi_panel_update_qr_image_cb (CcWifiPanel *self)
+     g_assert (CC_IS_WIFI_PANEL (self));
+ 
+     child = NET_DEVICE_WIFI (gtk_stack_get_visible_child (self->stack));
++    if (!child)
++        return;
+     device = net_device_wifi_get_device (child);
+-    hotspot = wifi_device_get_hotspot (self, device);
++    hotspot = wifi_device_get_hotspot (self, hotspot_device_find (self->client, device));
+ 
+     if (hotspot) {
+         g_autofree gchar *str = NULL;
+@@ -198,8 +194,50 @@ wifi_panel_update_qr_image_cb (CcWifiPanel *self)
+     }
+ 
+     gtk_widget_set_visible (GTK_WIDGET (self->hotspot_box), hotspot != NULL);
+-    gtk_widget_set_opacity (GTK_WIDGET (self->list_label), hotspot == NULL);
+-    gtk_widget_set_visible (GTK_WIDGET (self->spinner), hotspot == NULL);
++    /* The same interface cannot search meanwhile */
++    gtk_widget_set_visible (self->list_header, !hotspot_is_on (device));
++    gtk_widget_set_visible (GTK_WIDGET (self->stack), !hotspot_is_on (device));
++}
++
++/* What people call it. Without a product the description is only the name of the interface. */
++static gchar *
++adapter_name (NMDevice *device)
++{
++    const gchar *name = nm_device_get_description (device), *place = nm_device_get_udi (device);
++
++    if (name && *name && g_strcmp0 (name, nm_device_get_iface (device)))
++        return g_strdup (name);
++    return g_strdup (place && strstr (place, "/usb") ? _("USB Adapter") : _("Built-In Adapter"));
++}
++
++/* Which adapter the page is about, only where there are several. */
++static void
++adapters_sync (CcWifiPanel *self)
++{
++    guint n = g_list_model_get_n_items (G_LIST_MODEL (self->adapters));
++
++    self->syncing_adapters = TRUE;
++    gtk_string_list_splice (self->adapters, 0, n, NULL);
++    for (guint i = 0; i < self->devices->len; i++) {
++        NMDevice *device = net_device_wifi_get_device (g_ptr_array_index (self->devices, i));
++
++        g_autofree gchar *name = adapter_name (device);
++
++        gtk_string_list_append (self->adapters, name);
++        if (!g_strcmp0 (nm_device_get_udi (device), gtk_stack_get_visible_child_name (self->stack)))
++            adw_combo_row_set_selected (self->adapter_row, i);
++    }
++    self->syncing_adapters = FALSE;
++    gtk_widget_set_visible (self->adapter_group, self->devices->len > 1);
++}
++
++static void
++on_adapter_selected_cb (CcWifiPanel *self)
++{
++    guint selected = adw_combo_row_get_selected (self->adapter_row);
++
++    if (!self->syncing_adapters && selected < self->devices->len)
++        gtk_stack_set_visible_child (self->stack, g_ptr_array_index (self->devices, selected));
+ }
+ 
+ static void
+@@ -224,8 +262,7 @@ add_wifi_device (CcWifiPanel *self, NMDevice *device)
+     /* Needs to be added after the device is added to the self->devices array */
+     gtk_stack_add_titled (self->stack, GTK_WIDGET (net_device), nm_device_get_udi (device),
+                           nm_device_get_description (device));
+-    g_signal_connect_object (device, "state-changed", G_CALLBACK (wifi_panel_update_qr_image_cb), self,
+-                             G_CONNECT_SWAPPED);
++    adapters_sync (self);
+ }
+ 
+ static void
+@@ -248,9 +285,6 @@ remove_wifi_device (CcWifiPanel *self, NMDevice *device)
+         }
+     }
+ 
+-    /* Disconnect the signal to prevent assertion crash */
+-    g_signal_handlers_disconnect_by_func (device, G_CALLBACK (wifi_panel_update_qr_image_cb), self);
+-
+     /* Destroy all stack pages related to this device */
+     child = gtk_stack_get_child_by_name (self->stack, id);
+     is_visible_device = (child == gtk_stack_get_visible_child (self->stack));
+@@ -261,6 +295,7 @@ remove_wifi_device (CcWifiPanel *self, NMDevice *device)
+ 
+     /* Update the title widget */
+     update_devices_names (self);
++    adapters_sync (self);
+ 
+     if (is_visible_device) {
+         /* The binding for the visible wifi device would have been
+@@ -296,26 +331,62 @@ check_main_stack_page (CcWifiPanel *self)
+         gtk_stack_set_visible_child_name (self->main_stack, "wifi-connections");
+ }
+ 
++/* One page for each radio. A chip can have several interfaces, but for the user
++ * this is one Wi-Fi: the page is about the one which connects to networks. */
+ static void
+-load_wifi_devices (CcWifiPanel *self)
++sync_wifi_devices (CcWifiPanel *self)
+ {
+-    const GPtrArray *devices;
+-    guint i;
++    const GPtrArray *devices = nm_client_get_devices (self->client);
++    g_autoptr(GPtrArray) wanted = g_ptr_array_new ();
++    gboolean changed = FALSE;
++
++    for (guint i = 0; devices && i < devices->len; i++) {
++        NMDevice *device = g_ptr_array_index (devices, i), *station;
++
++        if (!NM_IS_DEVICE_WIFI (device) || !nm_device_get_managed (device))
++            continue;
++        station = wifi_station_find (self->client, device);
++        if (station && !g_ptr_array_find (wanted, station, NULL))
++            g_ptr_array_add (wanted, station);
++    }
+ 
+-    devices = nm_client_get_devices (self->client);
++    /* First the new ones, so that the page is never empty in between */
++    for (guint i = 0; i < wanted->len; i++) {
++        NMDevice *device = g_ptr_array_index (wanted, i);
+ 
+-    /* Cold-plug existing devices */
+-    if (devices) {
+-        for (i = 0; i < devices->len; i++) {
+-            NMDevice *device;
++        if (gtk_stack_get_child_by_name (self->stack, nm_device_get_udi (device)))
++            continue;
++        add_wifi_device (self, device);
++        for (guint n = 0; n + 1 < self->devices->len; n++) {
++            NMDevice *shown = net_device_wifi_get_device (g_ptr_array_index (self->devices, n));
+ 
+-            device = g_ptr_array_index (devices, i);
+-            if (!NM_IS_DEVICE_WIFI (device) || !nm_device_get_managed (device))
+-                continue;
+-            add_wifi_device (self, device);
++            if (wifi_same_radio (shown, device) &&
++                !g_strcmp0 (gtk_stack_get_visible_child_name (self->stack), nm_device_get_udi (shown)))
++                gtk_stack_set_visible_child_name (self->stack, nm_device_get_udi (device));
+         }
++        changed = TRUE;
+     }
++    for (guint i = self->devices->len; i > 0; i--) {
++        NMDevice *device = net_device_wifi_get_device (g_ptr_array_index (self->devices, i - 1));
+ 
++        if (g_ptr_array_find (wanted, device, NULL))
++            continue;
++        remove_wifi_device (self, device);
++        changed = TRUE;
++    }
++
++    if (changed)
++        check_main_stack_page (self);
++}
++
++static void
++load_wifi_devices (CcWifiPanel *self)
++{
++    const GPtrArray *devices = nm_client_get_devices (self->client);
++
++    for (guint i = 0; devices && i < devices->len; i++)
++        device_added_cb (self, g_ptr_array_index (devices, i));
++    sync_wifi_devices (self);
+     check_main_stack_page (self);
+ }
+ 
+@@ -384,7 +455,9 @@ update_devices_names (CcWifiPanel *self)
+             net_device = g_ptr_array_index (self->devices, i);
+             device = net_device_wifi_get_device (net_device);
+ 
+-            net_device_wifi_set_title (net_device, nm_device_get_description (device));
++            g_autofree gchar *name = adapter_name (device);
++
++            net_device_wifi_set_title (net_device, name);
+         }
+ 
+         /* Remove the widget at the "single" page */
+@@ -396,7 +469,7 @@ update_devices_names (CcWifiPanel *self)
+             g_object_unref (single_page_widget);
+         }
+ 
+-        /* Show the stack-switcher page */
++        /* The names of several adapters are too wide for a phone here */
+         gtk_stack_set_visible_child_name (self->center_stack, "many");
+     }
+ }
+@@ -411,6 +484,15 @@ reset_command_line_args (CcWifiPanel *self)
+     g_clear_pointer (&self->arg_access_point, g_free);
+ }
+ 
++/* Whether this page is the one for the interface which the caller names. */
++static gboolean
++is_device_of_argument (CcWifiPanel *self, NMDevice *device)
++{
++    NMDevice *named = nm_client_get_device_by_path (self->client, self->arg_device);
++
++    return named && wifi_same_radio (named, device);
++}
++
+ static gboolean
+ handle_argv_for_device (CcWifiPanel *self, NetDeviceWifi *net_device)
+ {
+@@ -428,7 +510,7 @@ handle_argv_for_device (CcWifiPanel *self, NetDeviceWifi *net_device)
+     } else if (self->arg_operation == OPERATION_CONNECT_HIDDEN) {
+         cc_network_panel_connect_to_hidden_network (toplevel, self->client);
+         ret = TRUE;
+-    } else if (g_str_equal (nm_object_get_path (NM_OBJECT (device)), self->arg_device)) {
++    } else if (is_device_of_argument (self, device)) {
+         if (self->arg_operation == OPERATION_CONNECT_8021X) {
+             cc_network_panel_connect_to_8021x_network (toplevel, self->client, device, self->arg_access_point);
+             ret = TRUE;
+@@ -496,60 +578,30 @@ verify_argv (CcWifiPanel *self, const char **args)
+ 
+ /* Callbacks */
+ 
+-static void
+-device_state_changed_cb (CcWifiPanel *self, GParamSpec *pspec, NMDevice *device)
+-{
+-    const gchar *id;
+-
+-    id = nm_device_get_udi (device);
+-    /* Don't add a device that has already been added */
+-    if (!NM_IS_DEVICE_WIFI (device) || !id)
+-        return;
+-
+-    if (nm_device_get_managed (device)) {
+-        if (gtk_stack_get_child_by_name (self->stack, id))
+-            return;
+-        add_wifi_device (self, device);
+-        check_main_stack_page (self);
+-    } else {
+-        if (!gtk_stack_get_child_by_name (self->stack, id))
+-            return;
+-        remove_wifi_device (self, device);
+-        check_main_stack_page (self);
+-    }
+-}
+-
+ static void
+ device_added_cb (CcWifiPanel *self, NMDevice *device)
+ {
+     if (!NM_IS_DEVICE_WIFI (device))
+         return;
+ 
+-    if (nm_device_get_managed (device)) {
+-        add_wifi_device (self, device);
+-        check_main_stack_page (self);
+-    }
+-
+-    g_signal_connect_object (device, "notify::state", G_CALLBACK (device_state_changed_cb), self, G_CONNECT_SWAPPED);
++    g_signal_connect_object (device, "notify::state", G_CALLBACK (sync_wifi_devices), self, G_CONNECT_SWAPPED);
++    g_signal_connect_object (device, "notify::active-connection", G_CALLBACK (sync_wifi_devices), self,
++                             G_CONNECT_SWAPPED);
++    /* Also of the interface for the hotspot, which has no page */
++    g_signal_connect_object (device, "state-changed", G_CALLBACK (wifi_panel_update_qr_image_cb), self,
++                             G_CONNECT_SWAPPED);
++    sync_wifi_devices (self);
+ }
+ 
+ static void
+ device_removed_cb (CcWifiPanel *self, NMDevice *device)
+ {
+-    const gchar *id;
+-
+     if (!NM_IS_DEVICE_WIFI (device))
+         return;
+ 
+-    id = nm_device_get_udi (device);
+-    /* Don't remove a device that has already been removed */
+-    if (!gtk_stack_get_child_by_name (self->stack, id))
+-        return;
+-
+-    remove_wifi_device (self, device);
+-    check_main_stack_page (self);
+-
+-    g_signal_handlers_disconnect_by_func (device, G_CALLBACK (device_state_changed_cb), self);
++    g_signal_handlers_disconnect_by_func (device, G_CALLBACK (sync_wifi_devices), self);
++    g_signal_handlers_disconnect_by_func (device, G_CALLBACK (wifi_panel_update_qr_image_cb), self);
++    sync_wifi_devices (self);
+ }
+ 
+ static void
+@@ -619,6 +671,7 @@ on_stack_visible_child_changed_cb (CcWifiPanel *self)
+ 
+     visible_device_id = gtk_stack_get_visible_child_name (self->stack);
+     gtk_stack_set_visible_child_name (self->device_stack, visible_device_id);
++    adapters_sync (self);
+     for (i = 0; i < self->devices->len; i++) {
+         NetDeviceWifi *net_device = g_ptr_array_index (self->devices, i);
+ 
+@@ -630,15 +683,6 @@ on_stack_visible_child_changed_cb (CcWifiPanel *self)
+     }
+ }
+ 
+-static void
+-on_stop_hotspot_dialog_response_cb (CcWifiPanel *self)
+-{
+-    NetDeviceWifi *child;
+-
+-    child = NET_DEVICE_WIFI (gtk_stack_get_visible_child (self->stack));
+-    net_device_wifi_turn_off_hotspot (child);
+-}
+-
+ /* Overrides */
+ 
+ static const gchar *
+@@ -746,19 +790,20 @@ cc_wifi_panel_class_init (CcWifiPanelClass *klass)
+     gtk_widget_class_bind_template_child (widget_class, CcWifiPanel, center_stack);
+     gtk_widget_class_bind_template_child (widget_class, CcWifiPanel, device_stack);
+     gtk_widget_class_bind_template_child (widget_class, CcWifiPanel, hotspot_box);
+-    gtk_widget_class_bind_template_child (widget_class, CcWifiPanel, hotspot_off_button);
+-    gtk_widget_class_bind_template_child (widget_class, CcWifiPanel, list_label);
++    gtk_widget_class_bind_template_child (widget_class, CcWifiPanel, adapter_group);
++    gtk_widget_class_bind_template_child (widget_class, CcWifiPanel, adapter_row);
++    gtk_widget_class_bind_template_child (widget_class, CcWifiPanel, adapters);
++    gtk_widget_class_bind_template_child (widget_class, CcWifiPanel, list_header);
+     gtk_widget_class_bind_template_child (widget_class, CcWifiPanel, main_stack);
+     gtk_widget_class_bind_template_child (widget_class, CcWifiPanel, rfkill_row);
+     gtk_widget_class_bind_template_child (widget_class, CcWifiPanel, rfkill_widget);
+     gtk_widget_class_bind_template_child (widget_class, CcWifiPanel, spinner);
+     gtk_widget_class_bind_template_child (widget_class, CcWifiPanel, stack);
+-    gtk_widget_class_bind_template_child (widget_class, CcWifiPanel, stop_hotspot_dialog);
+     gtk_widget_class_bind_template_child (widget_class, CcWifiPanel, wifi_qr);
+ 
+     gtk_widget_class_bind_template_callback (widget_class, rfkill_switch_notify_activate_cb);
+     gtk_widget_class_bind_template_callback (widget_class, on_stack_visible_child_changed_cb);
+-    gtk_widget_class_bind_template_callback (widget_class, on_stop_hotspot_dialog_response_cb);
++    gtk_widget_class_bind_template_callback (widget_class, on_adapter_selected_cb);
+ 
+     g_object_class_override_property (object_class, PROP_PARAMETERS, "parameters");
+ 
+@@ -769,8 +814,6 @@ cc_wifi_panel_class_init (CcWifiPanelClass *klass)
+ static void
+ cc_wifi_panel_init (CcWifiPanel *self)
+ {
+-    GtkLabel *hotspot_off_label;
+-
+     g_resources_register (cc_network_get_resource ());
+ 
+     gtk_widget_init_template (GTK_WIDGET (self));
+@@ -803,9 +846,4 @@ cc_wifi_panel_init (CcWifiPanel *self)
+ 
+     /* Handle comment-line arguments after loading devices */
+     handle_argv (self);
+-
+-    /* Customize some properties that would lose styling if done in UI */
+-    hotspot_off_label = GTK_LABEL (gtk_button_get_child (self->hotspot_off_button));
+-    gtk_label_set_wrap (hotspot_off_label, TRUE);
+-    gtk_label_set_justify (hotspot_off_label, GTK_JUSTIFY_CENTER);
+ }
+diff --git a/panels/network/hotspot-start.h b/panels/network/hotspot-start.h
+index 2c55e88..f756bcb 100644
+--- a/panels/network/hotspot-start.h
++++ b/panels/network/hotspot-start.h
+@@ -27,6 +27,7 @@ typedef enum {
+ #define HOTSPOT_WANTS_FASTER "5"
+ #define HOTSPOT_WANTS_COMPATIBLE "2.4"
+ #define HOTSPOT_FELL_BACK "5-failed"
++#define HOTSPOT_BESIDE "5-beside" /* on the channel of the connection */
+ 
+ static inline HotspotBand
+ hotspot_band_get (NMConnection *connection)
+@@ -39,7 +40,7 @@ hotspot_band_get (NMConnection *connection)
+   if (!band)
+     return g_strcmp0 (key, HOTSPOT_WANTS_COMPATIBLE) ? HOTSPOT_BAND_FASTER : HOTSPOT_BAND_COMPATIBLE;
+   /* The key counts only as long as the profile still is what it says. */
+-  if (!g_strcmp0 (key, HOTSPOT_WANTS_FASTER) && g_str_equal (band, "a"))
++  if ((!g_strcmp0 (key, HOTSPOT_WANTS_FASTER) || !g_strcmp0 (key, HOTSPOT_BESIDE)) && g_str_equal (band, "a"))
+     return HOTSPOT_BAND_FASTER;
+   if (!g_strcmp0 (key, HOTSPOT_FELL_BACK) && g_str_equal (band, "bg"))
+     return HOTSPOT_BAND_FASTER;
+@@ -104,6 +105,28 @@ hotspot_band_prepare (NMConnection *connection, NMDeviceWifi *device)
+   return hotspot_band_set (connection, band);
+ }
+ 
++/* The radio is connected on another channel of 5 GHz and cannot be on two. Some
++ * drivers follow the connection by themselves, others have to be told. Returns
++ * whether this is worth a try. */
++static inline gboolean
++hotspot_band_beside (NMConnection *connection, guint32 frequency)
++{
++  NMSettingWireless *wifi = nm_connection_get_setting_wireless (connection);
++  NMSetting *user = nm_connection_get_setting (connection, NM_TYPE_SETTING_USER);
++  guint32 channel = nm_utils_wifi_freq_to_channel (frequency);
++
++  if (frequency < 5000 || frequency > 5900 || !channel || !user || channel == nm_setting_wireless_get_channel (wifi) ||
++      g_strcmp0 (nm_setting_user_get_data (NM_SETTING_USER (user), HOTSPOT_START_KEY), HOTSPOT_WANTS_FASTER) ||
++      g_strcmp0 (nm_setting_wireless_get_band (wifi), "a"))
++    return FALSE;
++  nm_setting_user_set_data (NM_SETTING_USER (user), HOTSPOT_START_KEY, HOTSPOT_BESIDE, NULL);
++  g_object_set (wifi, NM_SETTING_WIRELESS_CHANNEL, channel, NULL);
++#if NM_CHECK_VERSION (1, 50, 0)
++  g_object_set (wifi, NM_SETTING_WIRELESS_CHANNEL_WIDTH, NM_SETTING_WIRELESS_CHANNEL_WIDTH_AUTO, NULL);
++#endif
++  return TRUE;
++}
++
+ /* 5 GHz did not start. Returns whether there is something else to try. */
+ static inline gboolean
+ hotspot_band_fall_back (NMConnection *connection)
+@@ -115,6 +138,223 @@ hotspot_band_fall_back (NMConnection *connection)
+          hotspot_band_write (connection, FALSE, HOTSPOT_FELL_BACK);
+ }
+ 
++/* One chip can have several interfaces: for the connection, for the hotspot and
++ * spare ones. For the user this is one Wi-Fi. The kernel says which belong
++ * together. An adapter of its own has another phy80211. */
++static inline gboolean
++wifi_radio_read (NMDevice *device, const char *file, char **text)
++{
++  g_autofree char *path = g_build_filename ("/sys/class/net", nm_device_get_iface (device) ?: "", "phy80211", file, NULL);
++
++  if (!nm_device_get_iface (device) || !g_file_get_contents (path, text, NULL, NULL))
++    return FALSE;
++  g_strstrip (*text);
++  return TRUE;
++}
++
++static inline gboolean
++wifi_same_radio (NMDevice *a, NMDevice *b)
++{
++  g_autofree char *phy_a = NULL, *phy_b = NULL;
++
++  if (a == b)
++    return TRUE;
++  return wifi_radio_read (a, "index", &phy_a) && wifi_radio_read (b, "index", &phy_b) && g_str_equal (phy_a, phy_b);
++}
++
++/* Whether this is a hotspot of ours: an access point which shares. */
++static inline gboolean
++hotspot_is (NMConnection *connection)
++{
++  NMSettingWireless *wifi = connection ? nm_connection_get_setting_wireless (connection) : NULL;
++  NMSettingIPConfig *ip4 = connection ? nm_connection_get_setting_ip4_config (connection) : NULL;
++  const char *mode = wifi ? nm_setting_wireless_get_mode (wifi) : NULL;
++
++  return (!g_strcmp0 (mode, NM_SETTING_WIRELESS_MODE_AP) || !g_strcmp0 (mode, NM_SETTING_WIRELESS_MODE_ADHOC)) && ip4 &&
++         !g_strcmp0 (nm_setting_ip_config_get_method (ip4), NM_SETTING_IP4_CONFIG_METHOD_SHARED);
++}
++
++static inline gboolean
++hotspot_is_on (NMDevice *device)
++{
++  NMActiveConnection *active = nm_device_get_active_connection (device);
++
++  return active && hotspot_is (NM_CONNECTION (nm_active_connection_get_connection (active)));
++}
++
++/* The main interface of a radio, the same one whatever is connected: an address
++ * which somebody made up belongs to an additional interface, and among the
++ * others the driver has made the main one first. */
++static inline NMDevice *
++wifi_main_find (NMClient *client, NMDevice *radio)
++{
++  const GPtrArray *all = nm_client_get_devices (client);
++  NMDevice *best = NULL;
++  guint64 best_order = 0;
++
++  for (guint i = 0; all && i < all->len; i++) {
++    NMDevice *one = all->pdata[i];
++    g_autofree char *path = NULL, *index = NULL;
++    const char *own;
++    guint64 order;
++
++    if (!NM_IS_DEVICE_WIFI (one) || !nm_device_get_managed (one) || !wifi_same_radio (one, radio))
++      continue;
++    path = g_build_filename ("/sys/class/net", nm_device_get_iface (one) ?: "", "ifindex", NULL);
++    order = g_file_get_contents (path, &index, NULL, NULL) ? g_ascii_strtoull (index, NULL, 10) : G_MAXUINT32;
++    own = nm_device_wifi_get_permanent_hw_address (NM_DEVICE_WIFI (one));
++    if (!own || !*own || (g_ascii_strtoull (own, NULL, 16) & 2))
++      order += G_GUINT64_CONSTANT (1) << 32;
++    if (!best || order < best_order) {
++      best = one;
++      best_order = order;
++    }
++  }
++  return best;
++}
++
++/* The interface of this radio which connects to networks: the one which is
++ * connected, else the main one. */
++static inline NMDevice *
++wifi_station_find (NMClient *client, NMDevice *radio)
++{
++  const GPtrArray *all = nm_client_get_devices (client);
++  NMDevice *main_one = wifi_main_find (client, radio), *best = NULL;
++  int best_rank = 0;
++
++  for (guint i = 0; all && i < all->len; i++) {
++    NMDevice *one = all->pdata[i];
++    int rank;
++
++    if (!NM_IS_DEVICE_WIFI (one) || !nm_device_get_managed (one) || !wifi_same_radio (one, radio))
++      continue;
++    if (hotspot_is_on (one))
++      rank = 1;
++    else
++      rank = 2 + (one == main_one) + (nm_device_get_active_connection (one) ? 2 : 0);
++    if (rank > best_rank) {
++      best = one;
++      best_rank = rank;
++    }
++  }
++  return best;
++}
++
++/* Whether somebody wants this interface to connect to a network of its own. */
++static inline gboolean
++wifi_has_bound_network (NMClient *client, NMDevice *device)
++{
++  const GPtrArray *all = nm_client_get_connections (client);
++
++  for (guint i = 0; all && i < all->len; i++) {
++    NMSettingConnection *setting = nm_connection_get_setting_connection (all->pdata[i]);
++
++    if (setting && nm_connection_get_setting_wireless (all->pdata[i]) && nm_setting_connection_get_autoconnect (setting) &&
++        !g_strcmp0 (nm_connection_get_interface_name (all->pdata[i]), nm_device_get_iface (device)))
++      return TRUE;
++  }
++  return FALSE;
++}
++
++static inline void
++wifi_calmed (GObject *object, GAsyncResult *result, gpointer unused)
++{
++  g_autoptr (GError) error = NULL;
++
++  if (!nm_client_dbus_set_property_finish (NM_CLIENT (object), result, &error) &&
++      !g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
++    g_warning ("Failed to keep a spare Wi-Fi interface from connecting: %s", error->message);
++}
++
++/* NetworkManager takes any free interface for a network, so when the connection
++ * breaks it comes back on a spare one of the same chip. These wait until
++ * somebody starts something on them, such as the hotspot. NetworkManager
++ * forgets this when it restarts, so this is for every change of the devices. */
++static inline void
++wifi_calm_spares (NMClient *client, GCancellable *cancel)
++{
++  const GPtrArray *all = nm_client_get_devices (client);
++
++  for (guint i = 0; all && i < all->len; i++) {
++    NMDevice *one = all->pdata[i];
++
++    if (NM_IS_DEVICE_WIFI (one) && nm_device_get_managed (one) && nm_device_get_autoconnect (one) &&
++        wifi_main_find (client, one) != one && !wifi_has_bound_network (client, one))
++      nm_client_dbus_set_property (client, nm_object_get_path (NM_OBJECT (one)), NM_DBUS_INTERFACE_DEVICE, "Autoconnect",
++                                   g_variant_new_boolean (FALSE), -1, cancel, wifi_calmed, NULL);
++  }
++}
++
++/* The interface of the same radio for the hotspot: the one where it is on, else
++ * the one to which its profile is bound, else one which the connection does not
++ * need, else the only one. */
++static inline NMDevice *
++hotspot_device_find (NMClient *client, NMDevice *station)
++{
++  const GPtrArray *all = nm_client_get_devices (client), *profiles = nm_client_get_connections (client);
++  NMDevice *best = station;
++  int best_rank = 0;
++
++  for (guint i = 0; all && i < all->len; i++) {
++    NMDevice *one = all->pdata[i];
++    int rank = 0;
++
++    if (!NM_IS_DEVICE_WIFI (one) || !nm_device_get_managed (one) || !wifi_same_radio (one, station))
++      continue;
++    if (hotspot_is_on (one))
++      rank = 4;
++    for (guint n = 0; profiles && n < profiles->len && rank < 3; n++) {
++      const char *bound = nm_connection_get_interface_name (profiles->pdata[n]);
++
++      if (bound && hotspot_is (profiles->pdata[n]) && !g_strcmp0 (bound, nm_device_get_iface (one)))
++        rank = 3;
++    }
++    if (!rank && one != station && !nm_device_get_active_connection (one) &&
++        (nm_device_wifi_get_capabilities (NM_DEVICE_WIFI (one)) & NM_WIFI_DEVICE_CAP_AP))
++      rank = 2;
++    if (rank > best_rank) {
++      best = one;
++      best_rank = rank;
++    }
++  }
++  return best;
++}
++
++/**
++ * hotspot_start_find:
++ *
++ * The one hotspot of this device for both programs: what is on, else what was
++ * used last. An older version could leave several profiles.
++ *
++ * Returns: (transfer none) (nullable): the profile
++ */
++static inline NMConnection *
++hotspot_start_find (NMClient *client, NMDevice *device)
++{
++  const GPtrArray *all = nm_client_get_connections (client);
++  NMActiveConnection *active = nm_device_get_active_connection (device);
++  NMConnection *best = NULL;
++  guint64 best_used = 0;
++
++  for (guint i = 0; all && i < all->len; i++) {
++    NMConnection *one = all->pdata[i];
++    NMSettingConnection *setting = nm_connection_get_setting_connection (one);
++    guint64 used;
++
++    if (!setting || !hotspot_is (one) || !nm_device_connection_compatible (device, one, NULL))
++      continue;
++    if (active && nm_active_connection_get_connection (active) == NM_REMOTE_CONNECTION (one))
++      return one;
++    used = nm_setting_connection_get_timestamp (setting);
++    if (!best || used > best_used ||
++        (used == best_used && g_strcmp0 (nm_connection_get_uuid (one), nm_connection_get_uuid (best)) < 0)) {
++      best = one;
++      best_used = used;
++    }
++  }
++  return best;
++}
++
+ /* Called once, with NULL after a start and with the reason otherwise. Not
+  * called when @cancel was cancelled. */
+ typedef void (*HotspotStarted) (const GError *error, gpointer data);
+@@ -175,6 +415,18 @@ hotspot_start_save (HotspotStart *self)
+                                              hotspot_start_saved, self);
+ }
+ 
++/* Where this radio is connected, or 0. */
++static inline guint32
++hotspot_start_neighbour (HotspotStart *self)
++{
++  NMDevice *station = wifi_station_find (self->client, self->device);
++  NMAccessPoint *ap = NULL;
++
++  if (station && station != self->device && nm_device_get_state (station) == NM_DEVICE_STATE_ACTIVATED)
++    ap = nm_device_wifi_get_active_access_point (NM_DEVICE_WIFI (station));
++  return ap ? nm_access_point_get_frequency (ap) : 0;
++}
++
+ static inline void
+ hotspot_start_failed (HotspotStart *self, const GError *error)
+ {
+@@ -183,11 +435,15 @@ hotspot_start_failed (HotspotStart *self, const GError *error)
+   gboolean replaced = self->active && now && now != self->active;
+ 
+   hotspot_start_forget (self);
+-  if (g_cancellable_is_cancelled (self->cancel) || replaced || !hotspot_band_fall_back (self->connection)) {
++  if (g_cancellable_is_cancelled (self->cancel) || replaced ||
++      (!hotspot_band_beside (self->connection, hotspot_start_neighbour (self)) &&
++       !hotspot_band_fall_back (self->connection))) {
+     hotspot_start_end (self, error);
+     return;
+   }
+-  g_message ("The hotspot did not start on 5 GHz (%s), trying 2.4 GHz", error->message);
++  g_message ("The hotspot did not start (%s), trying band %s, channel %u", error->message,
++             nm_setting_wireless_get_band (nm_connection_get_setting_wireless (self->connection)),
++             nm_setting_wireless_get_channel (nm_connection_get_setting_wireless (self->connection)));
+   if (NM_IS_REMOTE_CONNECTION (self->connection))
+     hotspot_start_save (self);
+   else
+diff --git a/panels/network/net-device-wifi.c b/panels/network/net-device-wifi.c
+index 376f7d3..a76f6c4 100644
+--- a/panels/network/net-device-wifi.c
++++ b/panels/network/net-device-wifi.c
+@@ -47,23 +47,26 @@
+ #define PERIODIC_WIFI_SCAN_TIMEOUT 15
+ 
+ static void nm_device_wifi_refresh_ui (NetDeviceWifi *self);
+-static void show_wifi_list (NetDeviceWifi *self);
+-static void show_hotspot_ui (NetDeviceWifi *self);
+-static void nm_client_on_permission_change (NetDeviceWifi *self);
++static void hotspot_refresh (NetDeviceWifi *self);
+ 
+ struct _NetDeviceWifi {
+     AdwBin parent;
+ 
+     AdwWindowTitle *wifi_headerbar_title;
+-    AdwPreferencesGroup *details_box;
++    GtkBox *details_box;
+     GtkBox *header_box;
+     GtkPopover *header_button_popover;
+-    GtkBox *hotspot_box;
++    AdwSwitchRow *hotspot_row;
+     AdwActionRow *hotspot_name_row;
+-    AdwActionRow *hotspot_security_row;
+     AdwActionRow *hotspot_password_row;
++    AdwComboRow *hotspot_speed_row;
++    gboolean hotspot_syncing;
++    gboolean hotspot_starting;
++    gboolean hotspot_failed;
++    guint hotspot_stop_id; /* while it turns off */
++    guint hotspot_idle_id;
++    gboolean hotspot_asked; /* for the password */
+     GtkBox *listbox_box;
+-    GtkStack *stack;
+     AdwPreferencesGroup *saved_networks_box;
+     CcWifiConnectionList *saved_networks_list;
+     AdwDialog *saved_networks_dialog;
+@@ -75,7 +78,6 @@ struct _NetDeviceWifi {
+     AdwSwitchRow *device_enable_row;
+     CcListRow *saved_network_row;
+     CcListRow *connect_hidden_row;
+-    CcListRow *hotspot_row;
+ 
+     CcPanel *panel;
+     NMClient *client;
+@@ -122,150 +124,156 @@ wireless_enabled_toggled (NetDeviceWifi *self)
+     g_object_set (self->device_enable_row, "active", enabled, NULL);
+     if (!enabled) {
+         disable_scan_timeout (self);
+-        gtk_widget_set_sensitive (GTK_WIDGET (self->hotspot_row), FALSE);
+-    } else {
+-        nm_client_on_permission_change (self);
+     }
++    hotspot_refresh (self);
+     gtk_widget_set_sensitive (GTK_WIDGET (self->connect_hidden_row), enabled);
+     self->updating_device = FALSE;
+ }
+ 
+-static NMConnection *
+-find_connection_for_device (NetDeviceWifi *self, NMDevice *device)
++/* The interface for the hotspot, which can be another one of the same chip. */
++static NMDevice *
++hotspot_device (NetDeviceWifi *self)
+ {
+-    return net_device_get_find_connection (self->client, device);
++    return hotspot_device_find (self->client, self->device);
+ }
+ 
+ static gboolean
+-connection_is_shared (NMConnection *c)
++device_is_hotspot (NetDeviceWifi *self)
+ {
+-    NMSettingIPConfig *s_ip4;
+-
+-    s_ip4 = nm_connection_get_setting_ip4_config (c);
+-    if (g_strcmp0 (nm_setting_ip_config_get_method (s_ip4), NM_SETTING_IP4_CONFIG_METHOD_SHARED) != 0) {
+-        return FALSE;
+-    }
+-
+-    return TRUE;
++    return hotspot_is_on (hotspot_device (self));
+ }
+ 
++/* What the other devices would get. A VPN is only on top of one of these. */
+ static gboolean
+-device_is_hotspot (NetDeviceWifi *self)
++has_internet_to_share (NetDeviceWifi *self)
+ {
+-    NMConnection *c;
++    const GPtrArray *actives = nm_client_get_active_connections (self->client);
+ 
+-    if (nm_device_get_active_connection (self->device) == NULL)
+-        return FALSE;
+-
+-    c = find_connection_for_device (self, self->device);
+-    if (c == NULL)
+-        return FALSE;
++    for (guint i = 0; actives && i < actives->len; i++) {
++        NMActiveConnection *active = actives->pdata[i];
++        const char *type = nm_active_connection_get_connection_type (active);
+ 
+-    return connection_is_shared (c);
++        if (nm_active_connection_get_state (active) == NM_ACTIVE_CONNECTION_STATE_ACTIVATED &&
++            (!g_strcmp0 (type, NM_SETTING_GSM_SETTING_NAME) || !g_strcmp0 (type, NM_SETTING_WIRED_SETTING_NAME) ||
++             !g_strcmp0 (type, NM_SETTING_BLUETOOTH_SETTING_NAME)))
++            return TRUE;
++    }
++    return FALSE;
+ }
+ 
+-static GBytes *
+-device_get_hotspot_ssid (NetDeviceWifi *self, NMDevice *device)
++/* Why the hotspot cannot be turned on now, or NULL. */
++static const char *
++hotspot_refusal (NetDeviceWifi *self)
+ {
+-    NMConnection *c;
+-    NMSettingWireless *sw;
+-
+-    c = find_connection_for_device (self, device);
+-    if (c == NULL)
+-        return NULL;
+-
+-    sw = nm_connection_get_setting_wireless (c);
+-    return nm_setting_wireless_get_ssid (sw);
++    NMClientPermissionResult perm = nm_client_get_permission_result (self->client, NM_CLIENT_PERMISSION_WIFI_SHARE_OPEN);
++    NMDeviceWifiCapabilities caps = nm_device_wifi_get_capabilities (NM_DEVICE_WIFI (hotspot_device (self)));
++
++    if (!(caps & (NM_WIFI_DEVICE_CAP_AP | NM_WIFI_DEVICE_CAP_ADHOC)))
++        return _("Wireless device does not support Hotspot mode");
++    if (nm_client_get_permissions_state (self->client) == NM_TERNARY_TRUE &&
++        perm != NM_CLIENT_PERMISSION_RESULT_YES && perm != NM_CLIENT_PERMISSION_RESULT_AUTH)
++        return _("System policy prohibits use as a Hotspot");
++    if (!nm_client_wireless_get_enabled (self->client))
++        return _("Turn on Wi-Fi first");
++    if (!has_internet_to_share (self))
++        return _("Turn on mobile data first");
++    return NULL;
+ }
+ 
+ static void
+-get_secrets_cb (GObject *source_object, GAsyncResult *res, gpointer data)
++hotspot_secrets_cb (GObject *source_object, GAsyncResult *res, gpointer data)
+ {
+-    NetDeviceWifi *self = data;
+     g_autoptr(GVariant) secrets = NULL;
+     g_autoptr(GError) error = NULL;
+ 
+     secrets = nm_remote_connection_get_secrets_finish (NM_REMOTE_CONNECTION (source_object), res, &error);
+-    if (!secrets) {
+-        if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+-            g_warning ("Could not get secrets: %s", error->message);
++    if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+         return;
+-    }
+-
+-    nm_connection_update_secrets (NM_CONNECTION (source_object), NM_SETTING_WIRELESS_SECURITY_SETTING_NAME, secrets,
+-                                  NULL);
+-
+-    nm_device_wifi_refresh_ui (self);
++    if (secrets)
++        nm_connection_update_secrets (NM_CONNECTION (source_object), NM_SETTING_WIRELESS_SECURITY_SETTING_NAME, secrets,
++                                      NULL);
++    else
++        g_warning ("Could not get secrets: %s", error->message);
++    hotspot_refresh (data);
+ }
+ 
+-static void
+-device_get_hotspot_security_details (NetDeviceWifi *self, NMDevice *device, gchar **secret, gchar **security)
++static const char *
++hotspot_password (NMConnection *connection)
+ {
+-    NMConnection *c;
+-    NMSettingWirelessSecurity *sws;
+-    const gchar *key_mgmt;
+-    const gchar *tmp_secret;
+-    const gchar *tmp_security;
+-
+-    c = find_connection_for_device (self, device);
+-    if (c == NULL)
+-        return;
+-
+-    sws = nm_connection_get_setting_wireless_security (c);
+-    if (sws == NULL)
+-        return;
+-
+-    tmp_secret = NULL;
+-    tmp_security = C_("Wifi security", "None");
+-
+-    key_mgmt = nm_setting_wireless_security_get_key_mgmt (sws);
+-    if (strcmp (key_mgmt, "wpa-psk") == 0) {
+-        tmp_secret = nm_setting_wireless_security_get_psk (sws);
+-        tmp_security = _("WPA");
+-    } else {
+-        g_warning ("unhandled security key-mgmt: %s", key_mgmt);
+-    }
+-
+-    /* If we don't have secrets, request them from NM and bail.
+-     * We'll refresh the UI when secrets arrive.
+-     */
+-    if (tmp_secret == NULL) {
+-        nm_remote_connection_get_secrets_async ((NMRemoteConnection *) c, NM_SETTING_WIRELESS_SECURITY_SETTING_NAME,
+-                                                self->cancellable, get_secrets_cb, self);
+-        return;
+-    }
++    NMSettingWirelessSecurity *security = connection ? nm_connection_get_setting_wireless_security (connection) : NULL;
+ 
+-    if (secret)
+-        *secret = g_strdup (tmp_secret);
+-    if (security)
+-        *security = g_strdup (tmp_security);
++    return security ? nm_setting_wireless_security_get_psk (security) : NULL;
+ }
+ 
+-static void
+-nm_device_wifi_refresh_hotspot (NetDeviceWifi *self)
++static char *
++hotspot_name (NetDeviceWifi *self, NMConnection *connection)
+ {
+-    GBytes *ssid;
+-    g_autofree gchar *hotspot_secret = NULL;
+-    g_autofree gchar *hotspot_security = NULL;
+-    g_autofree gchar *hotspot_ssid = NULL;
++    NMSettingWireless *wireless = connection ? nm_connection_get_setting_wireless (connection) : NULL;
++    GBytes *ssid = wireless ? nm_setting_wireless_get_ssid (wireless) : NULL;
++    g_autofree char *hostname = NULL;
+ 
+-    /* refresh hotspot ui */
+-    ssid = device_get_hotspot_ssid (self, self->device);
+     if (ssid)
+-        hotspot_ssid = nm_utils_ssid_to_utf8 (g_bytes_get_data (ssid, NULL), g_bytes_get_size (ssid));
+-    device_get_hotspot_security_details (self, self->device, &hotspot_secret, &hotspot_security);
+-
+-    g_debug ("Refreshing hotspot labels to name: '%s', security key: '%s', security: '%s'", hotspot_ssid,
+-             hotspot_secret, hotspot_security);
+-
+-    adw_action_row_set_subtitle (self->hotspot_name_row, hotspot_ssid);
+-    gtk_widget_set_visible (GTK_WIDGET (self->hotspot_name_row), hotspot_ssid != NULL);
+-
+-    adw_action_row_set_subtitle (self->hotspot_password_row, hotspot_secret);
+-    gtk_widget_set_visible (GTK_WIDGET (self->hotspot_password_row), hotspot_secret != NULL);
++        return nm_utils_ssid_to_utf8 (g_bytes_get_data (ssid, NULL), g_bytes_get_size (ssid));
++    hostname = cc_hostname_get_display_hostname (cc_hostname_get_default ());
++    return pretty_hostname_to_ssid (hostname);
++}
+ 
+-    adw_action_row_set_subtitle (self->hotspot_security_row, hotspot_security);
+-    gtk_widget_set_visible (GTK_WIDGET (self->hotspot_security_row), hotspot_security != NULL);
++static void
++hotspot_refresh (NetDeviceWifi *self)
++{
++    NMConnection *connection = hotspot_start_find (self->client, hotspot_device (self));
++    gboolean on = device_is_hotspot (self);
++    const char *refusal = hotspot_refusal (self), *password = hotspot_password (connection), *text;
++    g_autofree char *name = hotspot_name (self, connection);
++    HotspotBand band = HOTSPOT_BAND_FASTER;
++
++    if (self->hotspot_starting)
++        text = _("Turning on…");
++    else if (on)
++        text = has_internet_to_share (self) ? _("On") : _("On, but there is no mobile internet");
++    else if (refusal)
++        text = refusal;
++    else if (self->hotspot_failed)
++        text = _("It did not start. Try again.");
++    else if (hotspot_device (self) == self->device && nm_device_get_active_connection (self->device))
++        text = _("Wi-Fi disconnects while it is on");
++    else
++        text = _("Shares the mobile internet");
++
++    if (!on)
++        g_clear_handle_id (&self->hotspot_stop_id, g_source_remove);
++    if (self->hotspot_stop_id)
++        text = _("Turning off…");
++
++    self->hotspot_syncing = TRUE;
++    adw_switch_row_set_active (self->hotspot_row, !self->hotspot_stop_id && (on || self->hotspot_starting));
++    adw_action_row_set_subtitle (ADW_ACTION_ROW (self->hotspot_row), text);
++    gtk_widget_set_sensitive (GTK_WIDGET (self->hotspot_row),
++                              !self->hotspot_starting && !self->hotspot_stop_id && (on || !refusal));
++
++    adw_action_row_set_subtitle (self->hotspot_name_row, name);
++    adw_action_row_set_subtitle (self->hotspot_password_row, password     ? password
++                                                             : connection ? ""
++                                                                          : _("Created when the hotspot turns on"));
++    gtk_widget_set_sensitive (GTK_WIDGET (self->hotspot_name_row), !self->hotspot_starting);
++    gtk_widget_set_sensitive (GTK_WIDGET (self->hotspot_password_row), !self->hotspot_starting);
++
++    if (connection)
++        band = hotspot_band_get (connection);
++    if (band == HOTSPOT_BAND_FOREIGN)
++        band = g_strcmp0 (nm_setting_wireless_get_band (nm_connection_get_setting_wireless (connection)), "bg")
++                   ? HOTSPOT_BAND_FASTER : HOTSPOT_BAND_COMPATIBLE;
++    adw_combo_row_set_selected (self->hotspot_speed_row, band == HOTSPOT_BAND_COMPATIBLE);
++    gtk_widget_set_sensitive (GTK_WIDGET (self->hotspot_speed_row), !self->hotspot_starting);
++    gtk_widget_set_visible (GTK_WIDGET (self->hotspot_speed_row), hotspot_band_possible (NM_DEVICE_WIFI (hotspot_device (self))));
++    self->hotspot_syncing = FALSE;
++
++    if (NM_IS_REMOTE_CONNECTION (connection) && !password && !self->hotspot_asked) {
++        self->hotspot_asked = TRUE;
++        nm_remote_connection_get_secrets_async (NM_REMOTE_CONNECTION (connection),
++                                                NM_SETTING_WIRELESS_SECURITY_SETTING_NAME, self->cancellable,
++                                                hotspot_secrets_cb, self);
++    }
+ }
+ 
+ static void
+@@ -323,9 +331,10 @@ nm_device_wifi_refresh_ui (NetDeviceWifi *self)
+ {
+     g_autofree gchar *status = NULL;
+ 
+-    if (device_is_hotspot (self)) {
+-        nm_device_wifi_refresh_hotspot (self);
+-        show_hotspot_ui (self);
++    /* The same interface cannot search meanwhile */
++    if (hotspot_is_on (self->device)) {
++        adw_window_title_set_subtitle (self->wifi_headerbar_title, "");
++        hotspot_refresh (self);
+         disable_scan_timeout (self);
+         return;
+     }
+@@ -340,9 +349,6 @@ nm_device_wifi_refresh_ui (NetDeviceWifi *self)
+ 
+     status = panel_device_status_to_localized_string (self->device, NULL);
+     adw_window_title_set_subtitle (self->wifi_headerbar_title, status);
+-
+-    /* update list of APs */
+-    show_wifi_list (self);
+ }
+ 
+ static void
+@@ -484,135 +490,192 @@ wireless_try_to_connect (NetDeviceWifi *self, GBytes *ssid, const gchar *ap_obje
+     }
+ }
+ 
+-static gboolean
+-is_hotspot_connection (NMConnection *connection)
++static void
++hotspot_started_cb (const GError *error, gpointer user_data)
+ {
+-    NMSettingConnection *sc;
+-    NMSettingWireless *sw;
+-    NMSettingIPConfig *sip;
+-    NMSetting *setting;
++    NetDeviceWifi *self = user_data;
+ 
+-    sc = nm_connection_get_setting_connection (connection);
+-    if (g_strcmp0 (nm_setting_connection_get_connection_type (sc), "802-11-wireless") != 0) {
+-        return FALSE;
+-    }
+-    sw = nm_connection_get_setting_wireless (connection);
+-    if (g_strcmp0 (nm_setting_wireless_get_mode (sw), "adhoc") != 0
+-        && g_strcmp0 (nm_setting_wireless_get_mode (sw), "ap") != 0) {
+-        return FALSE;
+-    }
+-    setting = nm_connection_get_setting_by_name (connection, NM_SETTING_WIRELESS_SETTING_NAME);
+-    if (!setting)
+-        return FALSE;
++    if (error)
++        g_warning ("Failed to start the hotspot: %s", error->message);
++    self->hotspot_starting = FALSE;
++    self->hotspot_failed = error != NULL;
++    self->hotspot_asked = FALSE;
++    nm_device_wifi_refresh_ui (self);
++}
+ 
+-    sip = nm_connection_get_setting_ip4_config (connection);
+-    if (g_strcmp0 (nm_setting_ip_config_get_method (sip), "shared") != 0) {
+-        return FALSE;
+-    }
++static void
++hotspot_turn_on (NetDeviceWifi *self, NMConnection *connection, gboolean changed)
++{
++    self->hotspot_starting = TRUE;
++    self->hotspot_failed = FALSE;
++    hotspot_refresh (self);
++    hotspot_start (self->client, NM_DEVICE_WIFI (hotspot_device (self)), connection, changed, self->cancellable, hotspot_started_cb,
++                   self);
++}
++
++/* The profile which is there already, or a new one. */
++static NMConnection *
++hotspot_dup_connection (NetDeviceWifi *self)
++{
++    NMConnection *connection = hotspot_start_find (self->client, hotspot_device (self));
++    NMDeviceWifiCapabilities caps = nm_device_wifi_get_capabilities (NM_DEVICE_WIFI (hotspot_device (self)));
++    g_autofree char *name = NULL, *password = NULL;
++    g_autoptr(GBytes) ssid = NULL;
++    NMSetting *setting;
+ 
+-    return TRUE;
++    if (connection)
++        return g_object_ref (connection);
++
++    connection = nm_simple_connection_new ();
++    setting = nm_setting_connection_new ();
++    g_object_set (setting, NM_SETTING_CONNECTION_TYPE, NM_SETTING_WIRELESS_SETTING_NAME, NM_SETTING_CONNECTION_ID, "Hotspot",
++                  NM_SETTING_CONNECTION_AUTOCONNECT, FALSE, NULL);
++    nm_connection_add_setting (connection, setting);
++
++    setting = nm_setting_ip4_config_new ();
++    g_object_set (setting, NM_SETTING_IP_CONFIG_METHOD, NM_SETTING_IP4_CONFIG_METHOD_SHARED, NULL);
++    nm_connection_add_setting (connection, setting);
++
++    name = hotspot_name (self, NULL);
++    ssid = g_bytes_new (name, strlen (name));
++    setting = nm_setting_wireless_new ();
++    g_object_set (setting, NM_SETTING_WIRELESS_SSID, ssid, NM_SETTING_WIRELESS_MODE,
++                  caps & NM_WIFI_DEVICE_CAP_AP ? NM_SETTING_WIRELESS_MODE_AP : NM_SETTING_WIRELESS_MODE_ADHOC, NULL);
++    nm_connection_add_setting (connection, setting);
++
++    password = cc_wifi_hotspot_random_password ();
++    setting = nm_setting_wireless_security_new ();
++    g_object_set (setting, NM_SETTING_WIRELESS_SECURITY_KEY_MGMT, "wpa-psk", NM_SETTING_WIRELESS_SECURITY_PSK, password, NULL);
++    if (caps & NM_WIFI_DEVICE_CAP_RSN) {
++        nm_setting_wireless_security_add_proto (NM_SETTING_WIRELESS_SECURITY (setting), "rsn");
++        nm_setting_wireless_security_add_pairwise (NM_SETTING_WIRELESS_SECURITY (setting), "ccmp");
++        nm_setting_wireless_security_add_group (NM_SETTING_WIRELESS_SECURITY (setting), "ccmp");
++    }
++    nm_connection_add_setting (connection, setting);
++    return connection;
+ }
+ 
+ static void
+-show_hotspot_ui (NetDeviceWifi *self)
++hotspot_saved_cb (GObject *source_object, GAsyncResult *res, gpointer user_data)
+ {
+-    /* show hotspot tab */
+-    gtk_stack_set_visible_child (self->stack, GTK_WIDGET (self->hotspot_box));
++    g_autoptr(GError) error = NULL;
++    g_autoptr(NMRemoteConnection) added = NULL;
++
++    if (NM_IS_CLIENT (source_object))
++        added = nm_client_add_connection_finish (NM_CLIENT (source_object), res, &error);
++    else
++        nm_remote_connection_commit_changes_finish (NM_REMOTE_CONNECTION (source_object), res, &error);
++    if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
++        return;
++    if (error)
++        g_warning ("Failed to save hotspot's settings to disk: %s", error->message);
++    ((NetDeviceWifi *) user_data)->hotspot_asked = FALSE;
++    hotspot_refresh (user_data);
+ }
+ 
++/* A hotspot which is on starts again with the change. */
+ static void
+-hotspot_started_cb (const GError *error, gpointer user_data)
++hotspot_save (NetDeviceWifi *self, NMConnection *connection)
+ {
+-    if (error)
+-        g_warning ("Failed to start the hotspot: %s", error->message);
+-    /* show hotspot tab */
+-    nm_device_wifi_refresh_ui (user_data);
++    if (device_is_hotspot (self))
++        hotspot_turn_on (self, connection, TRUE);
++    else if (NM_IS_REMOTE_CONNECTION (connection))
++        nm_remote_connection_commit_changes_async (NM_REMOTE_CONNECTION (connection), TRUE, self->cancellable,
++                                                   hotspot_saved_cb, self);
++    else
++        nm_client_add_connection_async (self->client, connection, TRUE, self->cancellable, hotspot_saved_cb, self);
+ }
+ 
+-static NMConnection *
+-net_device_wifi_get_hotspot_connection (NetDeviceWifi *self)
++static void
++hotspot_refresh_idle (gpointer data)
+ {
+-    GSList *connections, *l;
+-    NMConnection *c = NULL;
+-
+-    connections = net_device_get_valid_connections (self->client, self->device);
+-    for (l = connections; l; l = l->next) {
+-        NMConnection *tmp = l->data;
+-        if (is_hotspot_connection (tmp)) {
+-            c = tmp;
+-            break;
+-        }
+-    }
+-    g_slist_free (connections);
++    NetDeviceWifi *self = data;
+ 
+-    return c;
++    self->hotspot_idle_id = 0;
++    hotspot_refresh (self);
+ }
+ 
++/* It did not turn off. Show again what is true. */
+ static void
+-on_wifi_hotspot_dialog_response_cb (AdwDialog *dialog, NetDeviceWifi *self)
++hotspot_stop_timeout (gpointer data)
+ {
+-    NMConnection *connection;
++    NetDeviceWifi *self = data;
+ 
+-    connection = cc_wifi_hotspot_dialog_get_connection (CC_WIFI_HOTSPOT_DIALOG (dialog));
+-    hotspot_start (self->client, NM_DEVICE_WIFI (self->device), connection, TRUE, self->cancellable,
+-                   hotspot_started_cb, self);
++    self->hotspot_stop_id = 0;
++    hotspot_refresh (self);
+ }
+ 
+ static void
+-start_hotspot (NetDeviceWifi *self)
++hotspot_turn_off (NetDeviceWifi *self)
+ {
+-    CcWifiHotspotDialog *hotspot_dialog;
+-    NMConnection *c;
+-    g_autofree gchar *hostname = NULL;
+-    g_autofree gchar *ssid = NULL;
++    NMActiveConnection *active = nm_device_get_active_connection (hotspot_device (self));
+ 
+-    hotspot_dialog = cc_wifi_hotspot_dialog_new ();
+-    cc_wifi_hotspot_dialog_set_device (hotspot_dialog, NM_DEVICE_WIFI (self->device));
+-    hostname = cc_hostname_get_display_hostname (cc_hostname_get_default ());
+-    ssid = pretty_hostname_to_ssid (hostname);
+-    cc_wifi_hotspot_dialog_set_hostname (hotspot_dialog, ssid);
+-    c = net_device_wifi_get_hotspot_connection (self);
+-    if (c)
+-        cc_wifi_hotspot_dialog_set_connection (hotspot_dialog, c);
++    if (active) {
++        nm_client_deactivate_connection_async (self->client, active, NULL, NULL, NULL);
++        self->hotspot_stop_id = g_timeout_add_seconds_once (10, hotspot_stop_timeout, self);
++    }
++    /* A switch which is set inside its own signal turns once more. */
++    if (!self->hotspot_idle_id)
++        self->hotspot_idle_id = g_idle_add_once (hotspot_refresh_idle, self);
++}
+ 
+-    g_signal_connect_after (hotspot_dialog, "hotspot-enabled", G_CALLBACK (on_wifi_hotspot_dialog_response_cb), self);
++static void
++on_hotspot_switched (NetDeviceWifi *self)
++{
++    g_autoptr(NMConnection) connection = NULL;
+ 
+-    adw_dialog_present (ADW_DIALOG (hotspot_dialog), GTK_WIDGET (self));
++    if (self->hotspot_syncing)
++        return;
++    if (!adw_switch_row_get_active (self->hotspot_row)) {
++        hotspot_turn_off (self);
++        return;
++    }
++    connection = hotspot_dup_connection (self);
++    hotspot_turn_on (self, connection, FALSE);
+ }
+ 
+ static void
+-stop_shared_connection (NetDeviceWifi *self)
++on_hotspot_speed (NetDeviceWifi *self)
+ {
+-    const GPtrArray *connections;
+-    const GPtrArray *devices;
+-    gint i;
+-    NMActiveConnection *c;
+-    gboolean found = FALSE;
+-
+-    connections = nm_client_get_active_connections (self->client);
+-    for (i = 0; connections && i < connections->len; i++) {
+-        c = (NMActiveConnection *) connections->pdata[i];
+-
+-        devices = nm_active_connection_get_devices (c);
+-        if (devices && devices->pdata[0] == self->device) {
+-            nm_client_deactivate_connection_async (self->client, c, NULL, NULL, NULL);
+-            found = TRUE;
+-            break;
+-        }
+-    }
++    g_autoptr(NMConnection) connection = NULL;
+ 
+-    if (!found) {
+-        g_warning ("Could not stop hotspot connection as no connection attached to the device could be found.");
++    if (self->hotspot_syncing)
+         return;
+-    }
++    connection = hotspot_dup_connection (self);
++    if (hotspot_band_set (connection, adw_combo_row_get_selected (self->hotspot_speed_row) ? HOTSPOT_BAND_COMPATIBLE
++                                                                                           : HOTSPOT_BAND_FASTER))
++        hotspot_save (self, connection);
++}
+ 
+-    nm_device_wifi_refresh_ui (self);
++static void
++on_hotspot_dialog_saved (CcWifiHotspotDialog *dialog, NetDeviceWifi *self)
++{
++    g_autoptr(NMConnection) connection = hotspot_dup_connection (self);
++    const char *name = cc_wifi_hotspot_dialog_get_name (dialog);
++    g_autoptr(GBytes) ssid = g_bytes_new (name, strlen (name));
++    NMSetting *security = NM_SETTING (nm_connection_get_setting_wireless_security (connection));
++
++    if (!security) {
++        security = nm_setting_wireless_security_new ();
++        nm_connection_add_setting (connection, security);
++    }
++    g_object_set (nm_connection_get_setting_wireless (connection), NM_SETTING_WIRELESS_SSID, ssid, NULL);
++    /* The kind of protection stays what it is. */
++    if (!nm_setting_wireless_security_get_key_mgmt (NM_SETTING_WIRELESS_SECURITY (security)))
++        g_object_set (security, NM_SETTING_WIRELESS_SECURITY_KEY_MGMT, "wpa-psk", NULL);
++    g_object_set (security, NM_SETTING_WIRELESS_SECURITY_PSK, cc_wifi_hotspot_dialog_get_password (dialog), NULL);
++    hotspot_save (self, connection);
+ }
+ 
+ static void
+-show_wifi_list (NetDeviceWifi *self)
++on_hotspot_edit (NetDeviceWifi *self)
+ {
+-    gtk_stack_set_visible_child (self->stack, GTK_WIDGET (self->listbox_box));
++    NMConnection *connection = hotspot_start_find (self->client, hotspot_device (self));
++    g_autofree char *name = hotspot_name (self, connection);
++    CcWifiHotspotDialog *dialog = cc_wifi_hotspot_dialog_new (name, hotspot_password (connection));
++
++    g_signal_connect_object (dialog, "saved", G_CALLBACK (on_hotspot_dialog_saved), self, 0);
++    adw_dialog_present (ADW_DIALOG (dialog), GTK_WIDGET (self));
+ }
+ 
+ static void
+@@ -623,6 +686,8 @@ net_device_wifi_finalize (GObject *object)
+     g_cancellable_cancel (self->cancellable);
+     g_clear_object (&self->cancellable);
+     disable_scan_timeout (self);
++    g_clear_handle_id (&self->hotspot_stop_id, g_source_remove);
++    g_clear_handle_id (&self->hotspot_idle_id, g_source_remove);
+ 
+     g_clear_object (&self->client);
+     g_clear_object (&self->device);
+@@ -883,12 +948,6 @@ on_connect_hidden_network (NetDeviceWifi *self)
+     connect_hidden (self);
+ }
+ 
+-static void
+-on_wifi_hotspot_network (NetDeviceWifi *self)
+-{
+-    start_hotspot (self);
+-}
+-
+ static void
+ ap_activated (NetDeviceWifi *self, GtkListBoxRow *row)
+ {
+@@ -942,12 +1001,10 @@ net_device_wifi_class_init (NetDeviceWifiClass *klass)
+     gtk_widget_class_bind_template_child (widget_class, NetDeviceWifi, connect_hidden_row);
+     gtk_widget_class_bind_template_child (widget_class, NetDeviceWifi, hotspot_row);
+     gtk_widget_class_bind_template_child (widget_class, NetDeviceWifi, details_box);
+-    gtk_widget_class_bind_template_child (widget_class, NetDeviceWifi, hotspot_box);
+     gtk_widget_class_bind_template_child (widget_class, NetDeviceWifi, hotspot_name_row);
+-    gtk_widget_class_bind_template_child (widget_class, NetDeviceWifi, hotspot_security_row);
+     gtk_widget_class_bind_template_child (widget_class, NetDeviceWifi, hotspot_password_row);
++    gtk_widget_class_bind_template_child (widget_class, NetDeviceWifi, hotspot_speed_row);
+     gtk_widget_class_bind_template_child (widget_class, NetDeviceWifi, listbox_box);
+-    gtk_widget_class_bind_template_child (widget_class, NetDeviceWifi, stack);
+     gtk_widget_class_bind_template_child (widget_class, NetDeviceWifi, saved_networks_dialog);
+     gtk_widget_class_bind_template_child (widget_class, NetDeviceWifi, saved_networks_stack);
+     gtk_widget_class_bind_template_child (widget_class, NetDeviceWifi, saved_networks_toast_overlay);
+@@ -955,7 +1012,9 @@ net_device_wifi_class_init (NetDeviceWifiClass *klass)
+ 
+     gtk_widget_class_bind_template_callback (widget_class, device_off_switch_changed_cb);
+     gtk_widget_class_bind_template_callback (widget_class, on_connect_hidden_network);
+-    gtk_widget_class_bind_template_callback (widget_class, on_wifi_hotspot_network);
++    gtk_widget_class_bind_template_callback (widget_class, on_hotspot_switched);
++    gtk_widget_class_bind_template_callback (widget_class, on_hotspot_edit);
++    gtk_widget_class_bind_template_callback (widget_class, on_hotspot_speed);
+ }
+ 
+ static void
+@@ -966,32 +1025,6 @@ net_device_wifi_init (NetDeviceWifi *self)
+     self->cancellable = g_cancellable_new ();
+ }
+ 
+-static void
+-nm_client_on_permission_change (NetDeviceWifi *self)
+-{
+-    NMClientPermissionResult perm;
+-    NMDeviceWifiCapabilities caps;
+-
+-    if (nm_client_get_permissions_state (self->client) != NM_TERNARY_TRUE) {
+-        /* permissions aren't ready yet */
+-        return;
+-    }
+-
+-    /* only enable the button if the user can create a hotspot */
+-    perm = nm_client_get_permission_result (self->client, NM_CLIENT_PERMISSION_WIFI_SHARE_OPEN);
+-    caps = nm_device_wifi_get_capabilities (NM_DEVICE_WIFI (self->device));
+-    if (perm != NM_CLIENT_PERMISSION_RESULT_YES && perm != NM_CLIENT_PERMISSION_RESULT_AUTH) {
+-        gtk_widget_set_tooltip_text (GTK_WIDGET (self->hotspot_row), _("System policy prohibits use as a Hotspot"));
+-        gtk_widget_set_sensitive (GTK_WIDGET (self->hotspot_row), FALSE);
+-    } else if (!(caps & (NM_WIFI_DEVICE_CAP_AP | NM_WIFI_DEVICE_CAP_ADHOC))) {
+-        gtk_widget_set_tooltip_text (GTK_WIDGET (self->hotspot_row),
+-                                     _("Wireless device does not support Hotspot mode"));
+-        gtk_widget_set_sensitive (GTK_WIDGET (self->hotspot_row), FALSE);
+-    } else {
+-        gtk_widget_set_sensitive (GTK_WIDGET (self->hotspot_row), nm_client_wireless_get_enabled (self->client));
+-    }
+-}
+-
+ NetDeviceWifi *
+ net_device_wifi_new (CcPanel *panel, NMClient *client, NMDevice *device)
+ {
+@@ -1020,7 +1053,7 @@ net_device_wifi_new (CcPanel *panel, NMClient *client, NMDevice *device)
+     g_signal_connect_object (listbox, "row-activated", G_CALLBACK (ap_activated), self, G_CONNECT_SWAPPED);
+     g_signal_connect_object (list, "configure", G_CALLBACK (show_details_for_row), self, G_CONNECT_SWAPPED);
+     g_signal_connect_object (list, "show-qr-code", G_CALLBACK (show_qr_code_for_row), self, G_CONNECT_SWAPPED);
+-    g_signal_connect_object (client, "notify", G_CALLBACK (nm_client_on_permission_change), self, G_CONNECT_SWAPPED);
++    g_signal_connect_object (client, "notify", G_CALLBACK (hotspot_refresh), self, G_CONNECT_SWAPPED);
+ 
+     /* Set up the Saved Networks list */
+     list = cc_wifi_connection_list_new (self->client, NM_DEVICE_WIFI (device), FALSE, FALSE, FALSE, TRUE, FALSE);
+@@ -1034,8 +1067,6 @@ net_device_wifi_new (CcPanel *panel, NMClient *client, NMDevice *device)
+     g_signal_connect_object (list, "forget", G_CALLBACK (forget_selected), self, G_CONNECT_SWAPPED);
+     g_signal_connect_object (list, "show_qr_code", G_CALLBACK (show_qr_code_for_row), self, G_CONNECT_SWAPPED);
+ 
+-    nm_client_on_permission_change (self);
+-
+     nm_device_wifi_refresh_ui (self);
+ 
+     return self;
+@@ -1068,11 +1099,3 @@ net_device_wifi_get_title_widget (NetDeviceWifi *self)
+     g_return_val_if_fail (NET_IS_DEVICE_WIFI (self), NULL);
+     return GTK_WIDGET (self->wifi_headerbar_title);
+ }
+-
+-void
+-net_device_wifi_turn_off_hotspot (NetDeviceWifi *self)
+-{
+-    g_return_if_fail (NET_IS_DEVICE_WIFI (self));
+-
+-    stop_shared_connection (self);
+-}
+diff --git a/panels/network/net-device-wifi.h b/panels/network/net-device-wifi.h
+index 9bf7aa6..2af4199 100644
+--- a/panels/network/net-device-wifi.h
++++ b/panels/network/net-device-wifi.h
+@@ -38,6 +38,4 @@ GtkWidget *net_device_wifi_get_header_widget (NetDeviceWifi *device);
+ 
+ GtkWidget *net_device_wifi_get_title_widget (NetDeviceWifi *device);
+ 
+-void net_device_wifi_turn_off_hotspot (NetDeviceWifi *self);
+-
+ G_END_DECLS
+diff --git a/panels/network/network-wifi.blp b/panels/network/network-wifi.blp
+index 14a5d8e..0755ae5 100644
+--- a/panels/network/network-wifi.blp
++++ b/panels/network/network-wifi.blp
+@@ -2,83 +2,86 @@ using Gtk 4.0;
+ using Adw 1;
+ 
+ template $NetDeviceWifi: Adw.Bin {
+-  Stack stack {
++  Box listbox_box {
++    orientation: vertical;
++    height-request: 140;
+     valign: start;
+-    vhomogeneous: false;
+-
+-    StackPage {
+-      child: Box listbox_box {
+-        orientation: vertical;
+-        height-request: 140;
+-      };
+-    }
+-
+-    StackPage {
+-      child: ListBox hotspot_box {
+-        selection-mode: none;
++  }
++}
+ 
+-        styles [
+-          "boxed-list",
+-        ]
++Adw.WindowTitle wifi_headerbar_title {
++  title: _("Wi-Fi");
++}
+ 
+-        accessibility {
+-          label: _("Hotspot details");
+-        }
++Box details_box {
++  orientation: vertical;
++  spacing: 24;
+ 
+-        Adw.ActionRow hotspot_name_row {
+-          title: C_("Wi-Fi Hotspot", "Network Name");
++  Adw.PreferencesGroup {
++    Adw.SwitchRow device_enable_row {
++      title: _("Wi-Fi");
++      notify::active => $device_off_switch_changed_cb(template);
++    }
+ 
+-          styles [
+-            "property",
+-          ]
+-        }
++    $CcListRow saved_network_row {
++      title: _("Saved Networks");
++      show-arrow: true;
++      activated => $adw_dialog_present(saved_networks_dialog);
++    }
+ 
+-        Adw.ActionRow hotspot_security_row {
+-          title: C_("Wi-Fi Hotspot", "Security Type");
++    $CcListRow connect_hidden_row {
++      title: _("_Connect to Hidden Network…");
++      show-arrow: true;
++      activated => $on_connect_hidden_network(template);
++    }
++  }
+ 
+-          styles [
+-            "property",
+-          ]
+-        }
++  Adw.PreferencesGroup {
++    Adw.SwitchRow hotspot_row {
++      use-underline: true;
++      title: _("Wi-Fi _Hotspot");
++      subtitle-lines: 0;
++      notify::active => $on_hotspot_switched(template);
++    }
+ 
+-        Adw.ActionRow hotspot_password_row {
+-          title: C_("Wi-Fi Hotspot", "Password");
++    Adw.ActionRow hotspot_name_row {
++      title: _("Hotspot Name");
++      use-markup: false;
++      subtitle-lines: 2;
++      activatable: true;
++      activated => $on_hotspot_edit(template);
+ 
+-          styles [
+-            "property",
+-          ]
+-        }
+-      };
++      Image {
++        icon-name: "go-next-symbolic";
++        accessible-role: presentation;
++      }
+     }
+-  }
+-}
+ 
+-Adw.WindowTitle wifi_headerbar_title {
+-  title: _("Wi-Fi");
+-}
++    Adw.ActionRow hotspot_password_row {
++      title: _("Hotspot Password");
++      use-markup: false;
++      subtitle-lines: 0;
++      activatable: true;
++      activated => $on_hotspot_edit(template);
+ 
+-Adw.PreferencesGroup details_box {
+-  Adw.SwitchRow device_enable_row {
+-    title: _("Wi-Fi");
+-    notify::active => $device_off_switch_changed_cb(template);
+-  }
+-
+-  $CcListRow saved_network_row {
+-    title: _("Saved Networks");
+-    show-arrow: true;
+-    activated => $adw_dialog_present(saved_networks_dialog);
+-  }
++      Image {
++        icon-name: "go-next-symbolic";
++        accessible-role: presentation;
++      }
++    }
+ 
+-  $CcListRow connect_hidden_row {
+-    title: _("_Connect to Hidden Network…");
+-    show-arrow: true;
+-    activated => $on_connect_hidden_network(template);
+-  }
++    Adw.ComboRow hotspot_speed_row {
++      title: _("Speed");
++      use-subtitle: true;
++      notify::selected => $on_hotspot_speed(template);
+ 
+-  $CcListRow hotspot_row {
+-    title: _("_Turn On Wi-Fi Hotspot…");
+-    show-arrow: true;
+-    activated => $on_wifi_hotspot_network(template);
++      model: StringList {
++        strings [
++          _("Faster (5 GHz)"),
++          _("More Compatible (2.4 GHz)"),
++        ]
++      };
++    }
+   }
+ }
+ 

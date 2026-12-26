@@ -1,0 +1,302 @@
+From f795419b3266bd4172a1320e7f660a5c837fb22c Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Tue, 22 Dec 2026 11:22:16 +0100
+Subject: [PATCH] voicemail: Use the number which the mobile service keeps for
+ the card
+
+The session-only number remains for a service without GetMailboxes.
+---
+ po/de.po                |   8 +++
+ po/uk.po                |   8 +++
+ src/calls-voicemail.inc | 132 ++++++++++++++++++++++++++++++++++++----
+ 3 files changed, 136 insertions(+), 12 deletions(-)
+
+diff --git a/po/de.po b/po/de.po
+index 01705c9..8e93789 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -396,6 +396,14 @@ msgstr "Keine kürzlichen Anrufe"
+ msgid "USSD"
+ msgstr "USSD"
+ 
++#: src/calls-voicemail.inc
++msgid "No number"
++msgstr "Keine Nummer"
++
++#: src/calls-voicemail.inc
++msgid "Number not known"
++msgstr "Nummer nicht bekannt"
++
+ #: src/ui/main-window.ui:78
+ msgid "_Cancel"
+ msgstr "_Abbrechen"
+diff --git a/po/uk.po b/po/uk.po
+index 30b21bd..65ad212 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -882,6 +882,14 @@ msgstr "Вказати номер голосової пошти"
+ msgid "Call voicemail"
+ msgstr "Подзвонити на голосову пошту"
+ 
++#: src/calls-voicemail.inc
++msgid "No number"
++msgstr "Немає номера"
++
++#: src/calls-voicemail.inc
++msgid "Number not known"
++msgstr "Номер невідомий"
++
+ msgid "_Remove"
+ msgstr "_Вилучити"
+ 
+diff --git a/src/calls-voicemail.inc b/src/calls-voicemail.inc
+index fcf295e..3dcc5f7 100644
+--- a/src/calls-voicemail.inc
++++ b/src/calls-voicemail.inc
+@@ -1,11 +1,21 @@
+ /* SPDX-License-Identifier: GPL-3.0-or-later
+  * Private part of CallsNewCallBox. The mailbox status comes from MM.
+- * A manually entered access number belongs only to one live session. */
++ * The access number comes from the mobile service, which binds it to the
++ * card. With a service that has none, a manually entered number belongs
++ * only to one live session. */
++typedef enum {
++  MAIL_NUMBERS_ABSENT,  /* The service has no such method. */
++  MAIL_NUMBERS_FAILED,
++  MAIL_NUMBERS_KNOWN,
++} MailNumbers;
++
+ typedef struct {
+   AdwActionRow *row;
+   GtkButton *edit, *listen;
+   CallsOrigin *origin;
+   char *epoch, *number;
++  char *service_number;
++  gboolean no_number;
+   gboolean present, known, waiting;
+   gint count;
+ } MailLine;
+@@ -18,6 +28,7 @@ struct _MailView {
+   guint subscription;
+   guint64 revision;
+   gboolean reading, again, dialing;
++  MailNumbers numbers;
+   MailLine line[2];
+   AdwAlertDialog *dialog;
+   guint editing;
+@@ -27,7 +38,8 @@ typedef struct {
+   GWeakRef box;
+   guint64 revision;
+   char *owner;
+-  GVariant *body;
++  GVariant *body, *boxes;
++  MailNumbers numbers;
+ } MailRead;
+ 
+ typedef struct {
+@@ -41,22 +53,38 @@ static gboolean origin_can_dial (CallsOrigin *origin, const char *target);
+ 
+ 
+ static void
+-mail_forget_number (MailLine *line)
++mail_wipe (char **number)
+ {
+-  if (line->number) {
+-    volatile char *p = line->number;
++  if (*number) {
++    volatile char *p = *number;
+ 
+     while (*p)
+       *p++ = 0;
+-    g_clear_pointer (&line->number, g_free);
++    g_clear_pointer (number, g_free);
+   }
+ }
+ 
+ 
++static void
++mail_forget_number (MailLine *line)
++{
++  mail_wipe (&line->number);
++}
++
++
++/* Never mix the two: a service that failed to answer may know another one. */
++static const char *
++mail_number (MailView *view, MailLine *line)
++{
++  return view->numbers == MAIL_NUMBERS_ABSENT ? line->number : line->service_number;
++}
++
++
+ static void
+ mail_clear_line (MailLine *line)
+ {
+   mail_forget_number (line);
++  mail_wipe (&line->service_number);
+   g_clear_object (&line->origin);
+   g_clear_pointer (&line->epoch, g_free);
+   line->present = FALSE;
+@@ -116,8 +144,8 @@ mail_can_listen (CallsNewCallBox *self, MailLine *line)
+   g_autoptr (GList) calls = calls_manager_get_calls (calls_manager_get_default ());
+   g_autofree char *key = NULL;
+ 
+-  if (!mail_current (self->mail, line) || !mail_address_valid (self, line->number) ||
+-      !origin_can_dial (line->origin, line->number))
++  if (!mail_current (self->mail, line) || !mail_address_valid (self, mail_number (self->mail, line)) ||
++      !origin_can_dial (line->origin, mail_number (self->mail, line)))
+     return FALSE;
+   for (GList *it = calls; it; it = it->next) {
+     if (cui_call_get_state (CUI_CALL (it->data)) != CUI_CALL_STATE_DISCONNECTED)
+@@ -168,6 +196,13 @@ mail_render (CallsNewCallBox *self)
+     status = mail_status (line);
+     adw_preferences_row_set_title (ADW_PREFERENCES_ROW (line->row), name ?: _("Line"));
+     gtk_widget_set_tooltip_text (GTK_WIDGET (line->row), name);
++    if (view->numbers != MAIL_NUMBERS_ABSENT && !line->service_number) {
++      g_autofree char *indication = g_steal_pointer (&status);
++
++      status = g_strjoin (" · ", indication,
++                          view->numbers == MAIL_NUMBERS_KNOWN && line->no_number ?
++                          _("No number") : _("Number not known"), NULL);
++    }
+     adw_action_row_set_subtitle (line->row, status);
+     gtk_widget_set_sensitive (GTK_WIDGET (line->listen), !view->dialing && mail_can_listen (self, line));
+     gtk_widget_set_sensitive (GTK_WIDGET (line->edit), !view->dialing);
+@@ -318,7 +353,7 @@ mail_checked (gboolean current, gpointer data)
+     if (self->dial_revision == request->dial_revision && !self->rebuilding &&
+         !view->dialog && !self->chooser) {
+       if (current && view->revision == request->revision && mail_can_listen (self, line))
+-        calls_origin_dial (line->origin, line->number);
++        calls_origin_dial (line->origin, mail_number (view, line));
+       else
+         calls_message_source_emit_message (CALLS_MESSAGE_SOURCE (calls_manager_get_default ()),
+                                           _("Voicemail access could not be verified. Check the line."),
+@@ -379,6 +414,45 @@ mail_invalidate (CallsNewCallBox *self)
+ }
+ 
+ 
++/* Numbers are taken as a whole and only for the lines of this view. */
++static MailNumbers
++mail_apply_numbers (MailView *view, GVariant *body)
++{
++  g_autoptr (GVariant) boxes = NULL;
++  g_autofree char *numbers[2] = {NULL, NULL};
++  gboolean none[2] = {FALSE, FALSE};
++  GVariantIter iter;
++  const char *modem, *sim, *expected, *source, *number;
++  guint version, slot, mapped, flags;
++  guint64 revision, epoch, generation;
++
++  if (!body || !g_variant_is_of_type (body, G_VARIANT_TYPE ("(uta{o(outssb)})")))
++    return MAIL_NUMBERS_FAILED;
++  g_variant_get (body, "(ut@a{o(outssb)})", &version, &revision, &boxes);
++  if (version != 1)
++    return MAIL_NUMBERS_FAILED;
++  g_variant_iter_init (&iter, boxes);
++  while (g_variant_iter_next (&iter, "{&o(&out&s&sb)}", &modem, &sim, &slot, &epoch, &source, &number, NULL)) {
++    if (!g_variant_lookup (view->lines, modem, "(&outu)", &expected, &mapped, &generation, &flags) ||
++        slot < 1 || slot > 2 || slot != mapped || epoch != generation || g_strcmp0 (sim, expected) ||
++        numbers[slot - 1] || none[slot - 1]) {
++      mail_wipe (&numbers[0]);
++      mail_wipe (&numbers[1]);
++      return MAIL_NUMBERS_FAILED;
++    }
++    if (*number)
++      numbers[slot - 1] = g_strdup (number);
++    none[slot - 1] = !*number && g_str_equal (source, "none");
++  }
++  for (guint i = 0; i < G_N_ELEMENTS (view->line); i++) {
++    mail_wipe (&view->line[i].service_number);
++    view->line[i].service_number = g_steal_pointer (&numbers[i]);
++    view->line[i].no_number = none[i];
++  }
++  return MAIL_NUMBERS_KNOWN;
++}
++
++
+ /* The dictionary is checked as a whole. A missing line or unknown MWI
+  * never means zero messages. No slot is derived from an object suffix. */
+ static void
+@@ -430,8 +504,15 @@ mail_read_done (MailRead *request, gboolean current)
+     MailView *view = self->mail;
+ 
+     view->reading = FALSE;
+-    if (current && request->revision == view->revision)
++    if (current && request->revision == view->revision) {
++      view->numbers = request->numbers == MAIL_NUMBERS_KNOWN ?
++        mail_apply_numbers (view, request->boxes) : request->numbers;
++      if (view->numbers != MAIL_NUMBERS_KNOWN) {
++        for (guint i = 0; i < G_N_ELEMENTS (view->line); i++)
++          mail_wipe (&view->line[i].service_number);
++      }
+       mail_apply (self, request->body);
++    }
+     if (view->again) {
+       view->again = FALSE;
+       mail_read (self);
+@@ -439,6 +520,7 @@ mail_read_done (MailRead *request, gboolean current)
+   }
+   g_weak_ref_clear (&request->box);
+   g_clear_pointer (&request->body, g_variant_unref);
++  g_clear_pointer (&request->boxes, g_variant_unref);
+   g_free (request->owner);
+   g_free (request);
+ }
+@@ -457,6 +539,9 @@ mail_owner_reply (GObject *object, GAsyncResult *result, gpointer data)
+ }
+ 
+ 
++static void mail_boxes_reply (GObject *object, GAsyncResult *result, gpointer data);
++
++
+ static void
+ mail_reply (GObject *object, GAsyncResult *result, gpointer data)
+ {
+@@ -473,6 +558,28 @@ mail_reply (GObject *object, GAsyncResult *result, gpointer data)
+     return;
+   }
+   request->body = g_variant_ref (g_dbus_message_get_body (reply));
++  /* The call is for the unique name which gave the indication. */
++  g_dbus_connection_call (G_DBUS_CONNECTION (object), request->owner, LINE_MM_ROOT, LINE_AUTH_IFACE,
++                          "GetMailboxes", NULL, NULL, G_DBUS_CALL_FLAGS_NO_AUTO_START,
++                          1000, self->mail->cancel, mail_boxes_reply, request);
++}
++
++
++static void
++mail_boxes_reply (GObject *object, GAsyncResult *result, gpointer data)
++{
++  MailRead *request = data;
++  g_autoptr (CallsNewCallBox) self = g_weak_ref_get (&request->box);
++  g_autoptr (GError) error = NULL;
++
++  request->boxes = g_dbus_connection_call_finish (G_DBUS_CONNECTION (object), result, &error);
++  request->numbers = request->boxes ? MAIL_NUMBERS_KNOWN :
++                     g_error_matches (error, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_METHOD) ?
++                     MAIL_NUMBERS_ABSENT : MAIL_NUMBERS_FAILED;
++  if (!self || !self->mail || request->revision != self->mail->revision) {
++    mail_read_done (request, FALSE);
++    return;
++  }
+   g_dbus_connection_call (G_DBUS_CONNECTION (object), "org.freedesktop.DBus", "/org/freedesktop/DBus",
+                           "org.freedesktop.DBus", "GetNameOwner", g_variant_new ("(s)", LINE_MM_NAME),
+                           G_VARIANT_TYPE ("(s)"), G_DBUS_CALL_FLAGS_NO_AUTO_START,
+@@ -524,7 +631,8 @@ mail_changed (GDBusConnection *bus, const char *owner, const char *path, const c
+   MailView *view = self ? self->mail : NULL;
+ 
+   if (!view || view->bus != bus || g_strcmp0 (owner, view->owner) ||
+-      !g_variant_is_of_type (args, G_VARIANT_TYPE_UNIT))
++      !g_variant_is_of_type (args, G_VARIANT_TYPE_UNIT) ||
++      (g_strcmp0 (name, "VoicemailChanged") && g_strcmp0 (name, "MailboxesChanged")))
+     return;
+   mail_invalidate (self);
+   mail_read (self);
+@@ -642,7 +750,7 @@ mail_update (CallsNewCallBox *self)
+     view->bus = g_object_ref (source->bus);
+     view->owner = g_strdup (source->owner);
+     view->subscription = g_dbus_connection_signal_subscribe (view->bus, view->owner, LINE_AUTH_IFACE,
+-                          "VoicemailChanged", LINE_MM_ROOT, NULL, G_DBUS_SIGNAL_FLAGS_NONE,
++                          NULL, LINE_MM_ROOT, NULL, G_DBUS_SIGNAL_FLAGS_NONE,
+                           mail_changed, watch, mail_watch_free);
+   }
+   if (!changed && view->lines && mail_same_lines (view->lines, source->lines)) {

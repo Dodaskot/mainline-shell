@@ -1,0 +1,15 @@
+--- a/src/calls-call-record-row.c
++++ b/src/calls-call-record-row.c
+@@ -514,9 +514,9 @@
+ dispose (GObject *object)
+ {
+   CallsCallRecordRow *self = CALLS_CALL_RECORD_ROW (object);
+-  GtkWidget *popover = GTK_WIDGET (self->popover);
+-
+-  g_clear_pointer (&popover, gtk_widget_unparent);
++
++  if (self->popover)
++    gtk_widget_unparent (GTK_WIDGET (g_steal_pointer (&self->popover)));
+
+   g_clear_object (&self->contact);
+   g_clear_object (&self->action_map);

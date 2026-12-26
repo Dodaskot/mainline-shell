@@ -1,0 +1,2504 @@
+One page for calls over Wi-Fi of all SIM cards, opened from the page of a
+SIM or with "gnome-control-center wwan show-wifi-calling". Each card has its
+own switch, the state which the service reports, and the reason of a refusal
+in words. A question comes before it is turned on, and a second one before
+the identity of the card goes to a server which has not proven itself. While
+the service says that voice is not available, the page says so too. The SIM
+for calls gets a suggestion only when calls can really go over Wi-Fi.
+Group: 3 (A22x, org.a22x.ModemAuthority1).
+---
+--- a/panels/wwan/cc-wwan-device-page.blp
++++ b/panels/wwan/cc-wwan-device-page.blp
+@@ -46,6 +46,28 @@
+         margin-top: 18;
+         orientation: vertical;
+ 
++        Adw.PreferencesGroup wifi_hint_group {
++          margin-bottom: 32;
++          visible: false;
++
++          Adw.ActionRow {
++            title: _("Call over Wi-Fi");
++            subtitle: _("Use Wi-Fi for calls where the mobile network is weak.");
++          }
++
++          Adw.ButtonRow {
++            title: _("Set _Up…");
++            use-underline: true;
++            activated => $wifi_hint_accept_cb(template);
++          }
++
++          Adw.ButtonRow {
++            title: _("_Not Now");
++            use-underline: true;
++            activated => $wifi_hint_dismiss_cb(template);
++          }
++        }
++
+         Adw.PreferencesGroup {
+           title: _("Network");
+           margin-bottom: 32;
+@@ -139,6 +161,12 @@
+               show-arrow: true;
+               title: _("Call _Services");
+             }
++
++            $CcListRow wifi_calling_row {
++              visible: false;
++              show-arrow: true;
++              title: _("Wi-Fi _Calling");
++            }
+           }
+         }
+ 
+--- a/panels/wwan/cc-wwan-device-page.c
++++ b/panels/wwan/cc-wwan-device-page.c
+@@ -40,6 +40,8 @@
+ #include "cc-wwan-line-services.h"
+ #include "cc-wwan-line-state-text.h"
+ #include "cc-wwan-state-watch.h"
++#include "cc-wwan-wifi-entry.h"
++#include "cc-wwan-panel.h"
+ #include "cc-wwan-mode-dialog.h"
+ #include "cc-wwan-network-dialog.h"
+ #include "cc-wwan-resources.h"
+@@ -85,6 +87,10 @@
+     AdwActionRow *event_state_row;
+     CcWwanStateWatch *state_watch;
+ 
++    CcListRow *wifi_calling_row;
++    GtkWidget *wifi_hint_group;
++    CcWwanWifiEntry *wifi_entry;
++
+     AdwToastOverlay *toast_overlay;
+ 
+     CcWwanDevice *device;
+@@ -469,7 +475,8 @@
+     g_object_set (self->network_mode_row, "subtitle", pending ? pending : "", NULL);
+     if (!state)
+         return;
+-    calls = cc_wwan_calls_text (state, now);
++    calls = cc_wwan_wifi_entry_carries_calls (self->wifi_entry) ? g_strdup (_("Ready over Wi-Fi."))
++                                                                : cc_wwan_calls_text (state, now);
+     adw_action_row_set_subtitle (self->calls_state_row, calls);
+     adw_action_row_set_subtitle (self->messages_state_row, cc_wwan_messages_text (state));
+     gtk_widget_set_visible (GTK_WIDGET (self->roaming_state_row), !g_strcmp0 (state->service, "roaming"));
+@@ -498,12 +505,40 @@
+ }
+ 
+ static void
++wifi_calls_changed (gpointer data)
++{
++    line_state_update (data);
++}
++
++static void
+ call_services_update (CcWwanDevicePage *self)
+ {
+     cc_wwan_line_services_offer (GTK_WIDGET (self->call_services_row), cc_wwan_device_get_modem_proxy (self->device));
+ }
+ 
+ static void
++wifi_calling_open (CcWwanDevicePage *self)
++{
++    GtkWidget *panel = gtk_widget_get_ancestor (GTK_WIDGET (self), CC_TYPE_WWAN_PANEL);
++
++    if (panel)
++        cc_wwan_panel_show_wifi_calling (CC_WWAN_PANEL (panel));
++}
++
++static void
++wifi_hint_accept_cb (CcWwanDevicePage *self)
++{
++    cc_wwan_wifi_entry_dismiss (self->wifi_entry);
++    wifi_calling_open (self);
++}
++
++static void
++wifi_hint_dismiss_cb (CcWwanDevicePage *self)
++{
++    cc_wwan_wifi_entry_dismiss (self->wifi_entry);
++}
++
++static void
+ wwan_network_settings_activated_cb (CcWwanDevicePage *self, CcListRow *row)
+ {
+     AdwDialog *dialog;
+@@ -516,6 +551,9 @@
+     else if (row == self->call_services_row) {
+         dialog = cc_wwan_line_services_new (cc_wwan_device_get_modem_proxy (self->device), self->line_label);
+         g_signal_connect_object (dialog, "closed", G_CALLBACK (call_services_update), self, G_CONNECT_SWAPPED);
++    } else if (row == self->wifi_calling_row) {
++        wifi_calling_open (self);
++        return;
+     } else
+         return;
+ 
+@@ -713,6 +751,9 @@
+     call_services_update (self);
+     self->state_watch = cc_wwan_state_watch_new (cc_wwan_device_peek_connection (self->device),
+                                                  cc_wwan_device_get_path (self->device), line_state_show, self);
++    self->wifi_entry = cc_wwan_wifi_entry_new (cc_wwan_device_get_modem_proxy (self->device),
++                                               GTK_WIDGET (self->wifi_calling_row), self->wifi_hint_group,
++                                               wifi_calls_changed, self);
+     g_signal_connect_object (self->data_roaming_row, "notify::active", G_CALLBACK (line_state_update), self,
+                              G_CONNECT_SWAPPED);
+ 
+@@ -726,6 +767,7 @@
+     CcWwanDevicePage *self = (CcWwanDevicePage *) object;
+ 
+     g_clear_pointer (&self->state_watch, cc_wwan_state_watch_free);
++    g_clear_pointer (&self->wifi_entry, cc_wwan_wifi_entry_free);
+     g_clear_pointer (&self->sim_slot_dialog, gtk_window_destroy);
+ 
+     if (self->cancellable)
+@@ -774,6 +816,8 @@
+     gtk_widget_class_bind_template_child (widget_class, CcWwanDevicePage, advanced_settings_list);
+     gtk_widget_class_bind_template_child (widget_class, CcWwanDevicePage, apn_settings_row);
+     gtk_widget_class_bind_template_child (widget_class, CcWwanDevicePage, call_services_row);
++    gtk_widget_class_bind_template_child (widget_class, CcWwanDevicePage, wifi_calling_row);
++    gtk_widget_class_bind_template_child (widget_class, CcWwanDevicePage, wifi_hint_group);
+     gtk_widget_class_bind_template_child (widget_class, CcWwanDevicePage, data_enable_row);
+     gtk_widget_class_bind_template_child (widget_class, CcWwanDevicePage, data_roaming_row);
+     gtk_widget_class_bind_template_child (widget_class, CcWwanDevicePage, data_settings_list);
+@@ -795,6 +839,8 @@
+     gtk_widget_class_bind_template_callback (widget_class, wwan_device_unlock_clicked_cb);
+     gtk_widget_class_bind_template_callback (widget_class, wwan_data_settings_changed_cb);
+     gtk_widget_class_bind_template_callback (widget_class, wwan_network_settings_activated_cb);
++    gtk_widget_class_bind_template_callback (widget_class, wifi_hint_accept_cb);
++    gtk_widget_class_bind_template_callback (widget_class, wifi_hint_dismiss_cb);
+     gtk_widget_class_bind_template_callback (widget_class, wwan_advanced_settings_activated_cb);
+ }
+ 
+--- a/panels/wwan/cc-wwan-panel.blp
++++ b/panels/wwan/cc-wwan-panel.blp
+@@ -121,6 +121,23 @@
+                 };
+               }
+             }
++
++            /* The pages of the SIM cards have their own entry. */
++            ListBox wifi_calling_list {
++              visible: false;
++              margin-top: 18;
++              selection-mode: none;
++              row-activated => $wwan_wifi_calling_activated_cb(template);
++
++              styles [
++                "boxed-list",
++              ]
++
++              $CcListRow {
++                show-arrow: true;
++                title: _("Wi-Fi _Calling");
++              }
++            }
+           }
+         }
+       };
+--- a/panels/wwan/cc-wwan-panel.c
++++ b/panels/wwan/cc-wwan-panel.c
+@@ -39,6 +39,8 @@
+ #include "cc-wwan-incoming-rules.h"
+ #include "cc-wwan-panel.h"
+ #include "cc-wwan-voicemail.h"
++#include "cc-wwan-wifi-calling.h"
++#include "cc-wwan-wifi-watch.h"
+ #include "a22x-line-style.h"
+ #include "cc-wwan-resources.h"
+ 
+@@ -50,6 +52,7 @@
+     OPERATION_NULL,
+     OPERATION_SHOW_DEVICE,
+     OPERATION_SHOW_VOICEMAIL,
++    OPERATION_SHOW_WIFI_CALLING,
+ } CmdlineOperation;
+ 
+ /* Keep the question tied to the exact set of profiles it may change. */
+@@ -97,6 +100,10 @@
+     GCancellable *cancellable;
+ 
+     CmdlineOperation arg_operation;
++    AdwDialog *wifi_calling;
++    CcWwanWifiWatch *wifi_watch;
++    GtkWidget *wifi_calling_list;
++    gboolean wifi_calling_wanted;
+     char *arg_device;
+     char *arg_epoch;
+     GtkWidget *voicemail;
+@@ -131,6 +138,8 @@
+ {
+ }
+ 
++static char *line_label (CcWwanPanel *self, CcWwanDevice *device);
++
+ static CmdlineOperation
+ cmdline_operation_from_string (const gchar *str)
+ {
+@@ -139,6 +148,8 @@
+     /* Optionally followed by a modem path and the epoch of its line. */
+     if (g_strcmp0 (str, "show-voicemail") == 0)
+         return OPERATION_SHOW_VOICEMAIL;
++    if (g_strcmp0 (str, "show-wifi-calling") == 0)
++        return OPERATION_SHOW_WIFI_CALLING;
+ 
+     g_warning ("Invalid additional argument %s", str);
+     return OPERATION_NULL;
+@@ -175,6 +186,15 @@
+         reset_command_line_args (self);
+         return;
+     }
++    if (self->arg_operation == OPERATION_SHOW_WIFI_CALLING) {
++        reset_command_line_args (self);
++        /* A dialog needs the window, which a new panel does not have yet. */
++        if (gtk_widget_get_mapped (GTK_WIDGET (self)))
++            cc_wwan_panel_show_wifi_calling (self);
++        else
++            self->wifi_calling_wanted = TRUE;
++        return;
++    }
+     if (self->arg_operation == OPERATION_SHOW_DEVICE && self->arg_operation) {
+         for (GtkWidget *child = gtk_widget_get_first_child (GTK_WIDGET (self->devices_stack)); child;
+              child = gtk_widget_get_next_sibling (child)) {
+@@ -192,6 +212,43 @@
+     }
+ }
+ 
++static char *
++wifi_calling_label (GObject *names, const char *modem)
++{
++    CcWwanPanel *self = CC_WWAN_PANEL (names);
++
++    for (guint i = 0; self->devices && i < g_list_model_get_n_items (G_LIST_MODEL (self->devices)); i++) {
++        g_autoptr(CcWwanDevice) device = g_list_model_get_item (G_LIST_MODEL (self->devices), i);
++
++        if (g_str_equal (cc_wwan_device_get_path (device), modem))
++            return line_label (self, device);
++    }
++    return NULL;
++}
++
++/* A page which is still sliding away is no reason to refuse a new one. */
++static void
++wifi_calling_closed (CcWwanPanel *self, AdwDialog *dialog)
++{
++    if (self->wifi_calling == dialog)
++        g_clear_weak_pointer (&self->wifi_calling);
++}
++
++/* One page for all SIM cards, from a SIM page, the shell and the search. */
++void
++cc_wwan_panel_show_wifi_calling (CcWwanPanel *self)
++{
++    g_return_if_fail (CC_IS_WWAN_PANEL (self));
++    if (self->wifi_calling || !self->mm_manager)
++        return;
++    g_set_weak_pointer (&self->wifi_calling,
++                        cc_wwan_wifi_calling_new (g_dbus_object_manager_client_get_connection (
++                                                      G_DBUS_OBJECT_MANAGER_CLIENT (self->mm_manager)),
++                                                  G_OBJECT (self), wifi_calling_label));
++    g_signal_connect_object (self->wifi_calling, "closed", G_CALLBACK (wifi_calling_closed), self, G_CONNECT_SWAPPED);
++    adw_dialog_present (self->wifi_calling, GTK_WIDGET (self));
++}
++
+ static gboolean
+ wwan_panel_device_is_supported (GDBusObject *object)
+ {
+@@ -1268,6 +1325,37 @@
+     }
+ }
+ 
++/* Without the radio the pages of the SIM cards are gone. Calls over Wi-Fi
++ * are wanted just then, so the panel itself leads there. */
++static void
++wifi_calling_offer (gpointer data)
++{
++    CcWwanPanel *self = data;
++    GPtrArray *lines = cc_wwan_wifi_watch_lines (self->wifi_watch);
++
++    gtk_widget_set_visible (self->wifi_calling_list,
++                            lines && lines->len &&
++                                g_strcmp0 (gtk_stack_get_visible_child_name (self->main_stack), "device-settings"));
++}
++
++static void
++wwan_wifi_calling_activated_cb (CcWwanPanel *self)
++{
++    cc_wwan_panel_show_wifi_calling (self);
++}
++
++static void
++cc_wwan_panel_map (GtkWidget *widget)
++{
++    CcWwanPanel *self = CC_WWAN_PANEL (widget);
++
++    GTK_WIDGET_CLASS (cc_wwan_panel_parent_class)->map (widget);
++    if (self->wifi_calling_wanted) {
++        self->wifi_calling_wanted = FALSE;
++        cc_wwan_panel_show_wifi_calling (self);
++    }
++}
++
+ static void
+ cc_wwan_panel_dispose (GObject *object)
+ {
+@@ -1275,6 +1363,8 @@
+ 
+     self->updating_data = TRUE;
+     self->data_device = NULL;
++    g_clear_weak_pointer (&self->wifi_calling);
++    g_clear_pointer (&self->wifi_watch, cc_wwan_wifi_watch_free);
+     if (self->cancellable)
+         g_cancellable_cancel (self->cancellable);
+ 
+@@ -1309,6 +1399,7 @@
+ 
+     object_class->set_property = cc_wwan_panel_set_property;
+     object_class->dispose = cc_wwan_panel_dispose;
++    widget_class->map = cc_wwan_panel_map;
+ 
+     g_object_class_override_property (object_class, PROP_PARAMETERS, "parameters");
+ 
+@@ -1325,6 +1416,8 @@
+ 
+     gtk_widget_class_bind_template_callback (widget_class, wwan_data_list_selected_sim_changed_cb);
+     gtk_widget_class_bind_template_callback (widget_class, wwan_on_airplane_off_clicked_cb);
++    gtk_widget_class_bind_template_child (widget_class, CcWwanPanel, wifi_calling_list);
++    gtk_widget_class_bind_template_callback (widget_class, wwan_wifi_calling_activated_cb);
+     gtk_widget_class_bind_template_callback (widget_class, cc_wwan_data_item_activate_cb);
+ }
+ 
+@@ -1399,6 +1492,12 @@
+     gtk_box_append (GTK_BOX (gtk_widget_get_parent (GTK_WIDGET (self->main_stack))), self->voicemail);
+ 
+     /* Acquire Airplane Mode proxy */
++    g_signal_connect_object (self->main_stack, "notify::visible-child", G_CALLBACK (wifi_calling_offer), self,
++                             G_CONNECT_SWAPPED);
++    if (self->mm_manager)
++        self->wifi_watch = cc_wwan_wifi_watch_new (g_dbus_object_manager_client_get_connection (
++                                                       G_DBUS_OBJECT_MANAGER_CLIENT (self->mm_manager)),
++                                                   wifi_calling_offer, self);
+     self->rfkill_proxy = cc_object_storage_create_dbus_proxy_sync (
+         G_BUS_TYPE_SESSION, G_DBUS_PROXY_FLAGS_NONE, "org.gnome.SettingsDaemon.Rfkill",
+         "/org/gnome/SettingsDaemon/Rfkill", "org.gnome.SettingsDaemon.Rfkill", self->cancellable, &error);
+--- a/panels/wwan/cc-wwan-panel.h
++++ b/panels/wwan/cc-wwan-panel.h
+@@ -31,5 +31,6 @@
+ #define CC_TYPE_WWAN_PANEL (cc_wwan_panel_get_type ())
+ G_DECLARE_FINAL_TYPE (CcWwanPanel, cc_wwan_panel, CC, WWAN_PANEL, CcPanel);
+ void cc_wwan_panel_static_init_func (void);
++void cc_wwan_panel_show_wifi_calling (CcWwanPanel *self);
+ 
+ G_END_DECLS
+--- /dev/null
++++ b/panels/wwan/cc-wwan-wifi-calling.c
+@@ -0,0 +1,529 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++
++#include <config.h>
++
++#include "cc-wwan-wifi-calling.h"
++#include "cc-wwan-wifi-watch.h"
++
++/**
++ * CcWwanWifiCalling:
++ *
++ * Wi-Fi calling of all SIM cards on one page, each with its own switch and
++ * its own state. A switch moves only after a question, and then shows what
++ * the service has saved. The identity of a card leaves the phone early only
++ * after a second question, whose answer is “no” until the user says “yes”.
++ */
++
++typedef enum {
++    QUESTION_TURN_ON,
++    QUESTION_IDENTITY,
++} QuestionKind;
++
++typedef struct {
++    CcWwanWifiCalling *owner; /* unowned, it frees this */
++    char *modem;
++    char *name;
++    guint slot;
++    guint64 epoch;
++    AdwPreferencesGroup *group;
++    AdwSwitchRow *allowed;
++    AdwSwitchRow *abroad;
++    AdwSwitchRow *early;
++    GtkWidget *answer;
++    GtkWidget *again;
++} SimRows;
++
++struct _CcWwanWifiCalling {
++    AdwDialog parent_instance;
++
++    CcWwanWifiWatch *watch;
++    GObject *names;
++    CcWwanWifiLabel label;
++    AdwBanner *banner;
++    GtkStack *stack;
++    AdwStatusPage *empty;
++    AdwPreferencesPage *page;
++    AdwPreferencesGroup *intro;
++    AdwPreferencesGroup *help;
++    GPtrArray *sims;
++    AdwAlertDialog *question;
++    char *question_modem;
++    guint64 question_epoch;
++    QuestionKind question_kind;
++    gboolean syncing;
++    gboolean busy; /* a change is on its way */
++};
++
++G_DEFINE_FINAL_TYPE (CcWwanWifiCalling, cc_wwan_wifi_calling, ADW_TYPE_DIALOG)
++
++static void
++sim_rows_free (gpointer data)
++{
++    SimRows *sim = data;
++
++    g_free (sim->modem);
++    g_free (sim->name);
++    g_free (sim);
++}
++
++static const CcWwanWifiLine *
++sim_line (SimRows *sim)
++{
++    return cc_wwan_wifi_lines_find (cc_wwan_wifi_watch_lines (sim->owner->watch), sim->modem);
++}
++
++static void
++question_close (CcWwanWifiCalling *self)
++{
++    AdwAlertDialog *question = self->question;
++
++    g_clear_weak_pointer (&self->question);
++    g_clear_pointer (&self->question_modem, g_free);
++    if (question)
++        adw_dialog_force_close (ADW_DIALOG (question));
++}
++
++/* What the page shows is always what the service has said last. */
++static void
++row_sync (AdwSwitchRow *row, CcWwanWifiFlag flag, gboolean sensitive)
++{
++    adw_switch_row_set_active (row, flag == CC_WWAN_WIFI_YES);
++    gtk_widget_set_sensitive (GTK_WIDGET (row), sensitive);
++}
++
++static void
++sim_show (SimRows *sim, const CcWwanWifiLine *line)
++{
++    CcWwanWifiCalling *self = sim->owner;
++    gboolean ready = line->can_change == CC_WWAN_WIFI_YES && cc_wwan_wifi_known (line) && !self->busy;
++    g_autofree char *state = cc_wwan_wifi_state_text (line);
++    g_autofree char *name = self->names ? self->label (self->names, sim->modem) : NULL;
++    g_autofree char *title = NULL;
++    g_autoptr(GString) text = g_string_new (state);
++    const char *abroad;
++
++    if (!name || !*name) {
++        g_free (name);
++        name = g_strdup_printf (_("SIM %u"), line->slot);
++    }
++    if (line->registered != CC_WWAN_WIFI_YES && !g_strcmp0 (line->proof, "eap") &&
++        g_str_equal (line->state, "proven"))
++        g_string_append_printf (text, " %s", _("Its server has no certificate and proved itself only "
++                                               "through the SIM card."));
++    if (line->can_change == CC_WWAN_WIFI_NO && cc_wwan_wifi_known (line))
++        g_string_append_printf (text, " %s", _("Can be changed after the call."));
++    /* The title of a group is markup, and an operator can be called "A&B". */
++    title = g_markup_escape_text (name, -1);
++    adw_preferences_group_set_title (sim->group, title);
++    g_set_str (&sim->name, name);
++    adw_action_row_set_subtitle (ADW_ACTION_ROW (sim->allowed), text->str);
++    row_sync (sim->allowed, line->allowed, ready);
++
++    gtk_widget_set_visible (GTK_WIDGET (sim->abroad),
++                            line->abroad != CC_WWAN_WIFI_UNKNOWN && line->allowed == CC_WWAN_WIFI_YES);
++    abroad = line->roaming == CC_WWAN_WIFI_YES
++                 ? line->abroad == CC_WWAN_WIFI_YES
++                       ? _("This SIM is roaming now. The operator may charge calls as roaming.")
++                       : _("This SIM is roaming now, so it does not use Wi-Fi calling.")
++                 : _("Without a mobile network the phone cannot tell that it is abroad.");
++    adw_action_row_set_subtitle (ADW_ACTION_ROW (sim->abroad), abroad);
++    row_sync (sim->abroad, line->abroad, ready);
++
++    gtk_widget_set_visible (GTK_WIDGET (sim->early),
++                            line->early == CC_WWAN_WIFI_YES && line->allowed == CC_WWAN_WIFI_YES);
++    row_sync (sim->early, line->early, ready);
++    gtk_widget_set_visible (sim->answer, cc_wwan_wifi_asks (line));
++    gtk_widget_set_sensitive (sim->answer, ready);
++    gtk_widget_set_visible (sim->again, cc_wwan_wifi_ended (line));
++    gtk_widget_set_sensitive (sim->again, ready);
++}
++
++static SimRows *sim_add (CcWwanWifiCalling *self, const CcWwanWifiLine *line);
++
++/* An empty page always says why it is empty. */
++static void
++page_empty (CcWwanWifiCalling *self, CcWwanWifiAnswer answer)
++{
++    const char *title = _("Wi-Fi Calling Not Available"), *text;
++
++    if (answer == CC_WWAN_WIFI_MISSING)
++        text = _("The mobile service of this phone does not support calls over Wi-Fi.");
++    else if (answer == CC_WWAN_WIFI_READY)
++        text = _("No SIM card is ready. Insert or unlock a SIM card.");
++    else
++        text = _("The mobile service does not answer. Your choice is kept.");
++    adw_status_page_set_title (self->empty, title);
++    adw_status_page_set_description (self->empty, text);
++    gtk_stack_set_visible_child_name (self->stack, "empty");
++}
++
++static void
++page_show (gpointer data)
++{
++    CcWwanWifiCalling *self = data;
++    CcWwanWifiAnswer answer = cc_wwan_wifi_watch_answer (self->watch);
++    GPtrArray *lines = cc_wwan_wifi_watch_lines (self->watch);
++    const CcWwanWifiLine *asked = NULL;
++    gboolean voice = TRUE, off = TRUE;
++    g_autoptr(GString) text = g_string_new (NULL);
++
++    if (answer == CC_WWAN_WIFI_ASKING)
++        return;
++    /* A service which has gone does not answer the last change anymore. */
++    if (answer != CC_WWAN_WIFI_READY)
++        self->busy = FALSE;
++    if (self->question_modem)
++        asked = cc_wwan_wifi_lines_find (lines, self->question_modem);
++    if (self->question_modem && (!asked || asked->epoch != self->question_epoch)) {
++        question_close (self);
++        adw_banner_set_title (self->banner, _("The SIM card changed. Nothing was changed in its settings."));
++        adw_banner_set_revealed (self->banner, TRUE);
++    }
++    self->syncing = TRUE;
++    for (guint i = self->sims->len; i-- > 0;) {
++        SimRows *sim = g_ptr_array_index (self->sims, i);
++
++        if (cc_wwan_wifi_lines_find (lines, sim->modem))
++            continue;
++        adw_preferences_page_remove (self->page, sim->group);
++        g_ptr_array_remove_index (self->sims, i);
++    }
++    for (guint i = 0; lines && i < lines->len; i++) {
++        const CcWwanWifiLine *line = g_ptr_array_index (lines, i);
++        SimRows *sim = NULL;
++
++        for (guint j = 0; j < self->sims->len; j++)
++            if (g_str_equal (((SimRows *) g_ptr_array_index (self->sims, j))->modem, line->modem))
++                sim = g_ptr_array_index (self->sims, j);
++        if (!sim)
++            sim = sim_add (self, line);
++        sim->epoch = line->epoch;
++        sim_show (sim, line);
++        voice &= line->voice == CC_WWAN_WIFI_YES;
++        off &= line->allowed == CC_WWAN_WIFI_NO && cc_wwan_wifi_known (line);
++    }
++    self->syncing = FALSE;
++    if (!lines || !lines->len) {
++        page_empty (self, answer);
++        return;
++    }
++    if (voice)
++        g_string_append (text, _("Calls can go over Wi-Fi where the mobile network is weak."));
++    else
++        g_string_append (text, _("Calls over Wi-Fi do not work on this phone yet. If you turn this on, the phone only "
++                                 "tests once whether the operator accepts the SIM card. Calls and messages stay on "
++                                 "the mobile network."));
++    if (off && lines->len > 1)
++        g_string_append_printf (text, "\n\n%s", _("Wi-Fi calling is off for both SIM cards."));
++    adw_preferences_group_set_description (self->intro, text->str);
++    gtk_stack_set_visible_child_name (self->stack, "sims");
++}
++
++static void
++change_done (const char *trouble, gpointer data)
++{
++    CcWwanWifiCalling *self = data;
++
++    self->busy = FALSE;
++    adw_banner_set_title (self->banner, trouble ? trouble : "");
++    adw_banner_set_revealed (self->banner, !!trouble);
++    page_show (self);
++}
++
++static void
++change (CcWwanWifiCalling *self, const char *modem, guint64 epoch, const char *key, gboolean value)
++{
++    if (self->busy)
++        return;
++    self->busy = TRUE;
++    adw_banner_set_revealed (self->banner, FALSE);
++    cc_wwan_wifi_watch_set (self->watch, modem, epoch, key, value, change_done, self);
++    page_show (self);
++}
++
++static void
++question_response (AdwAlertDialog *question, const char *response, CcWwanWifiCalling *self)
++{
++    g_autofree char *modem = NULL;
++    const CcWwanWifiLine *line;
++
++    if (self->question != question)
++        return;
++    g_clear_weak_pointer (&self->question);
++    modem = g_steal_pointer (&self->question_modem);
++    if (!g_str_equal (response, "yes"))
++        return;
++    /* The answer belongs to the card which was in the question. */
++    line = cc_wwan_wifi_lines_find (cc_wwan_wifi_watch_lines (self->watch), modem);
++    if (!line || line->epoch != self->question_epoch)
++        return;
++    change (self, modem, self->question_epoch,
++            self->question_kind == QUESTION_IDENTITY ? "EarlyIdentity" : "Allowed", TRUE);
++}
++
++static void
++question_open (SimRows *sim, QuestionKind kind)
++{
++    CcWwanWifiCalling *self = sim->owner;
++    const CcWwanWifiLine *line = sim_line (sim);
++    g_autoptr(GString) body = g_string_new (NULL);
++    g_autofree char *heading = NULL;
++
++    if (self->question || !line)
++        return;
++    if (kind == QUESTION_IDENTITY) {
++        heading = g_strdup (_("Show the Identity of Your SIM Card First?"));
++        g_string_append (body, g_str_equal (line->state, "needs-early-identity")
++                                   ? _("The operator’s server wants to see the identity of your SIM card (IMSI) before "
++                                       "it proves that it really belongs to the operator.")
++                                   : _("The operator’s server refused a sign-in without the identity of your SIM card "
++                                       "(IMSI). It may want to see it before it proves that it really belongs to the "
++                                       "operator."));
++        g_string_append_printf (body, "\n\n%s\n\n%s",
++                                _("Someone who controls the Wi-Fi network could read this number and recognise your "
++                                  "SIM card later. It is not your phone number, and it is not enough to make calls."),
++                                _("Without your permission Wi-Fi calling stays unavailable at this operator. "
++                                  "Everything else keeps working."));
++    } else {
++        /* Translators: %s is the name of a SIM card, such as "SIM 2" */
++        heading = g_strdup_printf (_("Turn On Wi-Fi Calling for %s?"), sim->name);
++        if (line->voice != CC_WWAN_WIFI_YES)
++            g_string_append_printf (body, "%s\n\n",
++                                    _("Calls over Wi-Fi do not work on this phone yet. This only tests once whether "
++                                      "the operator accepts the SIM card."));
++        g_string_append_printf (body, "%s\n\n%s\n\n%s",
++                                _("The phone signs in at your operator over the internet with this SIM card. The "
++                                  "operator sees the address of the internet connection and can tell from it roughly "
++                                  "where you are."),
++                                _("The terms and prices of your contract apply. Some operators want you to turn on the "
++                                  "service in your customer account first."),
++                                _("Emergency calls use the mobile network, not Wi-Fi."));
++    }
++    self->question_kind = kind;
++    self->question_modem = g_strdup (sim->modem);
++    self->question_epoch = line->epoch;
++    g_set_weak_pointer (&self->question, ADW_ALERT_DIALOG (adw_alert_dialog_new (heading, body->str)));
++    adw_alert_dialog_add_responses (self->question, "no",
++                                    kind == QUESTION_IDENTITY ? _("Do _Not Show") : _("_Cancel"), "yes",
++                                    kind == QUESTION_IDENTITY ? _("_Show Identity") : _("_Turn On"), NULL);
++    adw_alert_dialog_set_response_appearance (self->question, "yes",
++                                              kind == QUESTION_IDENTITY ? ADW_RESPONSE_DESTRUCTIVE
++                                                                        : ADW_RESPONSE_SUGGESTED);
++    adw_alert_dialog_set_default_response (self->question, "no");
++    adw_alert_dialog_set_close_response (self->question, "no");
++    g_signal_connect_object (self->question, "response", G_CALLBACK (question_response), self, 0);
++    adw_dialog_present (ADW_DIALOG (self->question), GTK_WIDGET (self));
++}
++
++static void
++row_restore (CcWwanWifiCalling *self, AdwSwitchRow *row, gboolean active)
++{
++    self->syncing = TRUE;
++    adw_switch_row_set_active (row, active);
++    self->syncing = FALSE;
++}
++
++static void
++allowed_changed (AdwSwitchRow *row, GParamSpec *pspec, SimRows *sim)
++{
++    CcWwanWifiCalling *self = sim->owner;
++
++    if (self->syncing)
++        return;
++    if (adw_switch_row_get_active (row)) {
++        /* Only the answer turns it on. */
++        row_restore (self, row, FALSE);
++        question_open (sim, QUESTION_TURN_ON);
++    } else
++        change (self, sim->modem, sim->epoch, "Allowed", FALSE);
++}
++
++static void
++abroad_changed (AdwSwitchRow *row, GParamSpec *pspec, SimRows *sim)
++{
++    if (!sim->owner->syncing)
++        change (sim->owner, sim->modem, sim->epoch, "AllowedRoaming", adw_switch_row_get_active (row));
++}
++
++static void
++early_changed (AdwSwitchRow *row, GParamSpec *pspec, SimRows *sim)
++{
++    if (!sim->owner->syncing && !adw_switch_row_get_active (row))
++        change (sim->owner, sim->modem, sim->epoch, "EarlyIdentity", FALSE);
++}
++
++static void
++answer_activated (GtkWidget *row, SimRows *sim)
++{
++    question_open (sim, QUESTION_IDENTITY);
++}
++
++/* The same choice again is a new attempt for the service. */
++static void
++again_activated (GtkWidget *row, SimRows *sim)
++{
++    change (sim->owner, sim->modem, sim->epoch, "Allowed", TRUE);
++}
++
++static AdwSwitchRow *
++switch_row_new (SimRows *sim, const char *title, const char *subtitle, GCallback changed)
++{
++    AdwSwitchRow *row = ADW_SWITCH_ROW (adw_switch_row_new ());
++
++    adw_preferences_row_set_title (ADW_PREFERENCES_ROW (row), title);
++    adw_preferences_row_set_use_markup (ADW_PREFERENCES_ROW (row), FALSE);
++    adw_action_row_set_subtitle_lines (ADW_ACTION_ROW (row), 0);
++    if (subtitle)
++        adw_action_row_set_subtitle (ADW_ACTION_ROW (row), subtitle);
++    g_signal_connect (row, "notify::active", changed, sim);
++    adw_preferences_group_add (sim->group, GTK_WIDGET (row));
++    return row;
++}
++
++static GtkWidget *
++button_row_new (SimRows *sim, const char *title, GCallback activated)
++{
++    GtkWidget *row = adw_button_row_new ();
++
++    adw_preferences_row_set_title (ADW_PREFERENCES_ROW (row), title);
++    g_signal_connect (row, "activated", activated, sim);
++    adw_preferences_group_add (sim->group, row);
++    return row;
++}
++
++static int
++sim_compare (gconstpointer a, gconstpointer b)
++{
++    const SimRows *one = *(SimRows *const *) a, *two = *(SimRows *const *) b;
++
++    return (one->slot > two->slot) - (one->slot < two->slot);
++}
++
++static void
++group_to_end (AdwPreferencesPage *page, AdwPreferencesGroup *group)
++{
++    g_autoptr(GtkWidget) kept = g_object_ref (GTK_WIDGET (group));
++
++    adw_preferences_page_remove (page, group);
++    adw_preferences_page_add (page, ADW_PREFERENCES_GROUP (kept));
++}
++
++static SimRows *
++sim_add (CcWwanWifiCalling *self, const CcWwanWifiLine *line)
++{
++    SimRows *sim = g_new0 (SimRows, 1);
++
++    sim->owner = self;
++    sim->modem = g_strdup (line->modem);
++    sim->slot = line->slot;
++    sim->group = ADW_PREFERENCES_GROUP (adw_preferences_group_new ());
++    sim->allowed = switch_row_new (sim, _("Wi-Fi Calling"), NULL, G_CALLBACK (allowed_changed));
++    sim->answer = button_row_new (sim, _("Answer the Operator…"), G_CALLBACK (answer_activated));
++    sim->again = button_row_new (sim, _("Try Again"), G_CALLBACK (again_activated));
++    sim->early = switch_row_new (sim, _("Show SIM Identity First"),
++                                 _("Turn off to keep the identity of the SIM card (IMSI) until the operator’s server "
++                                   "has proved who it is."),
++                                 G_CALLBACK (early_changed));
++    sim->abroad = switch_row_new (sim, _("Also While Roaming"), NULL, G_CALLBACK (abroad_changed));
++    g_ptr_array_add (self->sims, sim);
++    adw_preferences_page_add (self->page, sim->group);
++    g_ptr_array_sort (self->sims, sim_compare);
++    /* By slot, also when a card has come back, and the explanation below. */
++    for (guint i = 0; i < self->sims->len; i++)
++        group_to_end (self->page, ((SimRows *) g_ptr_array_index (self->sims, i))->group);
++    group_to_end (self->page, self->help);
++    return sim;
++}
++
++static void
++help_add (CcWwanWifiCalling *self, const char *title, const char *text)
++{
++    GtkWidget *row = adw_action_row_new ();
++
++    adw_preferences_row_set_title (ADW_PREFERENCES_ROW (row), title);
++    adw_action_row_set_subtitle (ADW_ACTION_ROW (row), text);
++    adw_action_row_set_subtitle_lines (ADW_ACTION_ROW (row), 0);
++    adw_preferences_group_add (self->help, row);
++}
++
++static void
++cc_wwan_wifi_calling_dispose (GObject *object)
++{
++    CcWwanWifiCalling *self = CC_WWAN_WIFI_CALLING (object);
++
++    g_clear_pointer (&self->watch, cc_wwan_wifi_watch_free);
++    question_close (self);
++    g_clear_weak_pointer (&self->names);
++    G_OBJECT_CLASS (cc_wwan_wifi_calling_parent_class)->dispose (object);
++}
++
++static void
++cc_wwan_wifi_calling_finalize (GObject *object)
++{
++    CcWwanWifiCalling *self = CC_WWAN_WIFI_CALLING (object);
++
++    g_clear_pointer (&self->sims, g_ptr_array_unref);
++    g_clear_object (&self->help);
++    G_OBJECT_CLASS (cc_wwan_wifi_calling_parent_class)->finalize (object);
++}
++
++static void
++cc_wwan_wifi_calling_class_init (CcWwanWifiCallingClass *klass)
++{
++    G_OBJECT_CLASS (klass)->dispose = cc_wwan_wifi_calling_dispose;
++    G_OBJECT_CLASS (klass)->finalize = cc_wwan_wifi_calling_finalize;
++}
++
++static void
++cc_wwan_wifi_calling_init (CcWwanWifiCalling *self)
++{
++    GtkWidget *toolbar = adw_toolbar_view_new ();
++
++    self->sims = g_ptr_array_new_with_free_func (sim_rows_free);
++    adw_dialog_set_title (ADW_DIALOG (self), _("Wi-Fi Calling"));
++    adw_dialog_set_content_width (ADW_DIALOG (self), 440);
++    adw_dialog_set_content_height (ADW_DIALOG (self), 640);
++    adw_dialog_set_child (ADW_DIALOG (self), toolbar);
++    adw_toolbar_view_add_top_bar (ADW_TOOLBAR_VIEW (toolbar), adw_header_bar_new ());
++    self->banner = ADW_BANNER (adw_banner_new (""));
++    adw_toolbar_view_add_top_bar (ADW_TOOLBAR_VIEW (toolbar), GTK_WIDGET (self->banner));
++
++    self->stack = GTK_STACK (gtk_stack_new ());
++    adw_toolbar_view_set_content (ADW_TOOLBAR_VIEW (toolbar), GTK_WIDGET (self->stack));
++    gtk_stack_add_named (self->stack, adw_spinner_new (), "asking");
++    self->empty = ADW_STATUS_PAGE (adw_status_page_new ());
++    adw_status_page_set_icon_name (self->empty, "network-wireless-offline-symbolic");
++    gtk_stack_add_named (self->stack, GTK_WIDGET (self->empty), "empty");
++    self->page = ADW_PREFERENCES_PAGE (adw_preferences_page_new ());
++    gtk_stack_add_named (self->stack, GTK_WIDGET (self->page), "sims");
++
++    self->intro = ADW_PREFERENCES_GROUP (adw_preferences_group_new ());
++    adw_preferences_page_add (self->page, self->intro);
++    self->help = g_object_ref_sink (ADW_PREFERENCES_GROUP (adw_preferences_group_new ()));
++    adw_preferences_group_set_title (self->help, _("Good to Know"));
++    help_add (self, _("Preferred Network"),
++              _("The mobile network. Wi-Fi is used only while a SIM card cannot call over 4G. "
++                "This phone has no “Wi-Fi only” mode."));
++    help_add (self, _("Emergency Calls"), _("Always over the mobile network, never over Wi-Fi."));
++    help_add (self, _("If the Operator Refuses"),
++              _("Ask the operator whether your contract includes Wi-Fi calling, and turn it on in the customer "
++                "account. Then choose “Try Again”."));
++    adw_preferences_page_add (self->page, self->help);
++}
++
++/**
++ * cc_wwan_wifi_calling_new:
++ * @names: the object which @label asks for the name of a SIM; not kept alive
++ */
++AdwDialog *
++cc_wwan_wifi_calling_new (GDBusConnection *bus, GObject *names, CcWwanWifiLabel label)
++{
++    CcWwanWifiCalling *self = g_object_new (CC_TYPE_WWAN_WIFI_CALLING, NULL);
++
++    g_set_weak_pointer (&self->names, names);
++    self->label = label;
++    self->watch = cc_wwan_wifi_watch_new (bus, page_show, self);
++    if (!self->watch)
++        page_empty (self, CC_WWAN_WIFI_SILENT);
++    return ADW_DIALOG (self);
++}
+--- /dev/null
++++ b/panels/wwan/cc-wwan-wifi-calling.h
+@@ -0,0 +1,16 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#pragma once
++
++#include <adwaita.h>
++
++G_BEGIN_DECLS
++
++#define CC_TYPE_WWAN_WIFI_CALLING (cc_wwan_wifi_calling_get_type ())
++G_DECLARE_FINAL_TYPE (CcWwanWifiCalling, cc_wwan_wifi_calling, CC, WWAN_WIFI_CALLING, AdwDialog)
++
++/* The name of the SIM behind a modem path, or NULL. */
++typedef char *(*CcWwanWifiLabel) (GObject *names, const char *modem);
++
++AdwDialog *cc_wwan_wifi_calling_new (GDBusConnection *bus, GObject *names, CcWwanWifiLabel label);
++
++G_END_DECLS
+--- /dev/null
++++ b/panels/wwan/cc-wwan-wifi-entry.c
+@@ -0,0 +1,142 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * The way to Wi-Fi calling from the page of one SIM: an entry with the state
++ * of this card, and a suggestion to set it up. The suggestion needs a phone
++ * which can call over Wi-Fi, and comes only for the SIM chosen for calls. */
++
++#include <config.h>
++
++#include "a22x-line-style.h"
++#include "cc-wwan-wifi-entry.h"
++#include "cc-wwan-wifi-watch.h"
++#include "mobile-line-authority.h"
++
++struct _CcWwanWifiEntry {
++    GDBusProxy *modem;
++    GtkWidget *row;
++    GtkWidget *hint;
++    CcWwanWifiWatch *watch;
++    LineAuthority *authority;
++    GSettings *settings;
++    gulong settings_id;
++    void (*changed) (gpointer data);
++    gpointer data;
++    gboolean carries;
++};
++
++/* A file and no setting: it is about this page, not about the phone. */
++static char *
++hint_file (void)
++{
++    return g_build_filename (g_get_user_state_dir (), "gnome-control-center", "wifi-calling-hint-done", NULL);
++}
++
++static gboolean
++hint_wanted (CcWwanWifiEntry *self, const CcWwanWifiLine *line)
++{
++    g_autofree char *file = hint_file ();
++    g_autofree char *chosen = NULL;
++    g_autofree char *key = NULL;
++
++    if (line->voice != CC_WWAN_WIFI_YES || line->allowed != CC_WWAN_WIFI_NO || !cc_wwan_wifi_known (line) ||
++        line->can_change != CC_WWAN_WIFI_YES || !self->settings)
++        return FALSE;
++    key = line_authority_key (self->authority, self->modem, LINE_VOICE);
++    chosen = g_settings_get_string (self->settings, LINE_DEFAULT_VOICE);
++    return key && g_str_equal (key, chosen) && !g_file_test (file, G_FILE_TEST_EXISTS);
++}
++
++static void
++entry_show (gpointer data)
++{
++    CcWwanWifiEntry *self = data;
++    const CcWwanWifiLine *line = cc_wwan_wifi_lines_find (cc_wwan_wifi_watch_lines (self->watch),
++                                                          g_dbus_proxy_get_object_path (self->modem));
++    gboolean carries;
++
++    gtk_widget_set_visible (self->row, !!line);
++    g_object_set (self->row, "secondary-label", line ? cc_wwan_wifi_short_text (line) : "", NULL);
++    gtk_widget_set_visible (self->hint, line && hint_wanted (self, line));
++    carries = line && line->registered == CC_WWAN_WIFI_YES && line->voice == CC_WWAN_WIFI_YES;
++    if (self->carries != carries) {
++        self->carries = carries;
++        self->changed (self->data);
++    }
++}
++
++/* The calls of this SIM go over Wi-Fi now, whatever its mobile network does. */
++gboolean
++cc_wwan_wifi_entry_carries_calls (CcWwanWifiEntry *self)
++{
++    return self && self->carries;
++}
++
++static void
++entry_authority (GObject *row)
++{
++    CcWwanWifiEntry *self = g_object_get_data (row, "wifi-entry");
++
++    if (self)
++        entry_show (self);
++}
++
++/**
++ * cc_wwan_wifi_entry_new:
++ * @modem: the proxy of org.freedesktop.ModemManager1.Modem of one line
++ * @row: a CcListRow, visible while the service reports this line
++ * @hint: the suggestion
++ */
++CcWwanWifiEntry *
++cc_wwan_wifi_entry_new (GDBusProxy *modem, GtkWidget *row, GtkWidget *hint, void (*changed) (gpointer data),
++                        gpointer data)
++{
++    CcWwanWifiEntry *self;
++
++    if (!modem)
++        return NULL;
++    self = g_new0 (CcWwanWifiEntry, 1);
++    self->modem = g_object_ref (modem);
++    self->row = row;
++    self->hint = hint;
++    self->changed = changed;
++    self->data = data;
++    g_object_set_data (G_OBJECT (row), "wifi-entry", self);
++    self->settings = a22x_line_styles ();
++    if (self->settings && !line_defaults_supported (self->settings))
++        g_clear_object (&self->settings);
++    if (self->settings)
++        self->settings_id = g_signal_connect_swapped (self->settings, "changed::" LINE_DEFAULT_VOICE,
++                                                      G_CALLBACK (entry_show), self);
++    self->authority = line_authority_new (G_OBJECT (row), modem, entry_authority);
++    self->watch = cc_wwan_wifi_watch_new (g_dbus_proxy_get_connection (modem), entry_show, self);
++    return self;
++}
++
++/* The suggestion does not come back, whether or not the user followed it. */
++void
++cc_wwan_wifi_entry_dismiss (CcWwanWifiEntry *self)
++{
++    g_autofree char *file = hint_file ();
++    g_autofree char *dir = g_path_get_dirname (file);
++
++    if (!self)
++        return;
++    g_mkdir_with_parents (dir, 0700);
++    if (!g_file_set_contents (file, "", 0, NULL))
++        g_debug ("The suggestion for Wi-Fi calling can come back");
++    gtk_widget_set_visible (self->hint, FALSE);
++}
++
++void
++cc_wwan_wifi_entry_free (CcWwanWifiEntry *self)
++{
++    if (!self)
++        return;
++    g_object_set_data (G_OBJECT (self->row), "wifi-entry", NULL);
++    if (self->settings_id)
++        g_signal_handler_disconnect (self->settings, self->settings_id);
++    g_clear_object (&self->settings);
++    g_clear_pointer (&self->authority, line_authority_free);
++    cc_wwan_wifi_watch_free (self->watch);
++    g_object_unref (self->modem);
++    g_free (self);
++}
+--- /dev/null
++++ b/panels/wwan/cc-wwan-wifi-entry.h
+@@ -0,0 +1,13 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#pragma once
++
++#include <gtk/gtk.h>
++
++typedef struct _CcWwanWifiEntry CcWwanWifiEntry;
++
++/* @changed: called when cc_wwan_wifi_entry_carries_calls() may be different */
++CcWwanWifiEntry *cc_wwan_wifi_entry_new (GDBusProxy *modem, GtkWidget *row, GtkWidget *hint,
++                                         void (*changed) (gpointer data), gpointer data);
++gboolean cc_wwan_wifi_entry_carries_calls (CcWwanWifiEntry *entry);
++void cc_wwan_wifi_entry_dismiss (CcWwanWifiEntry *entry);
++void cc_wwan_wifi_entry_free (CcWwanWifiEntry *entry);
+--- /dev/null
++++ b/panels/wwan/cc-wwan-wifi-lines.h
+@@ -0,0 +1,287 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * Wi-Fi calling of each SIM as GetWifiCalling of org.a22x.ModemAuthority1
++ * reports it, and the sentences for it. A missing key is unknown: nothing is
++ * promised which the service has not said. No widget and no bus here. */
++#pragma once
++
++#include <gio/gio.h>
++#include <glib/gi18n.h>
++#include <string.h>
++
++/* Set only while the key is there. */
++typedef enum {
++    CC_WWAN_WIFI_UNKNOWN = -1,
++    CC_WWAN_WIFI_NO,
++    CC_WWAN_WIFI_YES,
++} CcWwanWifiFlag;
++
++typedef struct {
++    char *modem;
++    guint slot;
++    guint64 epoch; /* the card, never the slot */
++    CcWwanWifiFlag allowed;
++    CcWwanWifiFlag early;
++    CcWwanWifiFlag abroad; /* also while roaming, by the choice of the user */
++    CcWwanWifiFlag roaming;
++    CcWwanWifiFlag voice; /* calls can go over Wi-Fi at all */
++    CcWwanWifiFlag registered;
++    CcWwanWifiFlag call;
++    CcWwanWifiFlag can_change;
++    char *state;
++    char *proof;
++} CcWwanWifiLine;
++
++static inline void
++cc_wwan_wifi_line_free (CcWwanWifiLine *line)
++{
++    if (!line)
++        return;
++    g_free (line->modem);
++    g_free (line->state);
++    g_free (line->proof);
++    g_free (line);
++}
++
++G_DEFINE_AUTOPTR_CLEANUP_FUNC (CcWwanWifiLine, cc_wwan_wifi_line_free)
++
++static inline CcWwanWifiFlag
++cc_wwan_wifi_flag (GVariant *fields, const char *key)
++{
++    gboolean value;
++
++    return g_variant_lookup (fields, key, "b", &value) ? value ? CC_WWAN_WIFI_YES : CC_WWAN_WIFI_NO
++                                                       : CC_WWAN_WIFI_UNKNOWN;
++}
++
++static inline int
++cc_wwan_wifi_compare (gconstpointer a, gconstpointer b)
++{
++    const CcWwanWifiLine *one = *(CcWwanWifiLine *const *) a, *two = *(CcWwanWifiLine *const *) b;
++
++    return (one->slot > two->slot) - (one->slot < two->slot);
++}
++
++/* The lines by slot, or NULL when the reply has another shape. A row without
++ * a card or a choice cannot be shown and is left out. */
++static inline GPtrArray *
++cc_wwan_wifi_lines_parse (GVariant *reply)
++{
++    g_autoptr(GPtrArray) lines = NULL;
++    g_autoptr(GVariantIter) rows = NULL;
++    GVariant *fields;
++    const char *modem;
++    guint version;
++
++    if (!reply || !g_variant_is_of_type (reply, G_VARIANT_TYPE ("(ua{oa{sv}})")))
++        return NULL;
++    g_variant_get (reply, "(ua{oa{sv}})", &version, &rows);
++    if (version != 1)
++        return NULL;
++    lines = g_ptr_array_new_with_free_func ((GDestroyNotify) cc_wwan_wifi_line_free);
++    while (g_variant_iter_loop (rows, "{&o@a{sv}}", &modem, &fields)) {
++        g_autoptr(CcWwanWifiLine) line = g_new0 (CcWwanWifiLine, 1);
++
++        line->modem = g_strdup (modem);
++        g_variant_lookup (fields, "Number", "u", &line->slot);
++        g_variant_lookup (fields, "Epoch", "t", &line->epoch);
++        g_variant_lookup (fields, "State", "s", &line->state);
++        g_variant_lookup (fields, "Proof", "s", &line->proof);
++        line->allowed = cc_wwan_wifi_flag (fields, "Allowed");
++        line->early = cc_wwan_wifi_flag (fields, "EarlyIdentity");
++        line->abroad = cc_wwan_wifi_flag (fields, "AllowedRoaming");
++        line->roaming = cc_wwan_wifi_flag (fields, "Roaming");
++        line->voice = cc_wwan_wifi_flag (fields, "VoiceAvailable");
++        line->registered = cc_wwan_wifi_flag (fields, "Registered");
++        line->call = cc_wwan_wifi_flag (fields, "CallOverWifi");
++        line->can_change = cc_wwan_wifi_flag (fields, "CanChange");
++        if (line->epoch && line->state && line->allowed != CC_WWAN_WIFI_UNKNOWN)
++            g_ptr_array_add (lines, g_steal_pointer (&line));
++    }
++    g_ptr_array_sort (lines, cc_wwan_wifi_compare);
++    return g_steal_pointer (&lines);
++}
++
++static inline const CcWwanWifiLine *
++cc_wwan_wifi_lines_find (GPtrArray *lines, const char *modem)
++{
++    for (guint i = 0; lines && i < lines->len; i++) {
++        const CcWwanWifiLine *line = g_ptr_array_index (lines, i);
++
++        if (g_str_equal (line->modem, modem))
++            return line;
++    }
++    return NULL;
++}
++
++/* The number behind a word such as "epdg-refused-9000-non-3gpp-…". */
++static inline guint
++cc_wwan_wifi_code (const char *state, const char *word)
++{
++    return g_str_has_prefix (state, word) ? (guint) g_ascii_strtoull (state + strlen (word), NULL, 10) : 0;
++}
++
++/* Does the server want the identity of the card before its own proof? 24 is
++ * what a server answers which does not know an anonymous start. */
++static inline gboolean
++cc_wwan_wifi_asks (const CcWwanWifiLine *line)
++{
++    if (line->allowed != CC_WWAN_WIFI_YES || line->early != CC_WWAN_WIFI_NO)
++        return FALSE;
++    return g_str_equal (line->state, "needs-early-identity") || cc_wwan_wifi_code (line->state, "epdg-refused-") == 24;
++}
++
++/* The operator has said no, and nothing follows before the user asks again. */
++static inline gboolean
++cc_wwan_wifi_refused (const CcWwanWifiLine *line)
++{
++    return line->allowed == CC_WWAN_WIFI_YES && line->registered != CC_WWAN_WIFI_YES &&
++           (g_str_has_prefix (line->state, "epdg-refused-") || g_str_has_prefix (line->state, "sip-refused-"));
++}
++
++static inline gboolean
++cc_wwan_wifi_known (const CcWwanWifiLine *line)
++{
++    return !g_str_equal (line->state, "unknown");
++}
++
++/* The line has reached an end which only the user can change. */
++static inline gboolean
++cc_wwan_wifi_ended (const CcWwanWifiLine *line)
++{
++    static const char *const going[] = { "off",     "unknown",    "no-wifi",   "cellular", "needs-early-identity",
++                                         "looking", "connecting", "connected", "roaming",  "registered", NULL };
++
++    return line->allowed == CC_WWAN_WIFI_YES && line->registered != CC_WWAN_WIFI_YES &&
++           !g_strv_contains (going, line->state);
++}
++
++/* The error of IKEv2, RFC 7296 and TS 24.302 8.1.2.2, in plain words. */
++static inline const char *
++cc_wwan_wifi_refusal (guint code)
++{
++    switch (code) {
++    case 14:
++        return N_("The phone and the operator’s server have no common encryption");
++    case 24:
++        return N_("The operator’s server did not accept the sign-in of this SIM card");
++    case 10500:
++        /* An operator which offers nothing can answer like this for ever. */
++        return N_("The operator’s network refused the connection without a closer reason. "
++                  "Wi-Fi calling may not be turned on for this SIM card, or the network has a fault");
++    case 36:
++    case 43:
++        return N_("The operator’s network has a fault. Try again later");
++    case 8192:
++        return N_("The operator refused the connection for calls");
++    case 8193:
++        return N_("This SIM card already has too many connections. Try again later");
++    case 9000:
++        return N_("The operator does not allow Wi-Fi calling for this SIM card. "
++                  "It may have to be turned on in your customer account");
++    case 9001:
++        return N_("The operator does not know this SIM card for Wi-Fi calling");
++    case 9002:
++        return N_("The contract of this SIM card does not include Wi-Fi calling");
++    case 9003:
++        return N_("The operator refused Wi-Fi calling for this SIM card");
++    case 9006:
++    case 11005:
++        return N_("The operator does not accept this phone for Wi-Fi calling");
++    case 11001:
++        return N_("The operator does not allow access over Wi-Fi");
++    case 11011:
++        return N_("The operator does not allow Wi-Fi calling from this network or country");
++    default:
++        return N_("The operator refused the connection");
++    }
++}
++
++static inline char *
++cc_wwan_wifi_with_code (const char *text, guint code)
++{
++    /* Translators: a reason, then the number which the operator's server gave for it */
++    return g_strdup_printf (_("%s (code %u). The phone does not try again by itself."), _(text), code);
++}
++
++/* A word of a newer service gets the general sentence, never its raw name. */
++static inline char *
++cc_wwan_wifi_state_text (const CcWwanWifiLine *line)
++{
++    static const struct {
++        const char *word;
++        const char *text;
++    } texts[] = {
++        { "off", N_("Off") },
++        { "unknown", N_("The SIM card is not read yet.") },
++        { "resting", N_("Allowed, but not tried since the phone started.") },
++        { "no-wifi", N_("Waiting for Wi-Fi with internet access.") },
++        { "cellular", N_("Waiting. This SIM uses the mobile network now.") },
++        { "roaming", N_("Not used while this SIM is roaming.") },
++        { "needs-early-identity", N_("The operator’s server asks for the identity of your SIM card first.") },
++        { "looking", N_("Connecting to the operator…") },
++        { "connecting", N_("Connecting to the operator…") },
++        { "connected", N_("Signing in at the operator…") },
++        { "dns-noname", N_("The operator’s server was not found. The operator may not offer Wi-Fi calling.") },
++        { "no-anchors", N_("The phone has no certificates to check the operator’s server.") },
++        { "certificate-early", N_("The certificate of the operator’s server is not valid yet. "
++                                  "Check the date and time of the phone.") },
++        { "certificate-expired", N_("The certificate of the operator’s server has expired. "
++                                    "Check the date and time of the phone.") },
++        { "epdg-silent", N_("The operator’s server does not answer. This Wi-Fi network may block it.") },
++        { "epdg-network", N_("The Wi-Fi connection was interrupted.") },
++        { "epdg-released", N_("The operator’s server ended the connection.") },
++        { "epdg-agreement", N_("The phone and the operator’s server have no common encryption.") },
++        { "epdg-subscriber", N_("The operator did not accept this SIM card for Wi-Fi calling.") },
++        { "epdg-untrusted", N_("The operator’s server could not prove who it is, so the phone stopped.") },
++        { "registered", N_("Signed in over Wi-Fi.") },
++        { "no-sound", N_("The sound for calls over Wi-Fi is not ready on this phone.") },
++        { "sip-silent", N_("The operator’s call service does not answer over Wi-Fi.") },
++        { "sip-unprepared", N_("The SIM card did not answer.") },
++    };
++    guint code;
++
++    if (line->call == CC_WWAN_WIFI_YES)
++        return g_strdup (_("A call goes over Wi-Fi now."));
++    if (line->registered == CC_WWAN_WIFI_YES)
++        return g_strdup (line->voice == CC_WWAN_WIFI_YES
++                             ? _("Calls go over Wi-Fi now.")
++                             : _("Signed in over Wi-Fi. Calls still use the mobile network."));
++    if (g_str_equal (line->state, "proven"))
++        return g_strdup (line->voice == CC_WWAN_WIFI_YES
++                             ? _("The operator accepts Wi-Fi calling for this SIM card.")
++                             : _("Test passed: the operator accepts Wi-Fi calling for this SIM card. "
++                                 "Calls still use the mobile network."));
++    code = cc_wwan_wifi_code (line->state, "epdg-refused-");
++    if (code)
++        return cc_wwan_wifi_with_code (cc_wwan_wifi_refusal (code), code);
++    code = cc_wwan_wifi_code (line->state, "sip-refused-");
++    if (code)
++        return cc_wwan_wifi_with_code (N_("The operator’s call service refused this SIM card over Wi-Fi"), code);
++    if (g_str_has_prefix (line->state, "epdg-needs-group-"))
++        return g_strdup (_("The phone and the operator’s server have no common encryption."));
++    for (guint i = 0; i < G_N_ELEMENTS (texts); i++)
++        if (g_str_equal (line->state, texts[i].word))
++            return g_strdup (_(texts[i].text));
++    if (g_str_has_prefix (line->state, "dns-"))
++        return g_strdup (_("The operator’s server was not found through this Wi-Fi network."));
++    if (g_str_has_prefix (line->state, "certificate-"))
++        return g_strdup (_("The operator’s server could not prove who it is, so the phone stopped."));
++    return g_strdup (_("The connection to the operator did not succeed."));
++}
++
++/* One or two words for the entry of a SIM page. */
++static inline const char *
++cc_wwan_wifi_short_text (const CcWwanWifiLine *line)
++{
++    if (!cc_wwan_wifi_known (line))
++        return C_ ("Wi-Fi calling", "Unknown");
++    if (line->allowed != CC_WWAN_WIFI_YES)
++        return C_ ("Wi-Fi calling", "Off");
++    if (cc_wwan_wifi_asks (line))
++        return C_ ("Wi-Fi calling", "Needs Answer");
++    if (cc_wwan_wifi_refused (line))
++        return C_ ("Wi-Fi calling", "Refused");
++    if (line->voice != CC_WWAN_WIFI_YES)
++        return C_ ("Wi-Fi calling", "Test Only");
++    return C_ ("Wi-Fi calling", "On");
++}
+--- /dev/null
++++ b/panels/wwan/cc-wwan-wifi-watch.c
+@@ -0,0 +1,237 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * Follow and change Wi-Fi calling at the current owner of ModemManager's
++ * name. A signal only asks for a new read. Replies of a former owner are
++ * dropped, and nothing here starts a service. */
++
++#include <config.h>
++
++#include "cc-wwan-wifi-watch.h"
++
++#define WIFI_NAME "org.freedesktop.ModemManager1"
++#define WIFI_ROOT "/org/freedesktop/ModemManager1"
++#define WIFI_IFACE "org.a22x.ModemAuthority1"
++#define WIFI_TIMEOUT_MS 2500
++/* No signal tells that a silent service can answer again. */
++#define WIFI_RETRY_S 5
++
++struct _CcWwanWifiWatch {
++    GDBusConnection *bus;
++    char *owner;
++    CcWwanWifiFunc changed;
++    gpointer data;
++    CcWwanWifiAnswer answer;
++    GPtrArray *lines;
++    GCancellable *cancel;
++    guint name_id, signal_id, retry_id;
++    gboolean reading, again;
++};
++
++typedef struct {
++    CcWwanWifiWatch *watch;
++    CcWwanWifiDone done;
++    gpointer data;
++} WifiSet;
++
++static void wifi_read (CcWwanWifiWatch *self);
++
++static gboolean
++wifi_retry (gpointer data)
++{
++    CcWwanWifiWatch *self = data;
++
++    self->retry_id = 0;
++    wifi_read (self);
++    return G_SOURCE_REMOVE;
++}
++
++static void
++wifi_show (CcWwanWifiWatch *self, CcWwanWifiAnswer answer, GPtrArray *lines)
++{
++    g_clear_pointer (&self->lines, g_ptr_array_unref);
++    self->lines = lines;
++    self->answer = answer;
++    g_clear_handle_id (&self->retry_id, g_source_remove);
++    if (answer == CC_WWAN_WIFI_SILENT && self->owner)
++        self->retry_id = g_timeout_add_seconds (WIFI_RETRY_S, wifi_retry, self);
++    self->changed (self->data);
++}
++
++static void
++wifi_reply (GObject *object, GAsyncResult *result, gpointer data)
++{
++    g_autoptr(GError) error = NULL;
++    g_autoptr(GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (object), result, &error);
++    CcWwanWifiWatch *self = data;
++    GPtrArray *lines;
++
++    /* A freed watch or a replaced owner has cancelled the call. */
++    if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
++        return;
++    self->reading = FALSE;
++    if (self->again) {
++        self->again = FALSE;
++        wifi_read (self);
++        return;
++    }
++    lines = cc_wwan_wifi_lines_parse (reply);
++    if (lines)
++        wifi_show (self, CC_WWAN_WIFI_READY, lines);
++    else
++        wifi_show (self,
++                   g_error_matches (error, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_METHOD) ||
++                           g_error_matches (error, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_INTERFACE)
++                       ? CC_WWAN_WIFI_MISSING
++                       : CC_WWAN_WIFI_SILENT,
++                   NULL);
++}
++
++static void
++wifi_read (CcWwanWifiWatch *self)
++{
++    if (!self->owner)
++        return;
++    if (self->reading) {
++        self->again = TRUE;
++        return;
++    }
++    self->reading = TRUE;
++    g_dbus_connection_call (self->bus, self->owner, WIFI_ROOT, WIFI_IFACE, "GetWifiCalling", NULL,
++                            G_VARIANT_TYPE ("(ua{oa{sv}})"), G_DBUS_CALL_FLAGS_NO_AUTO_START, WIFI_TIMEOUT_MS,
++                            self->cancel, wifi_reply, self);
++}
++
++static void
++wifi_signal (GDBusConnection *bus, const char *sender, const char *path, const char *iface, const char *name,
++             GVariant *args, gpointer data)
++{
++    wifi_read (data);
++}
++
++static void
++wifi_stop (CcWwanWifiWatch *self)
++{
++    g_cancellable_cancel (self->cancel);
++    g_clear_object (&self->cancel);
++    if (self->signal_id)
++        g_dbus_connection_signal_unsubscribe (self->bus, self->signal_id);
++    self->signal_id = 0;
++    g_clear_handle_id (&self->retry_id, g_source_remove);
++    self->reading = self->again = FALSE;
++    g_clear_pointer (&self->owner, g_free);
++}
++
++static void
++wifi_appeared (GDBusConnection *bus, const char *name, const char *owner, gpointer data)
++{
++    CcWwanWifiWatch *self = data;
++
++    wifi_stop (self);
++    self->cancel = g_cancellable_new ();
++    self->owner = g_strdup (owner);
++    self->signal_id = g_dbus_connection_signal_subscribe (bus, owner, WIFI_IFACE, "WifiCallingChanged", WIFI_ROOT,
++                                                          NULL, G_DBUS_SIGNAL_FLAGS_NONE, wifi_signal, self, NULL);
++    wifi_read (self);
++}
++
++static void
++wifi_vanished (GDBusConnection *bus, const char *name, gpointer data)
++{
++    CcWwanWifiWatch *self = data;
++
++    wifi_stop (self);
++    wifi_show (self, CC_WWAN_WIFI_SILENT, NULL);
++}
++
++CcWwanWifiWatch *
++cc_wwan_wifi_watch_new (GDBusConnection *bus, CcWwanWifiFunc changed, gpointer data)
++{
++    CcWwanWifiWatch *self;
++
++    if (!bus)
++        return NULL;
++    self = g_new0 (CcWwanWifiWatch, 1);
++    self->bus = g_object_ref (bus);
++    self->changed = changed;
++    self->data = data;
++    self->name_id = g_bus_watch_name_on_connection (bus, WIFI_NAME, G_BUS_NAME_WATCHER_FLAGS_NONE, wifi_appeared,
++                                                    wifi_vanished, self, NULL);
++    return self;
++}
++
++void
++cc_wwan_wifi_watch_free (CcWwanWifiWatch *self)
++{
++    if (!self)
++        return;
++    g_bus_unwatch_name (self->name_id);
++    wifi_stop (self);
++    g_clear_pointer (&self->lines, g_ptr_array_unref);
++    g_object_unref (self->bus);
++    g_free (self);
++}
++
++CcWwanWifiAnswer
++cc_wwan_wifi_watch_answer (CcWwanWifiWatch *self)
++{
++    return self ? self->answer : CC_WWAN_WIFI_SILENT;
++}
++
++GPtrArray *
++cc_wwan_wifi_watch_lines (CcWwanWifiWatch *self)
++{
++    return self ? self->lines : NULL;
++}
++
++static void
++wifi_set_reply (GObject *object, GAsyncResult *result, gpointer data)
++{
++    g_autofree WifiSet *set = data;
++    g_autoptr(GError) error = NULL;
++    g_autoptr(GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (object), result, &error);
++    g_autofree char *name = NULL;
++    const char *trouble = NULL;
++
++    if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
++        return;
++    if (error) {
++        name = g_dbus_error_get_remote_error (error);
++        if (name && g_str_has_suffix (name, ".CallActive"))
++            trouble = _("Not possible during a call.");
++        else if (name && g_str_has_suffix (name, ".WrongState"))
++            trouble = _("Nothing was changed. The SIM card was replaced or is not ready.");
++        else
++            trouble = _("Nothing was changed. The mobile service did not accept it.");
++    }
++    set->done (trouble, set->data);
++    /* The switch follows the saved choice, also after a refusal. */
++    wifi_read (set->watch);
++}
++
++/**
++ * cc_wwan_wifi_watch_set:
++ * @epoch: the card for which the user has decided
++ *
++ * Another card in the same slot has another epoch, and the service refuses.
++ * @done is not called after the watch has lost this owner of the service.
++ */
++void
++cc_wwan_wifi_watch_set (CcWwanWifiWatch *self, const char *modem, guint64 epoch, const char *key, gboolean value,
++                        CcWwanWifiDone done, gpointer data)
++{
++    GVariantDict wish;
++    WifiSet *set;
++
++    if (!self->owner) {
++        done (_("Nothing was changed. The mobile service did not accept it."), data);
++        return;
++    }
++    g_variant_dict_init (&wish, NULL);
++    g_variant_dict_insert (&wish, key, "b", value);
++    set = g_new0 (WifiSet, 1);
++    set->watch = self;
++    set->done = done;
++    set->data = data;
++    g_dbus_connection_call (self->bus, self->owner, WIFI_ROOT, WIFI_IFACE, "SetWifiCalling",
++                            g_variant_new ("(ot@a{sv})", modem, epoch, g_variant_dict_end (&wish)), NULL,
++                            G_DBUS_CALL_FLAGS_NO_AUTO_START, WIFI_TIMEOUT_MS, self->cancel, wifi_set_reply, set);
++}
+--- /dev/null
++++ b/panels/wwan/cc-wwan-wifi-watch.h
+@@ -0,0 +1,25 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#pragma once
++
++#include "cc-wwan-wifi-lines.h"
++
++typedef struct _CcWwanWifiWatch CcWwanWifiWatch;
++
++typedef enum {
++    CC_WWAN_WIFI_ASKING,  /* no answer yet */
++    CC_WWAN_WIFI_READY,
++    CC_WWAN_WIFI_MISSING, /* this service has no Wi-Fi calling */
++    CC_WWAN_WIFI_SILENT,  /* no service, or no usable answer */
++} CcWwanWifiAnswer;
++
++/* Called for each new answer, always from the main loop. */
++typedef void (*CcWwanWifiFunc) (gpointer data);
++/* @trouble is a sentence for the user, or NULL when the service took it. */
++typedef void (*CcWwanWifiDone) (const char *trouble, gpointer data);
++
++CcWwanWifiWatch *cc_wwan_wifi_watch_new (GDBusConnection *bus, CcWwanWifiFunc changed, gpointer data);
++void cc_wwan_wifi_watch_free (CcWwanWifiWatch *watch);
++CcWwanWifiAnswer cc_wwan_wifi_watch_answer (CcWwanWifiWatch *watch);
++GPtrArray *cc_wwan_wifi_watch_lines (CcWwanWifiWatch *watch);
++void cc_wwan_wifi_watch_set (CcWwanWifiWatch *watch, const char *modem, guint64 epoch, const char *key, gboolean value,
++                             CcWwanWifiDone done, gpointer data);
+--- a/panels/wwan/meson.build
++++ b/panels/wwan/meson.build
+@@ -39,6 +39,9 @@
+   'cc-wwan-data.c',
+   'cc-wwan-incoming-rules.c',
+   'cc-wwan-voicemail.c',
++  'cc-wwan-wifi-calling.c',
++  'cc-wwan-wifi-entry.c',
++  'cc-wwan-wifi-watch.c',
+   'cc-wwan-device-page.c',
+   'cc-wwan-line-services.c',
+   'cc-wwan-mode-dialog.c',
+--- a/po/de.po
++++ b/po/de.po
+@@ -13308,3 +13308,406 @@
+ #: panels/wwan/cc-wwan-line-state-text.h
+ msgid "VoLTE switches off after the call."
+ msgstr "VoLTE wird nach dem Anruf ausgeschaltet."
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "Its server has no certificate and proved itself only through the SIM card."
++msgstr "Sein Server hat kein Zertifikat und hat sich nur über die SIM-Karte ausgewiesen."
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "Can be changed after the call."
++msgstr "Änderung nach dem Anruf möglich."
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "This SIM is roaming now. The operator may charge calls as roaming."
++msgstr "Diese SIM ist gerade im Roaming. Der Anbieter kann Anrufe wie im Roaming berechnen."
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "This SIM is roaming now, so it does not use Wi-Fi calling."
++msgstr "Diese SIM ist gerade im Roaming und nutzt deshalb keine WLAN-Anrufe."
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "Without a mobile network the phone cannot tell that it is abroad."
++msgstr "Ohne Mobilfunknetz erkennt das Telefon nicht, dass es im Ausland ist."
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "Wi-Fi Calling Not Available"
++msgstr "WLAN-Anrufe nicht verfügbar"
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "The mobile service of this phone does not support calls over Wi-Fi."
++msgstr "Der Mobilfunkdienst dieses Telefons unterstützt keine WLAN-Anrufe."
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "No SIM card is ready. Insert or unlock a SIM card."
++msgstr "Keine SIM-Karte ist bereit. SIM-Karte einlegen oder entsperren."
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "The mobile service does not answer. Your choice is kept."
++msgstr "Der Mobilfunkdienst antwortet nicht. Ihre Auswahl bleibt gespeichert."
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "The SIM card changed. Nothing was changed in its settings."
++msgstr "Die SIM-Karte wurde gewechselt. An ihren Einstellungen wurde nichts geändert."
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "Calls can go over Wi-Fi where the mobile network is weak."
++msgstr "Wo das Mobilfunknetz schwach ist, können Anrufe über WLAN laufen."
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "Calls over Wi-Fi do not work on this phone yet. If you turn this on, the phone only tests once whether the operator accepts the SIM card. Calls and messages stay on the mobile network."
++msgstr "WLAN-Anrufe funktionieren auf diesem Telefon noch nicht. Beim Einschalten prüft das Telefon nur einmal, ob der Anbieter die SIM-Karte akzeptiert. Anrufe und Nachrichten bleiben im Mobilfunknetz."
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "Wi-Fi calling is off for both SIM cards."
++msgstr "WLAN-Anrufe sind für beide SIM-Karten ausgeschaltet."
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "Show the Identity of Your SIM Card First?"
++msgstr "Kennung der SIM-Karte zuerst zeigen?"
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "The operator’s server wants to see the identity of your SIM card (IMSI) before it proves that it really belongs to the operator."
++msgstr "Der Server des Anbieters möchte die Kennung Ihrer SIM-Karte (IMSI) sehen, bevor er nachweist, dass er wirklich zum Anbieter gehört."
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "The operator’s server refused a sign-in without the identity of your SIM card (IMSI). It may want to see it before it proves that it really belongs to the operator."
++msgstr "Der Server des Anbieters hat eine Anmeldung ohne die Kennung Ihrer SIM-Karte (IMSI) abgelehnt. Möglicherweise möchte er sie sehen, bevor er nachweist, dass er wirklich zum Anbieter gehört."
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "Someone who controls the Wi-Fi network could read this number and recognise your SIM card later. It is not your phone number, and it is not enough to make calls."
++msgstr "Wer das WLAN kontrolliert, könnte diese Nummer lesen und Ihre SIM-Karte später wiedererkennen. Es ist nicht Ihre Telefonnummer, und sie reicht nicht zum Telefonieren."
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "Without your permission Wi-Fi calling stays unavailable at this operator. Everything else keeps working."
++msgstr "Ohne Ihre Erlaubnis bleiben WLAN-Anrufe bei diesem Anbieter nicht verfügbar. Alles andere funktioniert weiter."
++
++#. Translators: %s is the name of a SIM card, such as "SIM 2"
++#: panels/wwan/cc-wwan-wifi-calling.c
++#, c-format
++msgid "Turn On Wi-Fi Calling for %s?"
++msgstr "WLAN-Anrufe für %s einschalten?"
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "Calls over Wi-Fi do not work on this phone yet. This only tests once whether the operator accepts the SIM card."
++msgstr "WLAN-Anrufe funktionieren auf diesem Telefon noch nicht. Dies prüft nur einmal, ob der Anbieter die SIM-Karte akzeptiert."
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "The phone signs in at your operator over the internet with this SIM card. The operator sees the address of the internet connection and can tell from it roughly where you are."
++msgstr "Das Telefon meldet sich mit dieser SIM-Karte über das Internet beim Anbieter an. Der Anbieter sieht die Adresse der Internetverbindung und kann daraus ungefähr ableiten, wo Sie sind."
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "The terms and prices of your contract apply. Some operators want you to turn on the service in your customer account first."
++msgstr "Es gelten die Bedingungen und Preise Ihres Vertrags. Bei manchen Anbietern müssen Sie den Dienst zuerst im Kundenkonto einschalten."
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "Emergency calls use the mobile network, not Wi-Fi."
++msgstr "Notrufe laufen über das Mobilfunknetz, nicht über WLAN."
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "Do _Not Show"
++msgstr "_Nicht zeigen"
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "_Show Identity"
++msgstr "Kennung _zeigen"
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "Wi-Fi Calling"
++msgstr "WLAN-Anrufe"
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "Answer the Operator…"
++msgstr "Dem Anbieter antworten …"
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "Try Again"
++msgstr "Erneut versuchen"
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "Show SIM Identity First"
++msgstr "SIM-Kennung zuerst zeigen"
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "Turn off to keep the identity of the SIM card (IMSI) until the operator’s server has proved who it is."
++msgstr "Ausschalten, um die Kennung der SIM-Karte (IMSI) zurückzuhalten, bis sich der Server des Anbieters ausgewiesen hat."
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "Also While Roaming"
++msgstr "Auch im Roaming"
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "Good to Know"
++msgstr "Gut zu wissen"
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "Preferred Network"
++msgstr "Bevorzugtes Netz"
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "The mobile network. Wi-Fi is used only while a SIM card cannot call over 4G. This phone has no “Wi-Fi only” mode."
++msgstr "Das Mobilfunknetz. WLAN wird nur genutzt, solange eine SIM-Karte nicht über 4G telefonieren kann. Einen Modus „Nur WLAN“ hat dieses Telefon nicht."
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "Emergency Calls"
++msgstr "Notrufe"
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "Always over the mobile network, never over Wi-Fi."
++msgstr "Immer über das Mobilfunknetz, nie über WLAN."
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "If the Operator Refuses"
++msgstr "Wenn der Anbieter ablehnt"
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "Ask the operator whether your contract includes Wi-Fi calling, and turn it on in the customer account. Then choose “Try Again”."
++msgstr "Fragen Sie den Anbieter, ob Ihr Vertrag WLAN-Anrufe enthält, und schalten Sie sie im Kundenkonto ein. Wählen Sie dann „Erneut versuchen“."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The phone and the operator’s server have no common encryption"
++msgstr "Das Telefon und der Server des Anbieters haben keine gemeinsame Verschlüsselung"
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The operator’s server did not accept the sign-in of this SIM card"
++msgstr "Der Server des Anbieters hat die Anmeldung dieser SIM-Karte nicht angenommen"
++
++#. An operator which offers nothing can answer like this for ever.
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The operator’s network refused the connection without a closer reason. Wi-Fi calling may not be turned on for this SIM card, or the network has a fault"
++msgstr "Das Netz des Anbieters hat die Verbindung ohne genaueren Grund abgelehnt. Möglicherweise sind WLAN-Anrufe für diese SIM-Karte nicht eingeschaltet, oder das Netz hat eine Störung"
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The operator’s network has a fault. Try again later"
++msgstr "Im Netz des Anbieters liegt eine Störung vor. Versuchen Sie es später erneut"
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The operator refused the connection for calls"
++msgstr "Der Anbieter hat die Verbindung für Anrufe abgelehnt"
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "This SIM card already has too many connections. Try again later"
++msgstr "Diese SIM-Karte hat bereits zu viele Verbindungen. Versuchen Sie es später erneut"
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The operator does not allow Wi-Fi calling for this SIM card. It may have to be turned on in your customer account"
++msgstr "Der Anbieter erlaubt WLAN-Anrufe für diese SIM-Karte nicht. Möglicherweise müssen sie im Kundenkonto eingeschaltet werden"
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The operator does not know this SIM card for Wi-Fi calling"
++msgstr "Der Anbieter kennt diese SIM-Karte für WLAN-Anrufe nicht"
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The contract of this SIM card does not include Wi-Fi calling"
++msgstr "Der Vertrag dieser SIM-Karte enthält keine WLAN-Anrufe"
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The operator refused Wi-Fi calling for this SIM card"
++msgstr "Der Anbieter hat WLAN-Anrufe für diese SIM-Karte abgelehnt"
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The operator does not accept this phone for Wi-Fi calling"
++msgstr "Der Anbieter akzeptiert dieses Telefon nicht für WLAN-Anrufe"
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The operator does not allow access over Wi-Fi"
++msgstr "Der Anbieter erlaubt keinen Zugang über WLAN"
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The operator does not allow Wi-Fi calling from this network or country"
++msgstr "Der Anbieter erlaubt keine WLAN-Anrufe aus diesem Netz oder Land"
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The operator refused the connection"
++msgstr "Der Anbieter hat die Verbindung abgelehnt"
++
++#. Translators: a reason, then the number which the operator's server gave for it
++#: panels/wwan/cc-wwan-wifi-lines.h
++#, c-format
++msgid "%s (code %u). The phone does not try again by itself."
++msgstr "%s (Code %u). Das Telefon versucht es nicht von selbst erneut."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The SIM card is not read yet."
++msgstr "Die SIM-Karte ist noch nicht gelesen."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "Allowed, but not tried since the phone started."
++msgstr "Erlaubt, aber seit dem Start des Telefons nicht versucht."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "Waiting for Wi-Fi with internet access."
++msgstr "Wartet auf WLAN mit Internetzugang."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "Waiting. This SIM uses the mobile network now."
++msgstr "Wartet. Diese SIM nutzt gerade das Mobilfunknetz."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "Not used while this SIM is roaming."
++msgstr "Wird nicht genutzt, solange diese SIM im Roaming ist."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The operator’s server asks for the identity of your SIM card first."
++msgstr "Der Server des Anbieters fragt zuerst nach der Kennung Ihrer SIM-Karte."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "Connecting to the operator…"
++msgstr "Verbindung zum Anbieter wird hergestellt …"
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "Signing in at the operator…"
++msgstr "Anmeldung beim Anbieter …"
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The operator’s server was not found. The operator may not offer Wi-Fi calling."
++msgstr "Der Server des Anbieters wurde nicht gefunden. Möglicherweise bietet der Anbieter keine WLAN-Anrufe an."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The phone has no certificates to check the operator’s server."
++msgstr "Dem Telefon fehlen Zertifikate, um den Server des Anbieters zu prüfen."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The certificate of the operator’s server is not valid yet. Check the date and time of the phone."
++msgstr "Das Zertifikat des Anbieterservers ist noch nicht gültig. Prüfen Sie Datum und Uhrzeit des Telefons."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The certificate of the operator’s server has expired. Check the date and time of the phone."
++msgstr "Das Zertifikat des Anbieterservers ist abgelaufen. Prüfen Sie Datum und Uhrzeit des Telefons."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The operator’s server does not answer. This Wi-Fi network may block it."
++msgstr "Der Server des Anbieters antwortet nicht. Möglicherweise blockiert ihn dieses WLAN."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The Wi-Fi connection was interrupted."
++msgstr "Die WLAN-Verbindung wurde unterbrochen."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The operator’s server ended the connection."
++msgstr "Der Server des Anbieters hat die Verbindung beendet."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The phone and the operator’s server have no common encryption."
++msgstr "Das Telefon und der Server des Anbieters haben keine gemeinsame Verschlüsselung."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The operator did not accept this SIM card for Wi-Fi calling."
++msgstr "Der Anbieter hat diese SIM-Karte nicht für WLAN-Anrufe akzeptiert."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The operator’s server could not prove who it is, so the phone stopped."
++msgstr "Der Server des Anbieters konnte sich nicht ausweisen, deshalb hat das Telefon abgebrochen."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "Signed in over Wi-Fi."
++msgstr "Über WLAN angemeldet."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The sound for calls over Wi-Fi is not ready on this phone."
++msgstr "Der Ton für WLAN-Anrufe ist auf diesem Telefon nicht bereit."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The operator’s call service does not answer over Wi-Fi."
++msgstr "Der Anrufdienst des Anbieters antwortet nicht über WLAN."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The SIM card did not answer."
++msgstr "Die SIM-Karte hat nicht geantwortet."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "A call goes over Wi-Fi now."
++msgstr "Gerade läuft ein Anruf über WLAN."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "Calls go over Wi-Fi now."
++msgstr "Anrufe laufen jetzt über WLAN."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "Signed in over Wi-Fi. Calls still use the mobile network."
++msgstr "Über WLAN angemeldet. Anrufe nutzen weiter das Mobilfunknetz."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The operator accepts Wi-Fi calling for this SIM card."
++msgstr "Der Anbieter akzeptiert WLAN-Anrufe für diese SIM-Karte."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "Test passed: the operator accepts Wi-Fi calling for this SIM card. Calls still use the mobile network."
++msgstr "Test bestanden: Der Anbieter akzeptiert WLAN-Anrufe für diese SIM-Karte. Anrufe nutzen weiter das Mobilfunknetz."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The operator’s call service refused this SIM card over Wi-Fi"
++msgstr "Der Anrufdienst des Anbieters hat diese SIM-Karte über WLAN abgelehnt"
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The operator’s server was not found through this Wi-Fi network."
++msgstr "Der Server des Anbieters wurde über dieses WLAN nicht gefunden."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The connection to the operator did not succeed."
++msgstr "Die Verbindung zum Anbieter ist nicht gelungen."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgctxt "Wi-Fi calling"
++msgid "Unknown"
++msgstr "Unbekannt"
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgctxt "Wi-Fi calling"
++msgid "Off"
++msgstr "Aus"
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgctxt "Wi-Fi calling"
++msgid "Needs Answer"
++msgstr "Antwort nötig"
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgctxt "Wi-Fi calling"
++msgid "Refused"
++msgstr "Abgelehnt"
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgctxt "Wi-Fi calling"
++msgid "Test Only"
++msgstr "Nur Test"
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgctxt "Wi-Fi calling"
++msgid "On"
++msgstr "Ein"
++
++#: panels/wwan/cc-wwan-wifi-watch.c
++msgid "Not possible during a call."
++msgstr "Während eines Anrufs nicht möglich."
++
++#: panels/wwan/cc-wwan-wifi-watch.c
++msgid "Nothing was changed. The SIM card was replaced or is not ready."
++msgstr "Nichts wurde geändert. Die SIM-Karte wurde gewechselt oder ist nicht bereit."
++
++#: panels/wwan/cc-wwan-wifi-watch.c
++msgid "Nothing was changed. The mobile service did not accept it."
++msgstr "Nichts wurde geändert. Der Mobilfunkdienst hat es nicht angenommen."
++
++#: panels/wwan/cc-wwan-device-page.blp
++msgid "Call over Wi-Fi"
++msgstr "Über WLAN telefonieren"
++
++#: panels/wwan/cc-wwan-device-page.blp
++msgid "Use Wi-Fi for calls where the mobile network is weak."
++msgstr "WLAN für Anrufe nutzen, wo das Mobilfunknetz schwach ist."
++
++#: panels/wwan/cc-wwan-device-page.blp
++msgid "Set _Up…"
++msgstr "_Einrichten …"
++
++#: panels/wwan/cc-wwan-device-page.blp
++msgid "_Not Now"
++msgstr "_Nicht jetzt"
++
++#: panels/wwan/cc-wwan-device-page.blp
++msgid "Wi-Fi _Calling"
++msgstr "W_LAN-Anrufe"
++
++#: panels/wwan/cc-wwan-device-page.c
++msgid "Ready over Wi-Fi."
++msgstr "Bereit über WLAN."
+--- a/po/POTFILES.in
++++ b/po/POTFILES.in
+@@ -302,6 +302,9 @@
+ panels/wwan/cc-wwan-switch-watch.h
+ panels/wwan/gnome-wwan-panel.desktop.in
+ panels/wwan/cc-wwan-voicemail.c
++panels/wwan/cc-wwan-wifi-calling.c
++panels/wwan/cc-wwan-wifi-lines.h
++panels/wwan/cc-wwan-wifi-watch.c
+ shell/appdata/org.gnome.Settings.metainfo.xml.in.in
+ shell/cc-application.c
+ shell/cc-panel-list.blp
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -14745,3 +14745,406 @@
+ #: panels/wwan/cc-wwan-line-state-text.h
+ msgid "VoLTE switches off after the call."
+ msgstr "VoLTE вимкнеться після дзвінка."
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "Its server has no certificate and proved itself only through the SIM card."
++msgstr "Його сервер не має сертифіката й підтвердив себе лише через SIM-картку."
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "Can be changed after the call."
++msgstr "Змінити можна після дзвінка."
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "This SIM is roaming now. The operator may charge calls as roaming."
++msgstr "Ця SIM зараз у роумінгу. Оператор може тарифікувати дзвінки як у роумінгу."
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "This SIM is roaming now, so it does not use Wi-Fi calling."
++msgstr "Ця SIM зараз у роумінгу, тому не використовує дзвінки через Wi-Fi."
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "Without a mobile network the phone cannot tell that it is abroad."
++msgstr "Без мобільної мережі телефон не знає, що він за кордоном."
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "Wi-Fi Calling Not Available"
++msgstr "Дзвінки через Wi-Fi недоступні"
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "The mobile service of this phone does not support calls over Wi-Fi."
++msgstr "Мобільна служба цього телефона не підтримує дзвінків через Wi-Fi."
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "No SIM card is ready. Insert or unlock a SIM card."
++msgstr "Немає готової SIM-картки. Вставте або розблокуйте SIM-картку."
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "The mobile service does not answer. Your choice is kept."
++msgstr "Мобільна служба не відповідає. Ваш вибір збережено."
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "The SIM card changed. Nothing was changed in its settings."
++msgstr "SIM-картку замінено. У її налаштуваннях нічого не змінено."
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "Calls can go over Wi-Fi where the mobile network is weak."
++msgstr "Там, де мобільна мережа слабка, дзвінки можуть іти через Wi-Fi."
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "Calls over Wi-Fi do not work on this phone yet. If you turn this on, the phone only tests once whether the operator accepts the SIM card. Calls and messages stay on the mobile network."
++msgstr "Дзвінки через Wi-Fi на цьому телефоні ще не працюють. Якщо ввімкнути, телефон лише один раз перевірить, чи приймає оператор SIM-картку. Дзвінки й повідомлення залишаться в мобільній мережі."
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "Wi-Fi calling is off for both SIM cards."
++msgstr "Дзвінки через Wi-Fi вимкнено для обох SIM-карток."
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "Show the Identity of Your SIM Card First?"
++msgstr "Спершу показати ідентифікатор SIM-картки?"
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "The operator’s server wants to see the identity of your SIM card (IMSI) before it proves that it really belongs to the operator."
++msgstr "Сервер оператора хоче побачити ідентифікатор вашої SIM-картки (IMSI) ще до того, як доведе, що справді належить операторові."
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "The operator’s server refused a sign-in without the identity of your SIM card (IMSI). It may want to see it before it proves that it really belongs to the operator."
++msgstr "Сервер оператора відхилив вхід без ідентифікатора вашої SIM-картки (IMSI). Можливо, він хоче побачити його ще до того, як доведе, що справді належить операторові."
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "Someone who controls the Wi-Fi network could read this number and recognise your SIM card later. It is not your phone number, and it is not enough to make calls."
++msgstr "Той, хто керує мережею Wi-Fi, може прочитати це число й згодом упізнати вашу SIM-картку. Це не номер телефону, і для дзвінків його недостатньо."
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "Without your permission Wi-Fi calling stays unavailable at this operator. Everything else keeps working."
++msgstr "Без вашого дозволу дзвінки через Wi-Fi у цього оператора недоступні. Усе інше працюватиме як раніше."
++
++#. Translators: %s is the name of a SIM card, such as "SIM 2"
++#: panels/wwan/cc-wwan-wifi-calling.c
++#, c-format
++msgid "Turn On Wi-Fi Calling for %s?"
++msgstr "Увімкнути дзвінки через Wi-Fi для %s?"
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "Calls over Wi-Fi do not work on this phone yet. This only tests once whether the operator accepts the SIM card."
++msgstr "Дзвінки через Wi-Fi на цьому телефоні ще не працюють. Це лише один раз перевірить, чи приймає оператор SIM-картку."
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "The phone signs in at your operator over the internet with this SIM card. The operator sees the address of the internet connection and can tell from it roughly where you are."
++msgstr "Телефон увійде до оператора через інтернет із цією SIM-карткою. Оператор бачить адресу інтернет-з’єднання й може приблизно визначити, де ви."
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "The terms and prices of your contract apply. Some operators want you to turn on the service in your customer account first."
++msgstr "Діють умови й ціни вашого договору. Деякі оператори вимагають спершу ввімкнути послугу в особистому кабінеті."
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "Emergency calls use the mobile network, not Wi-Fi."
++msgstr "Екстрені виклики йдуть через мобільну мережу, а не через Wi-Fi."
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "Do _Not Show"
++msgstr "_Не показувати"
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "_Show Identity"
++msgstr "_Показати"
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "Wi-Fi Calling"
++msgstr "Дзвінки через Wi-Fi"
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "Answer the Operator…"
++msgstr "Відповісти операторові…"
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "Try Again"
++msgstr "Спробувати ще раз"
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "Show SIM Identity First"
++msgstr "Спершу показувати ідентифікатор SIM"
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "Turn off to keep the identity of the SIM card (IMSI) until the operator’s server has proved who it is."
++msgstr "Вимкніть, щоб не показувати ідентифікатор SIM-картки (IMSI), доки сервер оператора не доведе, хто він."
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "Also While Roaming"
++msgstr "Також у роумінгу"
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "Good to Know"
++msgstr "Варто знати"
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "Preferred Network"
++msgstr "Основна мережа"
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "The mobile network. Wi-Fi is used only while a SIM card cannot call over 4G. This phone has no “Wi-Fi only” mode."
++msgstr "Мобільна. Wi-Fi використовується, лише поки SIM-картка не може дзвонити через 4G. Режиму «лише Wi-Fi» цей телефон не має."
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "Emergency Calls"
++msgstr "Екстрені виклики"
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "Always over the mobile network, never over Wi-Fi."
++msgstr "Завжди через мобільну мережу, ніколи через Wi-Fi."
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "If the Operator Refuses"
++msgstr "Якщо оператор відмовляє"
++
++#: panels/wwan/cc-wwan-wifi-calling.c
++msgid "Ask the operator whether your contract includes Wi-Fi calling, and turn it on in the customer account. Then choose “Try Again”."
++msgstr "Запитайте оператора, чи входять дзвінки через Wi-Fi до вашого договору, і ввімкніть їх в особистому кабінеті. Тоді виберіть «Спробувати ще раз»."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The phone and the operator’s server have no common encryption"
++msgstr "Телефон і сервер оператора не мають спільного шифрування"
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The operator’s server did not accept the sign-in of this SIM card"
++msgstr "Сервер оператора не прийняв входу цієї SIM-картки"
++
++#. An operator which offers nothing can answer like this for ever.
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The operator’s network refused the connection without a closer reason. Wi-Fi calling may not be turned on for this SIM card, or the network has a fault"
++msgstr "Мережа оператора відмовила в з’єднанні без докладної причини. Можливо, дзвінки через Wi-Fi не ввімкнено для цієї SIM-картки або в мережі збій"
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The operator’s network has a fault. Try again later"
++msgstr "У мережі оператора збій. Спробуйте пізніше"
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The operator refused the connection for calls"
++msgstr "Оператор відмовив у з’єднанні для дзвінків"
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "This SIM card already has too many connections. Try again later"
++msgstr "Ця SIM-картка вже має забагато з’єднань. Спробуйте пізніше"
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The operator does not allow Wi-Fi calling for this SIM card. It may have to be turned on in your customer account"
++msgstr "Оператор не дозволяє дзвінки через Wi-Fi для цієї SIM-картки. Можливо, їх треба ввімкнути в особистому кабінеті"
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The operator does not know this SIM card for Wi-Fi calling"
++msgstr "Оператор не знає цієї SIM-картки для дзвінків через Wi-Fi"
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The contract of this SIM card does not include Wi-Fi calling"
++msgstr "Договір цієї SIM-картки не містить дзвінків через Wi-Fi"
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The operator refused Wi-Fi calling for this SIM card"
++msgstr "Оператор відмовив цій SIM-картці в дзвінках через Wi-Fi"
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The operator does not accept this phone for Wi-Fi calling"
++msgstr "Оператор не приймає цього телефона для дзвінків через Wi-Fi"
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The operator does not allow access over Wi-Fi"
++msgstr "Оператор не дозволяє доступу через Wi-Fi"
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The operator does not allow Wi-Fi calling from this network or country"
++msgstr "Оператор не дозволяє дзвінків через Wi-Fi із цієї мережі чи країни"
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The operator refused the connection"
++msgstr "Оператор відмовив у з’єднанні"
++
++#. Translators: a reason, then the number which the operator's server gave for it
++#: panels/wwan/cc-wwan-wifi-lines.h
++#, c-format
++msgid "%s (code %u). The phone does not try again by itself."
++msgstr "%s (код %u). Телефон сам не повторює спробу."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The SIM card is not read yet."
++msgstr "SIM-картку ще не прочитано."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "Allowed, but not tried since the phone started."
++msgstr "Дозволено, але після запуску телефона ще не перевірялося."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "Waiting for Wi-Fi with internet access."
++msgstr "Очікування Wi-Fi з доступом до інтернету."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "Waiting. This SIM uses the mobile network now."
++msgstr "Очікування. Ця SIM зараз працює в мобільній мережі."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "Not used while this SIM is roaming."
++msgstr "Не використовується, поки ця SIM у роумінгу."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The operator’s server asks for the identity of your SIM card first."
++msgstr "Сервер оператора спершу просить ідентифікатор вашої SIM-картки."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "Connecting to the operator…"
++msgstr "З’єднання з оператором…"
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "Signing in at the operator…"
++msgstr "Вхід до оператора…"
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The operator’s server was not found. The operator may not offer Wi-Fi calling."
++msgstr "Сервер оператора не знайдено. Можливо, оператор не пропонує дзвінків через Wi-Fi."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The phone has no certificates to check the operator’s server."
++msgstr "У телефоні немає сертифікатів для перевірки сервера оператора."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The certificate of the operator’s server is not valid yet. Check the date and time of the phone."
++msgstr "Сертифікат сервера оператора ще не чинний. Перевірте дату й час у телефоні."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The certificate of the operator’s server has expired. Check the date and time of the phone."
++msgstr "Строк дії сертифіката сервера оператора минув. Перевірте дату й час у телефоні."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The operator’s server does not answer. This Wi-Fi network may block it."
++msgstr "Сервер оператора не відповідає. Можливо, його блокує ця мережа Wi-Fi."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The Wi-Fi connection was interrupted."
++msgstr "З’єднання Wi-Fi перервалося."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The operator’s server ended the connection."
++msgstr "Сервер оператора завершив з’єднання."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The phone and the operator’s server have no common encryption."
++msgstr "Телефон і сервер оператора не мають спільного шифрування."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The operator did not accept this SIM card for Wi-Fi calling."
++msgstr "Оператор не прийняв цієї SIM-картки для дзвінків через Wi-Fi."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The operator’s server could not prove who it is, so the phone stopped."
++msgstr "Сервер оператора не зміг довести, хто він, тому телефон зупинив спробу."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "Signed in over Wi-Fi."
++msgstr "Вхід через Wi-Fi виконано."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The sound for calls over Wi-Fi is not ready on this phone."
++msgstr "Звук для дзвінків через Wi-Fi на цьому телефоні не готовий."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The operator’s call service does not answer over Wi-Fi."
++msgstr "Служба дзвінків оператора не відповідає через Wi-Fi."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The SIM card did not answer."
++msgstr "SIM-картка не відповіла."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "A call goes over Wi-Fi now."
++msgstr "Зараз триває дзвінок через Wi-Fi."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "Calls go over Wi-Fi now."
++msgstr "Дзвінки зараз ідуть через Wi-Fi."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "Signed in over Wi-Fi. Calls still use the mobile network."
++msgstr "Вхід через Wi-Fi виконано. Дзвінки далі йдуть через мобільну мережу."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The operator accepts Wi-Fi calling for this SIM card."
++msgstr "Оператор приймає дзвінки через Wi-Fi для цієї SIM-картки."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "Test passed: the operator accepts Wi-Fi calling for this SIM card. Calls still use the mobile network."
++msgstr "Перевірку пройдено: оператор приймає дзвінки через Wi-Fi для цієї SIM-картки. Дзвінки далі йдуть через мобільну мережу."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The operator’s call service refused this SIM card over Wi-Fi"
++msgstr "Служба дзвінків оператора відмовила цій SIM-картці через Wi-Fi"
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The operator’s server was not found through this Wi-Fi network."
++msgstr "Через цю мережу Wi-Fi сервер оператора не знайдено."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgid "The connection to the operator did not succeed."
++msgstr "З’єднатися з оператором не вдалося."
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgctxt "Wi-Fi calling"
++msgid "Unknown"
++msgstr "Невідомо"
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgctxt "Wi-Fi calling"
++msgid "Off"
++msgstr "Вимкнено"
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgctxt "Wi-Fi calling"
++msgid "Needs Answer"
++msgstr "Потрібна відповідь"
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgctxt "Wi-Fi calling"
++msgid "Refused"
++msgstr "Відмовлено"
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgctxt "Wi-Fi calling"
++msgid "Test Only"
++msgstr "Лише перевірка"
++
++#: panels/wwan/cc-wwan-wifi-lines.h
++msgctxt "Wi-Fi calling"
++msgid "On"
++msgstr "Увімкнено"
++
++#: panels/wwan/cc-wwan-wifi-watch.c
++msgid "Not possible during a call."
++msgstr "Неможливо під час дзвінка."
++
++#: panels/wwan/cc-wwan-wifi-watch.c
++msgid "Nothing was changed. The SIM card was replaced or is not ready."
++msgstr "Нічого не змінено. SIM-картку замінено або вона не готова."
++
++#: panels/wwan/cc-wwan-wifi-watch.c
++msgid "Nothing was changed. The mobile service did not accept it."
++msgstr "Нічого не змінено. Мобільна служба цього не прийняла."
++
++#: panels/wwan/cc-wwan-device-page.blp
++msgid "Call over Wi-Fi"
++msgstr "Телефонуйте через Wi-Fi"
++
++#: panels/wwan/cc-wwan-device-page.blp
++msgid "Use Wi-Fi for calls where the mobile network is weak."
++msgstr "Використовуйте Wi-Fi для дзвінків там, де мобільна мережа слабка."
++
++#: panels/wwan/cc-wwan-device-page.blp
++msgid "Set _Up…"
++msgstr "_Налаштувати…"
++
++#: panels/wwan/cc-wwan-device-page.blp
++msgid "_Not Now"
++msgstr "Не _зараз"
++
++#: panels/wwan/cc-wwan-device-page.blp
++msgid "Wi-Fi _Calling"
++msgstr "Дзвінки через _Wi-Fi"
++
++#: panels/wwan/cc-wwan-device-page.c
++msgid "Ready over Wi-Fi."
++msgstr "Працюють через Wi-Fi."

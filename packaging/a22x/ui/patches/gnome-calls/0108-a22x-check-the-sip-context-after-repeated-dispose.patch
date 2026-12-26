@@ -1,0 +1,24 @@
+diff --git a/plugins/provider/tests/test-media.c b/plugins/provider/tests/test-media.c
+index c607bc167758e38867a886814672679a6882c322..464e1f9bd6458276704c528697985103264e9aad 100644
+--- a/plugins/provider/tests/test-media.c
++++ b/plugins/provider/tests/test-media.c
+@@ -245,6 +245,7 @@ test_media_pipeline_finalized_in_call (void)
+ {
+   CallsSipMediaManager *manager = calls_sip_media_manager_default ();
+   CallsSipMediaPipeline *pipeline = calls_sip_media_pipeline_new (NULL);
++  CallsSdpCryptoContext *context;
+   CallsSipCall *call = calls_sip_call_new ("sip:alice@example.org",
+                                            TRUE,
+                                            "127.0.0.1",
+@@ -262,8 +263,11 @@ test_media_pipeline_finalized_in_call (void)
+                              pipeline,
+                              SIP_MEDIA_ENCRYPTION_NONE,
+                              NULL);
++  context = calls_sip_call_get_sdp_crypto_context (call);
++
+   g_object_run_dispose (G_OBJECT (call));
+   g_object_run_dispose (G_OBJECT (call));
++  g_assert_finalize_object (context);
+   g_assert_finalize_object (pipeline);
+   g_assert_finalize_object (call);
+ }

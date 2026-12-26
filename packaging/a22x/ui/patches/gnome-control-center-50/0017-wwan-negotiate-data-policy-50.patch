@@ -1,0 +1,722 @@
+Description: Negotiate IPv6-only data preferences with the current MM owner
+ Accept version 1 only from the same unique authority on the MM bus.
+ Fall back to the legacy reader on errors and revoke stale approvals.
+ Recheck support before each dependent write and after confirmation.
+Forwarded: no
+Last-Update: 2026-12-21
+---
+diff --git a/panels/wwan/cc-wwan-data-policy.h b/panels/wwan/cc-wwan-data-policy.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..639baca1d229c58e40153a0cf2cfb0d9d604678d
+--- /dev/null
++++ b/panels/wwan/cc-wwan-data-policy.h
+@@ -0,0 +1,156 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#pragma once
++
++#include <gio/gio.h>
++
++/* One negotiation per panel and MM owner. Outstanding checks and detached
++ * pages share a revocable lifetime. No process-wide or persistent cache. */
++typedef struct {
++    GDBusObjectManagerClient *manager;
++    char *owner;
++    GCancellable *cancel;
++    gboolean approved;
++} CcWwanDataPolicy;
++
++typedef void (*CcWwanPolicyCallback) (CcWwanDataPolicy *policy, gboolean valid, gpointer user_data);
++
++typedef struct {
++    CcWwanDataPolicy *policy;
++    CcWwanPolicyCallback done;
++    gpointer user_data;
++} CcWwanPolicyRead;
++
++static inline void
++cc_wwan_policy_destroy (gpointer data)
++{
++    CcWwanDataPolicy *policy = data;
++
++    g_object_unref (policy->cancel);
++    g_object_unref (policy->manager);
++    g_free (policy->owner);
++}
++
++static inline void
++cc_wwan_policy_unref (gpointer policy)
++{
++    g_rc_box_release_full (policy, cc_wwan_policy_destroy);
++}
++
++static inline void
++cc_wwan_policy_close (CcWwanDataPolicy *policy)
++{
++    if (policy) {
++        policy->approved = FALSE;
++        g_cancellable_cancel (policy->cancel);
++    }
++}
++
++static inline CcWwanDataPolicy *
++cc_wwan_policy_new (GDBusObjectManagerClient *manager)
++{
++    g_autofree char *owner = g_dbus_object_manager_client_get_name_owner (manager);
++    CcWwanDataPolicy *policy;
++
++    if (!owner || !g_dbus_is_unique_name (owner))
++        return NULL;
++    policy = g_rc_box_new0 (CcWwanDataPolicy);
++    policy->manager = g_object_ref (manager);
++    policy->owner = g_steal_pointer (&owner);
++    policy->cancel = g_cancellable_new ();
++    return policy;
++}
++
++static inline gboolean
++cc_wwan_policy_live (CcWwanDataPolicy *policy)
++{
++    return policy && !g_cancellable_is_cancelled (policy->cancel) &&
++           !g_dbus_connection_is_closed (g_dbus_object_manager_client_get_connection (policy->manager));
++}
++
++static inline gboolean
++cc_wwan_policy_enabled (CcWwanDataPolicy *policy)
++{
++    g_autofree char *owner = NULL;
++
++    if (!cc_wwan_policy_live (policy) || !policy->approved)
++        return FALSE;
++    owner = g_dbus_object_manager_client_get_name_owner (policy->manager);
++    return !g_strcmp0 (owner, policy->owner);
++}
++
++static inline void
++cc_wwan_policy_done (CcWwanPolicyRead *read, gboolean valid)
++{
++    CcWwanDataPolicy *policy = read->policy;
++    g_autofree char *owner = g_dbus_object_manager_client_get_name_owner (policy->manager);
++
++    valid = valid && cc_wwan_policy_live (policy) && !g_strcmp0 (owner, policy->owner);
++    if (valid)
++        policy->approved = TRUE;
++    else
++        cc_wwan_policy_close (policy);
++    read->done (policy, valid, read->user_data);
++    cc_wwan_policy_unref (policy);
++    g_free (read);
++}
++
++static inline void
++cc_wwan_policy_owner_reply (GObject *object, GAsyncResult *result, gpointer user_data)
++{
++    CcWwanPolicyRead *read = user_data;
++    g_autoptr(GVariant) body = g_dbus_connection_call_finish (G_DBUS_CONNECTION (object), result, NULL);
++    const char *owner = NULL;
++
++    if (body)
++        g_variant_get (body, "(&s)", &owner);
++    cc_wwan_policy_done (read, !g_strcmp0 (owner, read->policy->owner));
++}
++
++static inline void
++cc_wwan_policy_reply (GObject *object, GAsyncResult *result, gpointer user_data)
++{
++    GDBusConnection *bus = G_DBUS_CONNECTION (object);
++    CcWwanPolicyRead *read = user_data;
++    CcWwanDataPolicy *policy = read->policy;
++    g_autoptr(GDBusMessage) reply = g_dbus_connection_send_message_with_reply_finish (bus, result, NULL);
++    GVariant *body = reply ? g_dbus_message_get_body (reply) : NULL;
++    guint32 version = 0;
++
++    if (body && g_dbus_message_get_message_type (reply) == G_DBUS_MESSAGE_TYPE_METHOD_RETURN &&
++        !g_strcmp0 (g_dbus_message_get_sender (reply), policy->owner) &&
++        g_variant_is_of_type (body, G_VARIANT_TYPE ("(u)")))
++        g_variant_get (body, "(u)", &version);
++    if (version != 1 || !cc_wwan_policy_live (policy)) {
++        cc_wwan_policy_done (read, FALSE);
++        return;
++    }
++    /* A reply can outlive ownership of the well-known name. */
++    g_dbus_connection_call (bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
++                            "org.freedesktop.DBus", "GetNameOwner",
++                            g_variant_new ("(s)", "org.freedesktop.ModemManager1"), G_VARIANT_TYPE ("(s)"),
++                            G_DBUS_CALL_FLAGS_NO_AUTO_START, 1000, policy->cancel,
++                            cc_wwan_policy_owner_reply, read);
++}
++
++static inline void
++cc_wwan_policy_check (CcWwanDataPolicy *policy, CcWwanPolicyCallback done, gpointer user_data)
++{
++    g_autoptr(GDBusMessage) request = NULL;
++    CcWwanPolicyRead *read;
++
++    if (!cc_wwan_policy_live (policy)) {
++        done (policy, FALSE, user_data);
++        return;
++    }
++    read = g_new0 (CcWwanPolicyRead, 1);
++    read->policy = g_rc_box_acquire (policy);
++    read->done = done;
++    read->user_data = user_data;
++    request = g_dbus_message_new_method_call (policy->owner, "/org/freedesktop/ModemManager1",
++                                              "org.a22x.ModemAuthority1", "GetDataPreferencePolicy");
++    g_dbus_message_set_flags (request, G_DBUS_MESSAGE_FLAGS_NO_AUTO_START);
++    g_dbus_connection_send_message_with_reply (g_dbus_object_manager_client_get_connection (policy->manager),
++                                               request, G_DBUS_SEND_MESSAGE_FLAGS_NONE, 1000, NULL,
++                                               policy->cancel, cc_wwan_policy_reply, read);
++}
+diff --git a/panels/wwan/cc-wwan-data.c b/panels/wwan/cc-wwan-data.c
+index b570baa4ff99ad475ea1279857e9e980108ef6eb..b38d5d3c50ddc37f2036e172499d449e7a7d9b5b 100644
+--- a/panels/wwan/cc-wwan-data.c
++++ b/panels/wwan/cc-wwan-data.c
+@@ -70,6 +70,7 @@ struct _CcWwanData
+ {
+   GObject      parent_instance;
+
++  CcWwanDataPolicy *policy;
+   MMObject    *mm_object;
+   MMModem     *modem;
+   MMSim       *sim;
+@@ -389,26 +390,23 @@ profile_metric (NMConnection *connection)
+     return chosen;
+ }
+
+-/* The legacy service reads only IPv4. A package may opt in only if the
+- * installed service enforces the same dual-family contract. */
++/* A service reading only IPv4 cannot safely apply an IPv6-only choice. */
+ static gint64
+-compatible_metric (NMConnection *connection)
++compatible_metric (NMConnection *connection, CcWwanDataPolicy *policy)
+ {
+-#if !defined (A22X_NM_DUAL_FAMILY_V1) || A22X_NM_DUAL_FAMILY_V1 != 1
+-    if (!family_enabled (nm_connection_get_setting_ip4_config (connection)))
++    if (!family_enabled (nm_connection_get_setting_ip4_config (connection)) && !cc_wwan_policy_enabled (policy))
+         return -1;
+-#endif
+     return profile_metric (connection);
+ }
+
+ gboolean
+-cc_wwan_data_profile_is_low (NMRemoteConnection *profile)
++cc_wwan_data_profile_is_low (NMRemoteConnection *profile, CcWwanDataPolicy *policy)
+ {
+     NMConnection *connection = NM_CONNECTION (profile);
+     NMSettingIPConfig *ip4 = nm_connection_get_setting_ip4_config (connection);
+     NMSettingIPConfig *ip6 = nm_connection_get_setting_ip6_config (connection);
+
+-    return compatible_metric (connection) == CC_WWAN_ROUTE_PRIORITY_LOW &&
++    return compatible_metric (connection, policy) == CC_WWAN_ROUTE_PRIORITY_LOW &&
+            (!family_enabled (ip4) || nm_setting_ip_config_get_dns_priority (ip4) == CC_WWAN_DNS_PRIORITY_LOW) &&
+            (!family_enabled (ip6) || nm_setting_ip_config_get_dns_priority (ip6) == CC_WWAN_DNS_PRIORITY_LOW);
+ }
+@@ -515,7 +513,7 @@ cc_wwan_data_get_priority_profile (CcWwanData *self)
+         return NULL;
+     profiles = cc_wwan_data_dup_bound_profiles (self);
+     for (guint i = 0; i < profiles->len; i++)
+-        if (compatible_metric (NM_CONNECTION (profiles->pdata[i])) < 0)
++        if (compatible_metric (NM_CONNECTION (profiles->pdata[i]), self->policy) < 0)
+             return NULL;
+     return profile;
+ }
+@@ -534,14 +532,14 @@ same_family (NMSettingIPConfig *parsed, NMSettingIPConfig *stored)
+ /* Check the actual preflight reply, including the last, already-low
+  * profile. Reject rebinding even before libnm observes a version change. */
+ static gboolean
+-same_binding (NMConnection *parsed, NMConnection *stored)
++same_binding (NMConnection *parsed, NMConnection *stored, CcWwanDataPolicy *policy)
+ {
+     NMSettingGsm *a = parsed ? nm_connection_get_setting_gsm (parsed) : NULL;
+     NMSettingGsm *b = nm_connection_get_setting_gsm (stored);
+     NMSettingConnection *ca = parsed ? nm_connection_get_setting_connection (parsed) : NULL;
+     NMSettingConnection *cb = nm_connection_get_setting_connection (stored);
+
+-    return a && b && ca && cb && compatible_metric (parsed) >= 0 &&
++    return a && b && ca && cb && compatible_metric (parsed, policy) >= 0 &&
+            !g_strcmp0 (nm_connection_get_uuid (parsed), nm_connection_get_uuid (stored)) &&
+            !g_strcmp0 (nm_setting_connection_get_connection_type (ca), nm_setting_connection_get_connection_type (cb)) &&
+            !g_strcmp0 (nm_setting_connection_get_interface_name (ca), nm_setting_connection_get_interface_name (cb)) &&
+@@ -568,7 +566,7 @@ cc_wwan_data_priority_conflict (CcWwanData *data, gboolean listed)
+         NMSettingConnection *setting = nm_connection_get_setting_connection (profile);
+
+         if (profiles->pdata[i] != primary && matches_profile (data, profile) &&
+-            compatible_metric (profile) == CC_WWAN_ROUTE_PRIORITY_HIGH &&
++            compatible_metric (profile, data->policy) == CC_WWAN_ROUTE_PRIORITY_HIGH &&
+             (!primary || nm_setting_connection_get_autoconnect (setting) ||
+              cc_wwan_data_get_priority (data) != CC_WWAN_APN_PRIORITY_HIGH))
+             return TRUE;
+@@ -586,7 +584,46 @@ cc_wwan_data_has_invalid_family (CcWwanData *data)
+     for (guint i = 0; profiles && i < profiles->len; i++) {
+         NMConnection *profile = NM_CONNECTION (profiles->pdata[i]);
+
+-        if (matches_profile (data, profile) && compatible_metric (profile) < 0)
++        if (matches_profile (data, profile) && compatible_metric (profile, data->policy) < 0)
++            return TRUE;
++    }
++    return FALSE;
++}
++
++/* Bind the panel's result only to data objects from that bus and owner. */
++void
++cc_wwan_data_bind_policy (CcWwanData *self, CcWwanDataPolicy *policy)
++{
++    g_autofree char *owner = NULL;
++
++    if (policy) {
++        owner = g_dbus_proxy_get_name_owner (G_DBUS_PROXY (self->modem));
++        if (g_strcmp0 (owner, policy->owner) ||
++            g_dbus_proxy_get_connection (G_DBUS_PROXY (self->modem)) !=
++            g_dbus_object_manager_client_get_connection (policy->manager))
++            policy = NULL;
++    }
++    if (self->policy != policy) {
++        g_clear_pointer (&self->policy, cc_wwan_policy_unref);
++        if (policy)
++            self->policy = g_rc_box_acquire (policy);
++    }
++    /* An initial snapshot may have been read before approval. Keep the
++     * cached priority for future APN edits aligned with the actual choice. */
++    if (self->default_apn && !self->default_apn->modified && !self->old_default_apn)
++        self->priority = cc_wwan_data_get_priority (self);
++}
++
++gboolean
++cc_wwan_data_requires_policy (CcWwanData *data)
++{
++    const GPtrArray *profiles = nm_client_get_connections (data->nm_client);
++
++    for (guint i = 0; profiles && i < profiles->len; i++) {
++        NMConnection *profile = NM_CONNECTION (profiles->pdata[i]);
++
++        if (matches_profile (data, profile) && profile_metric (profile) >= 0 &&
++            !family_enabled (nm_connection_get_setting_ip4_config (profile)))
+             return TRUE;
+     }
+     return FALSE;
+@@ -595,11 +632,11 @@ cc_wwan_data_has_invalid_family (CcWwanData *data)
+ /* This read-only explanation must follow the actual gate. It must never
+  * be used to authorize a write or to change the selected line. */
+ CcWwanFamilyIssue
+-cc_wwan_data_profile_issue (NMConnection *profile)
++cc_wwan_data_profile_issue (NMConnection *profile, CcWwanDataPolicy *policy)
+ {
+     NMSettingIPConfig *ip4, *ip6;
+
+-    if (compatible_metric (profile) >= 0)
++    if (compatible_metric (profile, policy) >= 0)
+         return CC_WWAN_FAMILY_OK;
+     if (profile_metric (profile) >= 0)
+         return CC_WWAN_FAMILY_IPV6_ONLY;
+@@ -657,7 +694,7 @@ valid_wire_settings (GVariant *settings)
+
+ /* Change only route and DNS preferences. Retain unknown fields verbatim. */
+ GVariant *
+-cc_wwan_data_build_priority (NMRemoteConnection *profile, GVariant *settings, gboolean preferred)
++cc_wwan_data_build_priority (NMRemoteConnection *profile, GVariant *settings, gboolean preferred, CcWwanDataPolicy *policy)
+ {
+     g_autoptr(NMConnection) parsed = NULL;
+     NMConnection *stored = NM_CONNECTION (profile);
+@@ -672,7 +709,7 @@ cc_wwan_data_build_priority (NMRemoteConnection *profile, GVariant *settings, gb
+     /* Verify with libnm, then restore the wire shape: normalization would
+      * fabricate an auto section with metric -1 for a missing family. */
+     parsed = nm_simple_connection_new_from_dbus (settings, NULL);
+-    if (!parsed || !nm_connection_replace_settings (parsed, settings, NULL) || !same_binding (parsed, stored))
++    if (!parsed || !nm_connection_replace_settings (parsed, settings, NULL) || !same_binding (parsed, stored, policy))
+         return NULL;
+     g_variant_builder_init (&out, G_VARIANT_TYPE ("a{sa{sv}}"));
+     g_variant_iter_init (&iter, settings);
+@@ -876,6 +913,7 @@ cc_wwan_data_dispose (GObject *object)
+   g_clear_object (&self->sim);
+   g_clear_object (&self->nm_device);
+   g_clear_object (&self->modem);
++  g_clear_pointer (&self->policy, cc_wwan_policy_unref);
+   g_clear_object (&self->mm_object);
+   g_clear_object (&self->nm_client);
+   g_clear_object (&self->active_connection);
+@@ -1414,9 +1452,9 @@ cc_wwan_data_save_settings (CcWwanData          *self,
+
+   /* Validate both sides before modifying either profile. */
+   if ((self->default_apn->remote_connection &&
+-       compatible_metric (NM_CONNECTION (self->default_apn->remote_connection)) < 0) ||
++       compatible_metric (NM_CONNECTION (self->default_apn->remote_connection), self->policy) < 0) ||
+       (self->old_default_apn && self->old_default_apn->remote_connection &&
+-       compatible_metric (NM_CONNECTION (self->old_default_apn->remote_connection)) < 0)) {
++       compatible_metric (NM_CONNECTION (self->old_default_apn->remote_connection), self->policy) < 0)) {
+       g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_INVALID_DATA, "Ambiguous mobile data preference");
+       return;
+   }
+@@ -1547,7 +1585,7 @@ cc_wwan_data_set_default_apn (CcWwanData    *self,
+   g_return_val_if_fail (CC_IS_WWAN_DATA_APN (apn), FALSE);
+
+   if (self->default_apn == apn ||
+-      (apn->remote_connection && compatible_metric (NM_CONNECTION (apn->remote_connection)) < 0) ||
++      (apn->remote_connection && compatible_metric (NM_CONNECTION (apn->remote_connection), self->policy) < 0) ||
+       (self->default_apn && self->default_apn->remote_connection && !cc_wwan_data_get_priority_profile (self)))
+       return FALSE;
+
+@@ -2358,7 +2396,7 @@ cc_wwan_data_get_priority (CcWwanData *self)
+   if (!apn || !apn->remote_connection)
+     return CC_WWAN_APN_PRIORITY_LOW;
+
+-  return compatible_metric (NM_CONNECTION (apn->remote_connection)) == CC_WWAN_ROUTE_PRIORITY_HIGH
++  return compatible_metric (NM_CONNECTION (apn->remote_connection), self->policy) == CC_WWAN_ROUTE_PRIORITY_HIGH
+         ? CC_WWAN_APN_PRIORITY_HIGH : CC_WWAN_APN_PRIORITY_LOW;
+ }
+
+diff --git a/panels/wwan/cc-wwan-data.h b/panels/wwan/cc-wwan-data.h
+index 4a03a7be125fa0f4a2ca815d1419d5c7828d1dcd..51a2a63209093e394676b2731be8b7dad2d38a9e 100644
+--- a/panels/wwan/cc-wwan-data.h
++++ b/panels/wwan/cc-wwan-data.h
+@@ -24,6 +24,8 @@
+
+ #pragma once
+
++#include "cc-wwan-data-policy.h"
++
+ #include <glib-object.h>
+ #include <libmm-glib.h>
+ #include <NetworkManager.h>
+@@ -116,12 +118,14 @@ gboolean cc_wwan_data_apn_should_configure_initial_eps_bearer (CcWwanDataApn *ap
+ void cc_wwan_data_apn_set_should_configure_initial_eps_bearer (CcWwanDataApn *apn,
+                                                                gboolean       configure);
+
+-CcWwanFamilyIssue cc_wwan_data_profile_issue (NMConnection *profile);
++void cc_wwan_data_bind_policy (CcWwanData *self, CcWwanDataPolicy *policy);
++gboolean cc_wwan_data_requires_policy (CcWwanData *self);
++CcWwanFamilyIssue cc_wwan_data_profile_issue (NMConnection *profile, CcWwanDataPolicy *policy);
+ gboolean cc_wwan_data_has_invalid_family (CcWwanData *self);
+ gboolean cc_wwan_data_priority_conflict (CcWwanData *self, gboolean listed);
+ NMRemoteConnection *cc_wwan_data_get_priority_profile (CcWwanData *self);
+ GPtrArray *cc_wwan_data_dup_bound_profiles (CcWwanData *self);
+-gboolean cc_wwan_data_profile_is_low (NMRemoteConnection *profile);
+-GVariant *cc_wwan_data_build_priority (NMRemoteConnection *profile, GVariant *settings, gboolean preferred);
++gboolean cc_wwan_data_profile_is_low (NMRemoteConnection *profile, CcWwanDataPolicy *policy);
++GVariant *cc_wwan_data_build_priority (NMRemoteConnection *profile, GVariant *settings, gboolean preferred, CcWwanDataPolicy *policy);
+
+ G_END_DECLS
+diff --git a/panels/wwan/cc-wwan-data-preference.inc b/panels/wwan/cc-wwan-data-preference.inc
+index 49930d536549b302b5915d6fc1a4036698083686..3ac5d3c78f5d9a75b172f0a29eabcf673bbcb81d 100644
+--- a/panels/wwan/cc-wwan-data-preference.inc
++++ b/panels/wwan/cc-wwan-data-preference.inc
+@@ -15,6 +15,8 @@ typedef struct {
+
+ typedef struct {
+     GWeakRef panel;
++    CcWwanDataPolicy *policy;
++    gboolean requires_policy;
+     char *owner;
+     GPtrArray *entries;
+     guint index;
+@@ -49,6 +51,7 @@ data_change_finish (DataChange *change, gboolean confirmed)
+                                          adw_toast_new (_("Could not confirm the mobile data preference")));
+     }
+     g_weak_ref_clear (&change->panel);
++    g_clear_pointer (&change->policy, cc_wwan_policy_unref);
+     g_free (change->owner);
+     g_ptr_array_unref (change->entries);
+     g_free (change);
+@@ -60,6 +63,9 @@ data_change_current (DataChange *change, CcWwanPanel *self)
+     guint primaries = 0, expected = 0;
+
+     if (!self || !self->devices || !self->nm_client || invalid_data_policy (self) ||
++        change->policy != self->data_policy ||
++        (change->requires_policy && !cc_wwan_policy_enabled (change->policy)) ||
++        (!change->requires_policy && data_policy_required (self)) ||
+         g_strcmp0 (change->owner, nm_client_get_dbus_name_owner (self->nm_client)))
+         return FALSE;
+     for (guint i = 0; i < change->entries->len; i++) {
+@@ -107,7 +113,7 @@ data_change_reply (GObject *object, GAsyncResult *result, gpointer user_data)
+     if (!change->writing) {
+         g_autoptr(GVariant) settings = g_variant_get_child_value (reply, 0);
+
+-        entry->settings = cc_wwan_data_build_priority (entry->profile, settings, entry->preferred);
++        entry->settings = cc_wwan_data_build_priority (entry->profile, settings, entry->preferred, change->policy);
+         if (!entry->settings) {
+             data_change_finish (change, FALSE);
+             return;
+@@ -119,15 +125,40 @@ data_change_reply (GObject *object, GAsyncResult *result, gpointer user_data)
+     data_change_step (change);
+ }
+
++/* Confirm support before each dependent write, then recheck the complete
++ * original selection. A previous reply must not authorize the next write. */
+ static void
+-data_change_step (DataChange *change)
++data_change_send (CcWwanDataPolicy *policy, gboolean valid, gpointer user_data)
+ {
++    DataChange *change = user_data;
+     g_autoptr(CcWwanPanel) self = g_weak_ref_get (&change->panel);
+     GDBusConnection *bus;
+     DataEntry *entry;
+     GVariantBuilder options;
+     guint flags = NM_SETTINGS_UPDATE2_FLAG_TO_DISK | NM_SETTINGS_UPDATE2_FLAG_NO_REAPPLY;
+
++    if (!valid || policy != change->policy || !data_change_current (change, self)) {
++        data_change_finish (change, FALSE);
++        return;
++    }
++    entry = g_ptr_array_index (change->entries, change->index);
++    bus = nm_client_get_dbus_connection (self->nm_client);
++    g_variant_builder_init (&options, G_VARIANT_TYPE_VARDICT);
++    g_variant_builder_add (&options, "{sv}", "version-id", g_variant_new_uint64 (entry->version));
++    g_dbus_connection_call (bus, change->owner, nm_object_get_path (NM_OBJECT (entry->profile)),
++                            NM_DBUS_INTERFACE_SETTINGS_CONNECTION, "Update2",
++                            g_variant_new ("(@a{sa{sv}}ua{sv})", entry->settings, flags, &options),
++                            G_VARIANT_TYPE ("(a{sv})"), G_DBUS_CALL_FLAGS_NO_AUTO_START,
++                            5000, self->cancellable, data_change_reply, change);
++}
++
++static void
++data_change_step (DataChange *change)
++{
++    g_autoptr(CcWwanPanel) self = g_weak_ref_get (&change->panel);
++    GDBusConnection *bus;
++    DataEntry *entry;
++
+     if (!data_change_current (change, self)) {
+         data_change_finish (change, FALSE);
+         return;
+@@ -159,13 +190,10 @@ data_change_step (DataChange *change)
+         return;
+     }
+
+-    g_variant_builder_init (&options, G_VARIANT_TYPE_VARDICT);
+-    g_variant_builder_add (&options, "{sv}", "version-id", g_variant_new_uint64 (entry->version));
+-    g_dbus_connection_call (bus, change->owner, nm_object_get_path (NM_OBJECT (entry->profile)),
+-                            NM_DBUS_INTERFACE_SETTINGS_CONNECTION, "Update2",
+-                            g_variant_new ("(@a{sa{sv}}ua{sv})", entry->settings, flags, &options),
+-                            G_VARIANT_TYPE ("(a{sv})"), G_DBUS_CALL_FLAGS_NO_AUTO_START,
+-                            5000, self->cancellable, data_change_reply, change);
++    if (change->requires_policy)
++        cc_wwan_policy_check (change->policy, data_change_send, change);
++    else
++        data_change_send (change->policy, TRUE, change);
+ }
+
+ static void
+@@ -188,6 +216,13 @@ cc_wwan_data_item_activate_cb (CcWwanPanel *self, CcWwanDevice *device)
+     g_weak_ref_init (&change->panel, self);
+     change->owner = g_strdup (nm_client_get_dbus_name_owner (self->nm_client));
+     change->entries = g_ptr_array_new_with_free_func (data_entry_free);
++    if (self->data_policy)
++        change->policy = g_rc_box_acquire (self->data_policy);
++    change->requires_policy = data_policy_required (self);
++    if (change->requires_policy && !cc_wwan_policy_enabled (change->policy)) {
++        data_change_finish (change, FALSE);
++        return;
++    }
+     for (guint i = 0; i < n_items; i++) {
+         g_autoptr(CcWwanDevice) other = g_list_model_get_item (G_LIST_MODEL (self->data_devices), i);
+         CcWwanData *data = current_data (self, other);
+@@ -212,7 +247,7 @@ cc_wwan_data_item_activate_cb (CcWwanPanel *self, CcWwanDevice *device)
+         entry->version = nm_remote_connection_get_version_id (profile);
+         entry->preferred = other == device;
+         entry->primary = TRUE;
+-        entry->needed = entry->preferred || !cc_wwan_data_profile_is_low (profile);
++        entry->needed = entry->preferred || !cc_wwan_data_profile_is_low (profile, change->policy);
+         /* Read all profiles, then promote the requested line first. A
+          * refused promotion must leave the previous preference intact. */
+         if (entry->preferred)
+@@ -244,7 +279,7 @@ cc_wwan_data_item_activate_cb (CcWwanPanel *self, CcWwanDevice *device)
+                 extra->data = g_object_ref (data);
+                 extra->profile = g_object_ref (other_profile);
+                 extra->version = nm_remote_connection_get_version_id (other_profile);
+-                extra->needed = !cc_wwan_data_profile_is_low (other_profile);
++                extra->needed = !cc_wwan_data_profile_is_low (other_profile, change->policy);
+                 g_ptr_array_add (change->entries, extra);
+             }
+         }
+diff --git a/panels/wwan/cc-wwan-panel.c b/panels/wwan/cc-wwan-panel.c
+index 237255415b1677bb890f0dbf3adad0cb94bf1b17..bdeb7aa47a1c69b53e23217aaee241028ef3fbca 100644
+--- a/panels/wwan/cc-wwan-panel.c
++++ b/panels/wwan/cc-wwan-panel.c
+@@ -55,6 +55,8 @@ struct _CcWwanPanel
+   GSettings *line_styles;
+   GtkWidget *line_manager;
+   GtkWidget *data_notice;
++  CcWwanDataPolicy *data_policy;
++  guint data_policy_id;
+   guint relabel_id;
+   GtkStack         *devices_stack;
+   GtkStackSwitcher *devices_switcher;
+@@ -475,6 +477,64 @@ cc_wwan_panel_update_data_selection (CcWwanPanel *self)
+   self->updating_data = was_updating;
+ }
+
++static void cc_wwan_panel_update_data_connections (CcWwanPanel *self);
++
++static gboolean
++data_policy_required (CcWwanPanel *self)
++{
++    for (guint i = 0; i < g_list_model_get_n_items (G_LIST_MODEL (self->devices)); i++) {
++        g_autoptr(CcWwanDevice) device = g_list_model_get_item (G_LIST_MODEL (self->devices), i);
++        CcWwanData *data = cc_wwan_device_get_data (device);
++
++        if (data && cc_wwan_data_requires_policy (data))
++            return TRUE;
++    }
++    return FALSE;
++}
++
++static void
++data_policy_ready (CcWwanDataPolicy *policy, gboolean valid, gpointer user_data)
++{
++    GWeakRef *ref = user_data;
++    g_autoptr(CcWwanPanel) self = g_weak_ref_get (ref);
++
++    if (self && self->devices && self->data_policy == policy) {
++        if (!valid)
++            g_clear_weak_pointer (&self->pending_data_device);
++        cc_wwan_panel_update_data_connections (self);
++    }
++    g_weak_ref_clear (ref);
++    g_free (ref);
++}
++
++/* Start the bounded request from the main loop, after synchronous
++ * device enumeration and widget construction have returned. */
++static void
++data_policy_start (gpointer data)
++{
++    CcWwanPanel *self = data;
++    GWeakRef *ref = g_new0 (GWeakRef, 1);
++
++    self->data_policy_id = 0;
++    g_weak_ref_init (ref, self);
++    cc_wwan_policy_check (self->data_policy, data_policy_ready, ref);
++}
++
++static void
++data_policy_owner_changed (CcWwanPanel *self)
++{
++    if (!self->mm_manager || !self->devices)
++        return;
++    g_clear_handle_id (&self->data_policy_id, g_source_remove);
++    cc_wwan_policy_close (self->data_policy);
++    g_clear_pointer (&self->data_policy, cc_wwan_policy_unref);
++    g_clear_weak_pointer (&self->pending_data_device);
++    self->data_policy = cc_wwan_policy_new (G_DBUS_OBJECT_MANAGER_CLIENT (self->mm_manager));
++    cc_wwan_panel_update_data_connections (self);
++    if (self->data_policy)
++        self->data_policy_id = g_idle_add_once (data_policy_start, self);
++}
++
+ #include "cc-wwan-data-preference.inc"
+
+ static void
+@@ -619,7 +679,7 @@ data_notice_text (CcWwanPanel *self, gboolean invalid)
+         if (!unique_data_line (self, device))
+             ambiguous = TRUE;
+         for (guint j = 0; invalid && j < profiles->len; j++) {
+-            CcWwanFamilyIssue current = cc_wwan_data_profile_issue (NM_CONNECTION (profiles->pdata[j]));
++            CcWwanFamilyIssue current = cc_wwan_data_profile_issue (NM_CONNECTION (profiles->pdata[j]), self->data_policy);
+
+             issue = MAX (issue, current);
+         }
+@@ -670,11 +730,14 @@ cc_wwan_panel_update_data_connections (CcWwanPanel *self)
+   for (guint i = 0; i < n_items; i++)
+     {
+       g_autoptr(CcWwanDevice) device = g_list_model_get_item (G_LIST_MODEL (self->devices), i);
+-      CcWwanData *data = current_data (self, device);
++      CcWwanData *data;
+       g_autofree char *label = NULL;
+       g_autoptr(GtkStringObject) row = NULL;
+       CcWwanData *all_data = cc_wwan_device_get_data (device);
+
++      if (all_data)
++          cc_wwan_data_bind_policy (all_data, self->data_policy);
++      data = current_data (self, device);
+       if (all_data && cc_wwan_data_priority_conflict (all_data, data != NULL))
+         tied = TRUE;
+       if (!data)
+@@ -735,7 +798,7 @@ refresh_devices (CcWwanPanel *self)
+ }
+
+ static void
+-data_line_response_cb (AdwAlertDialog *dialog,
++data_line_finish_response (AdwAlertDialog *dialog,
+                        const char     *response,
+                        CcWwanPanel    *self)
+ {
+@@ -763,6 +826,50 @@ data_line_response_cb (AdwAlertDialog *dialog,
+   cc_wwan_device_page_finish_data_line (page, accepted);
+ }
+
++typedef struct {
++    GWeakRef panel;
++    AdwAlertDialog *dialog;
++} DataLineCheck;
++
++static void
++data_line_checked (CcWwanDataPolicy *policy, gboolean valid, gpointer user_data)
++{
++    DataLineCheck *check = user_data;
++    g_autoptr(CcWwanPanel) self = g_weak_ref_get (&check->panel);
++
++    if (self && self->devices) {
++        valid = valid && self->data_policy == policy;
++        data_line_finish_response (check->dialog, valid ? "switch" : "cancel", self);
++        if (!valid)
++            cc_wwan_panel_update_data_connections (self);
++    }
++    g_weak_ref_clear (&check->panel);
++    g_object_unref (check->dialog);
++    g_free (check);
++}
++
++static void
++data_line_response_cb (AdwAlertDialog *dialog, const char *response, CcWwanPanel *self)
++{
++    CcWwanDataPolicy *policy = g_object_get_data (G_OBJECT (dialog), "data-policy");
++    DataLineCheck *check;
++
++    if (!self->devices)
++        return;
++    if (g_strcmp0 (response, "switch") || self->data_policy != policy || invalid_data_policy (self)) {
++        data_line_finish_response (dialog, "cancel", self);
++        return;
++    }
++    if (!data_policy_required (self)) {
++        data_line_finish_response (dialog, response, self);
++        return;
++    }
++    check = g_new0 (DataLineCheck, 1);
++    g_weak_ref_init (&check->panel, self);
++    check->dialog = g_object_ref (dialog);
++    cc_wwan_policy_check (policy, data_line_checked, check);
++}
++
+ /* Mobile data follows one line, as on other phones. Turning data on for
+  * another line asks before changing the preferred data line. */
+ static gboolean
+@@ -824,6 +931,9 @@ wwan_panel_data_line_requested_cb (CcWwanPanel      *self,
+   g_object_set_data_full (G_OBJECT (dialog), "profile-version", version, g_free);
+   g_object_set_data_full (G_OBJECT (dialog), "page", g_object_ref (page), g_object_unref);
+   g_object_set_data_full (G_OBJECT (dialog), "device", g_object_ref (device), g_object_unref);
++  if (self->data_policy)
++      g_object_set_data_full (G_OBJECT (dialog), "data-policy", g_rc_box_acquire (self->data_policy),
++                              cc_wwan_policy_unref);
+   g_signal_connect_object (dialog, "response", G_CALLBACK (data_line_response_cb), self, 0);
+   adw_dialog_present (dialog, GTK_WIDGET (page));
+   return TRUE;
+@@ -1061,6 +1171,9 @@ cc_wwan_panel_dispose (GObject *object)
+   g_clear_handle_id (&self->relabel_id, g_source_remove);
+   g_clear_object (&self->line_styles);
+   self->line_manager = NULL;
++  g_clear_handle_id (&self->data_policy_id, g_source_remove);
++  cc_wwan_policy_close (self->data_policy);
++  g_clear_pointer (&self->data_policy, cc_wwan_policy_unref);
+   g_clear_object (&self->devices);
+   g_clear_object (&self->data_devices);
+   g_clear_weak_pointer (&self->pending_data_device);
+@@ -1145,6 +1258,9 @@ cc_wwan_panel_init (CcWwanPanel *self)
+   if (cc_object_storage_has_object (CC_OBJECT_MMMANAGER))
+     {
+       self->mm_manager = cc_object_storage_get_object (CC_OBJECT_MMMANAGER);
++      g_signal_connect_object (self->mm_manager, "notify::name-owner", G_CALLBACK (data_policy_owner_changed),
++                               self, G_CONNECT_SWAPPED);
++      data_policy_owner_changed (self);
+
+       g_signal_connect_object (self->mm_manager, "object-added",
+                                G_CALLBACK (wwan_panel_device_added_cb),

@@ -1,0 +1,547 @@
+Description: wwan: turn on mobile data of the chosen SIM and say when it fails
+ The toggle activated the profile used last. With two SIMs the data SIM can be
+ changed while data is off, or before the new one ever had data. The toggle
+ then activated the other SIM again and again. Take the profile which the
+ settings mark for mobile data (lowest route metric), at the moment of the
+ activation. The last use decides only without a mark. Show a notification
+ when no connection is up 20 s later.
+Forwarded: no
+Last-Update: 2026-12-23
+---
+diff --git a/po/POTFILES.in b/po/POTFILES.in
+index bef8a5a..06d9ddf 100644
+--- a/po/POTFILES.in
++++ b/po/POTFILES.in
+@@ -122,6 +122,7 @@ src/wifi-info.c
+ src/wifi-manager.c
+ src/wifi-status-page.c
+ src/wwan-info.c
++src/wwan/wwan-manager.c
+ plugins/caffeine-quick-setting/caffeine-quick-setting.c
+ plugins/caffeine-quick-setting/qs.ui
+ plugins/caffeine-quick-setting/prefs/caffeine-quick-setting-prefs.c
+diff --git a/po/de.po b/po/de.po
+index fd53277..f8925ae 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -1614,3 +1614,11 @@ msgstr "Keine mobile Datenverbindung"
+ #: src/wwan-info.c
+ msgid "Mobile data status unknown"
+ msgstr "Status der mobilen Daten unbekannt"
++
++#: src/wwan/wwan-manager.c
++msgid "Mobile data is not connected"
++msgstr "Mobile Daten sind nicht verbunden"
++
++#: src/wwan/wwan-manager.c
++msgid "Check in Settings which SIM is used for mobile data."
++msgstr "Prüfen Sie in den Einstellungen, welche SIM für mobile Daten verwendet wird."
+diff --git a/po/uk.po b/po/uk.po
+index 191b5f7..20616e9 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -1815,3 +1815,11 @@ msgstr "Немає з’єднання для мобільних даних"
+ #: src/wwan-info.c
+ msgid "Mobile data status unknown"
+ msgstr "Стан мобільних даних невідомий"
++
++#: src/wwan/wwan-manager.c
++msgid "Mobile data is not connected"
++msgstr "Мобільні дані не підключено"
++
++#: src/wwan/wwan-manager.c
++msgid "Check in Settings which SIM is used for mobile data."
++msgstr "Перевірте в Налаштуваннях, яку SIM вибрано для мобільних даних."
+diff --git a/src/wwan/meson.build b/src/wwan/meson.build
+index 1cc2fa4..fb71219 100644
+--- a/src/wwan/meson.build
++++ b/src/wwan/meson.build
+@@ -5,6 +5,7 @@ phosh_wwan_headers = files(
+   'phosh-wwan-lines.h',
+   'phosh-wwan-mm.h',
+   'phosh-wwan-ofono.h',
++  'wwan-data-profile.h',
+   'wwan-manager.h',
+ )
+ 
+diff --git a/src/wwan/wwan-data-profile.h b/src/wwan/wwan-data-profile.h
+new file mode 100644
+index 0000000..79cef01
+--- /dev/null
++++ b/src/wwan/wwan-data-profile.h
+@@ -0,0 +1,112 @@
++/*
++ * Copyright (C) 2026 The Phosh Developers
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#pragma once
++
++#include <NetworkManager.h>
++
++G_BEGIN_DECLS
++
++/* How long the toggle waits for data before it says that there is none. A
++ * change of the data SIM takes a few seconds in the modem. */
++#define PHOSH_WWAN_DATA_WAIT_SECONDS 20
++/* An activation which is still under way gets more time */
++#define PHOSH_WWAN_DATA_LIMIT_SECONDS 120
++
++typedef enum {
++  PHOSH_WWAN_DATA_WAIT,
++  PHOSH_WWAN_DATA_DONE,
++  PHOSH_WWAN_DATA_FAILED,
++} PhoshWWanDataStep;
++
++
++static inline gint64
++phosh_wwan_data_profile_metric (NMConnection *conn)
++{
++  NMSettingIPConfig *configs[] = {
++    nm_connection_get_setting_ip4_config (conn),
++    nm_connection_get_setting_ip6_config (conn),
++  };
++  gint64 lowest = G_MAXINT64;
++
++  for (guint i = 0; i < G_N_ELEMENTS (configs); i++) {
++    const char *method;
++    gint64 metric;
++
++    if (!configs[i])
++      continue;
++
++    method = nm_setting_ip_config_get_method (configs[i]);
++    if (g_strcmp0 (method, NM_SETTING_IP4_CONFIG_METHOD_DISABLED) == 0 ||
++        g_strcmp0 (method, NM_SETTING_IP6_CONFIG_METHOD_IGNORE) == 0)
++      continue;
++
++    metric = nm_setting_ip_config_get_route_metric (configs[i]);
++    if (metric >= 0)
++      lowest = MIN (lowest, metric);
++  }
++
++  return lowest;
++}
++
++/**
++ * phosh_wwan_data_profile_pick:
++ * @connections:(element-type NMConnection): The known connections
++ *
++ * Get the connection to use for mobile data. With several SIMs the
++ * settings mark the one for mobile data with the lowest route metric.
++ * The one used last can belong to the other SIM: the data SIM may have
++ * been changed while data was off. The last use only decides between
++ * connections with the same mark or without any.
++ *
++ * Returns:(transfer none)(nullable): The connection
++ */
++static inline NMConnection *
++phosh_wwan_data_profile_pick (const GPtrArray *connections)
++{
++  NMConnection *best = NULL;
++  gint64 best_metric = 0;
++  guint64 best_time = 0;
++
++  for (guint i = 0; i < connections->len; i++) {
++    NMConnection *conn = g_ptr_array_index (connections, i);
++    NMSettingConnection *s_con = nm_connection_get_setting_connection (conn);
++    gint64 metric;
++    guint64 time;
++
++    if (!s_con ||
++        (!nm_connection_is_type (conn, NM_SETTING_GSM_SETTING_NAME) &&
++         !nm_connection_is_type (conn, NM_SETTING_CDMA_SETTING_NAME)))
++      continue;
++
++    metric = phosh_wwan_data_profile_metric (conn);
++    time = nm_setting_connection_get_timestamp (s_con);
++    if (best && (metric > best_metric || (metric == best_metric && time <= best_time)))
++      continue;
++
++    best = conn;
++    best_metric = metric;
++    best_time = time;
++  }
++
++  return best;
++}
++
++
++static inline PhoshWWanDataStep
++phosh_wwan_data_step (guint seconds, gboolean activating, gboolean activated)
++{
++  if (activated)
++    return PHOSH_WWAN_DATA_DONE;
++
++  if (seconds < PHOSH_WWAN_DATA_WAIT_SECONDS)
++    return PHOSH_WWAN_DATA_WAIT;
++
++  return activating && seconds < PHOSH_WWAN_DATA_LIMIT_SECONDS ?
++         PHOSH_WWAN_DATA_WAIT : PHOSH_WWAN_DATA_FAILED;
++}
++
++G_END_DECLS
+diff --git a/src/wwan/wwan-manager.c b/src/wwan/wwan-manager.c
+index a9e9d03..300efbc 100644
+--- a/src/wwan/wwan-manager.c
++++ b/src/wwan/wwan-manager.c
+@@ -11,10 +11,13 @@
+ 
+ #include "phosh-config.h"
+ 
++#include "notifications/notify-manager.h"
+ #include "phosh-wwan-iface.h"
++#include "wwan-data-profile.h"
+ #include "wwan-manager.h"
+ #include "util.h"
+ 
++#include <glib/gi18n.h>
+ #include <NetworkManager.h>
+ 
+ enum {
+@@ -54,6 +57,9 @@ typedef struct _PhoshWWanManagerPrivate {
+   gboolean   has_data;
+   char      *last_uuid;
+ 
++  guint      data_wait_id;
++  guint      data_wait_seconds;
++
+   GPtrArray *watched;
+   NMActiveConnection *data_connection;
+   gboolean   nm_ready;
+@@ -119,6 +125,61 @@ on_wwan_connection_activated (GObject      *object,
+ }
+ 
+ 
++static void
++notify_data_failed (void)
++{
++  g_autoptr (GIcon) icon = g_themed_icon_new ("network-cellular-disabled-symbolic");
++  g_autoptr (PhoshNotification) noti = NULL;
++
++  noti = g_object_new (PHOSH_TYPE_NOTIFICATION,
++                       "summary", _("Mobile data is not connected"),
++                       "body", _("Check in Settings which SIM is used for mobile data."),
++                       "image", icon,
++                       NULL);
++  phosh_notify_manager_add_shell_notification (phosh_notify_manager_get_default (), noti, 0, 0);
++  phosh_notification_set_profile (noti, "silent");
++}
++
++/* The toggle only asks for a connection. Say so when none comes up */
++static gboolean
++on_data_wait (gpointer data)
++{
++  PhoshWWanManager *self = PHOSH_WWAN_MANAGER (data);
++  PhoshWWanManagerPrivate *priv = phosh_wwan_manager_get_instance_private (self);
++  const GPtrArray *conns = nm_client_get_active_connections (priv->nmclient);
++  gboolean activating = FALSE, activated = FALSE;
++
++  for (guint i = 0; i < conns->len; i++) {
++    NMActiveConnection *conn = NM_ACTIVE_CONNECTION (g_ptr_array_index (conns, i));
++    NMActiveConnectionState state = nm_active_connection_get_state (conn);
++
++    if (!is_type_wwan_connection (nm_active_connection_get_connection_type (conn)))
++      continue;
++
++    activating |= state == NM_ACTIVE_CONNECTION_STATE_ACTIVATING;
++    activated |= state == NM_ACTIVE_CONNECTION_STATE_ACTIVATED;
++  }
++
++  switch (phosh_wwan_data_step (++priv->data_wait_seconds, activating, activated)) {
++  case PHOSH_WWAN_DATA_WAIT:
++    return G_SOURCE_CONTINUE;
++  case PHOSH_WWAN_DATA_FAILED:
++    g_warning ("No mobile data %us after it was enabled", priv->data_wait_seconds);
++    notify_data_failed ();
++    break;
++  case PHOSH_WWAN_DATA_DONE:
++  default:
++    break;
++  }
++
++  priv->data_wait_id = 0;
++  return G_SOURCE_REMOVE;
++}
++
++
++static void update_connections (PhoshWWanManager *self);
++
++
+ static void
+ phosh_wwan_manager_activate_last_connection (PhoshWWanManager *self)
+ {
+@@ -126,6 +187,10 @@ phosh_wwan_manager_activate_last_connection (PhoshWWanManager *self)
+   NMConnection *conn;
+   const char *name;
+ 
++  /* The choice of the data SIM changes a connection, not their list */
++  if (priv->nmclient)
++    update_connections (self);
++
+   g_return_if_fail (priv->last_uuid);
+ 
+   conn = NM_CONNECTION (nm_client_get_connection_by_uuid (priv->nmclient, priv->last_uuid));
+@@ -139,6 +204,12 @@ phosh_wwan_manager_activate_last_connection (PhoshWWanManager *self)
+                                        NULL);
+ 
+   phosh_wwan_manager_enable_autoconnect (self, NM_REMOTE_CONNECTION (conn), TRUE);
++
++  priv->data_wait_seconds = 0;
++  if (!priv->data_wait_id) {
++    priv->data_wait_id = g_timeout_add_seconds (1, on_data_wait, self);
++    g_source_set_name_by_id (priv->data_wait_id, "[phosh] wwan-data-wait");
++  }
+ }
+ 
+ 
+@@ -165,6 +236,8 @@ phosh_wwan_manager_deactivate_all_connections (PhoshWWanManager *self)
+   PhoshWWanManagerPrivate *priv = phosh_wwan_manager_get_instance_private (self);
+   const GPtrArray *conns;
+ 
++  g_clear_handle_id (&priv->data_wait_id, g_source_remove);
++
+   conns = nm_client_get_active_connections (priv->nmclient);
+   /* Disconnect all mobile data connections */
+   for (int i = 0; i < conns->len; i++) {
+@@ -238,8 +311,7 @@ is_wwan_connection (NMActiveConnection *conn)
+ static void
+ update_connections (PhoshWWanManager *self)
+ {
+-  const GPtrArray *conns;
+-  gint last_ts = 0;
++  NMConnection *conn;
+   g_autofree char *old_uuid = NULL;
+   gboolean old_has_data;
+   PhoshWWanManagerPrivate *priv;
+@@ -255,27 +327,9 @@ update_connections (PhoshWWanManager *self)
+     goto out;
+   }
+ 
+-  conns = nm_client_get_connections (priv->nmclient);
+-
+-  g_clear_pointer (&priv->last_uuid, g_free);
+-  for (int i = 0; i < conns->len; i++) {
+-    NMConnection *conn = NM_CONNECTION (g_ptr_array_index (conns, i));
+-    NMSettingConnection *s_con = nm_connection_get_setting_connection (conn);
+-    const char *type;
+-    gint64 ts;
+-
+-    type = nm_connection_get_connection_type (conn);
+-    if (!is_type_wwan_connection (type))
+-      continue;
+-
+-    ts = nm_setting_connection_get_timestamp (s_con);
+-    if (!last_ts || ts > last_ts) {
+-      last_ts = ts;
+-
+-      g_free (priv->last_uuid);
+-      priv->last_uuid = g_strdup (nm_setting_connection_get_uuid (s_con));
+-    }
+-  }
++  conn = phosh_wwan_data_profile_pick (nm_client_get_connections (priv->nmclient));
++  g_free (priv->last_uuid);
++  priv->last_uuid = conn ? g_strdup (nm_connection_get_uuid (conn)) : NULL;
+ 
+   priv->has_data = !!priv->last_uuid;
+ 
+@@ -704,6 +758,7 @@ phosh_wwan_manager_dispose (GObject *object)
+   }
+ #endif
+   g_clear_handle_id (&priv->validate_idle, g_source_remove);
++  g_clear_handle_id (&priv->data_wait_id, g_source_remove);
+   clear_device_watches (self);
+   g_clear_pointer (&priv->watched, g_ptr_array_unref);
+   g_clear_object (&priv->data_connection);
+@@ -881,7 +936,8 @@ phosh_wwan_manager_get_data_enabled (PhoshWWanManager *self)
+  * @enabled: Whether to enable or disable the mobile data connection
+  *
+  * Connect to or disconnect from mobile data. When `enabled` is `TRUE`
+- * connects the last active mobile data connection.
++ * connects the SIM chosen for mobile data, or without such a choice the
++ * last active mobile data connection.
+  */
+ void
+ phosh_wwan_manager_set_data_enabled (PhoshWWanManager *self, gboolean enabled)
+diff --git a/tests/meson.build b/tests/meson.build
+index 69d27f0..865366d 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -279,6 +279,21 @@ test(
+   suite: ['unit'],
+ )
+ 
++t = executable(
++  'test-wwan-data-profile',
++  'test-wwan-data-profile.c',
++  c_args: test_cflags,
++  pie: true,
++  include_directories: include_directories('../src'),
++  dependencies: [libnm_dep],
++)
++test(
++  'wwan-data-profile',
++  t,
++  env: test_env_unit,
++  suite: ['unit'],
++)
++
+ t = executable(
+   'test-voicemail',
+   'test-voicemail.c',
+diff --git a/tests/test-wwan-data-profile.c b/tests/test-wwan-data-profile.c
+new file mode 100644
+index 0000000..2918102
+--- /dev/null
++++ b/tests/test-wwan-data-profile.c
+@@ -0,0 +1,149 @@
++/*
++ * Copyright (C) 2026 The Phosh Developers
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#include "wwan/wwan-data-profile.h"
++
++#define HIGH 1040
++#define LOW 1050
++
++
++static NMConnection *
++add_connection (GPtrArray *conns, const char *type, const char *id, gint64 metric, guint64 used)
++{
++  NMConnection *conn = nm_simple_connection_new ();
++  NMSetting *s_con = nm_setting_connection_new ();
++  NMSetting *s_ip4 = nm_setting_ip4_config_new ();
++  NMSetting *s_ip6 = nm_setting_ip6_config_new ();
++
++  g_object_set (s_con,
++                NM_SETTING_CONNECTION_ID, id,
++                NM_SETTING_CONNECTION_TYPE, type,
++                NM_SETTING_CONNECTION_TIMESTAMP, used,
++                NULL);
++  g_object_set (s_ip4,
++                NM_SETTING_IP_CONFIG_METHOD, NM_SETTING_IP4_CONFIG_METHOD_AUTO,
++                NM_SETTING_IP_CONFIG_ROUTE_METRIC, metric,
++                NULL);
++  g_object_set (s_ip6,
++                NM_SETTING_IP_CONFIG_METHOD, NM_SETTING_IP6_CONFIG_METHOD_AUTO,
++                NM_SETTING_IP_CONFIG_ROUTE_METRIC, metric,
++                NULL);
++  nm_connection_add_setting (conn, s_con);
++  nm_connection_add_setting (conn, s_ip4);
++  nm_connection_add_setting (conn, s_ip6);
++  g_ptr_array_add (conns, conn);
++
++  return conn;
++}
++
++
++/* The data SIM was changed to the first one, the second one had data last */
++static void
++test_chosen_not_last (void)
++{
++  g_autoptr (GPtrArray) conns = g_ptr_array_new_with_free_func (g_object_unref);
++  NMConnection *one = add_connection (conns, "gsm", "SIM1", HIGH, 100);
++  NMConnection *two = add_connection (conns, "gsm", "SIM2", LOW, 900);
++  NMSettingConnection *s_con = nm_connection_get_setting_connection (one);
++
++  g_assert_true (phosh_wwan_data_profile_pick (conns) == one);
++
++  /* Data is off, or this one was never used at all */
++  g_object_set (s_con,
++                NM_SETTING_CONNECTION_AUTOCONNECT, FALSE,
++                NM_SETTING_CONNECTION_TIMESTAMP, (guint64) 0,
++                NULL);
++  g_assert_true (phosh_wwan_data_profile_pick (conns) == one);
++
++  /* Back to the other one: the order in the list plays no role */
++  g_object_set (nm_connection_get_setting_ip4_config (one),
++                NM_SETTING_IP_CONFIG_ROUTE_METRIC, (gint64) LOW, NULL);
++  g_object_set (nm_connection_get_setting_ip6_config (one),
++                NM_SETTING_IP_CONFIG_ROUTE_METRIC, (gint64) LOW, NULL);
++  g_object_set (nm_connection_get_setting_ip4_config (two),
++                NM_SETTING_IP_CONFIG_ROUTE_METRIC, (gint64) HIGH, NULL);
++  g_object_set (nm_connection_get_setting_ip6_config (two),
++                NM_SETTING_IP_CONFIG_ROUTE_METRIC, (gint64) HIGH, NULL);
++  g_assert_true (phosh_wwan_data_profile_pick (conns) == two);
++}
++
++
++static void
++test_one_family (void)
++{
++  g_autoptr (GPtrArray) conns = g_ptr_array_new_with_free_func (g_object_unref);
++  NMConnection *one = add_connection (conns, "gsm", "SIM1", LOW, 900);
++  NMConnection *two = add_connection (conns, "gsm", "SIM2", LOW, 100);
++
++  /* An IPv6 only profile is marked in that family alone */
++  g_object_set (nm_connection_get_setting_ip4_config (two),
++                NM_SETTING_IP_CONFIG_METHOD, NM_SETTING_IP4_CONFIG_METHOD_DISABLED, NULL);
++  g_object_set (nm_connection_get_setting_ip6_config (two),
++                NM_SETTING_IP_CONFIG_ROUTE_METRIC, (gint64) HIGH, NULL);
++  g_assert_true (phosh_wwan_data_profile_pick (conns) == two);
++
++  /* The mark of a family which is off does not count */
++  g_object_set (nm_connection_get_setting_ip4_config (one),
++                NM_SETTING_IP_CONFIG_METHOD, NM_SETTING_IP4_CONFIG_METHOD_DISABLED,
++                NM_SETTING_IP_CONFIG_ROUTE_METRIC, (gint64) 1, NULL);
++  g_assert_true (phosh_wwan_data_profile_pick (conns) == two);
++}
++
++
++static void
++test_without_choice (void)
++{
++  g_autoptr (GPtrArray) conns = g_ptr_array_new_with_free_func (g_object_unref);
++  NMConnection *last, *marked;
++
++  g_assert_null (phosh_wwan_data_profile_pick (conns));
++  add_connection (conns, "802-11-wireless", "Wi-Fi", 1, 9999);
++  g_assert_null (phosh_wwan_data_profile_pick (conns));
++
++  /* A single SIM with several access points: the last one, as before */
++  add_connection (conns, "gsm", "a", -1, 100);
++  /* Later than the year 2038 */
++  last = add_connection (conns, "gsm", "b", -1, G_GUINT64_CONSTANT (4102444800));
++  add_connection (conns, "cdma", "c", -1, 200);
++  g_assert_true (phosh_wwan_data_profile_pick (conns) == last);
++
++  /* A mark wins over a profile without one */
++  marked = add_connection (conns, "gsm", "d", HIGH, 1);
++  g_assert_true (phosh_wwan_data_profile_pick (conns) == marked);
++}
++
++
++static void
++test_step (void)
++{
++  g_assert_cmpint (phosh_wwan_data_step (0, FALSE, FALSE), ==, PHOSH_WWAN_DATA_WAIT);
++  /* NetworkManager gives up and tries again: no message in between */
++  g_assert_cmpint (phosh_wwan_data_step (PHOSH_WWAN_DATA_WAIT_SECONDS - 1, FALSE, FALSE), ==,
++                   PHOSH_WWAN_DATA_WAIT);
++  g_assert_cmpint (phosh_wwan_data_step (5, FALSE, TRUE), ==, PHOSH_WWAN_DATA_DONE);
++  g_assert_cmpint (phosh_wwan_data_step (PHOSH_WWAN_DATA_WAIT_SECONDS, FALSE, FALSE), ==,
++                   PHOSH_WWAN_DATA_FAILED);
++  g_assert_cmpint (phosh_wwan_data_step (PHOSH_WWAN_DATA_WAIT_SECONDS, TRUE, FALSE), ==,
++                   PHOSH_WWAN_DATA_WAIT);
++  g_assert_cmpint (phosh_wwan_data_step (PHOSH_WWAN_DATA_LIMIT_SECONDS, TRUE, FALSE), ==,
++                   PHOSH_WWAN_DATA_FAILED);
++  g_assert_cmpint (phosh_wwan_data_step (PHOSH_WWAN_DATA_LIMIT_SECONDS, TRUE, TRUE), ==,
++                   PHOSH_WWAN_DATA_DONE);
++}
++
++
++int
++main (int argc, char *argv[])
++{
++  g_test_init (&argc, &argv, NULL);
++
++  g_test_add_func ("/phosh/wwan-data-profile/chosen-not-last", test_chosen_not_last);
++  g_test_add_func ("/phosh/wwan-data-profile/one-family", test_one_family);
++  g_test_add_func ("/phosh/wwan-data-profile/without-choice", test_without_choice);
++  g_test_add_func ("/phosh/wwan-data-profile/step", test_step);
++
++  return g_test_run ();
++}

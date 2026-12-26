@@ -1,0 +1,108 @@
+From: a22x <a22x@localhost>
+Subject: [PATCH] wwan: Survive that the SIM cards leave
+
+An access point of the provider database was kept without a reference of its
+own and dropped nevertheless when the page of the SIM went. The database then
+freed it once more. After a look at the access points the Settings crashed when
+the tray was pulled out. The fault is as old as the page.
+
+The dialogs of the page which goes are closed: nothing in them can be saved, and
+they covered what happened. A modem which is just leaving has no modes; that is
+no programming error.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+diff --git a/panels/wwan/cc-wwan-data.c b/panels/wwan/cc-wwan-data.c
+index 905bf11..b53cd9e 100644
+--- a/panels/wwan/cc-wwan-data.c
++++ b/panels/wwan/cc-wwan-data.c
+@@ -252,6 +252,17 @@ wwan_data_find_matching_apn (CcWwanData *self, NMAMobileAccessMethod *access_met
+     return NULL;
+ }
+ 
++/* The provider database keeps a reference of its own and drops it when it goes. */
++static void
++wwan_data_apn_set_method (CcWwanDataApn *apn, NMAMobileAccessMethod *access_method)
++{
++    NMAMobileAccessMethod *old = apn->access_method;
++
++    apn->access_method = nma_mobile_access_method_ref (access_method);
++    if (old)
++        nma_mobile_access_method_unref (old);
++}
++
+ static gboolean
+ wwan_data_nma_method_is_mms (NMAMobileAccessMethod *method)
+ {
+@@ -309,11 +320,11 @@ wwan_data_update_apn_list_db (CcWwanData *self)
+         /* Prepend the item in order */
+         if (!apn) {
+             apn = cc_wwan_data_apn_new ();
+-            apn->access_method = l->data;
++            wwan_data_apn_set_method (apn, l->data);
+             g_list_store_insert (self->apn_list, i, apn);
+         }
+ 
+-        apn->access_method = l->data;
++        wwan_data_apn_set_method (apn, l->data);
+     }
+ }
+ 
+diff --git a/panels/wwan/cc-wwan-device.c b/panels/wwan/cc-wwan-device.c
+index e060f5a..343a130 100644
+--- a/panels/wwan/cc-wwan-device.c
++++ b/panels/wwan/cc-wwan-device.c
+@@ -979,7 +979,10 @@ cc_wwan_device_get_string_from_mode (CcWwanDevice *self, MMModemMode allowed, MM
+     GString *str;
+ 
+     g_return_val_if_fail (CC_IS_WWAN_DEVICE (self), NULL);
+-    g_return_val_if_fail (allowed != 0, NULL);
++
++    /* A modem which is just leaving, or not read yet, has no modes. */
++    if (allowed == 0)
++        return g_strdup (C_("Network mode", "Unknown"));
+ 
+     if (allowed == MM_MODEM_MODE_2G)
+         return g_strdup (_("2G Only"));
+diff --git a/panels/wwan/cc-wwan-panel.c b/panels/wwan/cc-wwan-panel.c
+index 3c3a899..0aeddf2 100644
+--- a/panels/wwan/cc-wwan-panel.c
++++ b/panels/wwan/cc-wwan-panel.c
+@@ -923,6 +923,28 @@ cc_wwan_panel_update_devices (CcWwanPanel *self)
+     refresh_devices (self);
+ }
+ 
++/* What is open is about the SIM of the page. Without it nothing there can be
++ * saved, and it would cover what happened. An editor which tells that the cards
++ * have changed stays, as long as there is a card at all. */
++static void
++close_dialogs (CcWwanPanel *self)
++{
++    GtkRoot *root = gtk_widget_get_root (GTK_WIDGET (self));
++    g_autoptr(GListModel) dialogs = NULL;
++    g_autoptr(GPtrArray) open = g_ptr_array_new_with_free_func (g_object_unref);
++
++    if (ADW_IS_APPLICATION_WINDOW (root))
++        dialogs = adw_application_window_get_dialogs (ADW_APPLICATION_WINDOW (root));
++    else if (ADW_IS_WINDOW (root))
++        dialogs = adw_window_get_dialogs (ADW_WINDOW (root));
++
++    for (guint i = 0; dialogs && i < g_list_model_get_n_items (dialogs); i++)
++        g_ptr_array_add (open, g_list_model_get_item (dialogs, i));
++    for (guint i = open->len; i > 0; i--)
++        if (!ADW_IS_ALERT_DIALOG (open->pdata[i - 1]) || !g_list_model_get_n_items (G_LIST_MODEL (self->devices)))
++            adw_dialog_force_close (open->pdata[i - 1]);
++}
++
+ static void
+ wwan_panel_device_removed_cb (CcWwanPanel *self, GDBusObject *object)
+ {
+@@ -943,6 +965,8 @@ wwan_panel_device_removed_cb (CcWwanPanel *self, GDBusObject *object)
+     for (GtkWidget *child = gtk_widget_get_first_child (GTK_WIDGET (self->devices_stack)); child;
+          child = gtk_widget_get_next_sibling (child)) {
+         if (cc_wwan_device_page_get_device (CC_WWAN_DEVICE_PAGE (child)) == device) {
++            if (child == gtk_stack_get_visible_child (self->devices_stack))
++                close_dialogs (self);
+             gtk_stack_remove (self->devices_stack, child);
+             break;
+         }

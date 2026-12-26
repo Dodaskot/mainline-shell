@@ -1,0 +1,702 @@
+Description: Open a Chatty composer for the verified SIM of an incoming call
+ Check the Calls owner and a fresh SMS line key before opening a direct
+ chat. Preserve existing drafts, reject conflicting one-shot choices,
+ label the verified route, and never submit on external activation.
+Forwarded: no
+Last-Update: 2026-12-20
+---
+diff --git a/po/uk.po b/po/uk.po
+index 9c979ff563070882d5abc8c111165c29efaf3ad6..7d96ab80d777c4de063cd84ea3b0cb16b25d634f 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -2201,3 +2201,10 @@ msgstr "Запам’ятати для цього чату"
+ #: src/chatty-message-bar.c
+ msgid "Use SMS default"
+ msgstr "Використовувати типову SIM для SMS"
++
++#, c-format
++msgid "SMS reply via %s"
++msgstr "Відповідь SMS через %s"
++
++msgid "The reply line is unavailable. Choose a SIM again."
++msgstr "Лінія для відповіді недоступна. Виберіть SIM знову."
+diff --git a/src/chatty-application.c b/src/chatty-application.c
+index 9eba8df8b47869f0e733de51cccc48a29a0d22b2..a34d6d329945b7d016b0eecb3dba6c1ae233660e 100644
+--- a/src/chatty-application.c
++++ b/src/chatty-application.c
+@@ -34,6 +34,10 @@
+ #include <adwaita.h>
+
+ #include "chatty-window.h"
++#include "chatty-mm-account-private.h"
++#include "chatty-mm-chat.h"
++#include "chatty-sms-uri.h"
++#include "chatty-message-bar.h"
+ #include "chatty-manager.h"
+ #include "chatty-purple.h"
+ #include "chatty-application.h"
+@@ -60,6 +64,8 @@ struct _ChattyApplication
+
+   char *uri;
+   guint open_uri_id;
++  guint reply_registration;
++  gboolean replying;
+ };
+
+ G_DEFINE_TYPE (ChattyApplication, chatty_application, ADW_TYPE_APPLICATION)
+@@ -107,7 +113,7 @@ application_open_uri (ChattyApplication *self)
+ {
+   g_clear_handle_id (&self->open_uri_id, g_source_remove);
+
+-  CHATTY_INFO (self->uri, "Opening uri:");
++  g_debug ("Opening chat URI");
+
+   if (self->main_window && self->uri)
+     chatty_window_set_uri (CHATTY_WINDOW (self->main_window), self->uri, NULL);
+@@ -370,6 +376,8 @@ static const GActionEntry app_entries[] = {
+   { "show-window", chatty_application_show_window }
+ };
+
++#include "chatty-call-reply.inc"
++
+ static void
+ chatty_application_startup (GApplication *application)
+ {
+@@ -404,6 +412,7 @@ chatty_application_startup (GApplication *application)
+                            G_CALLBACK (app_window_removed_cb),
+                            self, G_CONNECT_AFTER);
+
++  call_reply_register (self);
+   g_action_map_add_action_entries (G_ACTION_MAP (self), app_entries,
+                                    G_N_ELEMENTS (app_entries), self);
+
+@@ -455,6 +464,11 @@ chatty_application_shutdown (GApplication *application)
+ {
+   ChattyApplication *self = (ChattyApplication *)application;
+
++  if (self->reply_registration) {
++    g_dbus_connection_unregister_object (g_application_get_dbus_connection (application),
++                                         self->reply_registration);
++    self->reply_registration = 0;
++  }
+   g_object_unref (chatty_settings_get_default ());
+   chatty_history_close (chatty_manager_get_history (self->manager));
+
+diff --git a/src/chatty-call-reply.inc b/src/chatty-call-reply.inc
+new file mode 100644
+index 0000000000000000000000000000000000000000..23e64c8ca9ac381c8dd14b57e1c2a4c3a416160e
+--- /dev/null
++++ b/src/chatty-call-reply.inc
+@@ -0,0 +1,257 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * Private extension for the existing ChattyApplication. The desktop
++ * service only opens a composer, with no text supplied by the caller. */
++#define CALL_REPLY_PATH "/sm/puri/Chatty/CallReply"
++#define CALL_REPLY_IFACE "sm.puri.Chatty.CallReply1"
++
++typedef struct {
++  ChattyApplication *app;
++  GDBusMethodInvocation *request;
++  GPtrArray *routes;
++  const char *key, *address;
++  gint64 deadline;
++  gboolean verified;
++} CallReply;
++
++
++static void
++call_reply_done (CallReply *reply, gboolean success)
++{
++  reply->app->replying = FALSE;
++  g_dbus_method_invocation_return_value (reply->request, g_variant_new ("(b)", success));
++  g_clear_pointer (&reply->routes, g_ptr_array_unref);
++  g_application_release (G_APPLICATION (reply->app));
++  g_object_unref (reply->app);
++  g_free (reply);
++}
++
++
++static gboolean
++call_reply_current (CallReply *reply)
++{
++  return reply->app->reply_registration && !reply->app->uri &&
++         g_get_monotonic_time () < reply->deadline;
++}
++
++
++static ChattyMmRoute *
++call_reply_route (CallReply *reply)
++{
++  ChattyAccount *account = chatty_manager_get_mm_account (reply->app->manager);
++  ChattyMmRoute *found = NULL;
++  gboolean ask;
++
++  g_clear_pointer (&reply->routes, g_ptr_array_unref);
++  if (!CHATTY_IS_MM_ACCOUNT (account) || chatty_account_get_status (account) != CHATTY_CONNECTED)
++    return NULL;
++  reply->routes = chatty_mm_account_routes (CHATTY_MM_ACCOUNT (account), FALSE, &ask);
++  for (guint i = 0; i < reply->routes->len; i++) {
++    ChattyMmRoute *route = g_ptr_array_index (reply->routes, i);
++
++    if (chatty_mm_route_matches_reply (route, reply->key)) {
++      if (found)
++        return NULL;
++      found = route;
++    }
++  }
++  return found;
++}
++
++
++static gboolean
++call_reply_show (CallReply *reply)
++{
++  ChattyApplication *app = reply->app;
++  ChattyAccount *account = chatty_manager_get_mm_account (app->manager);
++  ChattyMmRoute *route = call_reply_route (reply);
++  g_autoptr(ChattySmsUri) uri = NULL;
++  ChattyChat *chat;
++  ChattyWindow *window;
++  g_autofree char *recipient = NULL;
++
++  if (!route)
++    return FALSE;
++  uri = chatty_sms_uri_new (reply->address);
++  if (!chatty_sms_uri_is_valid (uri) || !chatty_sms_uri_can_send (uri) || chatty_sms_uri_get_numbers (uri)->len != 1)
++    return FALSE;
++  recipient = g_strdup (chatty_sms_uri_get_numbers_str (uri));
++  if (!recipient || !*recipient || (*reply->address == '+' && g_strcmp0 (recipient, reply->address)))
++    return FALSE;
++  chat = chatty_mm_account_find_chat (CHATTY_MM_ACCOUNT (account), recipient);
++  if (chat && (chatty_item_get_state (CHATTY_ITEM (chat)) == CHATTY_ITEM_BLOCKED ||
++               !chatty_chat_is_im (chat) || g_object_get_data (G_OBJECT (chat), "mm-composing")))
++    return FALSE;
++  if (app->main_window && !chatty_window_can_open_reply (CHATTY_WINDOW (app->main_window)))
++    return FALSE;
++
++  /* Do not replace an existing chat or draft. A pre-existing explicit
++   * one-shot choice takes precedence over a conflicting external hint. */
++  if (!chat)
++    chat = chatty_mm_account_start_chat_with_uri (CHATTY_MM_ACCOUNT (account), uri);
++  if (!CHATTY_IS_MM_CHAT (chat) || !chatty_chat_is_im (chat) ||
++      g_strcmp0 (chatty_chat_get_chat_name (chat), recipient) ||
++      !chatty_message_bar_prepare_reply (chat, route, reply->key))
++    return FALSE;
++
++  g_application_activate (G_APPLICATION (app));
++  if (!app->main_window)
++    return FALSE;
++  window = CHATTY_WINDOW (app->main_window);
++  chatty_window_open_chat (window, chat);
++  return TRUE;
++}
++
++
++static void call_reply_check_sender (CallReply *reply);
++
++
++static void
++call_reply_destination (GObject *object, GAsyncResult *result, gpointer data)
++{
++  CallReply *reply = data;
++  GDBusConnection *bus = G_DBUS_CONNECTION (object);
++  g_autoptr(GVariant) value = g_dbus_connection_call_finish (bus, result, NULL);
++  const char *owner = NULL;
++
++  if (value)
++    g_variant_get (value, "(&s)", &owner);
++  if (!owner || g_strcmp0 (owner, g_dbus_connection_get_unique_name (bus)) || !call_reply_current (reply)) {
++    call_reply_done (reply, FALSE);
++    return;
++  }
++  call_reply_check_sender (reply);
++}
++
++
++static void
++call_reply_checked (gboolean current, gpointer data)
++{
++  CallReply *reply = data;
++
++  if (!current || !call_reply_current (reply)) {
++    call_reply_done (reply, FALSE);
++    return;
++  }
++  reply->verified = TRUE;
++  g_dbus_connection_call (g_dbus_method_invocation_get_connection (reply->request),
++                          "org.freedesktop.DBus", "/org/freedesktop/DBus",
++                          "org.freedesktop.DBus", "GetNameOwner",
++                          g_variant_new ("(s)", CHATTY_APP_ID), G_VARIANT_TYPE ("(s)"),
++                          G_DBUS_CALL_FLAGS_NO_AUTO_START, 800, NULL, call_reply_destination, reply);
++}
++
++
++static gboolean
++call_reply_ready (gpointer data)
++{
++  CallReply *reply = data;
++  ChattyMmRoute *route;
++
++  if (!call_reply_current (reply)) {
++    call_reply_done (reply, FALSE);
++    return G_SOURCE_REMOVE;
++  }
++  route = call_reply_route (reply);
++  if (!route) {
++    /* During D-Bus activation the history and MM proxies load asynchronously.
++     * Wait for local readiness only while this single request is pending.
++     * Neither poll the system bus nor retry a failed verification. */
++    if (g_get_monotonic_time () + 2 * G_TIME_SPAN_SECOND < reply->deadline)
++      g_timeout_add (100, call_reply_ready, reply);
++    else
++      call_reply_done (reply, FALSE);
++    return G_SOURCE_REMOVE;
++  }
++  chatty_mm_route_check (route, call_reply_checked, reply);
++  return G_SOURCE_REMOVE;
++}
++
++
++static void
++call_reply_sender (GObject *object, GAsyncResult *result, gpointer data)
++{
++  CallReply *reply = data;
++  g_autoptr(GVariant) value = g_dbus_connection_call_finish (G_DBUS_CONNECTION (object), result, NULL);
++  const char *owner = NULL;
++
++  if (value)
++    g_variant_get (value, "(&s)", &owner);
++  if (!owner || g_strcmp0 (owner, g_dbus_method_invocation_get_sender (reply->request)) ||
++      !call_reply_current (reply)) {
++    call_reply_done (reply, FALSE);
++    return;
++  }
++  if (reply->verified) {
++    call_reply_done (reply, call_reply_show (reply));
++    return;
++  }
++  chatty_manager_load (reply->app->manager);
++  call_reply_ready (reply);
++}
++
++
++static void
++call_reply_check_sender (CallReply *reply)
++{
++  GDBusConnection *bus = g_dbus_method_invocation_get_connection (reply->request);
++
++  g_dbus_connection_call (bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
++                          "org.freedesktop.DBus", "GetNameOwner",
++                          g_variant_new ("(s)", "org.gnome.Calls"), G_VARIANT_TYPE ("(s)"),
++                          G_DBUS_CALL_FLAGS_NO_AUTO_START, 800, NULL, call_reply_sender, reply);
++}
++
++
++static void
++call_reply_invoked (GDBusConnection *bus, const char *sender, const char *path,
++                    const char *iface, const char *method, GVariant *parameters,
++                    GDBusMethodInvocation *request, gpointer data)
++{
++  ChattyApplication *app = CHATTY_APPLICATION (data);
++  const char *key, *address, *digits;
++  CallReply *reply;
++  gboolean valid = TRUE;
++
++  g_variant_get (parameters, "(&s&s)", &key, &address);
++  digits = *address == '+' ? address + 1 : address;
++  for (const char *p = digits; valid && *p; p++)
++    valid = g_ascii_isdigit (*p);
++  if (strlen (key) == 67)
++    for (const char *p = key + 3; valid && *p; p++)
++      valid = g_ascii_isxdigit (*p);
++  if (!sender || !g_dbus_is_unique_name (sender) || app->replying || !app->reply_registration ||
++      !g_str_has_prefix (key, "v1:") || strlen (key) != 67 ||
++      strlen (digits) < 5 || strlen (digits) > 15 || (*address == '+' && *digits == '0') ||
++      !valid) {
++    g_dbus_method_invocation_return_value (request, g_variant_new ("(b)", FALSE));
++    return;
++  }
++  app->replying = TRUE;
++  g_application_hold (G_APPLICATION (app));
++  reply = g_new0 (CallReply, 1);
++  reply->app = g_object_ref (app);
++  reply->request = request;
++  reply->key = key;
++  reply->address = address;
++  reply->deadline = g_get_monotonic_time () + 4500 * G_TIME_SPAN_MILLISECOND;
++  call_reply_check_sender (reply);
++}
++
++
++static void
++call_reply_register (ChattyApplication *self)
++{
++  static const GDBusInterfaceVTable vtable = { .method_call = call_reply_invoked };
++  static const char xml[] =
++    "<node><interface name='" CALL_REPLY_IFACE "'>"
++    "<method name='OpenDraft'><arg type='s' direction='in'/>"
++    "<arg type='s' direction='in'/><arg type='b' direction='out'/></method>"
++    "</interface></node>";
++  GDBusConnection *bus = g_application_get_dbus_connection (G_APPLICATION (self));
++  g_autoptr(GDBusNodeInfo) node = g_dbus_node_info_new_for_xml (xml, NULL);
++
++  if (bus && node && g_str_equal (CHATTY_APP_ID, "sm.puri.Chatty"))
++    self->reply_registration = g_dbus_connection_register_object (bus, CALL_REPLY_PATH,
++                                                                  node->interfaces[0], &vtable,
++                                                                  self, NULL, NULL);
++}
+diff --git a/src/chatty-message-bar.c b/src/chatty-message-bar.c
+index 94b12667b1e2109598fdae182800a2b2a663b207..c5ad41420b560759bc56e2e602f20961cf65bc33 100644
+--- a/src/chatty-message-bar.c
++++ b/src/chatty-message-bar.c
+@@ -235,7 +235,7 @@ chat_page_save_message_to_db (gpointer user_data)
+   g_clear_handle_id (&self->save_timeout_id, g_source_remove);
+   g_return_val_if_fail (self->chat, G_SOURCE_REMOVE);
+
+-  CHATTY_TRACE (chatty_chat_get_chat_name (self->chat), "Saving draft to");
++  CHATTY_TRACE_MSG ("Saving message draft");
+
+   g_object_get (self->message_buffer,
+                 "text",
+@@ -274,6 +274,8 @@ message_bar_attachment_revealer_notify_cb (ChattyMessageBar *self)
+   g_assert (CHATTY_IS_MESSAGE_BAR (self));
+
+   has_files = gtk_revealer_get_reveal_child (GTK_REVEALER (self->attachment_revealer));
++  if (self->chat)
++    g_object_set_data (G_OBJECT (self->chat), "draft-attachments", GINT_TO_POINTER (has_files));
+   has_text = gtk_text_buffer_get_char_count (GTK_TEXT_BUFFER (self->message_buffer)) > 0;
+
+   gtk_widget_set_visible (self->send_message_button, has_files || has_text);
+@@ -358,6 +360,26 @@ view_send_message_async_cb (GObject      *object,
+  * live right now. A missing line is never replaced by another one. */
+ #define MM_LINE_CHOICE "mm-sms-line"
+ #define MM_CHAT_CHOICE "mm-sms-chat-line"
++#define MM_CALL_REPLY "mm-call-reply-key"
++
++/* Pin the line for just this draft. Neither the conversation preference,
++ * shared default, text buffer nor send action is touched. */
++gboolean
++chatty_message_bar_prepare_reply (ChattyChat *chat, ChattyMmRoute *route, const char *key)
++{
++  const char *once = g_object_get_data (G_OBJECT (chat), MM_LINE_CHOICE);
++
++  if (!chatty_mm_route_matches_reply (route, key) ||
++      (once && g_strcmp0 (once, chatty_mm_route_selection (route))) ||
++      g_object_get_data (G_OBJECT (chat), "draft-attachments") ||
++      g_object_get_data (G_OBJECT (chat), "mm-composing"))
++    return FALSE;
++  g_object_set_data_full (G_OBJECT (chat), MM_LINE_CHOICE,
++                          g_strdup (chatty_mm_route_selection (route)), g_free);
++  g_object_set_data_full (G_OBJECT (chat), MM_CALL_REPLY, g_strdup (key), g_free);
++  g_signal_emit_by_name (chatty_chat_get_account (chat), "sms-lines-changed");
++  return TRUE;
++}
+
+ /* One send > explicit chat preference > system default. An old message
+  * must not silently override Ask every time. Neither override is saved. */
+@@ -440,8 +462,14 @@ message_bar_selected_route (ChattyMessageBar *self, GPtrArray *routes)
+   const char *choice = message_bar_choice (self, routes);
+   g_autofree char *line = NULL;
+
+-  if (choice)
+-    return message_bar_find_route (routes, choice);
++  if (choice) {
++    ChattyMmRoute *route = message_bar_find_route (routes, choice);
++    const char *reply = g_object_get_data (G_OBJECT (self->chat), MM_CALL_REPLY);
++
++    if (reply && !chatty_mm_route_matches_reply (route, reply))
++      return NULL;
++    return route;
++  }
+   if (!message_bar_shared (routes))
+     line = message_bar_conversation_line (self->chat);
+   if (line)
+@@ -479,6 +507,8 @@ message_bar_sim_chosen_cb (ChattyMessageBar *self, GtkButton *button)
+
+   if (!gtk_widget_is_ancestor (GTK_WIDGET (button), self->sim_box))
+     return;
++  if (self->chat)
++    g_object_set_data (G_OBJECT (self->chat), MM_CALL_REPLY, NULL);
+   if (self->chat && !line_id) {
+     g_object_set_data (G_OBJECT (self->chat), MM_LINE_CHOICE, NULL);
+     g_object_set_data (G_OBJECT (self->chat), MM_CHAT_CHOICE, NULL);
+@@ -562,6 +592,8 @@ message_bar_update_sim_button (ChattyMessageBar *self)
+   ChattyMmRoute *route;
+   gboolean ask;
+
++  gboolean reply = self->chat && g_object_get_data (G_OBJECT (self->chat), MM_CALL_REPLY);
++
+   if (!self->sim_button)
+     return;
+
+@@ -578,9 +610,17 @@ message_bar_update_sim_button (ChattyMessageBar *self)
+     short_label = chatty_mm_line_short_label (chatty_mm_route_label (route));
+   gtk_menu_button_set_label (GTK_MENU_BUTTON (self->sim_button),
+                              short_label ? short_label : _("SIM"));
+-  gtk_widget_set_tooltip_text (self->sim_button,
+-                               route ? chatty_mm_route_label (route) :
+-                                       _("Choose the SIM card to send from."));
++  if (reply && route) {
++    g_autofree char *hint = g_strdup_printf (_("SMS reply via %s"), chatty_mm_route_label (route));
++
++    gtk_widget_set_tooltip_text (self->sim_button, hint);
++    gtk_widget_add_css_class (self->sim_button, "accent");
++  } else {
++    gtk_widget_remove_css_class (self->sim_button, "accent");
++    gtk_widget_set_tooltip_text (self->sim_button,
++                                 route ? chatty_mm_route_label (route) :
++                                         _("Choose the SIM card to send from."));
++  }
+   gtk_widget_set_visible (self->sim_button, TRUE);
+   if (gtk_widget_get_mapped (self->sim_box))
+     message_bar_fill_sim_popover (self);
+@@ -702,6 +742,7 @@ mm_submit (MmComposition *pending, ChattyMmRoute *route)
+
+   if (pending->remember && gtk_check_button_get_active (pending->remember))
+     pending->preferred = route;
++  g_object_set_data (G_OBJECT (pending->chat), MM_CALL_REPLY, NULL);
+   if (chatty_mm_route_shared (route))
+     g_object_set_data (G_OBJECT (pending->chat), MM_LINE_CHOICE, NULL);
+   else
+@@ -782,6 +823,11 @@ mm_choose (ChattyMessageBar *self, ChattyMessage *message)
+   pending->routes = chatty_mm_account_routes (account, mms, &ask);
+   g_object_set_data (G_OBJECT (self->chat), "mm-composing", pending);
+
++  if (g_object_get_data (G_OBJECT (self->chat), MM_CALL_REPLY) &&
++      (mms || !message_bar_selected_route (self, pending->routes))) {
++    mm_composition_done (pending, _("The reply line is unavailable. Choose a SIM again."));
++    return;
++  }
+   if (!pending->routes->len) {
+     mm_composition_done (pending, mms ? _("MMS requires a single available modem.") :
+                                        _("No unambiguous SIM card is available for SMS."));
+@@ -1203,19 +1249,31 @@ chatty_message_bar_init (ChattyMessageBar *self)
+                             G_CALLBACK (notify_color_scheme_changed_cb), self);
+ }
+
++typedef struct {
++  GWeakRef bar;
++  ChattyChat *chat;
++  guint64 revision;
++} DraftRead;
++
+ static void
+ chat_get_draft_cb (GObject      *object,
+                    GAsyncResult *result,
+                    gpointer      user_data)
+ {
+-  ChattyMessageBar *self = CHATTY_MESSAGE_BAR (user_data);
+-  g_autofree char *draft = NULL;
+-
+-  draft = chatty_history_get_draft_finish (self->history, result, NULL);
+-
+-  self->draft_is_loading = TRUE;
+-  g_object_set (GTK_TEXT_BUFFER (self->message_buffer), "text", draft ? draft : "", NULL);
+-  self->draft_is_loading = FALSE;
++  DraftRead *read = user_data;
++  g_autoptr(ChattyMessageBar) self = g_weak_ref_get (&read->bar);
++  g_autofree char *draft = chatty_history_get_draft_finish (CHATTY_HISTORY (object), result, NULL);
++
++  /* Never replace a different conversation or edits made while history
++   * was loading, including the first keystroke after a call reply. */
++  if (self && self->chat == read->chat && self->revision == read->revision && draft) {
++    self->draft_is_loading = TRUE;
++    g_object_set (GTK_TEXT_BUFFER (self->message_buffer), "text", draft, NULL);
++    self->draft_is_loading = FALSE;
++  }
++  g_weak_ref_clear (&read->bar);
++  g_object_unref (read->chat);
++  g_free (read);
+ }
+
+ void
+@@ -1228,8 +1286,14 @@ chatty_message_bar_set_chat (ChattyMessageBar *self,
+   g_return_if_fail (CHATTY_IS_MESSAGE_BAR (self));
+   g_return_if_fail (!chat || CHATTY_IS_CHAT (chat));
+
+-  if (chat != self->chat)
++  if (chat != self->chat) {
++    if (self->chat && self->save_timeout_id)
++      chat_page_save_message_to_db (self);
+     self->revision++;
++    self->draft_is_loading = TRUE;
++    gtk_text_buffer_set_text (GTK_TEXT_BUFFER (self->message_buffer), "", -1);
++    self->draft_is_loading = FALSE;
++  }
+   if (self->chat && chat != self->chat) {
+     gtk_button_set_icon_name (GTK_BUTTON (self->send_message_button), "send-symbolic");
+     g_signal_handlers_disconnect_by_func (chatty_chat_get_account (self->chat),
+@@ -1272,9 +1336,14 @@ chatty_message_bar_set_chat (ChattyMessageBar *self,
+
+   chatty_attachments_bar_reset (CHATTY_ATTACHMENTS_BAR (self->attachment_bar));
+
+-  chatty_history_get_draft_async (self->history, self->chat,
+-                                  chat_get_draft_cb,
+-                                  g_object_ref (self));
++  {
++    DraftRead *read = g_new0 (DraftRead, 1);
++
++    g_weak_ref_init (&read->bar, self);
++    read->chat = g_object_ref (self->chat);
++    read->revision = self->revision;
++    chatty_history_get_draft_async (self->history, self->chat, chat_get_draft_cb, read);
++  }
+
+   account = chatty_chat_get_account (chat);
+   if (account)
+diff --git a/src/chatty-message-bar.h b/src/chatty-message-bar.h
+index 86ddb38b2de9ddec235317f65af9f4f798fccaaa..b51d96f6614e6eaa609e19305281cf8305091961 100644
+--- a/src/chatty-message-bar.h
++++ b/src/chatty-message-bar.h
+@@ -26,4 +26,10 @@ void     chatty_message_bar_set_db      (ChattyMessageBar *self,
+ void     chatty_message_bar_set_chat    (ChattyMessageBar *self,
+                                          ChattyChat       *chat);
+
++typedef struct _ChattyMmRoute ChattyMmRoute;
++G_GNUC_INTERNAL
++gboolean chatty_message_bar_prepare_reply (ChattyChat    *chat,
++                                           ChattyMmRoute *route,
++                                           const char    *key);
++
+ G_END_DECLS
+diff --git a/src/chatty-utils.c b/src/chatty-utils.c
+index 84a3101e812ab63a216b0d552919d775fd6f680e..8e6008a312782ad7ec5e7b8649e872da5afc63d4 100644
+--- a/src/chatty-utils.c
++++ b/src/chatty-utils.c
+@@ -445,7 +445,7 @@ chatty_utils_check_phonenumber (const char *phone_number,
+   char              *result;
+   g_autoptr(GError)  err = NULL;
+
+-  CHATTY_DEBUG (phone_number, "checking number");
++  g_debug ("Checking phone number");
+
+   if (!phone_number || !*phone_number)
+     return NULL;
+@@ -472,7 +472,7 @@ chatty_utils_check_phonenumber (const char *phone_number,
+   number = e_phone_number_from_string (stripped, country, &err);
+
+   if (!number) {
+-    g_debug ("Error parsing ‘%s’ for country ‘%s’: %s", phone_number, country, err->message);
++    g_debug ("Could not parse phone number");
+
+     return NULL;
+   }
+diff --git a/src/chatty-window.c b/src/chatty-window.c
+index d1b2978729a200b3ba7ddd4c90faf6cea12150b7..dfe65c7ef1a6a6e8b74e2a6de99603612e05a6d0 100644
+--- a/src/chatty-window.c
++++ b/src/chatty-window.c
+@@ -113,8 +113,7 @@ chatty_window_open_item (ChattyWindow *self,
+ {
+   g_assert (CHATTY_IS_WINDOW (self));
+   g_assert (CHATTY_IS_ITEM (item));
+-  CHATTY_INFO (chatty_item_get_name (item),
+-               "Opening item of type: %s, name:", G_OBJECT_TYPE_NAME (item));
++  g_debug ("Opening item of type %s", G_OBJECT_TYPE_NAME (item));
+
+   if (CHATTY_IS_CONTACT (item)) {
+     const char *number;
+@@ -855,6 +854,15 @@ chatty_window_get_active_chat (ChattyWindow *self)
+   return NULL;
+ }
+
++gboolean
++chatty_window_can_open_reply (ChattyWindow *self)
++{
++  ChattyItem *item = chatty_main_view_get_item (CHATTY_MAIN_VIEW (self->main_view));
++
++  return !item || (!g_object_get_data (G_OBJECT (item), "draft-attachments") &&
++                   !g_object_get_data (G_OBJECT (item), "mm-composing"));
++}
++
+ void
+ chatty_window_open_chat (ChattyWindow *self,
+                          ChattyChat   *chat)
+@@ -862,8 +870,7 @@ chatty_window_open_chat (ChattyWindow *self,
+   g_return_if_fail (CHATTY_IS_WINDOW (self));
+   g_return_if_fail (CHATTY_IS_CHAT (chat));
+
+-  CHATTY_INFO (chatty_chat_get_chat_name (chat),
+-               "opening chat (%p), type: %s, chat-name:", chat, G_OBJECT_TYPE_NAME (chat));
++  g_debug ("Opening chat of type %s", G_OBJECT_TYPE_NAME (chat));
+
+   adw_navigation_split_view_set_show_content (ADW_NAVIGATION_SPLIT_VIEW (self->split_view), TRUE);
+
+diff --git a/src/chatty-window.h b/src/chatty-window.h
+index 2f0eb077319daeb248568b5a8a947167e30c8e9e..8f6d113b3df47d1cfb3f2b9e7abb339629896568 100644
+--- a/src/chatty-window.h
++++ b/src/chatty-window.h
+@@ -26,4 +26,7 @@ ChattyChat *chatty_window_get_active_chat (ChattyWindow   *self);
+ void        chatty_window_open_chat       (ChattyWindow   *self,
+                                            ChattyChat     *chat);
+
++G_GNUC_INTERNAL
++gboolean    chatty_window_can_open_reply   (ChattyWindow   *self);
++
+ G_END_DECLS
+diff --git a/src/mm/chatty-mm-account-private.h b/src/mm/chatty-mm-account-private.h
+index 6180d222f3dbee940cd08a6c4769a3edf98b92c3..f42852b2868e9ff90275eca38870a7762c85cc3f 100644
+--- a/src/mm/chatty-mm-account-private.h
++++ b/src/mm/chatty-mm-account-private.h
+@@ -39,6 +39,9 @@ const char *chatty_mm_route_selection     (ChattyMmRoute   *route);
+ G_GNUC_INTERNAL
+ gboolean    chatty_mm_route_verified      (ChattyMmRoute   *route);
+ G_GNUC_INTERNAL
++gboolean    chatty_mm_route_matches_reply (ChattyMmRoute   *route,
++                                            const char      *key);
++G_GNUC_INTERNAL
+ void        chatty_mm_route_check         (ChattyMmRoute   *route,
+                                            void (*checked) (gboolean current, gpointer data),
+                                            gpointer         data);
+diff --git a/src/mm/chatty-mm-account.c b/src/mm/chatty-mm-account.c
+index 5a5448063a6e5d9055f899d547161722a0c1cf7f..28672337833d9165658cc17c167e79634f794ece 100644
+--- a/src/mm/chatty-mm-account.c
++++ b/src/mm/chatty-mm-account.c
+@@ -700,6 +700,13 @@ chatty_mm_route_verified (ChattyMmRoute *route)
+   return route->key && !g_strcmp0 (route->key, live);
+ }
+
++gboolean
++chatty_mm_route_matches_reply (ChattyMmRoute *route, const char *key)
++{
++  return route && route->shared && key && !g_strcmp0 (route->key, key) &&
++         chatty_mm_route_verified (route);
++}
++
+ void
+ chatty_mm_route_check (ChattyMmRoute *route,
+                        void (*checked) (gboolean current, gpointer data),
+@@ -1669,6 +1676,16 @@ mm_account_modem_state_changed (ChattyMmAccount *self,
+   }
+ }
+
++/* SIM and call objects can be present in the same object manager.
++ * Only actual modem proxies count toward the set of possible routes. */
++static gboolean
++mm_object_has_modem (GDBusObject *object)
++{
++  g_autoptr(GDBusInterface) iface = g_dbus_object_get_interface (object, "org.freedesktop.ModemManager1.Modem");
++
++  return MM_IS_MODEM (iface);
++}
++
+ static void
+ mm_object_added_cb (ChattyMmAccount *self,
+                     GDBusObject     *object)
+@@ -1686,7 +1703,7 @@ mm_object_added_cb (ChattyMmAccount *self,
+   CHATTY_TRACE_MSG ("modem %p found, has messaging: %d", object,
+                     !!mm_object_peek_modem_messaging (MM_OBJECT (object)));
+
+-  if (!mm_object_peek_modem (MM_OBJECT (object)))
++  if (!mm_object_has_modem (object))
+     return;
+
+   /* A second Modem may appear before its Messaging interface. Even in
+@@ -1698,7 +1715,7 @@ mm_object_added_cb (ChattyMmAccount *self,
+     guint modems = 0;
+
+     for (GList *node = objects; node; node = node->next)
+-      modems += MM_IS_OBJECT (node->data) && mm_object_peek_modem (node->data);
++      modems += MM_IS_OBJECT (node->data) && mm_object_has_modem (node->data);
+     g_list_free_full (objects, g_object_unref);
+     if (modems > 1) {
+       self->several_seen = TRUE;

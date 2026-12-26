@@ -1,0 +1,206 @@
+From 744dd2d663c28c9bcb7178924bac92571aa7e5e5 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 05:49:39 +0100
+Subject: [PATCH 50/51] ui: Keep a conversation at its end while it is laid out
+
+The page scrolled down once, 100 ms after the first size of the list. If the history or the layout took longer, a long conversation opened at its oldest message and stayed there. Follow the end with every change of the size instead, until the reader scrolls up.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/chatty-chat-page.c     | 44 ++++++++++++++++--------
+ src/ui/chatty-chat-page.ui |  2 +-
+ tests/chat-page.c          | 68 ++++++++++++++++++++++++++++++++++++++
+ 3 files changed, 100 insertions(+), 14 deletions(-)
+
+diff --git a/src/chatty-chat-page.c b/src/chatty-chat-page.c
+index 9c5c81c..4177397 100644
+--- a/src/chatty-chat-page.c
++++ b/src/chatty-chat-page.c
+@@ -48,7 +48,10 @@ struct _ChattyChatPage
+   guint       history_load_id;
+   double      value_adjust;
+   gboolean    is_bottom;
+-  gboolean    first_load;
++  /* Stay at the newest message while the list still gets its size. */
++  gboolean    follow_end;
++  double      laid_out_upper;
++  double      laid_out_page;
+ 
+   /* Incoming messages added below a reader who is looking at history. */
+   GtkRevealer *new_message_revealer;
+@@ -376,13 +379,6 @@ chat_page_new_messages_cb (GListModel     *messages,
+   gtk_revealer_set_reveal_child (self->new_message_revealer, TRUE);
+ }
+ 
+-static void
+-scroll_to_bottom_cb (gpointer user_data)
+-{
+-  ChattyChatPage *self = user_data;
+-  chat_page_scroll_down_clicked_cb(self);
+-}
+-
+ static void
+ chat_page_adjustment_value_changed_cb (ChattyChatPage *self)
+ {
+@@ -392,11 +388,6 @@ chat_page_adjustment_value_changed_cb (ChattyChatPage *self)
+ 
+   g_assert (CHATTY_IS_CHAT_PAGE (self));
+ 
+-  if (!self->first_load) {
+-    self->first_load = TRUE;
+-    g_timeout_add_once (100, scroll_to_bottom_cb, self);
+-  }
+-
+   value = gtk_adjustment_get_value (self->vadjustment);
+   if (!G_APPROX_VALUE (value, self->value_adjust, SCROLL_THRESHOLD)) {
+     is_scroll = TRUE;
+@@ -419,6 +410,31 @@ chat_page_adjustment_value_changed_cb (ChattyChatPage *self)
+   }
+ 
+   self->is_bottom = is_bottom;
++
++  /* A new position in an unchanged layout is the reader's choice, or that of
++   * a button. Below, the end is followed again. */
++  if (is_bottom)
++    self->follow_end = TRUE;
++  else if (G_APPROX_VALUE (gtk_adjustment_get_upper (self->vadjustment),
++                           self->laid_out_upper, SCROLL_THRESHOLD) &&
++           G_APPROX_VALUE (gtk_adjustment_get_page_size (self->vadjustment),
++                           self->laid_out_page, SCROLL_THRESHOLD))
++    self->follow_end = FALSE;
++}
++
++/* The size of the list or of the page changed. That happens in several steps
++ * and as late as the history and the processor allow. */
++static void
++chat_page_adjustment_changed_cb (ChattyChatPage *self)
++{
++  g_assert (CHATTY_IS_CHAT_PAGE (self));
++
++  self->laid_out_upper = gtk_adjustment_get_upper (self->vadjustment);
++  self->laid_out_page = gtk_adjustment_get_page_size (self->vadjustment);
++  if (self->follow_end)
++    gtk_adjustment_set_value (self->vadjustment, self->laid_out_upper - self->laid_out_page);
++
++  chat_page_adjustment_value_changed_cb (self);
+ }
+ 
+ static void
+@@ -594,6 +610,7 @@ chatty_chat_page_class_init (ChattyChatPageClass *klass)
+   gtk_widget_class_bind_template_callback (widget_class, chat_page_edge_overshot_cb);
+   gtk_widget_class_bind_template_callback (widget_class, chat_page_typing_indicator_draw_cb);
+   gtk_widget_class_bind_template_callback (widget_class, chat_page_adjustment_value_changed_cb);
++  gtk_widget_class_bind_template_callback (widget_class, chat_page_adjustment_changed_cb);
+ 
+   g_type_ensure (CHATTY_TYPE_MESSAGE_BAR);
+ }
+@@ -678,6 +695,7 @@ chatty_chat_page_set_chat (ChattyChatPage *self,
+ 
+   if (!g_set_object (&self->chat, chat))
+     return;
++  self->follow_end = TRUE;
+ 
+   if (!chat) {
+     gtk_list_box_bind_model (GTK_LIST_BOX (self->message_list),
+diff --git a/src/ui/chatty-chat-page.ui b/src/ui/chatty-chat-page.ui
+index 45ee77c..57146d3 100644
+--- a/src/ui/chatty-chat-page.ui
++++ b/src/ui/chatty-chat-page.ui
+@@ -133,7 +133,7 @@
+   </template>
+ 
+   <object class="GtkAdjustment" id="vadjustment">
+-    <signal name="changed" handler="chat_page_adjustment_value_changed_cb" swapped="yes"/>
++    <signal name="changed" handler="chat_page_adjustment_changed_cb" swapped="yes"/>
+     <signal name="value-changed" handler="chat_page_adjustment_value_changed_cb" swapped="yes"/>
+   </object>
+ 
+diff --git a/tests/chat-page.c b/tests/chat-page.c
+index 0baf429..7be52e3 100644
+--- a/tests/chat-page.c
++++ b/tests/chat-page.c
+@@ -145,6 +145,73 @@ test_new_messages_below (void)
+   g_rmdir (dir);
+ }
+ 
++static void
++prepend (ChattyChat *chat, guint count)
++{
++  g_autoptr (GPtrArray) messages = g_ptr_array_new_with_free_func (g_object_unref);
++
++  for (guint i = 0; i < count; i++)
++    g_ptr_array_add (messages, chatty_message_new (NULL, "Fern\nFern\nFern", NULL, 1000 + i,
++                                                   CHATTY_MESSAGE_TEXT, CHATTY_DIRECTION_IN, 0));
++  chatty_mm_chat_prepend_messages (CHATTY_MM_CHAT (chat), messages);
++}
++
++/* The history and the size of the list may come long after the page. The end
++ * is shown whenever that is, unless the reader has moved. The first wait only
++ * has to be longer than any timer of the page, so this does not depend on the
++ * speed of the machine. */
++static void
++test_late_history (void)
++{
++  g_autoptr (ChattyChat) chat =
++    CHATTY_CHAT (chatty_mm_chat_new ("Orchid", NULL, CHATTY_PROTOCOL_MMS_SMS,
++                                     TRUE, CHATTY_ITEM_VISIBLE));
++  GtkWidget *window = gtk_window_new ();
++  ChattyChatPage *page = CHATTY_CHAT_PAGE (chatty_chat_page_new ());
++  g_autoptr (ChattyHistory) history = chatty_history_new ();
++  g_autofree char *dir = g_dir_make_tmp ("chatty-page-XXXXXX", NULL);
++  g_autofree char *db = g_build_filename (dir, "history", NULL);
++  g_autoptr (ChattyMmAccount) account = chatty_mm_account_new ();
++  double upper;
++
++  gtk_window_set_default_size (GTK_WINDOW (window), 360, 500);
++  gtk_window_set_child (GTK_WINDOW (window), GTK_WIDGET (page));
++  append (chat, CHATTY_DIRECTION_IN);
++  chatty_history_open (history, dir, "history");
++  chatty_chat_page_set_db (page, history);
++  chatty_chat_set_data (chat, account, history);
++  chatty_chat_page_set_chat (page, chat);
++  gtk_window_present (GTK_WINDOW (window));
++  SETTLE_UNTIL (gtk_adjustment_get_page_size (page->vadjustment) > 1);
++  settle (800);
++
++  for (int round = 0; round < 2; round++) {
++    upper = gtk_adjustment_get_upper (page->vadjustment);
++    prepend (chat, 40);
++    SETTLE_UNTIL (gtk_adjustment_get_upper (page->vadjustment) > upper);
++    settle (800);
++    g_assert_cmpfloat (gtk_adjustment_get_upper (page->vadjustment), >,
++                       3 * gtk_adjustment_get_page_size (page->vadjustment));
++    g_assert_true (chatty_chat_page_scroll_is_bottom (page));
++  }
++
++  /* From here on the position is the reader's. */
++  gtk_adjustment_set_value (page->vadjustment, 100);
++  settle (300);
++  upper = gtk_adjustment_get_upper (page->vadjustment);
++  prepend (chat, 40);
++  SETTLE_UNTIL (gtk_adjustment_get_upper (page->vadjustment) > upper);
++  settle (800);
++  g_assert_false (chatty_chat_page_scroll_is_bottom (page));
++  g_assert_cmpfloat (gtk_adjustment_get_value (page->vadjustment), <, upper / 2);
++
++  gtk_window_destroy (GTK_WINDOW (window));
++  settle (500);
++  chatty_history_close (history);
++  g_remove (db);
++  g_rmdir (dir);
++}
++
+ int
+ main (int   argc,
+       char *argv[])
+@@ -155,6 +222,7 @@ main (int   argc,
+   gtk_source_init ();
+   g_type_ensure (CHATTY_TYPE_ATTACHMENTS_BAR);
+   g_test_add_func ("/chat-page/new-messages-below", test_new_messages_below);
++  g_test_add_func ("/chat-page/late-history", test_late_history);
+ 
+   return g_test_run ();
+ }
+-- 
+2.56.1
+

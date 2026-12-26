@@ -1,0 +1,2810 @@
+From: a22x <a22x@localhost>
+Subject: [PATCH] wwan: wait for the card with its PIN, and take a PUK in both slots
+
+The dialog closed before the card had answered, so a refusal was never seen and
+nothing had changed. Now it waits, stays with the reason and the tries which
+are left, and closes when the card has done it. It asks for the present PIN of
+the card, which comes from the operator, and another PIN is a way of its own.
+
+A locked card is opened by the same dialog instead of a system prompt, with
+the name of its SIM. After the last PIN it asks for the PUK and a new PIN, and
+once more before one of the last PUKs. A card which nothing opens any more has
+no field. What was not read from the card is not shown as off.
+
+The page of a SIM was made anew when its lock changed, and the other SIM came
+to the front. Now the same one stays, and the SIMs keep their order. The
+mobile service takes a modem object away and brings it back when the lock
+changes, before it answers: the page and a dialog which waits for its card
+belong to the slot, and wait three seconds for it.
+
+The question before a last PUK can't be answered with "Send" in its first
+second, so that the second of two quick taps sends nothing.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+diff --git a/panels/wwan/cc-wwan-device-page.blp b/panels/wwan/cc-wwan-device-page.blp
+index 1a2969e..1d6ad03 100644
+--- a/panels/wwan/cc-wwan-device-page.blp
++++ b/panels/wwan/cc-wwan-device-page.blp
+@@ -24,7 +24,7 @@ template $CcWwanDevicePage: Box {
+     StackPage {
+       name: "sim-lock-view";
+ 
+-      child: Adw.StatusPage {
++      child: Adw.StatusPage locked_page {
+         hexpand: true;
+         icon-name: "auth-sim-locked-symbolic";
+         title: _("SIM Locked");
+@@ -37,8 +37,8 @@ template $CcWwanDevicePage: Box {
+         Button unlock_button {
+           halign: center;
+           use-underline: true;
+-          label: _("_Unlock");
+-          clicked => $wwan_device_unlock_clicked_cb(template);
++          label: _("_Unlock…");
++          clicked => $pin_dialog_open(template);
+ 
+           styles [
+             "pill",
+diff --git a/panels/wwan/cc-wwan-device-page.c b/panels/wwan/cc-wwan-device-page.c
+index 35cf2e3..4111bdc 100644
+--- a/panels/wwan/cc-wwan-device-page.c
++++ b/panels/wwan/cc-wwan-device-page.c
+@@ -29,8 +29,6 @@
+ #include <glib/gi18n.h>
+ #include <libmm-glib.h>
+ #define GCR_API_SUBJECT_TO_CHANGE
+-#include <gcr/gcr.h>
+-
+ #include "cc-wwan-apn-dialog.h"
+ #include "cc-wwan-call-guard.h"
+ #include "cc-wwan-data.h"
+@@ -49,6 +47,7 @@
+ #include "cc-wwan-network-dialog.h"
+ #include "cc-wwan-resources.h"
+ #include "cc-wwan-sim-lock-dialog.h"
++#include "sim-pin-text.h"
+ 
+ #include "shell/cc-application.h"
+ #include "shell/cc-object-storage.h"
+@@ -86,6 +85,8 @@ struct _CcWwanDevicePage {
+     AdwComboRow *sim_slot_row;
+     GtkStringList *sim_slot_string_list;
+     AdwActionRow *style_row;
++    AdwStatusPage *locked_page;
++    AdwDialog *pin_dialog;
+     GtkButton *unlock_button;
+     AdwSwitchRow *volte_row;
+ 
+@@ -123,7 +124,6 @@ struct _CcWwanDevicePage {
+     /* Template signal handlers are not blocked by function. Programmatic
+      * updates of the switches must never save settings. */
+     guint syncing;
+-    gboolean is_retry;
+ };
+ 
+ G_DEFINE_FINAL_TYPE (CcWwanDevicePage, cc_wwan_device_page, GTK_TYPE_BOX)
+@@ -194,174 +194,49 @@ wwan_data_show_apn_dialog (CcWwanDevicePage *self)
+     return dialog;
+ }
+ 
+-static GcrPrompt *
+-cc_wwan_device_page_new_prompt (CcWwanDevicePage *self, MMModemLock lock)
+-{
+-    GcrPrompt *prompt;
+-    g_autoptr(GError) error = NULL;
+-    g_autofree gchar *description = NULL;
+-    g_autofree gchar *warning = NULL;
+-    const gchar *message = NULL;
+-    guint num;
+-
+-    prompt = GCR_PROMPT (gcr_system_prompt_open (-1, self->cancellable, &error));
+-
+-    if (error) {
+-        g_warning ("Error opening Prompt: %s", error->message);
+-        return NULL;
+-    }
+-
+-    gcr_prompt_set_title (prompt, _("Unlock SIM card"));
+-    gcr_prompt_set_continue_label (prompt, _("Unlock"));
+-    gcr_prompt_set_cancel_label (prompt, _("Cancel"));
+-
+-    if (lock == MM_MODEM_LOCK_SIM_PIN) {
+-        description = g_strdup_printf (_("Please provide PIN code for %s"), self->line_label);
+-        message = _("Enter PIN to unlock your SIM card");
+-    } else if (lock == MM_MODEM_LOCK_SIM_PUK) {
+-        description = g_strdup_printf (_("Please provide PUK code for %s"), self->line_label);
+-        message = _("Enter PUK to unlock your SIM card");
+-    } else {
+-        g_warn_if_reached ();
+-        g_object_unref (prompt);
+-
+-        return NULL;
+-    }
+-
+-    gcr_prompt_set_description (prompt, description);
+-    gcr_prompt_set_message (prompt, message);
+-
+-    num = cc_wwan_device_get_unlock_retries (self->device, lock);
++static void cc_wwan_locks_changed_cb (CcWwanDevicePage *self);
+ 
+-    if (num != MM_UNLOCK_RETRIES_UNKNOWN) {
+-        if (self->is_retry)
+-            warning = g_strdup_printf (ngettext ("Wrong password entered. You have %1$u try left",
+-                                                 "Wrong password entered. You have %1$u tries left", num),
+-                                       num);
+-        else
+-            warning = g_strdup_printf (ngettext ("You have %u try left", "You have %u tries left", num), num);
+-    } else if (self->is_retry) {
+-        warning = g_strdup (_("Wrong password entered."));
+-    }
+-
+-    gcr_prompt_set_warning (prompt, warning);
++/* What the card says about its PIN. The mobile service of this phone tells it
++ * for an open card which was read; another ModemManager is taken at its word. */
++static CcWwanPinState
++pin_state (CcWwanDevicePage *self)
++{
++    const CcWwanLineState *state = self->state_watch ? cc_wwan_state_watch_get (self->state_watch) : NULL;
++    MMModemLock lock = cc_wwan_device_get_lock (self->device);
+ 
+-    return prompt;
++    /* It is on, or the card would not ask. */
++    if (lock == MM_MODEM_LOCK_SIM_PIN || lock == MM_MODEM_LOCK_SIM_PUK)
++        return CC_WWAN_PIN_ON;
++    if (state && state->pin_known)
++        return state->pin_enabled ? CC_WWAN_PIN_ON : CC_WWAN_PIN_OFF;
++    if (state || cc_wwan_state_watch_answers (self->state_watch))
++        return CC_WWAN_PIN_UNKNOWN;
++    return cc_wwan_device_get_sim_lock (self->device) ? CC_WWAN_PIN_ON : CC_WWAN_PIN_OFF;
+ }
+ 
+ static void
+-wwan_update_unlock_button (CcWwanDevicePage *self)
+-{
+-    gtk_button_set_label (self->unlock_button, _("Unlock"));
+-    gtk_widget_set_sensitive (GTK_WIDGET (self->unlock_button), TRUE);
+-}
+-
+-static gboolean
+-subscription_locked (CcWwanDevicePage *self, MMModemLock lock)
++pin_dialog_closed (CcWwanDevicePage *self, AdwDialog *dialog)
+ {
+-    g_autoptr(GDBusObject) object = NULL;
+-    g_autofree char *owner = NULL;
+-
+-    if (!gtk_widget_get_parent (GTK_WIDGET (self)) || !self->slot_mm ||
+-        !self->device || cc_wwan_device_get_lock (self->device) != lock)
+-        return FALSE;
+-    owner = g_dbus_object_manager_client_get_name_owner (G_DBUS_OBJECT_MANAGER_CLIENT (self->slot_mm));
+-    if (!owner)
+-        return FALSE;
+-    object = g_dbus_object_manager_get_object (G_DBUS_OBJECT_MANAGER (self->slot_mm),
+-                                               cc_wwan_device_get_path (self->device));
+-    return object && cc_wwan_device_owns_object (self->device, MM_OBJECT (object)) &&
+-           cc_wwan_device_has_sim (self->device);
++    if (self->pin_dialog == dialog)
++        g_clear_weak_pointer (&self->pin_dialog);
+ }
+ 
+ static void
+-cc_wwan_device_page_unlocked_cb (GObject *object, GAsyncResult *result, gpointer user_data)
++pin_dialog_take (CcWwanDevicePage *self, AdwDialog *dialog)
+ {
+-    g_autoptr(CcWwanDevicePage) self = user_data;
+-
+-    if (gtk_widget_get_parent (GTK_WIDGET (self)) && G_OBJECT (self->device) == object)
+-        wwan_update_unlock_button (self);
++    g_set_weak_pointer (&self->pin_dialog, dialog);
++    cc_wwan_sim_lock_dialog_set_state (CC_WWAN_SIM_LOCK_DIALOG (dialog), pin_state (self));
++    g_signal_connect_object (dialog, "closed", G_CALLBACK (pin_dialog_closed), self, G_CONNECT_SWAPPED);
+ }
+ 
++/* The PIN of this card, or its code when it is locked. */
+ static void
+-wwan_device_unlock_clicked_cb (CcWwanDevicePage *self)
+-{
+-    g_autoptr(GError) error = NULL;
+-    GcrPrompt *prompt;
+-    const gchar *password, *warning;
+-    g_autofree gchar *pin = NULL;
+-    g_autofree gchar *puk = NULL;
+-    g_autoptr(CcWwanDevicePage) hold = g_object_ref (self);
+-    MMModemLock lock;
+-
+-    lock = cc_wwan_device_get_lock (self->device);
+-    password = "";
+-
+-    if (lock != MM_MODEM_LOCK_SIM_PIN && lock != MM_MODEM_LOCK_SIM_PUK)
+-        g_return_if_reached ();
+-
+-    if (lock == MM_MODEM_LOCK_SIM_PUK) {
+-        prompt = cc_wwan_device_page_new_prompt (self, lock);
+-        if (!prompt)
+-            return;
+-
+-        warning = _("PUK code should be an 8 digit number");
+-        while (password && !cc_wwan_device_pin_valid (password, lock)) {
+-            password = gcr_prompt_password (prompt, self->cancellable, &error);
+-            gcr_prompt_set_warning (prompt, warning);
+-        }
+-
+-        puk = g_strdup (password);
+-        password = "";
+-        gcr_prompt_close (prompt);
+-        g_object_unref (prompt);
+-
+-        if (error)
+-            g_warning ("Error: %s", error->message);
+-
+-        /* Error or User cancelled PUK */
+-        if (!puk)
+-            return;
+-    }
+-
+-    if (!subscription_locked (self, lock))
+-        return;
+-    prompt = cc_wwan_device_page_new_prompt (self, MM_MODEM_LOCK_SIM_PIN);
+-    if (!prompt)
+-        return;
+-    if (lock == MM_MODEM_LOCK_SIM_PUK) {
+-        gcr_prompt_set_password_new (prompt, TRUE);
+-        gcr_prompt_set_message (prompt, _("Enter New PIN"));
+-        gcr_prompt_set_warning (prompt, "");
+-    }
+-
+-    warning = _("PIN code should be a 4-8 digit number");
+-    while (password && !cc_wwan_device_pin_valid (password, MM_MODEM_LOCK_SIM_PIN)) {
+-        password = gcr_prompt_password (prompt, self->cancellable, &error);
+-        gcr_prompt_set_warning (prompt, warning);
+-    }
+-
+-    pin = g_strdup (password);
+-    gcr_prompt_close (prompt);
+-    g_object_unref (prompt);
+-
+-    if (error)
+-        g_warning ("Error: %s", error->message);
+-
+-    /* Error or User cancelled PIN */
+-    if (!pin || !subscription_locked (self, lock))
++pin_dialog_open (CcWwanDevicePage *self)
++{
++    if (self->pin_dialog)
+         return;
+-
+-    gtk_button_set_label (self->unlock_button, _("Unlocking…"));
+-    gtk_widget_set_sensitive (GTK_WIDGET (self->unlock_button), FALSE);
+-
+-    if (lock == MM_MODEM_LOCK_SIM_PIN)
+-        cc_wwan_device_send_pin (self->device, pin, self->cancellable, cc_wwan_device_page_unlocked_cb, g_object_ref (self));
+-    else if (lock == MM_MODEM_LOCK_SIM_PUK) {
+-        cc_wwan_device_send_puk (self->device, puk, pin, self->cancellable, cc_wwan_device_page_unlocked_cb, g_object_ref (self));
+-    } else {
+-        g_warn_if_reached ();
+-    }
++    pin_dialog_take (self, cc_wwan_sim_lock_dialog_new (self->device, self->line_label));
++    adw_dialog_present (self->pin_dialog, GTK_WIDGET (self));
+ }
+ 
+ static void wwan_data_settings_apply (CcWwanDevicePage *self, AdwSwitchRow *data_row);
+@@ -541,6 +416,7 @@ line_state_show (const CcWwanLineState *state, gpointer data)
+     adw_action_row_set_subtitle (self->network_name_row, operator_text (self, state));
+     cc_wwan_volte_entry_set_state (self->volte_entry, state);
+     data_view_show (self);
++    cc_wwan_locks_changed_cb (self);
+ }
+ 
+ static void
+@@ -596,7 +472,7 @@ wwan_row_activated_cb (CcWwanDevicePage *self, AdwActionRow *row)
+     else if (row == self->data_share_row)
+         dialog = cc_wwan_data_share_new (g_dbus_proxy_get_connection (cc_wwan_device_get_modem_proxy (self->device)));
+     else if (row == self->sim_lock_row)
+-        dialog = cc_wwan_sim_lock_dialog_new (self->device);
++        pin_dialog_open (self);
+     else if (row == self->details_row)
+         dialog = cc_wwan_details_dialog_new (self->device);
+     else if (row == self->apn_settings_row)
+@@ -664,6 +540,36 @@ cc_wwan_device_page_update_data (CcWwanDevicePage *self)
+     g_signal_handlers_unblock_by_func (self->data_enable_row, wwan_data_settings_changed_cb, self);
+ }
+ 
++/* Nothing can be entered for this card. */
++static gboolean
++is_shut (CcWwanDevicePage *self)
++{
++    MMModem *modem = MM_MODEM (cc_wwan_device_get_modem_proxy (self->device));
++
++    return sim_pin_dead (modem) || sim_pin_closed (modem);
++}
++
++static void
++locked_show (CcWwanDevicePage *self, MMModemLock lock)
++{
++    const char *title = _("SIM Locked");
++    const char *text = _("Without the PIN this SIM has no calls, messages or mobile data");
++
++    if (sim_pin_dead (MM_MODEM (cc_wwan_device_get_modem_proxy (self->device)))) {
++        title = _("SIM Blocked");
++        text = sim_pin_words (SIM_PIN_DEAD, lock);
++    } else if (is_shut (self)) {
++        text = _("No code opens this SIM card in this phone. Ask the operator.");
++    } else if (lock == MM_MODEM_LOCK_SIM_PUK) {
++        title = _("PUK Needed");
++        text = _("Too many wrong PINs were entered. The PUK from the operator opens the SIM again.");
++    }
++    adw_status_page_set_title (self->locked_page, title);
++    adw_status_page_set_description (self->locked_page, text);
++    gtk_widget_set_visible (GTK_WIDGET (self->unlock_button), !is_shut (self));
++    gtk_stack_set_visible_child_name (self->main_stack, "sim-lock-view");
++}
++
+ static void
+ cc_wwan_device_page_update (CcWwanDevicePage *self)
+ {
+@@ -673,8 +579,9 @@ cc_wwan_device_page_update (CcWwanDevicePage *self)
+     main_stack = self->main_stack;
+     if (!cc_wwan_device_has_sim (self->device))
+         gtk_stack_set_visible_child_name (main_stack, "no-sim-view");
+-    else if ((lock = cc_wwan_device_get_lock (self->device)) == MM_MODEM_LOCK_SIM_PIN || lock == MM_MODEM_LOCK_SIM_PUK)
+-        gtk_stack_set_visible_child_name (main_stack, "sim-lock-view");
++    else if ((lock = cc_wwan_device_get_lock (self->device)) == MM_MODEM_LOCK_SIM_PIN || lock == MM_MODEM_LOCK_SIM_PUK ||
++             is_shut (self))
++        locked_show (self, lock);
+     else
+         gtk_stack_set_visible_child_name (main_stack, "settings-view");
+ }
+@@ -682,14 +589,13 @@ cc_wwan_device_page_update (CcWwanDevicePage *self)
+ static void
+ cc_wwan_locks_changed_cb (CcWwanDevicePage *self)
+ {
+-    const gchar *label;
+-
+-    if (cc_wwan_device_get_sim_lock (self->device))
+-        label = _("Asked when the phone starts");
+-    else
+-        label = _("Not asked");
++    CcWwanPinState state = pin_state (self);
+ 
+-    adw_action_row_set_subtitle (self->sim_lock_row, label);
++    adw_action_row_set_subtitle (self->sim_lock_row, state == CC_WWAN_PIN_UNKNOWN ? _("Not read from the card yet")
++                                                     : state == CC_WWAN_PIN_ON   ? _("Asked when the phone starts")
++                                                                                 : _("Not asked"));
++    if (self->pin_dialog)
++        cc_wwan_sim_lock_dialog_set_state (CC_WWAN_SIM_LOCK_DIALOG (self->pin_dialog), state);
+     cc_wwan_device_page_update (self);
+ }
+ 
+@@ -777,6 +683,8 @@ cc_wwan_device_page_constructed (GObject *object)
+                              G_CONNECT_SWAPPED);
+     g_signal_connect_object (self->device, "notify::enabled-locks", (GCallback) cc_wwan_locks_changed_cb, self,
+                              G_CONNECT_SWAPPED);
++    g_signal_connect_object (cc_wwan_device_get_modem_proxy (self->device), "notify::unlock-retries",
++                             (GCallback) cc_wwan_locks_changed_cb, self, G_CONNECT_SWAPPED);
+ 
+     g_signal_connect_object (self->device, "notify::has-data", (GCallback) cc_wwan_device_page_update_data, self,
+                              G_CONNECT_SWAPPED);
+@@ -811,7 +719,12 @@ static void
+ cc_wwan_device_page_dispose (GObject *object)
+ {
+     CcWwanDevicePage *self = (CcWwanDevicePage *) object;
++    AdwDialog *pin_dialog = self->pin_dialog;
+ 
++    /* It asks for the code of a card which is no longer here. */
++    g_clear_weak_pointer (&self->pin_dialog);
++    if (pin_dialog)
++        adw_dialog_force_close (pin_dialog);
+     g_clear_pointer (&self->state_watch, cc_wwan_state_watch_free);
+     g_clear_pointer (&self->wifi_entry, cc_wwan_wifi_entry_free);
+     g_clear_pointer (&self->volte_entry, cc_wwan_volte_entry_free);
+@@ -880,6 +793,7 @@ cc_wwan_device_page_class_init (CcWwanDevicePageClass *klass)
+     gtk_widget_class_bind_template_child (widget_class, CcWwanDevicePage, data_roaming_row);
+     gtk_widget_class_bind_template_child (widget_class, CcWwanDevicePage, defaults_row);
+     gtk_widget_class_bind_template_child (widget_class, CcWwanDevicePage, details_row);
++    gtk_widget_class_bind_template_child (widget_class, CcWwanDevicePage, locked_page);
+     gtk_widget_class_bind_template_child (widget_class, CcWwanDevicePage, main_stack);
+     gtk_widget_class_bind_template_child (widget_class, CcWwanDevicePage, network_mode_row);
+     gtk_widget_class_bind_template_child (widget_class, CcWwanDevicePage, network_name_row);
+@@ -897,7 +811,7 @@ cc_wwan_device_page_class_init (CcWwanDevicePageClass *klass)
+     gtk_widget_class_bind_template_callback (widget_class, wifi_hint_dismiss_cb);
+     gtk_widget_class_bind_template_callback (widget_class, wwan_data_move_clicked_cb);
+     gtk_widget_class_bind_template_callback (widget_class, wwan_data_settings_changed_cb);
+-    gtk_widget_class_bind_template_callback (widget_class, wwan_device_unlock_clicked_cb);
++    gtk_widget_class_bind_template_callback (widget_class, pin_dialog_open);
+     gtk_widget_class_bind_template_callback (widget_class, wwan_row_activated_cb);
+ }
+ 
+@@ -955,3 +869,55 @@ cc_wwan_device_page_set_line_label (CcWwanDevicePage *self, const char *label)
+     g_return_if_fail (CC_IS_WWAN_DEVICE_PAGE (self));
+     g_set_str (&self->line_label, label);
+ }
++
++/* Whether the dialog for the PIN is open. */
++gboolean
++cc_wwan_device_page_is_asking (CcWwanDevicePage *self)
++{
++    g_return_val_if_fail (CC_IS_WWAN_DEVICE_PAGE (self), FALSE);
++
++    return self->pin_dialog != NULL;
++}
++
++/**
++ * cc_wwan_device_page_steal_waiting:
++ *
++ * The page is about to go with its modem object, which may come back at once.
++ *
++ * Returns: (nullable) (transfer none): the dialog for the PIN if it waits for
++ *   its card. It is no longer closed with the page.
++ */
++AdwDialog *
++cc_wwan_device_page_steal_waiting (CcWwanDevicePage *self)
++{
++    AdwDialog *dialog;
++
++    g_return_val_if_fail (CC_IS_WWAN_DEVICE_PAGE (self), NULL);
++
++    dialog = self->pin_dialog;
++    if (!dialog || !cc_wwan_sim_lock_dialog_is_waiting (CC_WWAN_SIM_LOCK_DIALOG (dialog)))
++        return NULL;
++    g_signal_handlers_disconnect_by_data (dialog, self);
++    g_clear_weak_pointer (&self->pin_dialog);
++    cc_wwan_sim_lock_dialog_set_device (CC_WWAN_SIM_LOCK_DIALOG (dialog), NULL);
++    return dialog;
++}
++
++/* The dialog goes on with the card of this page. */
++void
++cc_wwan_device_page_take_waiting (CcWwanDevicePage *self, AdwDialog *dialog)
++{
++    g_return_if_fail (CC_IS_WWAN_DEVICE_PAGE (self));
++    g_return_if_fail (CC_IS_WWAN_SIM_LOCK_DIALOG (dialog));
++
++    pin_dialog_take (self, dialog);
++    cc_wwan_sim_lock_dialog_set_device (CC_WWAN_SIM_LOCK_DIALOG (dialog), self->device);
++}
++
++void
++cc_wwan_device_page_ask_code (CcWwanDevicePage *self)
++{
++    g_return_if_fail (CC_IS_WWAN_DEVICE_PAGE (self));
++
++    pin_dialog_open (self);
++}
+diff --git a/panels/wwan/cc-wwan-device-page.h b/panels/wwan/cc-wwan-device-page.h
+index 8de3072..48ac6e1 100644
+--- a/panels/wwan/cc-wwan-device-page.h
++++ b/panels/wwan/cc-wwan-device-page.h
+@@ -53,6 +53,10 @@ CcWwanDevicePage *cc_wwan_device_page_new (CcWwanDevice *device, GtkWidget *toas
+ CcWwanDevice *cc_wwan_device_page_get_device (CcWwanDevicePage *self);
+ void cc_wwan_device_page_set_line_label (CcWwanDevicePage *self, const char *label);
+ void cc_wwan_device_page_set_data (CcWwanDevicePage *self, const CcWwanPageData *view);
++gboolean cc_wwan_device_page_is_asking (CcWwanDevicePage *self);
++void cc_wwan_device_page_ask_code (CcWwanDevicePage *self);
++AdwDialog *cc_wwan_device_page_steal_waiting (CcWwanDevicePage *self);
++void cc_wwan_device_page_take_waiting (CcWwanDevicePage *self, AdwDialog *dialog);
+ void cc_wwan_device_page_set_style (CcWwanDevicePage *self, gboolean named, const char *defaults);
+ 
+ G_END_DECLS
+diff --git a/panels/wwan/cc-wwan-device.c b/panels/wwan/cc-wwan-device.c
+index 343a130..43628ab 100644
+--- a/panels/wwan/cc-wwan-device.c
++++ b/panels/wwan/cc-wwan-device.c
+@@ -503,245 +503,13 @@ cc_wwan_device_get_sim_lock (CcWwanDevice *self)
+     return !!sim_lock;
+ }
+ 
+-guint
+-cc_wwan_device_get_unlock_retries (CcWwanDevice *self, MMModemLock lock)
+-{
+-    MMUnlockRetries *retries;
+-
+-    g_return_val_if_fail (CC_IS_WWAN_DEVICE (self), 0);
+-
+-    retries = mm_modem_get_unlock_retries (self->modem);
+-
+-    return mm_unlock_retries_get (retries, lock);
+-}
+-
+-static void
+-cc_wwan_device_pin_sent_cb (GObject *object, GAsyncResult *result, gpointer user_data)
+-{
+-    CcWwanDevice *self;
+-    MMSim *sim = (MMSim *) object;
+-    g_autoptr(GTask) task = user_data;
+-    g_autoptr(GError) error = NULL;
+-
+-    if (!mm_sim_send_pin_finish (sim, result, &error)) {
+-        self = g_task_get_source_object (G_TASK (task));
+-
+-        g_clear_error (&self->error);
+-        self->error = g_error_copy (error);
+-        g_object_notify_by_pspec (G_OBJECT (self), properties[PROP_ERROR]);
+-
+-        g_task_return_error (task, g_steal_pointer (&error));
+-    } else {
+-        g_task_return_boolean (task, TRUE);
+-    }
+-}
+-
+-void
+-cc_wwan_device_send_pin (CcWwanDevice *self, const gchar *pin, GCancellable *cancellable, GAsyncReadyCallback callback,
+-                         gpointer user_data)
+-{
+-    g_autoptr(GTask) task = NULL;
+-
+-    g_return_if_fail (CC_IS_WWAN_DEVICE (self));
+-    g_return_if_fail (MM_IS_SIM (self->sim));
+-    g_return_if_fail (!cancellable || G_IS_CANCELLABLE (cancellable));
+-    g_return_if_fail (pin && *pin);
+-
+-    task = g_task_new (self, cancellable, callback, user_data);
+-
+-    mm_sim_send_pin (self->sim, pin, cancellable, cc_wwan_device_pin_sent_cb, g_steal_pointer (&task));
+-}
+-
+-gboolean
+-cc_wwan_device_send_pin_finish (CcWwanDevice *self, GAsyncResult *result, GError **error)
+-{
+-    g_return_val_if_fail (CC_IS_WWAN_DEVICE (self), FALSE);
+-    g_return_val_if_fail (G_IS_TASK (result), FALSE);
+-
+-    return g_task_propagate_boolean (G_TASK (result), error);
+-}
+-
+-static void
+-cc_wwan_device_puk_sent_cb (GObject *object, GAsyncResult *result, gpointer user_data)
+-{
+-    CcWwanDevice *self;
+-    MMSim *sim = (MMSim *) object;
+-    g_autoptr(GTask) task = user_data;
+-    g_autoptr(GError) error = NULL;
+-
+-    if (!mm_sim_send_puk_finish (sim, result, &error)) {
+-        self = g_task_get_source_object (G_TASK (task));
+-
+-        g_clear_error (&self->error);
+-        self->error = g_error_copy (error);
+-        g_object_notify_by_pspec (G_OBJECT (self), properties[PROP_ERROR]);
+-
+-        g_task_return_error (task, g_steal_pointer (&error));
+-    } else {
+-        g_task_return_boolean (task, TRUE);
+-    }
+-}
+-
+-void
+-cc_wwan_device_send_puk (CcWwanDevice *self, const gchar *puk, const gchar *pin, GCancellable *cancellable,
+-                         GAsyncReadyCallback callback, gpointer user_data)
+-{
+-    g_autoptr(GTask) task = NULL;
+-
+-    g_return_if_fail (CC_IS_WWAN_DEVICE (self));
+-    g_return_if_fail (MM_IS_SIM (self->sim));
+-    g_return_if_fail (!cancellable || G_IS_CANCELLABLE (cancellable));
+-    g_return_if_fail (puk && *puk);
+-    g_return_if_fail (pin && *pin);
+-
+-    task = g_task_new (self, cancellable, callback, user_data);
+-
+-    mm_sim_send_puk (self->sim, puk, pin, cancellable, cc_wwan_device_puk_sent_cb, g_steal_pointer (&task));
+-}
+-
+-gboolean
+-cc_wwan_device_send_puk_finish (CcWwanDevice *self, GAsyncResult *result, GError **error)
+-{
+-    g_return_val_if_fail (CC_IS_WWAN_DEVICE (self), FALSE);
+-    g_return_val_if_fail (G_IS_TASK (result), FALSE);
+-
+-    return g_task_propagate_boolean (G_TASK (result), error);
+-}
+-
+-static void
+-cc_wwan_device_enable_pin_cb (GObject *object, GAsyncResult *result, gpointer user_data)
+-{
+-    CcWwanDevice *self;
+-    MMSim *sim = (MMSim *) object;
+-    g_autoptr(GTask) task = user_data;
+-    g_autoptr(GError) error = NULL;
+-
+-    if (!mm_sim_enable_pin_finish (sim, result, &error)) {
+-        self = g_task_get_source_object (G_TASK (task));
+-
+-        g_clear_error (&self->error);
+-        self->error = g_error_copy (error);
+-        g_object_notify_by_pspec (G_OBJECT (self), properties[PROP_ERROR]);
+-
+-        g_task_return_error (task, g_steal_pointer (&error));
+-    } else {
+-        g_task_return_boolean (task, TRUE);
+-    }
+-}
+-
+-void
+-cc_wwan_device_enable_pin (CcWwanDevice *self, const gchar *pin, GCancellable *cancellable,
+-                           GAsyncReadyCallback callback, gpointer user_data)
+-{
+-    g_autoptr(GTask) task = NULL;
+-
+-    g_return_if_fail (CC_IS_WWAN_DEVICE (self));
+-    g_return_if_fail (!cancellable || G_IS_CANCELLABLE (cancellable));
+-    g_return_if_fail (pin && *pin);
+-
+-    task = g_task_new (self, cancellable, callback, user_data);
+-
+-    mm_sim_enable_pin (self->sim, pin, cancellable, cc_wwan_device_enable_pin_cb, g_steal_pointer (&task));
+-}
+-
+-gboolean
+-cc_wwan_device_enable_pin_finish (CcWwanDevice *self, GAsyncResult *result, GError **error)
+-{
+-    g_return_val_if_fail (CC_IS_WWAN_DEVICE (self), FALSE);
+-    g_return_val_if_fail (G_IS_TASK (result), FALSE);
+-
+-    return g_task_propagate_boolean (G_TASK (result), error);
+-}
+-
+-static void
+-cc_wwan_device_disable_pin_cb (GObject *object, GAsyncResult *result, gpointer user_data)
+-{
+-    CcWwanDevice *self;
+-    MMSim *sim = (MMSim *) object;
+-    g_autoptr(GTask) task = user_data;
+-    g_autoptr(GError) error = NULL;
+-
+-    if (!mm_sim_disable_pin_finish (sim, result, &error)) {
+-        self = g_task_get_source_object (G_TASK (task));
+-
+-        g_clear_error (&self->error);
+-        self->error = g_error_copy (error);
+-        g_object_notify_by_pspec (G_OBJECT (self), properties[PROP_ERROR]);
+-
+-        g_task_return_error (task, g_steal_pointer (&error));
+-    } else {
+-        g_task_return_boolean (task, TRUE);
+-    }
+-}
+-
+-void
+-cc_wwan_device_disable_pin (CcWwanDevice *self, const gchar *pin, GCancellable *cancellable,
+-                            GAsyncReadyCallback callback, gpointer user_data)
+-{
+-    g_autoptr(GTask) task = NULL;
+-
+-    g_return_if_fail (CC_IS_WWAN_DEVICE (self));
+-    g_return_if_fail (!cancellable || G_IS_CANCELLABLE (cancellable));
+-    g_return_if_fail (pin && *pin);
+-
+-    task = g_task_new (self, cancellable, callback, user_data);
+-
+-    mm_sim_disable_pin (self->sim, pin, cancellable, cc_wwan_device_disable_pin_cb, g_steal_pointer (&task));
+-}
+-
+-gboolean
+-cc_wwan_device_disable_pin_finish (CcWwanDevice *self, GAsyncResult *result, GError **error)
++/* For its codes. NULL while there is no card. */
++MMSim *
++cc_wwan_device_peek_sim (CcWwanDevice *self)
+ {
+-    g_return_val_if_fail (CC_IS_WWAN_DEVICE (self), FALSE);
+-    g_return_val_if_fail (G_IS_TASK (result), FALSE);
+-
+-    return g_task_propagate_boolean (G_TASK (result), error);
+-}
+-
+-static void
+-cc_wwan_device_change_pin_cb (GObject *object, GAsyncResult *result, gpointer user_data)
+-{
+-    CcWwanDevice *self;
+-    MMSim *sim = (MMSim *) object;
+-    g_autoptr(GTask) task = user_data;
+-    g_autoptr(GError) error = NULL;
+-
+-    if (!mm_sim_change_pin_finish (sim, result, &error)) {
+-        self = g_task_get_source_object (G_TASK (task));
+-
+-        g_clear_error (&self->error);
+-        self->error = g_error_copy (error);
+-        g_object_notify_by_pspec (G_OBJECT (self), properties[PROP_ERROR]);
+-
+-        g_task_return_error (task, g_steal_pointer (&error));
+-    } else {
+-        g_task_return_boolean (task, TRUE);
+-    }
+-}
+-
+-void
+-cc_wwan_device_change_pin (CcWwanDevice *self, const gchar *old_pin, const gchar *new_pin, GCancellable *cancellable,
+-                           GAsyncReadyCallback callback, gpointer user_data)
+-{
+-    g_autoptr(GTask) task = NULL;
+-
+-    g_return_if_fail (CC_IS_WWAN_DEVICE (self));
+-    g_return_if_fail (!cancellable || G_IS_CANCELLABLE (cancellable));
+-    g_return_if_fail (old_pin && *old_pin);
+-    g_return_if_fail (new_pin && *new_pin);
+-
+-    task = g_task_new (self, cancellable, callback, user_data);
+-
+-    mm_sim_change_pin (self->sim, old_pin, new_pin, cancellable, cc_wwan_device_change_pin_cb, g_steal_pointer (&task));
+-}
+-
+-gboolean
+-cc_wwan_device_change_pin_finish (CcWwanDevice *self, GAsyncResult *result, GError **error)
+-{
+-    g_return_val_if_fail (CC_IS_WWAN_DEVICE (self), FALSE);
+-    g_return_val_if_fail (G_IS_TASK (result), FALSE);
++    g_return_val_if_fail (CC_IS_WWAN_DEVICE (self), NULL);
+ 
+-    return g_task_propagate_boolean (G_TASK (result), error);
++    return self->sim;
+ }
+ 
+ static void
+@@ -1476,33 +1244,3 @@ cc_wwan_device_get_data (CcWwanDevice *self)
+ 
+     return self->wwan_data;
+ }
+-
+-gboolean
+-cc_wwan_device_pin_valid (const gchar *password, MMModemLock lock)
+-{
+-    size_t len;
+-
+-    g_return_val_if_fail (lock == MM_MODEM_LOCK_SIM_PIN || lock == MM_MODEM_LOCK_SIM_PIN2
+-                              || lock == MM_MODEM_LOCK_SIM_PUK || lock == MM_MODEM_LOCK_SIM_PUK2,
+-                          FALSE);
+-    if (!password)
+-        return FALSE;
+-
+-    len = strlen (password);
+-
+-    if (len < 4 || len > 8)
+-        return FALSE;
+-
+-    if (strspn (password, "0123456789") != len)
+-        return FALSE;
+-
+-    /*
+-     * XXX: Can PUK code be something other than 8 digits?
+-     * 3GPP standard seems mum on this
+-     */
+-    if (lock == MM_MODEM_LOCK_SIM_PUK || lock == MM_MODEM_LOCK_SIM_PUK2)
+-        if (len != 8)
+-            return FALSE;
+-
+-    return TRUE;
+-}
+diff --git a/panels/wwan/cc-wwan-device.h b/panels/wwan/cc-wwan-device.h
+index 5eceaba..432ef7e 100644
+--- a/panels/wwan/cc-wwan-device.h
++++ b/panels/wwan/cc-wwan-device.h
+@@ -50,22 +50,7 @@ CcWwanDevice *cc_wwan_device_new (MMObject *mm_object, GObject *nm_client);
+ gboolean cc_wwan_device_has_sim (CcWwanDevice *self);
+ MMModemLock cc_wwan_device_get_lock (CcWwanDevice *self);
+ gboolean cc_wwan_device_get_sim_lock (CcWwanDevice *self);
+-guint cc_wwan_device_get_unlock_retries (CcWwanDevice *self, MMModemLock lock);
+-void cc_wwan_device_enable_pin (CcWwanDevice *self, const gchar *pin, GCancellable *cancellable,
+-                                GAsyncReadyCallback callback, gpointer user_data);
+-gboolean cc_wwan_device_enable_pin_finish (CcWwanDevice *self, GAsyncResult *result, GError **error);
+-void cc_wwan_device_disable_pin (CcWwanDevice *self, const gchar *pin, GCancellable *cancellable,
+-                                 GAsyncReadyCallback callback, gpointer user_data);
+-gboolean cc_wwan_device_disable_pin_finish (CcWwanDevice *self, GAsyncResult *result, GError **error);
+-void cc_wwan_device_send_pin (CcWwanDevice *self, const gchar *pin, GCancellable *cancellable,
+-                              GAsyncReadyCallback callback, gpointer user_data);
+-gboolean cc_wwan_device_send_pin_finish (CcWwanDevice *self, GAsyncResult *result, GError **error);
+-void cc_wwan_device_send_puk (CcWwanDevice *self, const gchar *puk, const gchar *pin, GCancellable *cancellable,
+-                              GAsyncReadyCallback callback, gpointer user_data);
+-gboolean cc_wwan_device_send_puk_finish (CcWwanDevice *self, GAsyncResult *result, GError **error);
+-void cc_wwan_device_change_pin (CcWwanDevice *self, const gchar *old_pin, const gchar *new_pin,
+-                                GCancellable *cancellable, GAsyncReadyCallback callback, gpointer user_data);
+-gboolean cc_wwan_device_change_pin_finish (CcWwanDevice *self, GAsyncResult *result, GError **error);
++MMSim *cc_wwan_device_peek_sim (CcWwanDevice *self);
+ const gchar *cc_wwan_device_get_operator_name (CcWwanDevice *self);
+ const gchar *cc_wwan_device_get_operator_code (CcWwanDevice *self);
+ gboolean cc_wwan_device_calls_active (CcWwanDevice *self);
+@@ -99,7 +84,6 @@ gboolean cc_wwan_device_is_nm_device (CcWwanDevice *self, GObject *nm_device);
+ const gchar *cc_wwan_device_get_path (CcWwanDevice *self);
+ GDBusProxy *cc_wwan_device_get_modem_proxy (CcWwanDevice *self);
+ CcWwanData *cc_wwan_device_get_data (CcWwanDevice *self);
+-gboolean cc_wwan_device_pin_valid (const gchar *password, MMModemLock lock);
+ GPtrArray *cc_wwan_device_get_sim_slots (CcWwanDevice *self, GCancellable *cancellable);
+ void cc_wwan_device_set_primary_sim_slot (CcWwanDevice *self, guint sim_slot, GCancellable *cancellable);
+ guint cc_wwan_device_get_primary_sim_slot (CcWwanDevice *self);
+diff --git a/panels/wwan/cc-wwan-line-state.h b/panels/wwan/cc-wwan-line-state.h
+index 8b6f00f..98efd83 100644
+--- a/panels/wwan/cc-wwan-line-state.h
++++ b/panels/wwan/cc-wwan-line-state.h
+@@ -31,6 +31,7 @@ typedef struct {
+     char *voice_over;
+     char *call_over; /* NULL: no call on this line */
+     gboolean sms_known, sms_ready;
++    gboolean pin_known, pin_enabled; /* the card asks for its PIN when the phone starts */
+     char *card;        /* a lasting name of the card, NULL while it is not read */
+     gboolean stand_in; /* has the data only while the chosen SIM is not in the phone */
+     CcWwanStateEvent events[CC_WWAN_STATE_EVENTS];
+@@ -102,6 +103,7 @@ cc_wwan_line_state_parse (GVariant *reply, const char *modem)
+     g_variant_lookup (fields, "ims_video", "s", &state->ims_video);
+     g_variant_lookup (fields, "voice_over", "s", &state->voice_over);
+     g_variant_lookup (fields, "call_over", "s", &state->call_over);
++    state->pin_known = g_variant_lookup (fields, "pin_enabled", "b", &state->pin_enabled);
+     if (g_variant_lookup (fields, "card", "&s", &name) && *name)
+         state->card = g_strdup (name);
+     state->sms_known = g_variant_lookup (fields, "sms_ready", "b", &state->sms_ready);
+diff --git a/panels/wwan/cc-wwan-line-switcher.inc b/panels/wwan/cc-wwan-line-switcher.inc
+index b155079..efb3c7d 100644
+--- a/panels/wwan/cc-wwan-line-switcher.inc
++++ b/panels/wwan/cc-wwan-line-switcher.inc
+@@ -8,8 +8,11 @@ line_switch_changed_cb (CcWwanPanel *self)
+ {
+     const char *name = adw_toggle_group_get_active_name (self->devices_switcher);
+ 
+-    if (!self->switching && name && *name)
+-        gtk_stack_set_visible_child_name (self->devices_stack, name);
++    if (self->switching || !name || !*name || !g_strcmp0 (name, gtk_stack_get_visible_child_name (self->devices_stack)))
++        return;
++    /* The user has chosen another one than the one which left. */
++    self->kept_slot = 0;
++    gtk_stack_set_visible_child_name (self->devices_stack, name);
+ }
+ 
+ static void
+@@ -34,9 +37,22 @@ line_switch_child (const char *name, guint color)
+     return box;
+ }
+ 
++static int
++line_switch_order (gconstpointer a, gconstpointer b, gpointer data)
++{
++    GSettings *styles;
++    guint first = line_display_slot (data, cc_wwan_device_page_get_device (*(CcWwanDevicePage **) a), &styles);
++    guint second = line_display_slot (data, cc_wwan_device_page_get_device (*(CcWwanDevicePage **) b), &styles);
++
++    /* A line without a slot comes last. */
++    return (first ? first : G_MAXINT) < (second ? second : G_MAXINT) ? -1 : first != second;
++}
++
+ static void
+ line_switcher_rebuild (CcWwanPanel *self)
+ {
++    g_autoptr(GPtrArray) pages = g_ptr_array_new ();
++
+     if (!self->devices)
+         return;
+     self->switching = TRUE;
+@@ -44,8 +60,13 @@ line_switcher_rebuild (CcWwanPanel *self)
+     if (!gtk_stack_get_visible_child (self->devices_stack) && gtk_widget_get_first_child (GTK_WIDGET (self->devices_stack)))
+         gtk_stack_set_visible_child (self->devices_stack, gtk_widget_get_first_child (GTK_WIDGET (self->devices_stack)));
+     adw_toggle_group_remove_all (self->devices_switcher);
++    /* A page which was made anew is the last one in the stack. */
+     for (GtkWidget *child = gtk_widget_get_first_child (GTK_WIDGET (self->devices_stack)); child;
+-         child = gtk_widget_get_next_sibling (child)) {
++         child = gtk_widget_get_next_sibling (child))
++        g_ptr_array_add (pages, child);
++    g_ptr_array_sort_with_data (pages, line_switch_order, self);
++    for (guint i = 0; i < pages->len; i++) {
++        GtkWidget *child = pages->pdata[i];
+         CcWwanDevice *device = cc_wwan_device_page_get_device (CC_WWAN_DEVICE_PAGE (child));
+         g_autofree char *full = line_label (self, device);
+         g_autofree char *name = line_name (self, device);
+diff --git a/panels/wwan/cc-wwan-panel.c b/panels/wwan/cc-wwan-panel.c
+index 3227795..84a08d9 100644
+--- a/panels/wwan/cc-wwan-panel.c
++++ b/panels/wwan/cc-wwan-panel.c
+@@ -44,6 +44,7 @@
+ #include "cc-wwan-wifi-calling.h"
+ #include "cc-wwan-wifi-watch.h"
+ #include "modem-stopped.h"
++#include "sim-pin-text.h"
+ #include "a22x-line-style.h"
+ #include "cc-wwan-resources.h"
+ 
+@@ -94,6 +95,10 @@ struct _CcWwanPanel {
+     gboolean updating_data;
+     gboolean changing_data;
+     guint next_line;
++    guint kept_slot;        /* of the SIM the user looks at, while its modem is away */
++    AdwDialog *kept_dialog; /* it waits for its card, and for the modem of this slot */
++    guint kept_dialog_slot;
++    guint kept_dialog_id;
+     GListStore *devices;
+     GListStore *data_devices;
+     GCancellable *cancellable;
+@@ -182,6 +187,7 @@ handle_argv (CcWwanPanel *self)
+             device = cc_wwan_device_page_get_device (CC_WWAN_DEVICE_PAGE (child));
+ 
+             if (g_strcmp0 (cc_wwan_device_get_path (device), self->arg_device) == 0) {
++                self->kept_slot = 0;
+                 gtk_stack_set_visible_child (GTK_STACK (self->devices_stack), child);
+                 g_debug ("Opening device %s", self->arg_device);
+                 reset_command_line_args (self);
+@@ -934,6 +940,54 @@ modems_changed_cb (CcWwanPanel *self)
+     modem_stopped_update (&self->stopped, G_DBUS_OBJECT_MANAGER (self->mm_manager));
+ }
+ 
++static gboolean
++kept_dialog_drop (gpointer data)
++{
++    CcWwanPanel *self = data;
++    AdwDialog *dialog = self->kept_dialog;
++
++    g_clear_handle_id (&self->kept_dialog_id, g_source_remove);
++    g_clear_weak_pointer (&self->kept_dialog);
++    if (dialog)
++        adw_dialog_force_close (dialog);
++    return G_SOURCE_REMOVE;
++}
++
++/* The service makes a new modem object when the lock of a card changes. The
++ * page and a dialog which waits for its answer belong to the slot. */
++static void
++kept_leave (CcWwanPanel *self, CcWwanDevicePage *page)
++{
++    guint slot = line_reported_slot (cc_wwan_device_page_get_device (page));
++    AdwDialog *dialog = slot ? cc_wwan_device_page_steal_waiting (page) : NULL;
++
++    if (!self->kept_slot && GTK_WIDGET (page) == gtk_stack_get_visible_child (self->devices_stack))
++        self->kept_slot = slot;
++    if (!dialog)
++        return;
++    kept_dialog_drop (self);
++    g_set_weak_pointer (&self->kept_dialog, dialog);
++    self->kept_dialog_slot = slot;
++    self->kept_dialog_id = g_timeout_add (SIM_PIN_RETURN_MS, kept_dialog_drop, self);
++}
++
++static void
++kept_return (CcWwanPanel *self, CcWwanDevicePage *page)
++{
++    guint slot = line_reported_slot (cc_wwan_device_page_get_device (page));
++    AdwDialog *dialog = self->kept_dialog;
++
++    if (slot && slot == self->kept_slot) {
++        self->kept_slot = 0;
++        gtk_stack_set_visible_child (self->devices_stack, GTK_WIDGET (page));
++    }
++    if (!dialog || slot != self->kept_dialog_slot)
++        return;
++    g_clear_handle_id (&self->kept_dialog_id, g_source_remove);
++    g_clear_weak_pointer (&self->kept_dialog);
++    cc_wwan_device_page_take_waiting (page, dialog);
++}
++
+ static void
+ wwan_panel_device_added_cb (CcWwanPanel *self, GDBusObject *object)
+ {
+@@ -964,6 +1018,7 @@ wwan_panel_device_added_cb (CcWwanPanel *self, GDBusObject *object)
+                              G_CONNECT_SWAPPED);
+     g_signal_connect_object (device, "notify::operator-name", G_CALLBACK (queue_relabel), self, G_CONNECT_SWAPPED);
+     refresh_devices (self);
++    kept_return (self, page);
+     handle_argv (self);
+ }
+ 
+@@ -996,7 +1051,8 @@ close_dialogs (CcWwanPanel *self)
+     for (guint i = 0; dialogs && i < g_list_model_get_n_items (dialogs); i++)
+         g_ptr_array_add (open, g_list_model_get_item (dialogs, i));
+     for (guint i = open->len; i > 0; i--)
+-        if (!ADW_IS_ALERT_DIALOG (open->pdata[i - 1]) || !g_list_model_get_n_items (G_LIST_MODEL (self->devices)))
++        if (open->pdata[i - 1] != self->kept_dialog &&
++            (!ADW_IS_ALERT_DIALOG (open->pdata[i - 1]) || !g_list_model_get_n_items (G_LIST_MODEL (self->devices))))
+             adw_dialog_force_close (open->pdata[i - 1]);
+ }
+ 
+@@ -1020,6 +1076,7 @@ wwan_panel_device_removed_cb (CcWwanPanel *self, GDBusObject *object)
+     for (GtkWidget *child = gtk_widget_get_first_child (GTK_WIDGET (self->devices_stack)); child;
+          child = gtk_widget_get_next_sibling (child)) {
+         if (cc_wwan_device_page_get_device (CC_WWAN_DEVICE_PAGE (child)) == device) {
++            kept_leave (self, CC_WWAN_DEVICE_PAGE (child));
+             if (child == gtk_stack_get_visible_child (self->devices_stack))
+                 close_dialogs (self);
+             gtk_stack_remove (self->devices_stack, child);
+@@ -1046,6 +1103,39 @@ wwan_panel_interface_changed_cb (CcWwanPanel *self, GDBusObject *object, GDBusIn
+     wwan_panel_device_added_cb (self, object);
+ }
+ 
++static CcWwanDevicePage *
++page_of_object (CcWwanPanel *self, GDBusObject *object)
++{
++    g_autoptr(CcWwanDevice) device = wwan_model_get_item_from_mm_object (G_LIST_MODEL (self->devices), MM_OBJECT (object));
++
++    for (GtkWidget *child = gtk_widget_get_first_child (GTK_WIDGET (self->devices_stack)); device && child;
++         child = gtk_widget_get_next_sibling (child))
++        if (cc_wwan_device_page_get_device (CC_WWAN_DEVICE_PAGE (child)) == device)
++            return CC_WWAN_DEVICE_PAGE (child);
++    return NULL;
++}
++
++/* A new page for the same line, for example when its SIM was unlocked. Who has
++ * looked at the old one goes on there, and who has entered the last PIN is
++ * asked for the PUK. */
++static void
++wwan_panel_device_renew (CcWwanPanel *self, GDBusObject *object)
++{
++    CcWwanDevicePage *page = page_of_object (self, object);
++    gboolean seen = page && GTK_WIDGET (page) == gtk_stack_get_visible_child (self->devices_stack);
++    gboolean asking = page && cc_wwan_device_page_is_asking (page);
++
++    wwan_panel_device_removed_cb (self, object);
++    wwan_panel_device_added_cb (self, object);
++    page = page_of_object (self, object);
++    if (!page)
++        return;
++    if (seen)
++        gtk_stack_set_visible_child (self->devices_stack, GTK_WIDGET (page));
++    if (asking && cc_wwan_device_get_lock (cc_wwan_device_page_get_device (page)) == MM_MODEM_LOCK_SIM_PUK)
++        cc_wwan_device_page_ask_code (page);
++}
++
+ static void
+ wwan_panel_properties_changed_cb (CcWwanPanel *self, GDBusObjectProxy *object, GDBusProxy *iface,
+                                   GVariant *changed, const char *const *invalidated)
+@@ -1061,8 +1151,7 @@ wwan_panel_properties_changed_cb (CcWwanPanel *self, GDBusObjectProxy *object, G
+         g_autoptr(GVariant) value = g_variant_lookup_value (changed, identity[i], NULL);
+ 
+         if (value || (invalidated && g_strv_contains (invalidated, identity[i]))) {
+-            wwan_panel_device_removed_cb (self, G_DBUS_OBJECT (object));
+-            wwan_panel_device_added_cb (self, G_DBUS_OBJECT (object));
++            wwan_panel_device_renew (self, G_DBUS_OBJECT (object));
+             return;
+         }
+     }
+@@ -1155,6 +1244,7 @@ cc_wwan_panel_dispose (GObject *object)
+ 
+     self->updating_data = TRUE;
+     self->data_device = NULL;
++    kept_dialog_drop (self);
+     g_clear_weak_pointer (&self->wifi_calling);
+     g_clear_pointer (&self->wifi_watch, cc_wwan_wifi_watch_free);
+     if (self->cancellable)
+diff --git a/panels/wwan/cc-wwan-sim-lock-dialog.blp b/panels/wwan/cc-wwan-sim-lock-dialog.blp
+deleted file mode 100644
+index 4f9f609..0000000
+--- a/panels/wwan/cc-wwan-sim-lock-dialog.blp
++++ /dev/null
+@@ -1,214 +0,0 @@
+-using Gtk 4.0;
+-using Adw 1;
+-
+-template $CcWwanSimLockDialog: Adw.Dialog {
+-  content-width: 400;
+-  content-height: 480;
+-  title: _("SIM Lock");
+-
+-  child: Adw.ToolbarView {
+-    [top]
+-    Adw.HeaderBar {
+-      show-start-title-buttons: false;
+-      show-end-title-buttons: false;
+-
+-      [start]
+-      Button cancel_button {
+-        use-underline: true;
+-        label: _("_Cancel");
+-        clicked => $cc_wwan_sim_lock_cancel_clicked_cb(template);
+-      }
+-
+-      [end]
+-      Stack button_stack {
+-        StackPage {
+-          name: "next";
+-
+-          child: Button next_button {
+-            sensitive: false;
+-            use-underline: true;
+-            label: _("_Next");
+-            clicked => $cc_wwan_pin_next_clicked_cb(template);
+-
+-            styles [
+-              "suggested-action",
+-            ]
+-          };
+-        }
+-
+-        StackPage {
+-          name: "apply";
+-
+-          child: Button apply_button {
+-            use-underline: true;
+-            label: _("_Set");
+-            clicked => $cc_wwan_pin_apply_clicked_cb(template);
+-
+-            styles [
+-              "suggested-action",
+-            ]
+-          };
+-        }
+-      }
+-    }
+-
+-    content: Adw.ToastOverlay toast_overlay {
+-      child: ScrolledWindow {
+-        hscrollbar-policy: never;
+-        propagate-natural-height: true;
+-
+-        child: Adw.Clamp {
+-          margin-top: 24;
+-          margin-bottom: 24;
+-          margin-start: 12;
+-          margin-end: 12;
+-
+-          child: Stack pin_settings_stack {
+-            transition-type: slide_left;
+-
+-            StackPage {
+-              name: "pin-settings";
+-
+-              child: Box {
+-                orientation: vertical;
+-
+-                ListBox {
+-                  selection-mode: none;
+-                  margin-bottom: 18;
+-
+-                  styles [
+-                    "frame",
+-                  ]
+-
+-                  Adw.SwitchRow lock_row {
+-                    use-underline: true;
+-                    title: _("_Lock SIM with PIN");
+-                    notify::active => $cc_wwan_sim_lock_changed_cb(template);
+-                  }
+-                }
+-
+-                Grid lock_change_grid {
+-                  visible: false;
+-                  row-spacing: 18;
+-                  column-spacing: 12;
+-
+-                  Label lock_change_title {
+-                    label: _("Change PIN");
+-                    margin-bottom: 9;
+-                    xalign: 0.0;
+-
+-                    styles [
+-                      "heading",
+-                    ]
+-
+-                    layout {
+-                      column: 0;
+-                      row: 0;
+-                      column-span: 2;
+-                    }
+-                  }
+-
+-                  Label {
+-                    label: _("New PIN");
+-                    halign: end;
+-                    mnemonic-widget: new_pin_entry;
+-
+-                    layout {
+-                      column: 0;
+-                      row: 1;
+-                    }
+-                  }
+-
+-                  Entry new_pin_entry {
+-                    visibility: false;
+-                    input-purpose: password;
+-                    input-hints: no_emoji;
+-                    max-length: 8;
+-                    width-chars: 8;
+-                    hexpand: true;
+-                    notify::text => $cc_wwan_pin_entry_changed_cb(template);
+-                    insert-text => $cc_wwan_pin_entry_text_inserted_cb(template);
+-
+-                    layout {
+-                      column: 1;
+-                      row: 1;
+-                    }
+-                  }
+-
+-                  Label {
+-                    label: _("Confirm");
+-                    halign: end;
+-                    mnemonic-widget: pin_confirm_entry;
+-
+-                    layout {
+-                      column: 0;
+-                      row: 2;
+-                    }
+-                  }
+-
+-                  Entry pin_confirm_entry {
+-                    visibility: false;
+-                    input-purpose: password;
+-                    input-hints: no_emoji;
+-                    max-length: 8;
+-                    width-chars: 8;
+-                    hexpand: true;
+-                    notify::text => $cc_wwan_pin_entry_changed_cb(template);
+-                    insert-text => $cc_wwan_pin_entry_changed_cb(template);
+-
+-                    layout {
+-                      column: 1;
+-                      row: 2;
+-                    }
+-                  }
+-                }
+-              };
+-            }
+-
+-            StackPage {
+-              name: "pin-entry";
+-
+-              child: Box {
+-                orientation: vertical;
+-                hexpand: true;
+-                vexpand: true;
+-                valign: center;
+-                halign: center;
+-
+-                Image {
+-                  pixel-size: 96;
+-                  icon-name: "dialog-password-symbolic";
+-                }
+-
+-                Label {
+-                  label: _("Enter current PIN to change SIM lock settings");
+-                  wrap: true;
+-                  justify: center;
+-                  margin-bottom: 24;
+-                  halign: center;
+-                  mnemonic-widget: pin_entry;
+-
+-                  styles [
+-                    "dim-label",
+-                  ]
+-                }
+-
+-                Entry pin_entry {
+-                  visibility: false;
+-                  input-purpose: password;
+-                  input-hints: no_emoji;
+-                  max-length: 8;
+-                  width-chars: 8;
+-                  hexpand: true;
+-                  notify::text => $cc_wwan_pin_entered_cb(template);
+-                  insert-text => $cc_wwan_pin_entry_text_inserted_cb(template);
+-                  activate => $cc_wwan_pin_apply_clicked_cb(template);
+-                }
+-              };
+-            }
+-          };
+-        };
+-      };
+-    };
+-  };
+-}
+diff --git a/panels/wwan/cc-wwan-sim-lock-dialog.c b/panels/wwan/cc-wwan-sim-lock-dialog.c
+index 1105b63..68d0b73 100644
+--- a/panels/wwan/cc-wwan-sim-lock-dialog.c
++++ b/panels/wwan/cc-wwan-sim-lock-dialog.c
+@@ -1,292 +1,721 @@
+-/* -*- Mode: C; tab-width: 2; indent-tabs-mode: nil; c-basic-offset: 2 -*- */
+-/* cc-wwan-network-dialog.c
+- *
+- * Copyright 2019,2022 Purism SPC
+- *
+- * This program is free software: you can redistribute it and/or modify
+- * it under the terms of the GNU General Public License as published by
+- * the Free Software Foundation, either version 3 of the License, or
+- * (at your option) any later version.
+- *
+- * This program is distributed in the hope that it will be useful,
+- * but WITHOUT ANY WARRANTY; without even the implied warranty of
+- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+- * GNU General Public License for more details.
+- *
+- * You should have received a copy of the GNU General Public License
+- * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+- *
+- * Author(s):
+- *   Mohammed Sadiq <sadiq@sadiqpk.org>
+- *
+- * SPDX-License-Identifier: GPL-3.0-or-later
+- */
++/* SPDX-License-Identifier: GPL-3.0-or-later */
+ 
+ #undef G_LOG_DOMAIN
+ #define G_LOG_DOMAIN "cc-wwan-sim-lock-dialog"
+ 
+ #include <config.h>
++
+ #include <glib/gi18n.h>
+ #include <libmm-glib.h>
+ 
+-#include "cc-wwan-resources.h"
+ #include "cc-wwan-sim-lock-dialog.h"
++#include "sim-pin-text.h"
+ 
+ /**
+- * @short_description: Dialog to manage SIM Locks like PIN
++ * CcWwanSimLockDialog:
++ *
++ * The PIN of one SIM card: whether the card asks for it when the phone
++ * starts, another PIN, and unlocking with a PIN or a PUK. The dialog waits
++ * for the card. It closes when the card has done it, and else says in words
++ * what has happened and how many tries are left. A code is sent once for one
++ * press, and it is in no field any more as soon as it is sent.
++ *
++ * The mobile service makes a new modem object when the lock of a card changes,
++ * before it answers. The dialog then goes on with the new object of the same
++ * holder, which the panel gives to it.
+  */
+ 
+-#define PIN_MINIMUM_LENGTH 4
+-#define PIN_MAXIMUM_LENGTH 8
++typedef enum {
++    ASK_NONE, /* the first page */
++    ASK_ENABLE,
++    ASK_DISABLE,
++    ASK_CHANGE,
++    ASK_UNLOCK,
++    ASK_PUK,
++} Ask;
+ 
+ struct _CcWwanSimLockDialog {
+     AdwDialog parent_instance;
+ 
+-    CcWwanDevice *device;
+-
+-    GtkButton *apply_button;
+-    GtkStack *button_stack;
+-    GtkGrid *lock_change_grid;
+-    AdwSwitchRow *lock_row;
+-    GtkEntry *new_pin_entry;
+-    GtkButton *next_button;
+-    GtkEntry *pin_confirm_entry;
+-    GtkEntry *pin_entry;
+-    GtkStack *pin_settings_stack;
++    CcWwanDevice *device; /* or NULL while the service makes a new one */
++    CcWwanPinState state;
++    Ask ask;
++    SimPinResult result;
++    gboolean calling, syncing;
++    gboolean doubt;  /* the last PUK may have counted as a try */
++    gint64 answered; /* when the card did */
++    guint restore_id, look_id;
++    GCancellable *cancel;
++    AdwAlertDialog *sure;
++
++    AdwNavigationView *view;
++    AdwWindowTitle *titles[2];
++    AdwSwitchRow *lock;
++    AdwActionRow *change, *turn_on, *turn_off;
++    GtkWidget *code_page;
++    GtkLabel *lead, *hint, *error;
++    AdwPreferencesGroup *fields;
++    AdwEntryRow *code, *next, *repeat;
++    GtkButton *send;
++    GtkStack *send_stack;
+ };
+ 
+ G_DEFINE_FINAL_TYPE (CcWwanSimLockDialog, cc_wwan_sim_lock_dialog, ADW_TYPE_DIALOG)
+ 
+-enum {
+-    PROP_0,
+-    PROP_DEVICE,
+-    N_PROPS
+-};
++static gboolean
++is_busy (CcWwanSimLockDialog *self)
++{
++    return self->calling || !self->device;
++}
++
++static MMModem *
++modem (CcWwanSimLockDialog *self)
++{
++    if (!self->device)
++        return NULL;
++    return MM_MODEM (cc_wwan_device_get_modem_proxy (self->device));
++}
++
++/* Which code the first field takes. */
++static MMModemLock
++asked_lock (CcWwanSimLockDialog *self)
++{
++    return self->ask == ASK_PUK ? MM_MODEM_LOCK_SIM_PUK : MM_MODEM_LOCK_SIM_PIN;
++}
+ 
+-static GParamSpec *properties[N_PROPS];
++static gboolean
++wants_new (CcWwanSimLockDialog *self)
++{
++    return self->ask == ASK_CHANGE || self->ask == ASK_PUK;
++}
++
++static const char *
++field (AdwEntryRow *row)
++{
++    return gtk_editable_get_text (GTK_EDITABLE (row));
++}
+ 
+ static void
+-cc_wwan_sim_lock_changed_cb (CcWwanSimLockDialog *self)
++fields_clear (CcWwanSimLockDialog *self)
+ {
+-    gboolean row_enabled, lock_enabled;
++    gtk_editable_set_text (GTK_EDITABLE (self->code), "");
++    gtk_editable_set_text (GTK_EDITABLE (self->next), "");
++    gtk_editable_set_text (GTK_EDITABLE (self->repeat), "");
++}
+ 
+-    lock_enabled = cc_wwan_device_get_sim_lock (self->device);
+-    row_enabled = adw_switch_row_get_active (self->lock_row);
++static gboolean
++fields_ready (CcWwanSimLockDialog *self)
++{
++    return sim_pin_valid (field (self->code), asked_lock (self))
++           && (!wants_new (self)
++               || (sim_pin_valid (field (self->next), MM_MODEM_LOCK_SIM_PIN)
++                   && g_str_equal (field (self->next), field (self->repeat))));
++}
+ 
+-    gtk_widget_set_sensitive (GTK_WIDGET (self->next_button), lock_enabled != row_enabled);
+-    gtk_widget_set_visible (GTK_WIDGET (self->lock_change_grid), row_enabled && lock_enabled);
++static void
++code_show (CcWwanSimLockDialog *self)
++{
++    int tries = sim_pin_tries (modem (self), asked_lock (self));
++    gboolean busy = is_busy (self);
++    gboolean dead = self->result == SIM_PIN_DEAD || sim_pin_dead (modem (self));
++    gboolean differ =
++        wants_new (self) && *field (self->repeat) && !g_str_has_prefix (field (self->next), field (self->repeat));
++    g_autofree char *hint = dead ? NULL : sim_pin_hint (asked_lock (self), tries);
++    const char *words =
++        dead ? sim_pin_words (SIM_PIN_DEAD, asked_lock (self)) : sim_pin_words (self->result, asked_lock (self));
++
++    if (!*words && differ)
++        words = _("The new PINs are not the same");
++    gtk_label_set_label (self->error, words);
++    gtk_widget_set_visible (GTK_WIDGET (self->error), *words && !busy);
++    gtk_label_set_label (self->hint, hint ? hint : "");
++    gtk_widget_set_visible (GTK_WIDGET (self->hint), hint != NULL);
++    if (tries == 1)
++        gtk_widget_add_css_class (GTK_WIDGET (self->hint), "warning");
++    else
++        gtk_widget_remove_css_class (GTK_WIDGET (self->hint), "warning");
++    gtk_widget_set_visible (GTK_WIDGET (self->next), wants_new (self));
++    gtk_widget_set_visible (GTK_WIDGET (self->repeat), wants_new (self));
++    gtk_widget_set_sensitive (GTK_WIDGET (self->fields), !busy && !dead);
++    gtk_widget_set_sensitive (GTK_WIDGET (self->send), !busy && !dead && fields_ready (self));
++    gtk_stack_set_visible_child_name (self->send_stack, busy ? "busy" : "send");
+ }
+ 
+ static void
+-cc_wwan_pin_next_clicked_cb (CcWwanSimLockDialog *self)
++lock_show (CcWwanSimLockDialog *self)
+ {
+-    gtk_stack_set_visible_child_name (self->pin_settings_stack, "pin-entry");
+-    gtk_editable_set_text (GTK_EDITABLE (self->pin_entry), "");
++    self->syncing = TRUE;
++    adw_switch_row_set_active (self->lock, self->state == CC_WWAN_PIN_ON);
++    self->syncing = FALSE;
++    adw_action_row_set_subtitle (ADW_ACTION_ROW (self->lock),
++                                 self->state == CC_WWAN_PIN_UNKNOWN ? _("Not read from the card yet") : "");
++    gtk_widget_set_sensitive (GTK_WIDGET (self->lock), self->state != CC_WWAN_PIN_UNKNOWN);
++    gtk_widget_set_visible (GTK_WIDGET (self->change), self->state != CC_WWAN_PIN_OFF);
++    /* A switch can't stand in the middle. The card knows, and answers. */
++    gtk_widget_set_visible (GTK_WIDGET (self->turn_on), self->state == CC_WWAN_PIN_UNKNOWN);
++    gtk_widget_set_visible (GTK_WIDGET (self->turn_off), self->state == CC_WWAN_PIN_UNKNOWN);
++}
+ 
+-    gtk_widget_set_sensitive (GTK_WIDGET (self->apply_button), FALSE);
+-    gtk_stack_set_visible_child (self->button_stack, GTK_WIDGET (self->apply_button));
++/* The page for a code, for this wish. */
++static void
++code_ask (CcWwanSimLockDialog *self, Ask ask)
++{
++    static const char *const leads[] = {
++        [ASK_ENABLE] = N_("Enter the present PIN of the card. The operator has given it to you with the SIM."),
++                          [ASK_DISABLE] =
++                              N_("Enter the PIN of the card to turn it off."),
++                                 [ASK_CHANGE] =
++                                     N_("Enter the present PIN of the card, then a new one with 4 to 8 digits."),
++                                        [ASK_UNLOCK] =
++                                            N_("Without the PIN this SIM has no calls, messages or mobile data."),
++                                               [ASK_PUK] = N_("Too many wrong PINs were entered. Enter the PUK from the operator, then a new PIN with 4 to 8 digits."),
++                                               };
++    static const char *const sends[] = {
++        [ASK_ENABLE] = N_("Turn On"), [ASK_DISABLE] = N_("Turn Off"), [ASK_CHANGE] = N_("Change"),
++                                                                                        [ASK_UNLOCK] = N_("Unlock"),  [ASK_PUK] = N_("Unlock"),
++                                                                                        };
++
++    self->ask = ask;
++    self->result = SIM_PIN_DONE;
++    self->doubt = FALSE;
++    fields_clear (self);
++    gtk_label_set_label (self->lead, _(leads[ask]));
++    gtk_button_set_label (self->send, _(sends[ask]));
++    adw_preferences_row_set_title (ADW_PREFERENCES_ROW (self->code),
++                                   ask == ASK_PUK ? _("PUK") : ask == ASK_CHANGE ? _("Present PIN") : _("PIN"));
++    adw_window_title_set_title (self->titles[1],
++                                ask == ASK_CHANGE ? _("Change PIN") : ask == ASK_PUK ? _("PUK") : _("PIN Code"));
++    code_show (self);
+ }
+ 
+ static void
+-cc_wwan_pin_apply_clicked_cb (CcWwanSimLockDialog *self)
++code_open (CcWwanSimLockDialog *self, Ask ask)
+ {
+-    const gchar *pin, *new_pin;
+-    gboolean row_enabled, lock_enabled;
++    code_ask (self, ask);
++    if (g_strcmp0 (adw_navigation_view_get_visible_page_tag (self->view), "code") != 0)
++        adw_navigation_view_push_by_tag (self->view, "code");
++    gtk_widget_grab_focus (GTK_WIDGET (self->code));
++}
+ 
+-    adw_dialog_close (ADW_DIALOG (self));
++/* The card is open, and has no question any more. */
++static gboolean
++lock_gone (CcWwanSimLockDialog *self)
++{
++    MMModemLock lock = cc_wwan_device_get_lock (self->device);
+ 
+-    lock_enabled = cc_wwan_device_get_sim_lock (self->device);
+-    row_enabled = adw_switch_row_get_active (self->lock_row);
+-    pin = gtk_editable_get_text (GTK_EDITABLE (self->pin_entry));
+-    new_pin = gtk_editable_get_text (GTK_EDITABLE (self->new_pin_entry));
++    return (self->ask == ASK_UNLOCK && lock != MM_MODEM_LOCK_SIM_PIN && lock != MM_MODEM_LOCK_SIM_PUK
++            && lock != MM_MODEM_LOCK_UNKNOWN)
++           || (self->ask == ASK_PUK && (lock == MM_MODEM_LOCK_NONE || lock == MM_MODEM_LOCK_SIM_PIN2));
++}
+ 
+-    if (lock_enabled != row_enabled) {
+-        if (row_enabled)
+-            cc_wwan_device_enable_pin (self->device, pin, NULL, NULL, NULL);
+-        else
+-            cc_wwan_device_disable_pin (self->device, pin, NULL, NULL, NULL);
++/* Another lock than the one which is asked for */
++static gboolean
++lock_follow (CcWwanSimLockDialog *self)
++{
++    if (lock_gone (self)) {
++        adw_dialog_force_close (ADW_DIALOG (self));
++        return TRUE;
++    }
++    if (self->ask != ASK_PUK && cc_wwan_device_get_lock (self->device) == MM_MODEM_LOCK_SIM_PUK) {
++        code_ask (self, ASK_PUK);
++        return TRUE;
++    }
++    return FALSE;
++}
+ 
++/* What the card and its modem say, when both have said it */
++static void
++code_go_on (CcWwanSimLockDialog *self)
++{
++    if (is_busy (self)) {
++        code_show (self);
+         return;
+     }
+-
+-    cc_wwan_device_change_pin (self->device, pin, new_pin, NULL, NULL, NULL);
++    /* The page says it, and there is nothing to enter any more. */
++    if (sim_pin_dead (modem (self)) || sim_pin_closed (modem (self))) {
++        adw_dialog_force_close (ADW_DIALOG (self));
++        return;
++    }
++    if (lock_follow (self))
++        return;
++    if (self->ask != ASK_PUK && self->result == SIM_PIN_NEEDS_PUK) {
++        code_ask (self, ASK_PUK);
++        return;
++    }
++    code_show (self);
++    gtk_widget_grab_focus (GTK_WIDGET (self->code));
+ }
+ 
+ static void
+-cc_wwan_pin_entry_text_inserted_cb (CcWwanSimLockDialog *self, gchar *new_text, gint new_text_length, gpointer position,
+-                                    GtkEditable *editable)
++code_answer (CcWwanSimLockDialog *self, gboolean done, GError *error)
+ {
+-    size_t digit_end;
+-    size_t len;
+-
+-    if (!new_text || !*new_text)
++    self->calling = FALSE;
++    self->answered = g_get_monotonic_time ();
++    if (done) {
++        adw_dialog_force_close (ADW_DIALOG (self));
+         return;
++    }
++    self->result = sim_pin_result (error);
++    self->doubt = sim_pin_doubt (self->result);
++    /* The words of the service have no code in them, and nobody else sees them. */
++    g_debug ("The SIM card has not taken the code: %s", error->message);
++    code_go_on (self);
++}
++
++typedef gboolean (*Finish) (MMSim *sim, GAsyncResult *result, GError **error);
+ 
+-    if (new_text_length == 1 && g_ascii_isdigit (*new_text))
++static void
++code_sent (GObject *object, GAsyncResult *result, gpointer data)
++{
++    static const Finish finish[] = {
++        [ASK_ENABLE] = mm_sim_enable_pin_finish, [ASK_DISABLE] = mm_sim_disable_pin_finish,
++        [ASK_CHANGE] = mm_sim_change_pin_finish, [ASK_UNLOCK] = mm_sim_send_pin_finish,
++        [ASK_PUK] = mm_sim_send_puk_finish,
++    };
++    Ask ask = GPOINTER_TO_UINT (g_object_steal_data (object, "cc-sim-ask"));
++    g_autoptr(GError) error = NULL;
++    gboolean done = finish[ask](MM_SIM (object), result, &error);
++
++    /* The dialog has gone. */
++    if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+         return;
++    code_answer (data, done, error);
++}
+ 
+-    if (new_text_length == -1)
+-        len = strlen (new_text);
+-    else
+-        len = new_text_length;
++static void
++code_send_now (CcWwanSimLockDialog *self)
++{
++    MMSim *sim;
+ 
+-    if (len == 1 && g_ascii_isdigit (*new_text))
++    if (is_busy (self) || !fields_ready (self))
+         return;
++    sim = cc_wwan_device_peek_sim (self->device);
++    if (!sim) {
++        self->result = SIM_PIN_NOT_NOW;
++        code_show (self);
++        return;
++    }
++    self->calling = TRUE;
++    self->result = SIM_PIN_DONE;
++    /* The card and the modem may need a minute. */
++    g_dbus_proxy_set_default_timeout (G_DBUS_PROXY (sim), SIM_PIN_TIMEOUT_MS);
++    g_object_set_data (G_OBJECT (sim), "cc-sim-ask", GUINT_TO_POINTER (self->ask));
++    switch (self->ask) {
++    case ASK_ENABLE:
++        mm_sim_enable_pin (sim, field (self->code), self->cancel, code_sent, self);
++        break;
++    case ASK_DISABLE:
++        mm_sim_disable_pin (sim, field (self->code), self->cancel, code_sent, self);
++        break;
++    case ASK_CHANGE:
++        mm_sim_change_pin (sim, field (self->code), field (self->next), self->cancel, code_sent, self);
++        break;
++    case ASK_UNLOCK:
++        mm_sim_send_pin (sim, field (self->code), self->cancel, code_sent, self);
++        break;
++    case ASK_PUK:
++        mm_sim_send_puk (sim, field (self->code), field (self->next), self->cancel, code_sent, self);
++        break;
++    case ASK_NONE:
++    default:
++        g_assert_not_reached ();
++    }
++    fields_clear (self);
++    code_show (self);
++}
+ 
+-    digit_end = strspn (new_text, "1234567890");
+-
+-    /* The maximum length possible for PIN is 8 */
+-    if (len <= 8 && digit_end == len)
++static void
++sure_response (AdwAlertDialog *sure, const char *response, CcWwanSimLockDialog *self)
++{
++    if (self->sure != sure)
+         return;
++    g_clear_handle_id (&self->look_id, g_source_remove);
++    g_clear_weak_pointer (&self->sure);
++    if (g_str_equal (response, "send"))
++        code_send_now (self);
++}
++
++static gboolean
++sure_looked (gpointer data)
++{
++    CcWwanSimLockDialog *self = data;
+ 
+-    g_signal_stop_emission_by_name (editable, "insert-text");
+-    gtk_widget_error_bell (GTK_WIDGET (editable));
++    self->look_id = 0;
++    if (self->sure)
++        adw_alert_dialog_set_response_enabled (self->sure, "send", TRUE);
++    return G_SOURCE_REMOVE;
+ }
+ 
++/* The last PUKs of a card are worth another look. */
+ static void
+-cc_wwan_pin_entry_changed_cb (CcWwanSimLockDialog *self)
++sure_ask (CcWwanSimLockDialog *self, const char *why)
+ {
+-    const gchar *new_pin, *confirm_pin;
++    g_autofree char *body = g_strdup_printf ("%s %s", why, _("Compare it with the letter from the operator."));
++
++    g_set_weak_pointer (&self->sure, ADW_ALERT_DIALOG (adw_alert_dialog_new (_("Is the PUK Right?"), body)));
++    adw_alert_dialog_add_responses (self->sure, "no", _("_Cancel"), "send", _("_Send"), NULL);
++    adw_alert_dialog_set_response_appearance (self->sure, "send", ADW_RESPONSE_DESTRUCTIVE);
++    adw_alert_dialog_set_response_enabled (self->sure, "send", FALSE);
++    g_clear_handle_id (&self->look_id, g_source_remove);
++    self->look_id = g_timeout_add (SIM_PIN_LOOK_MS, sure_looked, self);
++    adw_alert_dialog_set_default_response (self->sure, "no");
++    adw_alert_dialog_set_close_response (self->sure, "no");
++    g_signal_connect_object (self->sure, "response", G_CALLBACK (sure_response), self, 0);
++    adw_dialog_present (ADW_DIALOG (self->sure), GTK_WIDGET (self));
++}
+ 
+-    new_pin = gtk_editable_get_text (GTK_EDITABLE (self->new_pin_entry));
+-    confirm_pin = gtk_editable_get_text (GTK_EDITABLE (self->pin_confirm_entry));
+-    gtk_widget_set_sensitive (GTK_WIDGET (self->next_button), FALSE);
++static void
++code_send (CcWwanSimLockDialog *self)
++{
++    const char *why = self->ask == ASK_PUK ? sim_pin_sure (sim_pin_tries (modem (self), MM_MODEM_LOCK_SIM_PUK), self->doubt)
++                                            : NULL;
+ 
+-    /* A PIN should have a minimum length of 4 */
+-    if (!new_pin || !confirm_pin || strlen (new_pin) < 4)
++    /* The second tap of two, and Enter with the button. */
++    if (is_busy (self) || self->sure || !gtk_widget_is_sensitive (GTK_WIDGET (self->send)) || !fields_ready (self))
+         return;
+-
+-    if (g_str_equal (new_pin, confirm_pin))
+-        gtk_widget_set_sensitive (GTK_WIDGET (self->next_button), TRUE);
++    if (why)
++        sure_ask (self, why);
++    else
++        code_send_now (self);
+ }
+ 
++/* An error stands until the next digit. */
+ static void
+-cc_wwan_pin_entered_cb (CcWwanSimLockDialog *self)
++field_changed (CcWwanSimLockDialog *self, GParamSpec *pspec, AdwEntryRow *row)
+ {
+-    const gchar *pin;
+-    gsize len;
+-    gboolean enable_apply;
++    if (*field (row) && !is_busy (self))
++        self->result = SIM_PIN_DONE;
++    if (self->ask != ASK_NONE)
++        code_show (self);
++}
+ 
+-    pin = gtk_editable_get_text (GTK_EDITABLE (self->pin_entry));
++/* Digits only, however they come in. */
++static void
++field_insert (GtkEditable *text, const char *more, int length, int *position, gpointer unused)
++{
++    gsize size = length < 0 ? strlen (more) : (gsize) length;
+ 
+-    if (!pin || !*pin) {
+-        gtk_widget_set_sensitive (GTK_WIDGET (self->apply_button), FALSE);
++    for (gsize i = 0; i < size; i++) {
++        if (g_ascii_isdigit (more[i]))
++            continue;
++        g_signal_stop_emission_by_name (text, "insert-text");
++        gtk_widget_error_bell (GTK_WIDGET (text));
+         return;
+     }
++}
+ 
+-    len = strlen (pin);
+-    enable_apply = len >= PIN_MINIMUM_LENGTH && len <= PIN_MAXIMUM_LENGTH;
++static gboolean
++lock_restore (gpointer data)
++{
++    CcWwanSimLockDialog *self = data;
+ 
+-    gtk_widget_set_sensitive (GTK_WIDGET (self->apply_button), enable_apply);
++    self->restore_id = 0;
++    lock_show (self);
++    return G_SOURCE_REMOVE;
+ }
+ 
++/* The switch shows the card. A tap only opens the question, and the switch is
++ * put back when GtkSwitch has ended this change. */
+ static void
+-cc_wwan_sim_lock_dialog_set_property (GObject *object, guint prop_id, const GValue *value, GParamSpec *pspec)
++lock_switched (CcWwanSimLockDialog *self)
+ {
+-    CcWwanSimLockDialog *self = (CcWwanSimLockDialog *) object;
++    gboolean on = adw_switch_row_get_active (self->lock);
+ 
+-    switch (prop_id) {
+-    case PROP_DEVICE:
+-        self->device = g_value_dup_object (value);
+-        break;
++    if (self->syncing || self->state == CC_WWAN_PIN_UNKNOWN || on == (self->state == CC_WWAN_PIN_ON))
++        return;
++    if (!self->restore_id)
++        self->restore_id = g_idle_add_full (G_PRIORITY_HIGH, lock_restore, self, NULL);
++    code_open (self, on ? ASK_ENABLE : ASK_DISABLE);
++}
+ 
+-    default:
+-        G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
+-    }
++static void
++change_activated (CcWwanSimLockDialog *self)
++{
++    code_open (self, ASK_CHANGE);
+ }
+ 
+ static void
+-cc_wwan_sim_lock_cancel_clicked_cb (CcWwanSimLockDialog *self)
++turn_on_activated (CcWwanSimLockDialog *self)
+ {
+-    adw_dialog_close (ADW_DIALOG (self));
++    code_open (self, ASK_ENABLE);
+ }
+ 
+-/* A new dialog is created for every presentation. */
+ static void
+-cc_wwan_sim_lock_dialog_constructed (GObject *object)
++turn_off_activated (CcWwanSimLockDialog *self)
+ {
+-    CcWwanSimLockDialog *self = (CcWwanSimLockDialog *) object;
+-    gboolean lock_enabled;
++    code_open (self, ASK_DISABLE);
++}
+ 
+-    G_OBJECT_CLASS (cc_wwan_sim_lock_dialog_parent_class)->constructed (object);
++/* The number of tries, or a lock which another program has opened. */
++static void
++modem_changed (CcWwanSimLockDialog *self)
++{
++    if (!is_busy (self) && self->ask != ASK_NONE && !lock_follow (self))
++        code_show (self);
++}
+ 
+-    gtk_editable_set_text (GTK_EDITABLE (self->pin_entry), "");
+-    gtk_widget_set_sensitive (GTK_WIDGET (self->next_button), FALSE);
+-    gtk_widget_set_sensitive (GTK_WIDGET (self->apply_button), FALSE);
++/* The question before a last PUK goes without an answer. */
++static void
++sure_drop (CcWwanSimLockDialog *self)
++{
++    AdwAlertDialog *sure = self->sure;
+ 
+-    lock_enabled = cc_wwan_device_get_sim_lock (self->device);
+-    g_object_set (self->lock_row, "active", lock_enabled, NULL);
+-    gtk_widget_set_visible (GTK_WIDGET (self->lock_change_grid), lock_enabled);
++    g_clear_handle_id (&self->look_id, g_source_remove);
++    g_clear_weak_pointer (&self->sure);
++    if (sure)
++        adw_dialog_force_close (ADW_DIALOG (sure));
++}
+ 
+-    gtk_widget_set_sensitive (GTK_WIDGET (self->next_button), FALSE);
+-    gtk_stack_set_visible_child (self->button_stack, GTK_WIDGET (self->next_button));
+-    gtk_button_set_label (self->apply_button, _("_Set"));
++static void
++device_take (CcWwanSimLockDialog *self, CcWwanDevice *device)
++{
++    if (self->device)
++        g_signal_handlers_disconnect_by_data (modem (self), self);
++    g_set_object (&self->device, device);
++    if (!device)
++        return;
++    g_signal_connect_object (modem (self), "notify::unlock-retries", G_CALLBACK (modem_changed), self,
++                             G_CONNECT_SWAPPED);
++    g_signal_connect_object (modem (self), "notify::unlock-required", G_CALLBACK (modem_changed), self,
++                             G_CONNECT_SWAPPED);
++}
+ 
+-    gtk_stack_set_visible_child_name (self->pin_settings_stack, "pin-settings");
++/**
++ * cc_wwan_sim_lock_dialog_set_device:
++ * @device: (nullable): the new object for the same holder, or %NULL when the
++ *   old one has gone
++ *
++ * What was entered is lost, and nothing is sent.
++ */
++void
++cc_wwan_sim_lock_dialog_set_device (CcWwanSimLockDialog *self, CcWwanDevice *device)
++{
++    g_return_if_fail (CC_IS_WWAN_SIM_LOCK_DIALOG (self));
++
++    device_take (self, device);
++    sure_drop (self);
++    fields_clear (self);
++    /* Whatever the answer will be */
++    if (device && lock_gone (self))
++        adw_dialog_force_close (ADW_DIALOG (self));
++    else
++        code_go_on (self);
++}
++
++/**
++ * cc_wwan_sim_lock_dialog_is_waiting:
++ *
++ * Returns: %TRUE while a code is on its way or was just answered. The modem
++ *   object may then leave and come back with the same card.
++ */
++gboolean
++cc_wwan_sim_lock_dialog_is_waiting (CcWwanSimLockDialog *self)
++{
++    g_return_val_if_fail (CC_IS_WWAN_SIM_LOCK_DIALOG (self), FALSE);
++
++    return self->calling
++           || (self->answered
++               && g_get_monotonic_time () - self->answered < SIM_PIN_RETURN_MS * G_TIME_SPAN_MILLISECOND);
++}
++
++static void
++code_left (CcWwanSimLockDialog *self)
++{
++    fields_clear (self);
++}
+ 
+-    gtk_editable_set_text (GTK_EDITABLE (self->pin_entry), "");
+-    gtk_editable_set_text (GTK_EDITABLE (self->new_pin_entry), "");
+-    gtk_editable_set_text (GTK_EDITABLE (self->pin_confirm_entry), "");
++/* No code stays behind, whatever closes the dialog. */
++static void
++dialog_closed (CcWwanSimLockDialog *self)
++{
++    /* Nobody waits for the answer any more. */
++    g_cancellable_cancel (self->cancel);
++    fields_clear (self);
++}
++
++void
++cc_wwan_sim_lock_dialog_set_state (CcWwanSimLockDialog *self, CcWwanPinState state)
++{
++    g_return_if_fail (CC_IS_WWAN_SIM_LOCK_DIALOG (self));
++    self->state = state;
++    if (!self->restore_id)
++        lock_show (self);
+ }
+ 
+ static void
+ cc_wwan_sim_lock_dialog_dispose (GObject *object)
+ {
+-    CcWwanSimLockDialog *self = (CcWwanSimLockDialog *) object;
++    CcWwanSimLockDialog *self = CC_WWAN_SIM_LOCK_DIALOG (object);
+ 
++    sure_drop (self);
++    g_clear_handle_id (&self->restore_id, g_source_remove);
++    g_cancellable_cancel (self->cancel);
++    g_clear_object (&self->cancel);
+     g_clear_object (&self->device);
+-
+     G_OBJECT_CLASS (cc_wwan_sim_lock_dialog_parent_class)->dispose (object);
+ }
+ 
+ static void
+ cc_wwan_sim_lock_dialog_class_init (CcWwanSimLockDialogClass *klass)
+ {
+-    GtkWidgetClass *widget_class = GTK_WIDGET_CLASS (klass);
+-    GObjectClass *object_class = G_OBJECT_CLASS (klass);
+-
+-    object_class->set_property = cc_wwan_sim_lock_dialog_set_property;
+-    object_class->dispose = cc_wwan_sim_lock_dialog_dispose;
++    G_OBJECT_CLASS (klass)->dispose = cc_wwan_sim_lock_dialog_dispose;
++}
+ 
+-    object_class->constructed = cc_wwan_sim_lock_dialog_constructed;
++static GtkLabel *
++label_new (const char *css)
++{
++    GtkWidget *label = gtk_label_new ("");
++
++    gtk_label_set_wrap (GTK_LABEL (label), TRUE);
++    gtk_label_set_wrap_mode (GTK_LABEL (label), PANGO_WRAP_WORD_CHAR);
++    gtk_label_set_xalign (GTK_LABEL (label), 0);
++    if (css)
++        gtk_widget_add_css_class (label, css);
++    return GTK_LABEL (label);
++}
+ 
+-    properties[PROP_DEVICE] = g_param_spec_object ("device", NULL, NULL, CC_TYPE_WWAN_DEVICE,
+-                                                   G_PARAM_WRITABLE | G_PARAM_STATIC_STRINGS | G_PARAM_CONSTRUCT_ONLY);
++static AdwEntryRow *
++field_new (CcWwanSimLockDialog *self, const char *title)
++{
++    GtkWidget *row = adw_password_entry_row_new ();
++
++    adw_preferences_row_set_title (ADW_PREFERENCES_ROW (row), title);
++    adw_entry_row_set_input_purpose (ADW_ENTRY_ROW (row), GTK_INPUT_PURPOSE_PIN);
++    adw_entry_row_set_input_hints (ADW_ENTRY_ROW (row), GTK_INPUT_HINT_PRIVATE | GTK_INPUT_HINT_NO_EMOJI);
++    adw_entry_row_set_max_length (ADW_ENTRY_ROW (row), 8);
++    g_signal_connect (gtk_editable_get_delegate (GTK_EDITABLE (row)), "insert-text", G_CALLBACK (field_insert), NULL);
++    g_signal_connect_swapped (row, "notify::text", G_CALLBACK (field_changed), self);
++    g_signal_connect_swapped (row, "entry-activated", G_CALLBACK (code_send), self);
++    adw_preferences_group_add (self->fields, row);
++    return ADW_ENTRY_ROW (row);
++}
+ 
+-    g_object_class_install_properties (object_class, N_PROPS, properties);
++static AdwNavigationPage *
++page_new (GtkWidget *content, const char *title, const char *tag, AdwWindowTitle **heading)
++{
++    GtkWidget *toolbar = adw_toolbar_view_new (), *bar = adw_header_bar_new ();
+ 
+-    gtk_widget_class_set_template_from_resource (widget_class,
+-                                                 "/org/gnome/control-center/wwan/cc-wwan-sim-lock-dialog.ui");
++    *heading = ADW_WINDOW_TITLE (adw_window_title_new (title, ""));
++    adw_header_bar_set_title_widget (ADW_HEADER_BAR (bar), GTK_WIDGET (*heading));
++    adw_toolbar_view_add_top_bar (ADW_TOOLBAR_VIEW (toolbar), bar);
++    adw_toolbar_view_set_content (ADW_TOOLBAR_VIEW (toolbar), content);
++    return adw_navigation_page_new_with_tag (toolbar, title, tag);
++}
+ 
+-    gtk_widget_class_bind_template_child (widget_class, CcWwanSimLockDialog, apply_button);
+-    gtk_widget_class_bind_template_child (widget_class, CcWwanSimLockDialog, button_stack);
+-    gtk_widget_class_bind_template_child (widget_class, CcWwanSimLockDialog, lock_change_grid);
+-    gtk_widget_class_bind_template_child (widget_class, CcWwanSimLockDialog, lock_row);
+-    gtk_widget_class_bind_template_child (widget_class, CcWwanSimLockDialog, new_pin_entry);
+-    gtk_widget_class_bind_template_child (widget_class, CcWwanSimLockDialog, next_button);
+-    gtk_widget_class_bind_template_child (widget_class, CcWwanSimLockDialog, pin_confirm_entry);
+-    gtk_widget_class_bind_template_child (widget_class, CcWwanSimLockDialog, pin_entry);
+-    gtk_widget_class_bind_template_child (widget_class, CcWwanSimLockDialog, pin_settings_stack);
++static GtkWidget *
++code_page_new (CcWwanSimLockDialog *self)
++{
++    GtkWidget *page = adw_preferences_page_new (), *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 12);
++    AdwPreferencesGroup *top = ADW_PREFERENCES_GROUP (adw_preferences_group_new ());
++    AdwPreferencesGroup *end = ADW_PREFERENCES_GROUP (adw_preferences_group_new ());
++
++    self->lead = label_new (NULL);
++    adw_preferences_group_add (top, GTK_WIDGET (self->lead));
++    adw_preferences_page_add (ADW_PREFERENCES_PAGE (page), top);
++
++    self->fields = ADW_PREFERENCES_GROUP (adw_preferences_group_new ());
++    self->code = field_new (self, _("PIN"));
++    self->next = field_new (self, _("New PIN"));
++    self->repeat = field_new (self, _("Repeat the New PIN"));
++    adw_preferences_page_add (ADW_PREFERENCES_PAGE (page), self->fields);
++
++    self->error = label_new ("error");
++    /* Read out as soon as it is there. */
++    gtk_accessible_update_property (GTK_ACCESSIBLE (self->error), GTK_ACCESSIBLE_PROPERTY_ROLE_DESCRIPTION,
++                                    _("Error"), -1);
++    self->hint = label_new ("dim-label");
++    self->send = GTK_BUTTON (gtk_button_new_with_label (""));
++    gtk_widget_add_css_class (GTK_WIDGET (self->send), "suggested-action");
++    gtk_widget_add_css_class (GTK_WIDGET (self->send), "pill");
++    gtk_widget_set_halign (GTK_WIDGET (self->send), GTK_ALIGN_CENTER);
++    g_signal_connect_swapped (self->send, "clicked", G_CALLBACK (code_send), self);
++    self->send_stack = GTK_STACK (gtk_stack_new ());
++    gtk_stack_add_named (self->send_stack, GTK_WIDGET (self->send), "send");
++    gtk_stack_add_named (self->send_stack, adw_spinner_new (), "busy");
++    gtk_widget_set_margin_top (GTK_WIDGET (self->send_stack), 12);
++    gtk_box_append (GTK_BOX (box), GTK_WIDGET (self->error));
++    gtk_box_append (GTK_BOX (box), GTK_WIDGET (self->hint));
++    gtk_box_append (GTK_BOX (box), GTK_WIDGET (self->send_stack));
++    adw_preferences_group_add (end, box);
++    adw_preferences_page_add (ADW_PREFERENCES_PAGE (page), end);
++    return page;
++}
+ 
+-    gtk_widget_class_bind_template_callback (widget_class, cc_wwan_sim_lock_changed_cb);
+-    gtk_widget_class_bind_template_callback (widget_class, cc_wwan_pin_next_clicked_cb);
+-    gtk_widget_class_bind_template_callback (widget_class, cc_wwan_pin_apply_clicked_cb);
+-    gtk_widget_class_bind_template_callback (widget_class, cc_wwan_pin_entry_text_inserted_cb);
+-    gtk_widget_class_bind_template_callback (widget_class, cc_wwan_pin_entry_changed_cb);
+-    gtk_widget_class_bind_template_callback (widget_class, cc_wwan_pin_entered_cb);
+-    gtk_widget_class_bind_template_callback (widget_class, cc_wwan_sim_lock_cancel_clicked_cb);
++/* A row which opens the page for a code */
++static AdwActionRow *
++way_new (CcWwanSimLockDialog *self, AdwPreferencesGroup *group, const char *title, GCallback activated)
++{
++    GtkWidget *row = adw_action_row_new ();
++
++    adw_preferences_row_set_title (ADW_PREFERENCES_ROW (row), title);
++    adw_action_row_add_suffix (ADW_ACTION_ROW (row), gtk_image_new_from_icon_name ("go-next-symbolic"));
++    gtk_list_box_row_set_activatable (GTK_LIST_BOX_ROW (row), TRUE);
++    g_signal_connect_swapped (row, "activated", activated, self);
++    adw_preferences_group_add (group, row);
++    return ADW_ACTION_ROW (row);
+ }
+ 
+ static void
+ cc_wwan_sim_lock_dialog_init (CcWwanSimLockDialog *self)
+ {
+-    gtk_widget_init_template (GTK_WIDGET (self));
++    GtkWidget *page = adw_preferences_page_new ();
++    AdwPreferencesGroup *group = ADW_PREFERENCES_GROUP (adw_preferences_group_new ());
++    AdwNavigationPage *code;
++
++    self->cancel = g_cancellable_new ();
++    adw_dialog_set_title (ADW_DIALOG (self), _("PIN Code"));
++    adw_dialog_set_content_width (ADW_DIALOG (self), 440);
++    adw_dialog_set_content_height (ADW_DIALOG (self), 560);
++    self->view = ADW_NAVIGATION_VIEW (adw_navigation_view_new ());
++    adw_dialog_set_child (ADW_DIALOG (self), GTK_WIDGET (self->view));
++
++    adw_preferences_group_set_description (
++        group, _("The PIN belongs to the card and protects it in every phone. The operator has given it to you."));
++    self->lock = ADW_SWITCH_ROW (adw_switch_row_new ());
++    adw_preferences_row_set_title (ADW_PREFERENCES_ROW (self->lock), _("Ask for the PIN When the Phone Starts"));
++    adw_action_row_set_title_lines (ADW_ACTION_ROW (self->lock), 0);
++    adw_action_row_set_subtitle_lines (ADW_ACTION_ROW (self->lock), 0);
++    g_signal_connect_swapped (self->lock, "notify::active", G_CALLBACK (lock_switched), self);
++    adw_preferences_group_add (group, GTK_WIDGET (self->lock));
++    self->turn_on = way_new (self, group, _("Turn On the PIN"), G_CALLBACK (turn_on_activated));
++    self->turn_off = way_new (self, group, _("Turn Off the PIN"), G_CALLBACK (turn_off_activated));
++    self->change = way_new (self, group, _("Change PIN"), G_CALLBACK (change_activated));
++    adw_preferences_page_add (ADW_PREFERENCES_PAGE (page), group);
++    adw_navigation_view_add (self->view, page_new (page, _("PIN Code"), "lock", &self->titles[0]));
++
++    self->code_page = code_page_new (self);
++    code = page_new (self->code_page, _("PIN Code"), "code", &self->titles[1]);
++    g_signal_connect_object (code, "hidden", G_CALLBACK (code_left), self, G_CONNECT_SWAPPED);
++    adw_navigation_view_add (self->view, code);
++    g_signal_connect (self, "closed", G_CALLBACK (dialog_closed), NULL);
++    lock_show (self);
+ }
+ 
++/**
++ * cc_wwan_sim_lock_dialog_new:
++ * @name: how the user calls this SIM
++ *
++ * For a locked card the dialog begins with its code.
++ */
+ AdwDialog *
+-cc_wwan_sim_lock_dialog_new (CcWwanDevice *device)
++cc_wwan_sim_lock_dialog_new (CcWwanDevice *device, const char *name)
+ {
+-    g_return_val_if_fail (CC_IS_WWAN_DEVICE (device), NULL);
++    CcWwanSimLockDialog *self;
++    MMModemLock lock;
+ 
+-    return ADW_DIALOG (g_object_new (CC_TYPE_WWAN_SIM_LOCK_DIALOG, "device", device, NULL));
++    g_return_val_if_fail (CC_IS_WWAN_DEVICE (device), NULL);
++    self = g_object_new (CC_TYPE_WWAN_SIM_LOCK_DIALOG, NULL);
++    device_take (self, device);
++    for (guint i = 0; i < G_N_ELEMENTS (self->titles); i++)
++        adw_window_title_set_subtitle (self->titles[i], name ? name : "");
++    lock = cc_wwan_device_get_lock (device);
++    if (lock == MM_MODEM_LOCK_SIM_PIN || lock == MM_MODEM_LOCK_SIM_PUK) {
++        const char *start[] = { "code" };
++
++        /* Nothing else can be set before that. */
++        adw_navigation_view_replace_with_tags (self->view, start, 1);
++        code_ask (self, lock == MM_MODEM_LOCK_SIM_PUK ? ASK_PUK : ASK_UNLOCK);
++        adw_dialog_set_focus (ADW_DIALOG (self), GTK_WIDGET (self->code));
++    }
++    return ADW_DIALOG (self);
+ }
+diff --git a/panels/wwan/cc-wwan-sim-lock-dialog.h b/panels/wwan/cc-wwan-sim-lock-dialog.h
+index 8042235..319b77a 100644
+--- a/panels/wwan/cc-wwan-sim-lock-dialog.h
++++ b/panels/wwan/cc-wwan-sim-lock-dialog.h
+@@ -1,38 +1,21 @@
+-/* -*- Mode: C; tab-width: 2; indent-tabs-mode: nil; c-basic-offset: 2 -*- */
+-/* cc-wwan-sim-lock-dialog.h
+- *
+- * Copyright 2019 Purism SPC
+- *
+- * This program is free software: you can redistribute it and/or modify
+- * it under the terms of the GNU General Public License as published by
+- * the Free Software Foundation, either version 3 of the License, or
+- * (at your option) any later version.
+- *
+- * This program is distributed in the hope that it will be useful,
+- * but WITHOUT ANY WARRANTY; without even the implied warranty of
+- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+- * GNU General Public License for more details.
+- *
+- * You should have received a copy of the GNU General Public License
+- * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+- *
+- * Author(s):
+- *   Mohammed Sadiq <sadiq@sadiqpk.org>
+- *
+- * SPDX-License-Identifier: GPL-3.0-or-later
+- */
+-
++/* SPDX-License-Identifier: GPL-3.0-or-later */
+ #pragma once
+ 
+ #include <adwaita.h>
+-#include <shell/cc-panel.h>
+ 
+ #include "cc-wwan-device.h"
+ 
+-G_BEGIN_DECLS
+-
+ #define CC_TYPE_WWAN_SIM_LOCK_DIALOG (cc_wwan_sim_lock_dialog_get_type ())
+-G_DECLARE_FINAL_TYPE (CcWwanSimLockDialog, cc_wwan_sim_lock_dialog, CC, WWAN_SIM_LOCK_DIALOG, AdwDialog);
+-AdwDialog *cc_wwan_sim_lock_dialog_new (CcWwanDevice *device);
++G_DECLARE_FINAL_TYPE (CcWwanSimLockDialog, cc_wwan_sim_lock_dialog, CC, WWAN_SIM_LOCK_DIALOG, AdwDialog)
++
++/* What the card says about its PIN. */
++typedef enum {
++    CC_WWAN_PIN_UNKNOWN,
++    CC_WWAN_PIN_OFF,
++    CC_WWAN_PIN_ON
++} CcWwanPinState;
+ 
+-G_END_DECLS
++AdwDialog *cc_wwan_sim_lock_dialog_new (CcWwanDevice *device, const char *name);
++void cc_wwan_sim_lock_dialog_set_state (CcWwanSimLockDialog *self, CcWwanPinState state);
++void cc_wwan_sim_lock_dialog_set_device (CcWwanSimLockDialog *self, CcWwanDevice *device);
++gboolean cc_wwan_sim_lock_dialog_is_waiting (CcWwanSimLockDialog *self);
+diff --git a/panels/wwan/cc-wwan-state-watch.c b/panels/wwan/cc-wwan-state-watch.c
+index 0a30cc5..8db1404 100644
+--- a/panels/wwan/cc-wwan-state-watch.c
++++ b/panels/wwan/cc-wwan-state-watch.c
+@@ -22,7 +22,7 @@ struct _CcWwanStateWatch {
+     CcWwanLineState *state;
+     GCancellable *cancel;
+     guint name_id, signal_id, timer_id;
+-    gboolean reading, again;
++    gboolean reading, again, answers;
+ };
+ 
+ static void state_read (CcWwanStateWatch *self);
+@@ -46,6 +46,7 @@ state_reply (GObject *object, GAsyncResult *result, gpointer data)
+     if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+         return;
+     self->reading = FALSE;
++    self->answers = !!reply;
+     if (self->again) {
+         self->again = FALSE;
+         state_read (self);
+@@ -84,7 +85,7 @@ state_stop (CcWwanStateWatch *self)
+     if (self->signal_id)
+         g_dbus_connection_signal_unsubscribe (self->bus, self->signal_id);
+     self->signal_id = 0;
+-    self->reading = self->again = FALSE;
++    self->reading = self->again = self->answers = FALSE;
+     g_clear_pointer (&self->owner, g_free);
+ }
+ 
+@@ -171,3 +172,9 @@ cc_wwan_state_watch_refresh (CcWwanStateWatch *self)
+     if (self)
+         state_read (self);
+ }
++
++gboolean
++cc_wwan_state_watch_answers (CcWwanStateWatch *self)
++{
++    return self && self->answers;
++}
+diff --git a/panels/wwan/cc-wwan-state-watch.h b/panels/wwan/cc-wwan-state-watch.h
+index 97beab5..fa0b00a 100644
+--- a/panels/wwan/cc-wwan-state-watch.h
++++ b/panels/wwan/cc-wwan-state-watch.h
+@@ -12,4 +12,6 @@ CcWwanStateWatch *cc_wwan_state_watch_new (GDBusConnection *bus, const char *mod
+                                            gpointer data);
+ void cc_wwan_state_watch_free (CcWwanStateWatch *watch);
+ const CcWwanLineState *cc_wwan_state_watch_get (CcWwanStateWatch *watch);
++/* Whether this ModemManager reports lines at all, also when not this one. */
++gboolean cc_wwan_state_watch_answers (CcWwanStateWatch *watch);
+ void cc_wwan_state_watch_refresh (CcWwanStateWatch *watch);
+diff --git a/panels/wwan/meson.build b/panels/wwan/meson.build
+index d803d62..d7bcff9 100644
+--- a/panels/wwan/meson.build
++++ b/panels/wwan/meson.build
+@@ -1,5 +1,5 @@
+ 
+-deps = common_deps + network_manager_deps + [gcr_dep, polkit_gobject_dep]
++deps = common_deps + network_manager_deps + [polkit_gobject_dep]
+ panels_list += cappletname
+ desktop = 'gnome-@0@-panel.desktop'.format(cappletname)
+ 
+@@ -19,7 +19,6 @@ ui_sources = files(
+   'cc-wwan-mode-dialog.blp',
+   'cc-wwan-network-dialog.blp',
+   'cc-wwan-panel.blp',
+-  'cc-wwan-sim-lock-dialog.blp',
+ )
+ 
+ ui_compiled = []
+diff --git a/panels/wwan/sim-pin-text.h b/panels/wwan/sim-pin-text.h
+new file mode 100644
+index 0000000..9b7cf33
+--- /dev/null
++++ b/panels/wwan/sim-pin-text.h
+@@ -0,0 +1,171 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * What became of a code for a SIM card, in words. The settings and the shell
++ * use the same file. No code ever gets in here. */
++#pragma once
++
++#include <glib/gi18n.h>
++#include <libmm-glib.h>
++
++/* The service answers within a minute, or says that the card did not. */
++#define SIM_PIN_TIMEOUT_MS 60000
++
++/* The service takes the modem of a card away and brings it back when its lock
++ * changes, before it answers. A question waits so long for its return. */
++#define SIM_PIN_RETURN_MS 3000
++
++/* The question before a last PUK can't be answered with "Send" at once: the
++ * second of two quick taps is not an answer. */
++#define SIM_PIN_LOOK_MS 1000
++
++typedef enum {
++    SIM_PIN_DONE,
++    SIM_PIN_WRONG,       /* the card has refused the code */
++    SIM_PIN_NEEDS_PUK,   /* after the last PIN */
++    SIM_PIN_DEAD,        /* after the last PUK, or the card is broken */
++    SIM_PIN_BUSY,        /* nothing was sent */
++    SIM_PIN_NOT_NOW,     /* nothing was sent */
++    SIM_PIN_UNSUPPORTED, /* nothing was sent */
++    SIM_PIN_NO_ANSWER,   /* sent, and nobody knows what the card did */
++    SIM_PIN_FAILED,      /* not accepted, and the card is as before */
++} SimPinResult;
++
++/* Tries which are left for this kind of lock, or -1 if the modem does not say.
++ * From the property itself: libmm renews its own copy a little later than the
++ * lock, which has come with the same message. */
++static inline int
++sim_pin_tries (MMModem *modem, MMModemLock lock)
++{
++    g_autoptr(GVariant) all = modem ? g_dbus_proxy_get_cached_property (G_DBUS_PROXY (modem), "UnlockRetries") : NULL;
++    GVariantIter iter;
++    guint kind, tries;
++
++    if (!all || !g_variant_is_of_type (all, G_VARIANT_TYPE ("a{uu}")))
++        return -1;
++    g_variant_iter_init (&iter, all);
++    while (g_variant_iter_next (&iter, "{uu}", &kind, &tries))
++        if (kind == (guint) lock && tries != MM_UNLOCK_RETRIES_UNKNOWN)
++            return (int) MIN (tries, 99);
++    return -1;
++}
++
++/* No code opens this card any more. The modem then names no lock at all. */
++static inline gboolean
++sim_pin_dead (MMModem *modem)
++{
++    return sim_pin_tries (modem, MM_MODEM_LOCK_SIM_PUK) == 0;
++}
++
++/* Locked, and the modem names no code for it: blocked for good without a count
++ * of the tries, or locked to an operator. */
++static inline gboolean
++sim_pin_closed (MMModem *modem)
++{
++    return mm_modem_get_state (modem) == MM_MODEM_STATE_LOCKED
++           && mm_modem_get_unlock_required (modem) == MM_MODEM_LOCK_UNKNOWN;
++}
++
++static inline SimPinResult
++sim_pin_result (const GError *error)
++{
++    if (!error)
++        return SIM_PIN_DONE;
++    if (g_error_matches (error, MM_MOBILE_EQUIPMENT_ERROR, MM_MOBILE_EQUIPMENT_ERROR_INCORRECT_PASSWORD))
++        return SIM_PIN_WRONG;
++    if (g_error_matches (error, MM_MOBILE_EQUIPMENT_ERROR, MM_MOBILE_EQUIPMENT_ERROR_SIM_PUK))
++        return SIM_PIN_NEEDS_PUK;
++    if (g_error_matches (error, MM_MOBILE_EQUIPMENT_ERROR, MM_MOBILE_EQUIPMENT_ERROR_SIM_WRONG)
++        || g_error_matches (error, MM_MOBILE_EQUIPMENT_ERROR, MM_MOBILE_EQUIPMENT_ERROR_SIM_FAILURE))
++        return SIM_PIN_DEAD;
++    if (g_error_matches (error, MM_CORE_ERROR, MM_CORE_ERROR_IN_PROGRESS)
++        || g_error_matches (error, MM_MOBILE_EQUIPMENT_ERROR, MM_MOBILE_EQUIPMENT_ERROR_SIM_BUSY))
++        return SIM_PIN_BUSY;
++    if (g_error_matches (error, MM_CORE_ERROR, MM_CORE_ERROR_WRONG_STATE))
++        return SIM_PIN_NOT_NOW;
++    if (g_error_matches (error, MM_CORE_ERROR, MM_CORE_ERROR_UNSUPPORTED))
++        return SIM_PIN_UNSUPPORTED;
++    if (g_error_matches (error, MM_CORE_ERROR, MM_CORE_ERROR_TIMEOUT)
++        || g_error_matches (error, G_DBUS_ERROR, G_DBUS_ERROR_NO_REPLY)
++        || g_error_matches (error, G_DBUS_ERROR, G_DBUS_ERROR_TIMEOUT)
++        || g_error_matches (error, G_DBUS_ERROR, G_DBUS_ERROR_TIMED_OUT)
++        || g_error_matches (error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT))
++        return SIM_PIN_NO_ANSWER;
++    return SIM_PIN_FAILED;
++}
++
++/* Said before a code is entered. */
++static inline char *
++sim_pin_hint (MMModemLock lock, int tries)
++{
++    if (lock == MM_MODEM_LOCK_SIM_PUK) {
++        if (tries == 1)
++            return g_strdup (_("Last try. A wrong PUK blocks this SIM card for good."));
++        if (tries > 1)
++            return g_strdup_printf (ngettext ("%d try left. After that the SIM card is blocked for good.",
++                                              "%d tries left. After that the SIM card is blocked for good.", tries),
++                                    tries);
++        return g_strdup (_("After ten wrong tries the SIM card is blocked for good."));
++    }
++    if (tries == 1)
++        return g_strdup (_("Last try. After a wrong PIN this SIM needs its PUK."));
++    if (tries > 1)
++        return g_strdup_printf (ngettext ("%d try left", "%d tries left", tries), tries);
++    return g_strdup (_("After three wrong tries this SIM needs its PUK."));
++}
++
++/* Whether this answer leaves open if the card has counted a try. */
++static inline gboolean
++sim_pin_doubt (SimPinResult result)
++{
++    return result == SIM_PIN_FAILED || result == SIM_PIN_NO_ANSWER;
++}
++
++/* Said once more before a PUK is sent, or NULL while there are many tries. A
++ * wrong one costs the card, so an unknown number counts as few, and so does a
++ * number after a PUK without a clear answer. */
++static inline const char *
++sim_pin_sure (int tries, gboolean doubt)
++{
++    if (tries > 3)
++        return doubt ? _("The last PUK may have counted as a try. After the last one this SIM card is blocked for good and you need a new one from the operator.")
++                     : NULL;
++    if (tries < 0)
++        return _("Nobody knows how many tries are left. After the last one this SIM card is blocked for good and you need a new one from the operator.");
++    return tries == 1 ? _("If it is wrong, this SIM card is blocked for good and you need a new one from the operator.")
++                      : _("Only a few tries are left. After the last one this SIM card is blocked for good and you need a new one from the operator.");
++}
++
++/* Said after a code was entered; the hint is shown with it. */
++static inline const char *
++sim_pin_words (SimPinResult result, MMModemLock lock)
++{
++    switch (result) {
++    case SIM_PIN_WRONG:
++        return lock == MM_MODEM_LOCK_SIM_PUK ? _("Wrong PUK") : _("Wrong PIN");
++    case SIM_PIN_NEEDS_PUK:
++        return _("Too many wrong tries. This SIM needs its PUK now.");
++    case SIM_PIN_DEAD:
++        return _("This SIM card is blocked. Ask the operator for a new one.");
++    case SIM_PIN_BUSY:
++        return _("The SIM is busy, for example with a call. Nothing was sent, try again later.");
++    case SIM_PIN_NOT_NOW:
++        return _("Not possible now. Nothing was sent to the SIM.");
++    case SIM_PIN_UNSUPPORTED:
++        return _("The phone can’t do this with this SIM.");
++    case SIM_PIN_NO_ANSWER:
++        return _("The SIM has not answered. It may have taken the code, so wait a moment before you try again.");
++    case SIM_PIN_FAILED:
++        return _("The SIM has not accepted the code. Nothing has changed.");
++    case SIM_PIN_DONE:
++    default:
++        return "";
++    }
++}
++
++/* A PIN has 4 to 8 digits, a PUK 8. */
++static inline gboolean
++sim_pin_valid (const char *code, MMModemLock lock)
++{
++    gsize length = code ? strlen (code) : 0;
++
++    return length >= (lock == MM_MODEM_LOCK_SIM_PUK ? 8 : 4) && length <= 8 && strspn (code, "0123456789") == length;
++}
+diff --git a/panels/wwan/wwan.gresource.xml b/panels/wwan/wwan.gresource.xml
+index f128a16..4aae433 100644
+--- a/panels/wwan/wwan.gresource.xml
++++ b/panels/wwan/wwan.gresource.xml
+@@ -6,7 +6,6 @@
+     <file preprocess="xml-stripblanks">cc-wwan-mode-dialog.ui</file>
+     <file preprocess="xml-stripblanks">cc-wwan-network-dialog.ui</file>
+     <file preprocess="xml-stripblanks">cc-wwan-details-dialog.ui</file>
+-    <file preprocess="xml-stripblanks">cc-wwan-sim-lock-dialog.ui</file>
+     <file preprocess="xml-stripblanks">cc-wwan-apn-dialog.ui</file>
+   </gresource>
+ </gresources>
+diff --git a/po/POTFILES.in b/po/POTFILES.in
+index 6b551a4..e839364 100644
+--- a/po/POTFILES.in
++++ b/po/POTFILES.in
+@@ -298,7 +298,7 @@ panels/wwan/cc-wwan-panel.blp
+ panels/wwan/cc-wwan-incoming-rules.c
+ panels/wwan/cc-wwan-panel.c
+ panels/wwan/cc-wwan-scan-result.h
+-panels/wwan/cc-wwan-sim-lock-dialog.blp
++panels/wwan/sim-pin-text.h
+ panels/wwan/cc-wwan-sim-lock-dialog.c
+ panels/wwan/cc-wwan-switch-watch.h
+ panels/wwan/gnome-wwan-panel.desktop.in
+diff --git a/po/de.po b/po/de.po
+index 05e428a..3aeecb9 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -1024,6 +1024,147 @@ msgstr "Bluetooth ist im Flugzeugmodus deaktiviert"
+ msgid "_Turn Off Airplane Mode"
+ msgstr "Flugzeugmodus _ausschalten"
+ 
++msgid "SIM Blocked"
++msgstr "SIM gesperrt"
++
++msgid "No code opens this SIM card in this phone. Ask the operator."
++msgstr "Kein Code öffnet diese SIM-Karte in diesem Telefon. Fragen Sie den Anbieter."
++
++msgid "PUK Needed"
++msgstr "PUK erforderlich"
++
++msgid "Too many wrong PINs were entered. The PUK from the operator opens the SIM again."
++msgstr "Die PIN wurde zu oft falsch eingegeben. Die PUK des Anbieters öffnet die SIM wieder."
++
++msgid "Not read from the card yet"
++msgstr "Noch nicht von der Karte gelesen"
++
++msgid "The new PINs are not the same"
++msgstr "Die neuen PINs sind nicht gleich"
++
++msgid "Enter the present PIN of the card. The operator has given it to you with the SIM."
++msgstr "Geben Sie die aktuelle PIN der Karte ein. Sie haben sie vom Anbieter mit der SIM erhalten."
++
++msgid "Enter the PIN of the card to turn it off."
++msgstr "Geben Sie die PIN der Karte ein, um die Abfrage auszuschalten."
++
++msgid "Enter the present PIN of the card, then a new one with 4 to 8 digits."
++msgstr "Geben Sie die aktuelle PIN der Karte ein, dann eine neue mit 4 bis 8 Ziffern."
++
++msgid "Without the PIN this SIM has no calls, messages or mobile data."
++msgstr "Ohne die PIN hat diese SIM keine Anrufe, Nachrichten oder mobilen Daten."
++
++msgid "Too many wrong PINs were entered. Enter the PUK from the operator, then a new PIN with 4 to 8 digits."
++msgstr "Die PIN wurde zu oft falsch eingegeben. Geben Sie die PUK des Anbieters ein, dann eine neue PIN mit 4 bis 8 Ziffern."
++
++msgid "Turn On"
++msgstr "Einschalten"
++
++msgid "Turn Off"
++msgstr "Ausschalten"
++
++msgid "Change"
++msgstr "Ändern"
++
++msgid "PUK"
++msgstr "PUK"
++
++msgid "Present PIN"
++msgstr "Aktuelle PIN"
++
++msgid "PIN"
++msgstr "PIN"
++
++msgid "PIN Code"
++msgstr "PIN-Code"
++
++msgid "Compare it with the letter from the operator."
++msgstr "Vergleichen Sie sie mit dem Brief des Anbieters."
++
++msgid "Is the PUK Right?"
++msgstr "Ist die PUK richtig?"
++
++msgid "_Send"
++msgstr "_Senden"
++
++msgid "Repeat the New PIN"
++msgstr "Neue PIN wiederholen"
++
++msgid "The PIN belongs to the card and protects it in every phone. The operator has given it to you."
++msgstr "Die PIN gehört zur Karte und schützt sie in jedem Telefon. Sie haben sie vom Anbieter erhalten."
++
++msgid "Ask for the PIN When the Phone Starts"
++msgstr "Beim Einschalten nach der PIN fragen"
++
++msgid "Turn On the PIN"
++msgstr "PIN einschalten"
++
++msgid "Turn Off the PIN"
++msgstr "PIN ausschalten"
++
++msgid "Last try. A wrong PUK blocks this SIM card for good."
++msgstr "Letzter Versuch. Eine falsche PUK sperrt diese SIM-Karte endgültig."
++
++msgid "After ten wrong tries the SIM card is blocked for good."
++msgstr "Nach zehn falschen Versuchen ist die SIM-Karte endgültig gesperrt."
++
++msgid "Last try. After a wrong PIN this SIM needs its PUK."
++msgstr "Letzter Versuch. Nach einer falschen PIN braucht diese SIM ihre PUK."
++
++msgid "After three wrong tries this SIM needs its PUK."
++msgstr "Nach drei falschen Versuchen braucht diese SIM ihre PUK."
++
++msgid "The last PUK may have counted as a try. After the last one this SIM card is blocked for good and you need a new one from the operator."
++msgstr "Die letzte PUK kann als Versuch gezählt haben. Nach dem letzten wird diese SIM-Karte endgültig gesperrt und Sie brauchen eine neue vom Anbieter."
++
++msgid "Nobody knows how many tries are left. After the last one this SIM card is blocked for good and you need a new one from the operator."
++msgstr "Es ist nicht bekannt, wie viele Versuche übrig sind. Nach dem letzten wird diese SIM-Karte endgültig gesperrt und Sie brauchen eine neue vom Anbieter."
++
++msgid "If it is wrong, this SIM card is blocked for good and you need a new one from the operator."
++msgstr "Ist sie falsch, wird diese SIM-Karte endgültig gesperrt und Sie brauchen eine neue vom Anbieter."
++
++msgid "Only a few tries are left. After the last one this SIM card is blocked for good and you need a new one from the operator."
++msgstr "Es sind nur noch wenige Versuche übrig. Nach dem letzten wird diese SIM-Karte endgültig gesperrt und Sie brauchen eine neue vom Anbieter."
++
++msgid "Wrong PUK"
++msgstr "Falsche PUK"
++
++msgid "Wrong PIN"
++msgstr "Falsche PIN"
++
++msgid "Too many wrong tries. This SIM needs its PUK now."
++msgstr "Zu viele falsche Versuche. Diese SIM braucht jetzt ihre PUK."
++
++msgid "This SIM card is blocked. Ask the operator for a new one."
++msgstr "Diese SIM-Karte ist gesperrt. Bitten Sie den Anbieter um eine neue."
++
++msgid "The SIM is busy, for example with a call. Nothing was sent, try again later."
++msgstr "Die SIM ist beschäftigt, zum Beispiel mit einem Anruf. Nichts wurde gesendet, versuchen Sie es später."
++
++msgid "Not possible now. Nothing was sent to the SIM."
++msgstr "Jetzt nicht möglich. An die SIM wurde nichts gesendet."
++
++msgid "The phone can’t do this with this SIM."
++msgstr "Das Telefon kann das mit dieser SIM nicht."
++
++msgid "The SIM has not answered. It may have taken the code, so wait a moment before you try again."
++msgstr "Die SIM hat nicht geantwortet. Vielleicht hat sie den Code angenommen, warten Sie kurz vor einem neuen Versuch."
++
++msgid "The SIM has not accepted the code. Nothing has changed."
++msgstr "Die SIM hat den Code nicht angenommen. Nichts hat sich geändert."
++
++#, c-format
++msgid "%d try left"
++msgid_plural "%d tries left"
++msgstr[0] "Noch %d Versuch"
++msgstr[1] "Noch %d Versuche"
++
++#, c-format
++msgid "%d try left. After that the SIM card is blocked for good."
++msgid_plural "%d tries left. After that the SIM card is blocked for good."
++msgstr[0] "Noch %d Versuch. Danach ist die SIM-Karte endgültig gesperrt."
++msgstr[1] "Noch %d Versuche. Danach ist die SIM-Karte endgültig gesperrt."
++
+ msgid "The Mobile Service Has Stopped"
+ msgstr "Mobilfunk ist ausgefallen"
+ 
+diff --git a/po/uk.po b/po/uk.po
+index d45c9e9..53e6b32 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -1134,6 +1134,151 @@ msgstr "Bluetooth вимкнено, коли режим польоту ввім
+ msgid "_Turn Off Airplane Mode"
+ msgstr "Ви_мкнути режим польоту"
+ 
++msgid "SIM Blocked"
++msgstr "SIM заблоковано"
++
++msgid "No code opens this SIM card in this phone. Ask the operator."
++msgstr "У цьому телефоні SIM-картку не відкриє жоден код. Зверніться до оператора."
++
++msgid "PUK Needed"
++msgstr "Потрібен PUK"
++
++msgid "Too many wrong PINs were entered. The PUK from the operator opens the SIM again."
++msgstr "PIN забагато разів введено невірно. SIM знову відкриє PUK від оператора."
++
++msgid "Not read from the card yet"
++msgstr "Ще не прочитано з картки"
++
++msgid "The new PINs are not the same"
++msgstr "Нові PIN не збігаються"
++
++msgid "Enter the present PIN of the card. The operator has given it to you with the SIM."
++msgstr "Введіть чинний PIN картки. Його дав оператор разом із SIM."
++
++msgid "Enter the PIN of the card to turn it off."
++msgstr "Введіть PIN картки, щоб вимкнути запит."
++
++msgid "Enter the present PIN of the card, then a new one with 4 to 8 digits."
++msgstr "Введіть чинний PIN картки, потім новий, від 4 до 8 цифр."
++
++msgid "Without the PIN this SIM has no calls, messages or mobile data."
++msgstr "Без PIN ця SIM не має дзвінків, повідомлень і мобільних даних."
++
++msgid "Too many wrong PINs were entered. Enter the PUK from the operator, then a new PIN with 4 to 8 digits."
++msgstr "PIN забагато разів введено невірно. Введіть PUK від оператора, потім новий PIN, від 4 до 8 цифр."
++
++msgid "Turn On"
++msgstr "Увімкнути"
++
++msgid "Turn Off"
++msgstr "Вимкнути"
++
++msgid "Change"
++msgstr "Змінити"
++
++msgid "PUK"
++msgstr "PUK"
++
++msgid "Present PIN"
++msgstr "Чинний PIN"
++
++msgid "PIN"
++msgstr "PIN"
++
++msgid "PIN Code"
++msgstr "PIN-код"
++
++msgid "Compare it with the letter from the operator."
++msgstr "Звірте його з листом від оператора."
++
++msgid "Is the PUK Right?"
++msgstr "PUK правильний?"
++
++msgid "_Send"
++msgstr "_Надіслати"
++
++msgid "Repeat the New PIN"
++msgstr "Новий PIN ще раз"
++
++msgid "The PIN belongs to the card and protects it in every phone. The operator has given it to you."
++msgstr "PIN належить картці й захищає її в будь-якому телефоні. Його дав оператор."
++
++msgid "Ask for the PIN When the Phone Starts"
++msgstr "Питати PIN, коли телефон вмикається"
++
++msgid "Turn On the PIN"
++msgstr "Увімкнути PIN"
++
++msgid "Turn Off the PIN"
++msgstr "Вимкнути PIN"
++
++msgid "Last try. A wrong PUK blocks this SIM card for good."
++msgstr "Остання спроба. Невірний PUK заблокує цю SIM-картку назавжди."
++
++msgid "After ten wrong tries the SIM card is blocked for good."
++msgstr "Після десяти невірних спроб SIM-картку буде заблоковано назавжди."
++
++msgid "Last try. After a wrong PIN this SIM needs its PUK."
++msgstr "Остання спроба. Після невірного PIN ця SIM попросить PUK."
++
++msgid "After three wrong tries this SIM needs its PUK."
++msgstr "Після трьох невірних спроб ця SIM попросить PUK."
++
++msgid "The last PUK may have counted as a try. After the last one this SIM card is blocked for good and you need a new one from the operator."
++msgstr "Минулий PUK міг зарахуватися як спроба. Після останньої цю SIM-картку буде заблоковано назавжди, і знадобиться нова від оператора."
++
++msgid "Nobody knows how many tries are left. After the last one this SIM card is blocked for good and you need a new one from the operator."
++msgstr "Скільки спроб лишилося, невідомо. Після останньої цю SIM-картку буде заблоковано назавжди, і знадобиться нова від оператора."
++
++msgid "If it is wrong, this SIM card is blocked for good and you need a new one from the operator."
++msgstr "Якщо він невірний, цю SIM-картку буде заблоковано назавжди, і знадобиться нова від оператора."
++
++msgid "Only a few tries are left. After the last one this SIM card is blocked for good and you need a new one from the operator."
++msgstr "Спроб лишилося мало. Після останньої цю SIM-картку буде заблоковано назавжди, і знадобиться нова від оператора."
++
++msgid "Wrong PUK"
++msgstr "Невірний PUK"
++
++msgid "Wrong PIN"
++msgstr "Невірний PIN"
++
++msgid "Too many wrong tries. This SIM needs its PUK now."
++msgstr "Забагато невірних спроб. Тепер ця SIM потребує PUK."
++
++msgid "This SIM card is blocked. Ask the operator for a new one."
++msgstr "Цю SIM-картку заблоковано. Попросіть в оператора нову."
++
++msgid "The SIM is busy, for example with a call. Nothing was sent, try again later."
++msgstr "SIM зайнята, наприклад дзвінком. Нічого не надіслано, спробуйте згодом."
++
++msgid "Not possible now. Nothing was sent to the SIM."
++msgstr "Зараз неможливо. На SIM нічого не надіслано."
++
++msgid "The phone can’t do this with this SIM."
++msgstr "Телефон не вміє цього з цією SIM."
++
++msgid "The SIM has not answered. It may have taken the code, so wait a moment before you try again."
++msgstr "SIM не відповіла. Можливо, вона прийняла код, тож трохи зачекайте, перш ніж пробувати знову."
++
++msgid "The SIM has not accepted the code. Nothing has changed."
++msgstr "SIM не прийняла код. Нічого не змінилося."
++
++#, c-format
++msgid "%d try left"
++msgid_plural "%d tries left"
++msgstr[0] "Лишилася %d спроба"
++msgstr[1] "Лишилося %d спроби"
++msgstr[2] "Лишилося %d спроб"
++msgstr[3] "Лишилася %d спроба"
++
++#, c-format
++msgid "%d try left. After that the SIM card is blocked for good."
++msgid_plural "%d tries left. After that the SIM card is blocked for good."
++msgstr[0] "Лишилася %d спроба. Потім SIM-картку буде заблоковано назавжди."
++msgstr[1] "Лишилося %d спроби. Потім SIM-картку буде заблоковано назавжди."
++msgstr[2] "Лишилося %d спроб. Потім SIM-картку буде заблоковано назавжди."
++msgstr[3] "Лишилася %d спроба. Потім SIM-картку буде заблоковано назавжди."
++
+ msgid "The Mobile Service Has Stopped"
+ msgstr "Мобільний зв’язок зупинився"
+ 

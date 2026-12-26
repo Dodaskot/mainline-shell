@@ -1,0 +1,659 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 02:08:08 +0100
+Subject: [PATCH] calls: offer the shell's keys for answering and ending calls
+
+The main menu has "Answering and Ending Calls": volume up answers, the
+volume keys stop the ringtone, the power button ends a call or acts while the
+phone rings. The settings belong to the shell, which sees the keys on the lock
+screen too. A shell without them gets no menu entry. The hints of a call on
+the bus say if it is an emergency call, which no key may end.
+---
+ po/POTFILES.in                                |   1 +
+ po/de.po                                      |  52 ++++++
+ po/uk.po                                      |  52 ++++++
+ src/calls-application.c                       |  24 +++
+ src/calls-call-keys.c                         | 126 +++++++++++++
+ src/calls-call-keys.h                         |  12 ++
+ src/calls-dbus-manager.c                      |   5 +
+ src/meson.build                               |   1 +
+ src/ui/main-window.ui                         |   5 +
+ .../shell-schema/mobi.phosh.shell.gschema.xml |  22 +++
+ tests/meson.build                             |  35 ++++
+ tests/test-e2e-call-keys.c                    | 168 ++++++++++++++++++
+ 12 files changed, 503 insertions(+)
+ create mode 100644 src/calls-call-keys.c
+ create mode 100644 src/calls-call-keys.h
+ create mode 100644 tests/data/shell-schema/mobi.phosh.shell.gschema.xml
+ create mode 100644 tests/test-e2e-call-keys.c
+
+diff --git a/po/POTFILES.in b/po/POTFILES.in
+index d838efb..a69a0f3 100644
+--- a/po/POTFILES.in
++++ b/po/POTFILES.in
+@@ -8,6 +8,7 @@ src/calls-account-overview.c
+ src/calls-application.c
+ src/calls-best-match.c
+ src/calls-history-box.c
++src/calls-call-keys.c
+ src/calls-call-record-row.c
+ src/calls-call-window.c
+ src/calls-ui-call-data.c
+diff --git a/po/de.po b/po/de.po
+index b822392..0c43ae5 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -1120,3 +1120,55 @@ msgstr "Vor dem Wählen nachfragen, wenn der Kontakt die Nummer nicht mehr hat"
+ #: src/calls-application.c
+ msgid "NAME"
+ msgstr "NAME"
++
++#: src/calls-call-keys.c
++msgid "Turn Off the Screen"
++msgstr "Bildschirm ausschalten"
++
++#: src/calls-call-keys.c
++msgid "Stop the Ringtone"
++msgstr "Klingelton stoppen"
++
++#: src/calls-call-keys.c
++msgid "Decline the Call"
++msgstr "Anruf ablehnen"
++
++#: src/calls-call-keys.c
++msgid "Answering and Ending Calls"
++msgstr "Annehmen und beenden"
++
++#: src/calls-call-keys.c
++msgid "Volume Keys"
++msgstr "Lautstärketasten"
++
++#: src/calls-call-keys.c
++msgid "Volume Up Answers"
++msgstr "„Lauter“ nimmt den Anruf an"
++
++#: src/calls-call-keys.c
++msgid "Only if there is no other call"
++msgstr "Nur wenn es keinen anderen Anruf gibt"
++
++#: src/calls-call-keys.c
++msgid "The call can still be answered"
++msgstr "Der Anruf kann weiterhin angenommen werden"
++
++#: src/calls-call-keys.c
++msgid "Power Button"
++msgstr "Ein-/Aus-Taste"
++
++#: src/calls-call-keys.c
++msgid "End the Call"
++msgstr "Anruf beenden"
++
++#: src/calls-call-keys.c
++msgid "Never ends an emergency call"
++msgstr "Beendet nie einen Notruf"
++
++#: src/calls-call-keys.c
++msgid "While the Phone Rings"
++msgstr "Während das Telefon klingelt"
++
++#: src/ui/main-window.ui
++msgid "_Answering and Ending Calls"
++msgstr "_Annehmen und beenden"
+diff --git a/po/uk.po b/po/uk.po
+index 94b850e..093f505 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -1193,3 +1193,55 @@ msgstr "Запитати перед набором, якщо контакт уж
+ #: src/calls-application.c
+ msgid "NAME"
+ msgstr "ІМ’Я"
++
++#: src/calls-call-keys.c
++msgid "Turn Off the Screen"
++msgstr "Вимкнути екран"
++
++#: src/calls-call-keys.c
++msgid "Stop the Ringtone"
++msgstr "Вимкнути звук дзвінка"
++
++#: src/calls-call-keys.c
++msgid "Decline the Call"
++msgstr "Відхилити дзвінок"
++
++#: src/calls-call-keys.c
++msgid "Answering and Ending Calls"
++msgstr "Відповідь і відбій"
++
++#: src/calls-call-keys.c
++msgid "Volume Keys"
++msgstr "Клавіші гучності"
++
++#: src/calls-call-keys.c
++msgid "Volume Up Answers"
++msgstr "«Гучніше» відповідає на дзвінок"
++
++#: src/calls-call-keys.c
++msgid "Only if there is no other call"
++msgstr "Лише коли немає іншого дзвінка"
++
++#: src/calls-call-keys.c
++msgid "The call can still be answered"
++msgstr "На дзвінок усе ще можна відповісти"
++
++#: src/calls-call-keys.c
++msgid "Power Button"
++msgstr "Кнопка живлення"
++
++#: src/calls-call-keys.c
++msgid "End the Call"
++msgstr "Завершити дзвінок"
++
++#: src/calls-call-keys.c
++msgid "Never ends an emergency call"
++msgstr "Екстрений дзвінок ніколи не завершує"
++
++#: src/calls-call-keys.c
++msgid "While the Phone Rings"
++msgstr "Під час вхідного дзвінка"
++
++#: src/ui/main-window.ui
++msgid "_Answering and Ending Calls"
++msgstr "_Відповідь і відбій"
+diff --git a/src/calls-application.c b/src/calls-application.c
+index deb804d..d487fbf 100644
+--- a/src/calls-application.c
++++ b/src/calls-application.c
+@@ -30,6 +30,7 @@
+ #include "calls-config.h"
+ 
+ #include "calls-application.h"
++#include "calls-call-keys.h"
+ #include "calls-call-window.h"
+ #include "calls-dbus-manager.h"
+ #include "calls-dial-shortcut.h"
+@@ -471,6 +472,20 @@ show_accounts (GSimpleAction *action,
+   calls_main_window_show_accounts_overview (app->main_window);
+ }
+ 
++static void
++call_keys_action (GSimpleAction *action,
++                  GVariant      *parameter,
++                  gpointer       user_data)
++{
++  CallsApplication *self = CALLS_APPLICATION (user_data);
++  g_autoptr (GSettings) shell = calls_call_keys_get_settings ();
++
++  g_return_if_fail (shell);
++  start_proper (self);
++  adw_dialog_present (calls_call_keys_build_dialog (shell), GTK_WIDGET (self->main_window));
++}
++
++
+ static void
+ post_dial_confirm_action (GSimpleAction *action,
+                           GVariant      *parameter,
+@@ -565,6 +580,15 @@ startup (GApplication *application)
+     g_action_map_add_action (G_ACTION_MAP (application), reminder);
+   }
+ 
++  {
++    /* The menu hides the entry if the shell does not handle the keys. */
++    g_autoptr (GSettings) shell = calls_call_keys_get_settings ();
++    const GActionEntry keys = { "call-keys", call_keys_action, NULL };
++
++    if (shell)
++      g_action_map_add_action_entries (G_ACTION_MAP (application), &keys, 1, application);
++  }
++
+   g_signal_connect_object (calls_manager_get_default (),
+                            "notify::state",
+                            G_CALLBACK (manager_state_changed_cb),
+diff --git a/src/calls-call-keys.c b/src/calls-call-keys.c
+new file mode 100644
+index 0000000..f594d5a
+--- /dev/null
++++ b/src/calls-call-keys.c
+@@ -0,0 +1,126 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++
++#include "calls-call-keys.h"
++
++#include <glib/gi18n.h>
++
++/* The shell sees the keys of the phone, also on the lock screen, and applies
++ * its own settings to the calls. The user looks for them in the telephone
++ * application, so they are offered here if the shell has them. */
++
++#define SHELL_SCHEMA "mobi.phosh.shell"
++
++#define VOLUME_ANSWERS  "volume-up-answers-call"
++#define VOLUME_SILENCES "silence-ringer-with-volume"
++#define POWER_ENDS      "power-key-ends-call"
++#define POWER_RINGING   "power-key-on-incoming-call"
++
++/* The order of the choices in the dialog */
++static const char * const power_values[] = { "none", "silence", "end" };
++
++
++/**
++ * calls_call_keys_get_settings:
++ *
++ * Returns: (transfer full) (nullable): the settings of the shell, %NULL if
++ *   this shell does not handle all of the keys
++ */
++GSettings *
++calls_call_keys_get_settings (void)
++{
++  const char * const keys[] = { VOLUME_ANSWERS, VOLUME_SILENCES, POWER_ENDS, POWER_RINGING };
++  GSettingsSchemaSource *source = g_settings_schema_source_get_default ();
++  g_autoptr (GSettingsSchema) schema =
++    source ? g_settings_schema_source_lookup (source, SHELL_SCHEMA, TRUE) : NULL;
++
++  if (!schema)
++    return NULL;
++  for (guint i = 0; i < G_N_ELEMENTS (keys); i++) {
++    if (!g_settings_schema_has_key (schema, keys[i]))
++      return NULL;
++  }
++  return g_settings_new_full (schema, NULL, NULL);
++}
++
++
++static gboolean
++power_value_to_index (GValue *value, GVariant *variant, gpointer unused)
++{
++  for (guint i = 0; i < G_N_ELEMENTS (power_values); i++) {
++    if (g_str_equal (power_values[i], g_variant_get_string (variant, NULL)))
++      g_value_set_uint (value, i);
++  }
++  return TRUE;
++}
++
++
++static GVariant *
++power_index_to_value (const GValue *value, const GVariantType *type, gpointer unused)
++{
++  guint i = g_value_get_uint (value);
++
++  return i < G_N_ELEMENTS (power_values) ? g_variant_new_string (power_values[i]) : NULL;
++}
++
++
++static GtkWidget *
++switch_row (GSettings *shell, const char *key, const char *title, const char *subtitle)
++{
++  GtkWidget *row = adw_switch_row_new ();
++
++  adw_preferences_row_set_title (ADW_PREFERENCES_ROW (row), title);
++  adw_action_row_set_subtitle (ADW_ACTION_ROW (row), subtitle);
++  g_settings_bind (shell, key, row, "active", G_SETTINGS_BIND_DEFAULT);
++  return row;
++}
++
++
++/**
++ * calls_call_keys_build_dialog:
++ * @shell: the result of calls_call_keys_get_settings()
++ *
++ * Returns: the dialog "Answering and Ending Calls", not yet presented. A
++ *   choice is stored at once.
++ */
++AdwDialog *
++calls_call_keys_build_dialog (GSettings *shell)
++{
++  const char *choices[] = {
++    /* Translators: what the power button does while the phone rings */
++    _("Turn Off the Screen"), _("Stop the Ringtone"), _("Decline the Call"), NULL
++  };
++  AdwDialog *dialog = adw_preferences_dialog_new ();
++  AdwPreferencesPage *page = ADW_PREFERENCES_PAGE (adw_preferences_page_new ());
++  AdwPreferencesGroup *volume = ADW_PREFERENCES_GROUP (adw_preferences_group_new ());
++  AdwPreferencesGroup *power = ADW_PREFERENCES_GROUP (adw_preferences_group_new ());
++  g_autoptr (GtkStringList) list = gtk_string_list_new (choices);
++  GtkWidget *ringing;
++
++  adw_dialog_set_title (dialog, _("Answering and Ending Calls"));
++
++  adw_preferences_group_set_title (volume, _("Volume Keys"));
++  adw_preferences_group_add (volume,
++                             switch_row (shell, VOLUME_ANSWERS, _("Volume Up Answers"),
++                                         _("Only if there is no other call")));
++  adw_preferences_group_add (volume,
++                             switch_row (shell, VOLUME_SILENCES, _("Stop the Ringtone"),
++                                         _("The call can still be answered")));
++
++  adw_preferences_group_set_title (power, _("Power Button"));
++  adw_preferences_group_add (power,
++                             switch_row (shell, POWER_ENDS, _("End the Call"),
++                                         _("Never ends an emergency call")));
++  ringing = adw_combo_row_new ();
++  adw_preferences_row_set_title (ADW_PREFERENCES_ROW (ringing), _("While the Phone Rings"));
++  adw_combo_row_set_model (ADW_COMBO_ROW (ringing), G_LIST_MODEL (list));
++  adw_combo_row_set_use_subtitle (ADW_COMBO_ROW (ringing), TRUE);
++  g_settings_bind_with_mapping (shell, POWER_RINGING, ringing, "selected", G_SETTINGS_BIND_DEFAULT,
++                                power_value_to_index, power_index_to_value, NULL, NULL);
++  adw_preferences_group_add (power, ringing);
++
++  adw_preferences_page_add (page, volume);
++  adw_preferences_page_add (page, power);
++  adw_preferences_dialog_add (ADW_PREFERENCES_DIALOG (dialog), page);
++  g_object_set_data_full (G_OBJECT (dialog), "shell-settings", g_object_ref (shell), g_object_unref);
++  return dialog;
++}
+diff --git a/src/calls-call-keys.h b/src/calls-call-keys.h
+new file mode 100644
+index 0000000..b0215b3
+--- /dev/null
++++ b/src/calls-call-keys.h
+@@ -0,0 +1,12 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++
++#pragma once
++
++#include <adwaita.h>
++
++G_BEGIN_DECLS
++
++GSettings *calls_call_keys_get_settings (void);
++AdwDialog *calls_call_keys_build_dialog (GSettings *shell);
++
++G_END_DECLS
+diff --git a/src/calls-dbus-manager.c b/src/calls-dbus-manager.c
+index 7f8bc96..bd7a156 100644
+--- a/src/calls-dbus-manager.c
++++ b/src/calls-dbus-manager.c
+@@ -10,6 +10,7 @@
+ 
+ #include "calls-config.h"
+ #include "calls-emergency-calls-manager.h"
++#include "calls-emergency-dial.h"
+ #include "calls-call.h"
+ #include "calls-call-dbus.h"
+ #include "calls-dbus-manager.h"
+@@ -298,6 +299,10 @@ build_hints (CallsUiCallData *call)
+     g_variant_dict_insert_value (&dict, "a22x-review", review);
+   g_variant_dict_insert (&dict, "ui-active", "b",
+                          calls_ui_call_data_get_ui_active (call));
++  /* The shell never lets a key end a call for help. */
++  g_variant_dict_insert (&dict, "emergency", "b",
++                         calls_emergency_is_number (cui_call_get_id (CUI_CALL (call)),
++                                                    calls_manager_get_origins (calls_manager_get_default ())));
+   if (g_object_get_data (G_OBJECT (call), "cui-audio-actions"))
+     g_variant_dict_insert (&dict, "audio-actions", "u", 1u);
+   if (calls_ui_call_data_get_origin_id (call) &&
+diff --git a/src/meson.build b/src/meson.build
+index a71341b..78209fb 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -96,6 +96,7 @@ calls_sources = files(
+   'calls-callback-reminder.c',
+   'calls-call-accent.c',
+   'calls-call-duration.c',
++  'calls-call-keys.c',
+   'calls-call-selector-item.c',
+   'calls-call-window.c',
+   'calls-call.c',
+diff --git a/src/ui/main-window.ui b/src/ui/main-window.ui
+index 2c4d726..14e6a6f 100644
+--- a/src/ui/main-window.ui
++++ b/src/ui/main-window.ui
+@@ -164,6 +164,11 @@
+       </item>
+     </section>
+     <section>
++      <item>
++        <attribute name="label" translatable="yes">_Answering and Ending Calls</attribute>
++        <attribute name="action">app.call-keys</attribute>
++        <attribute name="hidden-when">action-missing</attribute>
++      </item>
+       <submenu>
+         <attribute name="label" translatable="yes">_Remind About Missed Calls</attribute>
+         <item>
+diff --git a/tests/data/shell-schema/mobi.phosh.shell.gschema.xml b/tests/data/shell-schema/mobi.phosh.shell.gschema.xml
+new file mode 100644
+index 0000000..fa13927
+--- /dev/null
++++ b/tests/data/shell-schema/mobi.phosh.shell.gschema.xml
+@@ -0,0 +1,22 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<!-- The keys of the shell that Calls offers, for the tests only -->
++<schemalist gettext-domain="phosh">
++  <schema id="mobi.phosh.shell" path="/mobi/phosh/shell/">
++    <key name="silence-ringer-with-volume" type="b">
++      <default>true</default>
++      <summary>Stop the ringer with the volume keys</summary>
++    </key>
++    <key name="volume-up-answers-call" type="b">
++      <default>false</default>
++      <summary>Answer a call with the volume up key</summary>
++    </key>
++    <key name="power-key-on-incoming-call" type="s">
++      <default>'none'</default>
++      <summary>What the power key does while a call rings</summary>
++    </key>
++    <key name="power-key-ends-call" type="b">
++      <default>false</default>
++      <summary>End a call with the power key</summary>
++    </key>
++  </schema>
++</schemalist>
+diff --git a/tests/meson.build b/tests/meson.build
+index 0d7034d..7a46499 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -293,6 +293,41 @@ test(
+   timeout: 120,
+ )
+ 
++e2e_call_keys = executable(
++  'e2e-call-keys',
++  'test-e2e-call-keys.c',
++  calls_resources,
++  c_args: ['-DFOR_TESTING'],
++  link_args: test_link_args,
++  pie: true,
++  link_with: [calls_vala, libcalls],
++  dependencies: calls_deps,
++  include_directories: [calls_includes],
++)
++shell_schema = custom_target(
++  'shell-schema',
++  input: 'data/shell-schema/mobi.phosh.shell.gschema.xml',
++  output: 'gschemas.compiled',
++  build_by_default: true,
++  command: [
++    find_program('glib-compile-schemas'),
++    '--targetdir', '@OUTDIR@',
++    meson.current_source_dir() / 'data' / 'shell-schema',
++  ],
++)
++test(
++  'e2e-call-keys',
++  find_program('dbus-run-session'),
++  args: e2e_call_keys.full_path(),
++  env: test_env + [
++    'GSETTINGS_SCHEMA_DIR=@0@/data:@1@'.format(
++      meson.project_build_root(),
++      meson.current_build_dir(),
++    ),
++  ],
++  depends: [e2e_call_keys, compiled, shell_schema],
++)
++
+ mm_call_test = executable(
+   'mm-call',
+   'test-mm-call.c',
+diff --git a/tests/test-e2e-call-keys.c b/tests/test-e2e-call-keys.c
+new file mode 100644
+index 0000000..c940cf7
+--- /dev/null
++++ b/tests/test-e2e-call-keys.c
+@@ -0,0 +1,168 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * "Answering and Ending Calls" in the main menu of the real application: the
++ * choices reach the settings that the shell reads. A stand-in schema of the
++ * shell is installed for this test only. The shell also learns on the bus
++ * which call must not be ended by a key.
++ */
++
++#include "e2e-app.h"
++#include "calls-origin.h"
++
++#include <adwaita.h>
++#include <string.h>
++
++
++static gboolean
++is_row (GtkWidget *w, gconstpointer title)
++{
++  return ADW_IS_PREFERENCES_ROW (w) &&
++         !g_strcmp0 (adw_preferences_row_get_title (ADW_PREFERENCES_ROW (w)), title);
++}
++
++
++static gboolean
++is_menu_button (GtkWidget *w, gconstpointer unused)
++{
++  return GTK_IS_MENU_BUTTON (w) && gtk_menu_button_get_menu_model (GTK_MENU_BUTTON (w));
++}
++
++
++/* Finds the entry that starts @action, as the menu shows it. */
++static char *
++menu_label (GMenuModel *menu, const char *action)
++{
++  for (int i = 0; i < g_menu_model_get_n_items (menu); i++) {
++    g_autoptr (GMenuModel) section = g_menu_model_get_item_link (menu, i, G_MENU_LINK_SECTION);
++    g_autofree char *name = NULL;
++    char *label = NULL;
++
++    if (section && (label = menu_label (section, action)))
++      return label;
++    if (g_menu_model_get_item_attribute (menu, i, "action", "s", &name) &&
++        !g_strcmp0 (name, action)) {
++      g_menu_model_get_item_attribute (menu, i, "label", "s", &label);
++      return label;
++    }
++  }
++  return NULL;
++}
++
++
++static void
++on_reply (GObject *bus, GAsyncResult *result, gpointer reply)
++{
++  g_autoptr (GError) error = NULL;
++
++  *(GVariant **) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (bus), result, &error);
++  g_assert_no_error (error);
++}
++
++
++/* The one call on the bus, read as the shell reads it. */
++static gboolean
++hinted_as_emergency (GApplication *app)
++{
++  g_autoptr (GVariant) reply = NULL;
++  g_autoptr (GVariant) objects = NULL;
++  g_autoptr (GVariant) interfaces = NULL;
++  g_autoptr (GVariant) call = NULL;
++  g_autoptr (GVariant) hints = NULL;
++  gboolean emergency;
++
++  g_dbus_connection_call (g_application_get_dbus_connection (app), "org.gnome.Calls",
++                          "/org/gnome/Calls", "org.freedesktop.DBus.ObjectManager",
++                          "GetManagedObjects", NULL, G_VARIANT_TYPE ("(a{oa{sa{sv}}})"),
++                          0, -1, NULL, on_reply, &reply);
++  WAIT_UNTIL (reply, 10);
++  objects = g_variant_get_child_value (reply, 0);
++  for (gsize i = 0; i < g_variant_n_children (objects) && !call; i++) {
++    g_autoptr (GVariant) entry = g_variant_get_child_value (objects, i);
++
++    g_clear_pointer (&interfaces, g_variant_unref);
++    interfaces = g_variant_get_child_value (entry, 1);
++    call = g_variant_lookup_value (interfaces, "org.gnome.Calls.Call", G_VARIANT_TYPE_VARDICT);
++  }
++  g_assert_nonnull (call);
++  hints = g_variant_lookup_value (call, "Hints", G_VARIANT_TYPE_VARDICT);
++  g_assert_nonnull (hints);
++  g_assert_true (g_variant_lookup (hints, "emergency", "b", &emergency));
++  return emergency;
++}
++
++
++/* The dummy provider only: there is no modem here. */
++static void
++check_emergency_hint (GApplication *app)
++{
++  g_autoptr (CallsOrigin) origin =
++    g_list_model_get_item (calls_manager_get_origins (calls_manager_get_default ()), 0);
++
++  calls_origin_dial (origin, "+4930888888");
++  WAIT_UNTIL (e2e_calls_to ("+4930888888") == 1, 10);
++  g_assert_false (hinted_as_emergency (app));
++  e2e_hang_up_all ();
++  calls_origin_dial (origin, "112");
++  WAIT_UNTIL (e2e_calls_to ("112") == 1, 10);
++  g_assert_true (hinted_as_emergency (app));
++  e2e_hang_up_all ();
++}
++
++
++static void
++scenario (GApplication *app)
++{
++  g_autoptr (GSettings) shell = g_settings_new ("mobi.phosh.shell");
++  g_autofree char *label = NULL;
++  g_autofree char *mode = NULL;
++  GtkWidget *button, *row;
++
++  WAIT_UNTIL ((button = e2e_find (is_menu_button, NULL)), 10);
++  label = menu_label (gtk_menu_button_get_menu_model (GTK_MENU_BUTTON (button)), "app.call-keys");
++  g_assert_cmpstr (label, ==, "_Answering and Ending Calls");
++  g_assert_true (gtk_widget_activate_action (button, "app.call-keys", NULL));
++
++  WAIT_UNTIL ((row = e2e_find (is_row, "Volume Up Answers")), 10);
++  g_assert_false (adw_switch_row_get_active (ADW_SWITCH_ROW (row)));
++  adw_action_row_activate (ADW_ACTION_ROW (row));
++  WAIT_UNTIL (g_settings_get_boolean (shell, "volume-up-answers-call"), 5);
++
++  row = e2e_find (is_row, "Stop the Ringtone");
++  g_assert_true (adw_switch_row_get_active (ADW_SWITCH_ROW (row)));
++  adw_action_row_activate (ADW_ACTION_ROW (row));
++  WAIT_UNTIL (!g_settings_get_boolean (shell, "silence-ringer-with-volume"), 5);
++
++  row = e2e_find (is_row, "End the Call");
++  g_assert_false (adw_switch_row_get_active (ADW_SWITCH_ROW (row)));
++  adw_action_row_activate (ADW_ACTION_ROW (row));
++  WAIT_UNTIL (g_settings_get_boolean (shell, "power-key-ends-call"), 5);
++
++  row = e2e_find (is_row, "While the Phone Rings");
++  g_assert_cmpuint (adw_combo_row_get_selected (ADW_COMBO_ROW (row)), ==, 0);
++  adw_combo_row_set_selected (ADW_COMBO_ROW (row), 2);
++  mode = g_settings_get_string (shell, "power-key-on-incoming-call");
++  g_assert_cmpstr (mode, ==, "end");
++
++  /* a change made elsewhere is shown */
++  g_settings_set_string (shell, "power-key-on-incoming-call", "silence");
++  g_assert_cmpuint (adw_combo_row_get_selected (ADW_COMBO_ROW (row)), ==, 1);
++
++  check_emergency_hint (app);
++}
++
++
++static void
++test_call_keys (void)
++{
++  e2e_start_daemons ();
++  e2e_run (scenario);
++}
++
++
++int
++main (int argc, char **argv)
++{
++  e2e_init (&argc, &argv);
++  g_test_add_func ("/Calls/e2e/call-keys", test_call_keys);
++  return g_test_run ();
++}

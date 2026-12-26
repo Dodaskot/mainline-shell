@@ -1,0 +1,136 @@
+Description: calls: Apply the brace style to newly added conditions
+Forwarded: no
+Last-Update: 2026-12-21
+---
+diff --git a/plugins/provider/mm/calls-mm-call.c b/plugins/provider/mm/calls-mm-call.c
+index 503f6ec34d85c19d79443a2edf35cb13c95b3038..414a85920c248e77df6ec5a342ec953fd7f17134 100644
+--- a/plugins/provider/mm/calls-mm-call.c
++++ b/plugins/provider/mm/calls-mm-call.c
+@@ -212,13 +212,14 @@ state_changed_cb (CallsMMCall      *self,
+     CallsCallState previous = calls_call_get_state (CALLS_CALL (self));
+
+     if (owner && g_strcmp0 (owner, self->owner) == 0) {
+-      if (self->local_hangup)
++      if (self->local_hangup) {
+         local_end = (old_state == MM_CALL_STATE_ACTIVE && previous == CALLS_CALL_STATE_ACTIVE) ||
+                     (old_state == MM_CALL_STATE_HELD && previous == CALLS_CALL_STATE_HELD);
+-      else
++      } else {
+         local_end = (old_state == MM_CALL_STATE_RINGING_IN || old_state == MM_CALL_STATE_WAITING) &&
+                     previous == CALLS_CALL_STATE_INCOMING &&
+                     mm_call_get_direction (self->mm_call) == MM_CALL_DIRECTION_INCOMING;
++      }
+     }
+   }
+
+diff --git a/plugins/provider/mm/calls-mm-origin.c b/plugins/provider/mm/calls-mm-origin.c
+index bb6b67225e9ec1e0b08d8f929a735a7fc8e53f21..bcc52777f76f3303b74b78f97ed57b33013da76e 100644
+--- a/plugins/provider/mm/calls-mm-origin.c
++++ b/plugins/provider/mm/calls-mm-origin.c
+@@ -1619,10 +1619,11 @@ constructed (GObject *object)
+   g_signal_connect_object (modem, "notify::primary-sim-slot",
+                            G_CALLBACK (subscription_changed), self, G_CONNECT_SWAPPED);
+ #endif
+-  if (self->sim_path && g_strcmp0 (self->sim_path, "/") != 0)
++  if (self->sim_path && g_strcmp0 (self->sim_path, "/") != 0) {
+     mm_modem_get_sim (modem, self->cancel,
+                       (GAsyncReadyCallback) get_sim_ready_cb,
+                       g_object_ref (self));
++  }
+
+   g_signal_connect_object (self->mm_obj, "notify::modem3gpp-ussd",
+                            G_CALLBACK (call_mm_ussd_changed_cb), self,
+diff --git a/src/calls-call-window.c b/src/calls-call-window.c
+index 41413fa168615246bdc43e3511d9c62bb8bf0060..c5931154baba3199de288559001afe69d564a26f 100644
+--- a/src/calls-call-window.c
++++ b/src/calls-call-window.c
+@@ -206,17 +206,19 @@ update_shortcut (CallsCallWindow *self)
+     CuiCall *call = page ? cui_call_display_get_call (CUI_CALL_DISPLAY (page)) : NULL;
+     CallsOrigin *origin = NULL;
+
+-    if (CALLS_IS_UI_CALL_DATA (call) && cui_call_get_state (call) == CUI_CALL_STATE_INCOMING)
++    if (CALLS_IS_UI_CALL_DATA (call) && cui_call_get_state (call) == CUI_CALL_STATE_INCOMING) {
+       origin = calls_manager_get_origin_by_id (calls_manager_get_default (),
+                                                calls_ui_call_data_get_origin_id (
+                                                  CALLS_UI_CALL_DATA (call)));
++    }
+     if (self->reply_origin != origin) {
+       g_clear_signal_handler (&self->reply_changed, self->reply_origin);
+       g_set_object (&self->reply_origin, origin);
+-      if (origin)
++      if (origin) {
+         self->reply_changed = g_signal_connect_object (origin, "notify::name",
+                                                        G_CALLBACK (update_shortcut), self,
+                                                        G_CONNECT_SWAPPED);
++      }
+     }
+     gtk_widget_set_visible (GTK_WIDGET (self->reply_sms), reply_target (self) != NULL);
+   }
+@@ -227,9 +229,8 @@ update_shortcut (CallsCallWindow *self)
+     gtk_button_set_label (self->other_call, label);
+     gtk_widget_set_tooltip_text (GTK_WIDGET (self->other_call), label);
+     text = gtk_button_get_child (self->other_call);
+-    if (GTK_IS_LABEL (text)) {
++    if (GTK_IS_LABEL (text))
+       gtk_label_set_ellipsize (GTK_LABEL (text), PANGO_ELLIPSIZE_END);
+-    }
+   }
+ }
+
+@@ -310,10 +311,11 @@ add_call_to_window (CallsCallWindow *self,
+   g_assert (CUI_IS_CALL (call));
+
+   display = cui_call_display_new (CUI_CALL (ui_call_data));
+-  if (g_object_class_find_property (G_OBJECT_GET_CLASS (display), "compact-layout"))
++  if (g_object_class_find_property (G_OBJECT_GET_CLASS (display), "compact-layout")) {
+     g_object_bind_property_full (self->call_size, "current-breakpoint",
+                                  display, "compact-layout", G_BINDING_SYNC_CREATE,
+                                  use_compact_layout, NULL, NULL, NULL);
++  }
+   item = calls_call_selector_item_new (display);
+   /* Two calls can present the same number or hide it. Widgets identify the
+    * pages, and set_focus selects the right page by object identity. */
+diff --git a/src/calls-manager.c b/src/calls-manager.c
+index 0b349f0255d270270fe8febae5974bf5616c6d69..5bedeb9ee06508ae150af5476cd9de206901ce5e 100644
+--- a/src/calls-manager.c
++++ b/src/calls-manager.c
+@@ -289,10 +289,11 @@ add_call (CallsManager *self, CallsCall *call, CallsOrigin *origin)
+   g_signal_connect_object (call, "state-changed", G_CALLBACK (on_call_state), self, 0);
+   g_signal_connect_object (call_data, "notify::state", G_CALLBACK (refresh_call_contexts),
+                            self, G_CONNECT_SWAPPED);
+-  if (g_object_get_data (G_OBJECT (call), "calls-a22x-leg"))
++  if (g_object_get_data (G_OBJECT (call), "calls-a22x-leg")) {
+     g_signal_connect_object (g_object_get_data (G_OBJECT (call), "calls-a22x-leg"),
+                              "notify::state", G_CALLBACK (refresh_call_contexts),
+                              self, G_CONNECT_SWAPPED);
++  }
+   refresh_call_contexts (self);
+
+   g_signal_emit (self, signals[UI_CALL_ADDDED], 0, call_data);
+diff --git a/src/calls-ui-call-data.c b/src/calls-ui-call-data.c
+index 971caadbba5ae3ea7712b3f6a185e473b3c279f7..bd3c4d80c19c14e1930082d6c0ad0361850ae8ad 100644
+--- a/src/calls-ui-call-data.c
++++ b/src/calls-ui-call-data.c
+@@ -402,14 +402,14 @@ calls_ui_call_data_dup_review (CallsUiCallData *self)
+   if (!leg)
+     return NULL;
+
+-  if (self->review_timeout)
++  if (self->review_timeout) {
+     mode = "pending";
+-  else if (self->review_id && self->ui_active && calls_ui_call_data_get_inbound (self) &&
+-           self->state == CUI_CALL_STATE_INCOMING &&
+-           (g_str_equal (g_variant_get_string (leg, NULL), "ring") ||
+-            g_str_equal (g_variant_get_string (leg, NULL), "wait") ||
+-            g_str_equal (g_variant_get_string (leg, NULL), "wait-ready") ||
+-            g_str_equal (g_variant_get_string (leg, NULL), "pending"))) {
++  } else if (self->review_id && self->ui_active && calls_ui_call_data_get_inbound (self) &&
++             self->state == CUI_CALL_STATE_INCOMING &&
++             (g_str_equal (g_variant_get_string (leg, NULL), "ring") ||
++              g_str_equal (g_variant_get_string (leg, NULL), "wait") ||
++              g_str_equal (g_variant_get_string (leg, NULL), "wait-ready") ||
++              g_str_equal (g_variant_get_string (leg, NULL), "pending"))) {
+     g_autoptr (GList) calls = calls_manager_get_calls (calls_manager_get_default ());
+     gboolean route, keep;
+
+--

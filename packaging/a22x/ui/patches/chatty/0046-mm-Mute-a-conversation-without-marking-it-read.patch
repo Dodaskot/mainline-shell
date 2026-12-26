@@ -1,0 +1,381 @@
+From d7b00d9f21ccbe029d04f94397e9559a9ecf6798 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 00:22:27 +0100
+Subject: [PATCH 1/2] mm: Mute a conversation without marking it read
+
+---
+ data/sm.puri.Chatty.gschema.xml |  6 +++++
+ po/de.po                        |  8 +++++++
+ po/uk.po                        |  8 +++++++
+ src/chatty-chat.c               | 30 +++++++++++++++++++++++
+ src/chatty-chat.h               |  3 +++
+ src/chatty-main-view.c          | 13 ++++++++++
+ src/chatty-settings.c           | 42 +++++++++++++++++++++++++++++++++
+ src/chatty-settings.h           |  5 ++++
+ src/chatty-window.c             | 20 ++++++++++++++++
+ src/ui/chatty-main-view.ui      | 16 +++++++++++++
+ tests/mm-alert.c                | 21 +++++++++++++++--
+ 11 files changed, 170 insertions(+), 2 deletions(-)
+
+diff --git a/data/sm.puri.Chatty.gschema.xml b/data/sm.puri.Chatty.gschema.xml
+index 0a96203..402ddd1 100644
+--- a/data/sm.puri.Chatty.gschema.xml
++++ b/data/sm.puri.Chatty.gschema.xml
+@@ -86,6 +86,12 @@
+       <description>Whether pressing Enter key sends the message</description>
+     </key>
+ 
++    <key name="muted-chats" type="as">
++      <default>[]</default>
++      <summary>Conversations which do not notify</summary>
++      <description>Names of conversations whose new messages are counted as unread but raise no notification.</description>
++    </key>
++
+     <key name="preferred-sms-line" type="s">
+       <default>''</default>
+       <summary>Preferred line for SMS</summary>
+diff --git a/po/de.po b/po/de.po
+index 462b9ed..887de26 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -2262,3 +2262,11 @@ msgstr "Vor erneutem Senden beim Empfänger nachfragen."
+ 
+ msgid "Data message that cannot be shown"
+ msgstr "Datennachricht, die nicht angezeigt werden kann"
++
++#: src/ui/chatty-main-view.ui
++msgid "_Mute Conversation"
++msgstr "Unterhaltung _stummschalten"
++
++#: src/ui/chatty-main-view.ui
++msgid "_Unmute Conversation"
++msgstr "Stummschaltung _aufheben"
+diff --git a/po/uk.po b/po/uk.po
+index 5117169..8bb6798 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -2290,3 +2290,11 @@ msgstr "Перш ніж надсилати повторно, уточніть у
+ 
+ msgid "Data message that cannot be shown"
+ msgstr "Повідомлення з даними, які неможливо показати"
++
++#: src/ui/chatty-main-view.ui
++msgid "_Mute Conversation"
++msgstr "Вимкнути _сповіщення розмови"
++
++#: src/ui/chatty-main-view.ui
++msgid "_Unmute Conversation"
++msgstr "Увімкнути с_повіщення розмови"
+diff --git a/src/chatty-chat.c b/src/chatty-chat.c
+index 1c670fc..26282b6 100644
+--- a/src/chatty-chat.c
++++ b/src/chatty-chat.c
+@@ -23,6 +23,7 @@
+ #include "chatty-notification.h"
+ #include "chatty-history.h"
+ #include "chatty-chat.h"
++#include "chatty-settings.h"
+ 
+ /**
+  * ChattyChat:
+@@ -398,6 +399,11 @@ chatty_chat_notify_message (ChattyChat    *self,
+ 
+   g_set_weak_pointer (&priv->last_message, message);
+ 
++  /* A muted conversation still counts as unread. The message is recorded as
++   * seen above, so unmuting does not announce it late. */
++  if (chatty_chat_get_muted (self))
++    return;
++
+   if (!priv->notification)
+     priv->notification = chatty_notification_new (self);
+ 
+@@ -410,6 +416,30 @@ chatty_chat_notify_message (ChattyChat    *self,
+                                     CHATTY_IS_MM_CHAT (self));
+ }
+ 
++gboolean
++chatty_chat_get_muted (ChattyChat *self)
++{
++  g_return_val_if_fail (CHATTY_IS_CHAT (self), FALSE);
++
++  return chatty_settings_get_chat_muted (chatty_settings_get_default (),
++                                         chatty_chat_get_chat_name (self));
++}
++
++void
++chatty_chat_set_muted (ChattyChat *self,
++                       gboolean    muted)
++{
++  ChattyChatPrivate *priv = chatty_chat_get_instance_private (self);
++
++  g_return_if_fail (CHATTY_IS_CHAT (self));
++
++  chatty_settings_set_chat_muted (chatty_settings_get_default (),
++                                  chatty_chat_get_chat_name (self), muted);
++
++  if (muted && priv->notification)
++    chatty_notification_withdraw_notification (priv->notification);
++}
++
+ static void
+ chatty_chat_real_show_notification (ChattyChat *self,
+                                     const char *name)
+diff --git a/src/chatty-chat.h b/src/chatty-chat.h
+index 1301fce..d390c8b 100644
+--- a/src/chatty-chat.h
++++ b/src/chatty-chat.h
+@@ -118,6 +118,9 @@ char               *chatty_chat_generate_name      (ChattyChat *self,
+ ChattyChatState     chatty_chat_get_chat_state     (ChattyChat *self);
+ gboolean            chatty_chat_has_file_upload    (ChattyChat *self);
+ const char         *chatty_chat_get_chat_name      (ChattyChat *self);
++gboolean            chatty_chat_get_muted          (ChattyChat *self);
++void                chatty_chat_set_muted          (ChattyChat *self,
++                                                    gboolean    muted);
+ ChattyAccount      *chatty_chat_get_account        (ChattyChat *self);
+ GListModel         *chatty_chat_get_messages       (ChattyChat *self);
+ void                chatty_chat_load_past_messages (ChattyChat *self,
+diff --git a/src/chatty-main-view.c b/src/chatty-main-view.c
+index 5fb55ed..f9886e9 100644
+--- a/src/chatty-main-view.c
++++ b/src/chatty-main-view.c
+@@ -53,6 +53,8 @@ struct _ChattyMainView
+   GtkWidget    *unblock_button;
+   GtkWidget    *archive_button;
+   GtkWidget    *unarchive_button;
++  GtkWidget    *mute_button;
++  GtkWidget    *unmute_button;
+   GtkWidget    *delete_button;
+   GtkWidget    *back_button;
+ 
+@@ -74,12 +76,21 @@ header_bar_update_item_state_button (ChattyMainView *self,
+   gtk_widget_set_visible (self->unblock_button, FALSE);
+   gtk_widget_set_visible (self->archive_button, FALSE);
+   gtk_widget_set_visible (self->unarchive_button, FALSE);
++  gtk_widget_set_visible (self->mute_button, FALSE);
++  gtk_widget_set_visible (self->unmute_button, FALSE);
+ 
+   if (!item || !CHATTY_IS_MM_CHAT (item))
+     return;
+ 
+   state = chatty_item_get_state (item);
+ 
++  if (state != CHATTY_ITEM_BLOCKED) {
++    gboolean muted = chatty_chat_get_muted (CHATTY_CHAT (item));
++
++    gtk_widget_set_visible (self->mute_button, !muted);
++    gtk_widget_set_visible (self->unmute_button, muted);
++  }
++
+   if (state == CHATTY_ITEM_VISIBLE) {
+     gtk_widget_set_visible (self->block_button, TRUE);
+     gtk_widget_set_visible (self->archive_button, TRUE);
+@@ -190,6 +201,8 @@ chatty_main_view_class_init (ChattyMainViewClass *klass)
+   gtk_widget_class_bind_template_child (widget_class, ChattyMainView, unblock_button);
+   gtk_widget_class_bind_template_child (widget_class, ChattyMainView, archive_button);
+   gtk_widget_class_bind_template_child (widget_class, ChattyMainView, unarchive_button);
++  gtk_widget_class_bind_template_child (widget_class, ChattyMainView, mute_button);
++  gtk_widget_class_bind_template_child (widget_class, ChattyMainView, unmute_button);
+   gtk_widget_class_bind_template_child (widget_class, ChattyMainView, delete_button);
+   gtk_widget_class_bind_template_child (widget_class, ChattyMainView, back_button);
+ 
+diff --git a/src/chatty-settings.c b/src/chatty-settings.c
+index 9a4c16f..3af82bf 100644
+--- a/src/chatty-settings.c
++++ b/src/chatty-settings.c
+@@ -438,6 +438,48 @@ chatty_settings_get_default (void)
+ }
+ 
+ 
++gboolean
++chatty_settings_get_chat_muted (ChattySettings *self,
++                                const char     *name)
++{
++  g_auto(GStrv) muted = NULL;
++
++  g_return_val_if_fail (CHATTY_IS_SETTINGS (self), FALSE);
++
++  if (!name || !*name)
++    return FALSE;
++
++  muted = g_settings_get_strv (self->settings, "muted-chats");
++
++  return g_strv_contains ((const char * const *)muted, name);
++}
++
++void
++chatty_settings_set_chat_muted (ChattySettings *self,
++                                const char     *name,
++                                gboolean        muted)
++{
++  g_auto(GStrv) old = NULL;
++  g_autoptr(GStrvBuilder) builder = NULL;
++  g_auto(GStrv) new = NULL;
++
++  g_return_if_fail (CHATTY_IS_SETTINGS (self));
++  g_return_if_fail (name && *name);
++
++  old = g_settings_get_strv (self->settings, "muted-chats");
++  builder = g_strv_builder_new ();
++
++  for (guint i = 0; old[i]; i++)
++    if (g_strcmp0 (old[i], name) != 0)
++      g_strv_builder_add (builder, old[i]);
++
++  if (muted)
++    g_strv_builder_add (builder, name);
++
++  new = g_strv_builder_end (builder);
++  g_settings_set_strv (self->settings, "muted-chats", (const char * const *)new);
++}
++
+ /**
+  * chatty_settings_get_first_start:
+  * @self: A #ChattySettings
+diff --git a/src/chatty-settings.h b/src/chatty-settings.h
+index c70ae91..175a867 100644
+--- a/src/chatty-settings.h
++++ b/src/chatty-settings.h
+@@ -32,6 +32,11 @@ G_BEGIN_DECLS
+ G_DECLARE_FINAL_TYPE (ChattySettings, chatty_settings, CHATTY, SETTINGS, GObject)
+ 
+ ChattySettings *chatty_settings_get_default                  (void);
++gboolean        chatty_settings_get_chat_muted                (ChattySettings *self,
++                                                               const char     *name);
++void            chatty_settings_set_chat_muted                (ChattySettings *self,
++                                                               const char     *name,
++                                                               gboolean        muted);
+ gboolean        chatty_settings_get_first_start              (ChattySettings *self);
+ gboolean        chatty_settings_get_send_receipts            (ChattySettings *self);
+ gboolean        chatty_settings_get_message_carbons          (ChattySettings *self);
+diff --git a/src/chatty-window.c b/src/chatty-window.c
+index dfe65c7..f4a2c43 100644
+--- a/src/chatty-window.c
++++ b/src/chatty-window.c
+@@ -143,6 +143,8 @@ chatty_window_enable_per_chat_actions (ChattyWindow *self, gboolean enable)
+   gtk_widget_action_set_enabled (GTK_WIDGET (self), "win.leave-chat", enable);
+   gtk_widget_action_set_enabled (GTK_WIDGET (self), "win.block-chat", enable);
+   gtk_widget_action_set_enabled (GTK_WIDGET (self), "win.unblock-chat", enable);
++  gtk_widget_action_set_enabled (GTK_WIDGET (self), "win.mute-chat", enable);
++  gtk_widget_action_set_enabled (GTK_WIDGET (self), "win.unmute-chat", enable);
+   gtk_widget_action_set_enabled (GTK_WIDGET (self), "win.archive-chat", enable);
+   gtk_widget_action_set_enabled (GTK_WIDGET (self), "win.unarchive-chat", enable);
+   gtk_widget_action_set_enabled (GTK_WIDGET (self), "win.delete-chat", enable);
+@@ -392,6 +394,22 @@ chatty_window_block_chat (GtkWidget  *widget,
+   adw_dialog_present (dialog, GTK_WIDGET (window));
+ }
+ 
++static void
++chatty_window_mute_chat (GtkWidget  *widget,
++                         const char *action_name,
++                         GVariant   *param)
++{
++  ChattyWindow *self = CHATTY_WINDOW (widget);
++  ChattyItem *item;
++
++  item = chatty_main_view_get_item (CHATTY_MAIN_VIEW (self->main_view));
++  g_return_if_fail (CHATTY_IS_MM_CHAT (item));
++
++  chatty_chat_set_muted (CHATTY_CHAT (item), g_str_equal (action_name, "win.mute-chat"));
++  /* Refreshes the header menu. */
++  g_signal_emit_by_name (item, "changed", 0);
++}
++
+ static void
+ chatty_window_unblock_chat (GtkWidget  *widget,
+                             const char *action_name,
+@@ -773,6 +791,8 @@ chatty_window_class_init (ChattyWindowClass *klass)
+   gtk_widget_class_install_action (widget_class, "win.leave-chat", NULL, chatty_window_leave_chat);
+   gtk_widget_class_install_action (widget_class, "win.block-chat", NULL, chatty_window_block_chat);
+   gtk_widget_class_install_action (widget_class, "win.unblock-chat", NULL, chatty_window_unblock_chat);
++  gtk_widget_class_install_action (widget_class, "win.mute-chat", NULL, chatty_window_mute_chat);
++  gtk_widget_class_install_action (widget_class, "win.unmute-chat", NULL, chatty_window_mute_chat);
+   gtk_widget_class_install_action (widget_class, "win.archive-chat", NULL, chatty_window_archive_chat);
+   gtk_widget_class_install_action (widget_class, "win.unarchive-chat", NULL, chatty_window_unarchive_chat);
+   gtk_widget_class_install_action (widget_class, "win.delete-chat", NULL, chatty_window_delete_chat);
+diff --git a/src/ui/chatty-main-view.ui b/src/ui/chatty-main-view.ui
+index caba37a..2f1b24c 100644
+--- a/src/ui/chatty-main-view.ui
++++ b/src/ui/chatty-main-view.ui
+@@ -154,6 +154,22 @@
+             <property name="action-name">win.unblock-chat</property>
+           </object>
+         </child>
++        <child>
++          <object class="GtkModelButton" id="mute_button">
++            <property name="can-focus">0</property>
++            <property name="receives-default">0</property>
++            <property name="text" translatable="yes">_Mute Conversation</property>
++            <property name="action-name">win.mute-chat</property>
++          </object>
++        </child>
++        <child>
++          <object class="GtkModelButton" id="unmute_button">
++            <property name="can-focus">0</property>
++            <property name="receives-default">0</property>
++            <property name="text" translatable="yes">_Unmute Conversation</property>
++            <property name="action-name">win.unmute-chat</property>
++          </object>
++        </child>
+         <child>
+           <object class="GtkModelButton" id="archive_button">
+             <property name="can-focus">0</property>
+diff --git a/tests/mm-alert.c b/tests/mm-alert.c
+index eabcfb0..a6748a0 100644
+--- a/tests/mm-alert.c
++++ b/tests/mm-alert.c
+@@ -333,6 +333,8 @@ test_alerts (gconstpointer data)
+   gboolean flashed = g_str_equal (scenario, "flash");
+   gboolean flashfilter = g_str_equal (scenario, "flashfilter");
+   gboolean flash = flashed || flashfilter;
++  /* A muted conversation is counted as unread and never announced. */
++  gboolean muted = g_str_equal (scenario, "muted");
+   gboolean both = g_str_equal (scenario, "lines");
+   Line lines[] = {
+     { AMBER, CARD_A, SMS_A, "filter", 1, 21 },
+@@ -391,6 +393,12 @@ test_alerts (gconstpointer data)
+     chatty_item_set_state (CHATTY_ITEM (chat), CHATTY_ITEM_BLOCKED);
+     lines[0].action = "notify";
+   }
++  if (muted) {
++    ChattyChat *chat = chatty_mm_account_start_chat (account, "Orchid");
++
++    chatty_chat_set_muted (chat, TRUE);
++    lines[0].action = "notify";
++  }
+   if (old)
+     lines[0].action = NULL;
+   if (swapped) {
+@@ -503,14 +511,22 @@ test_alerts (gconstpointer data)
+     g_assert_cmpuint (lines[0].deletions, ==, 1);
+     g_assert_cmpuint (lines[0].added, ==, recycled ? 6 : 4);
+     g_assert_cmpuint (lines[1].deletions, ==, both);
+-    g_assert_cmpuint (notices, ==, blocked || wrongonce || flashfilter ? 0 : 1);
++    g_assert_cmpuint (notices, ==, blocked || muted || wrongonce || flashfilter ? 0 : 1);
++    if (muted) {
++      g_assert_cmpuint (chatty_chat_get_unread_count (thread), ==, 1);
++      /* Unmuting does not announce what arrived while muted. */
++      chatty_chat_set_muted (thread, FALSE);
++      chatty_chat_show_notification (thread, NULL);
++      g_assert_cmpuint (notices, ==, 0);
++      g_assert_false (chatty_chat_get_muted (thread));
++    }
+     if (flashed) {
+       /* The flash marker reaches the notification text. */
+       g_assert_cmpstr (last_body, ==, "Flash message: leaf");
+     }
+     g_assert_cmpuint (lines[0].decisions, ==, recycled || swapped || stale || retry ? 2 : !absent);
+     g_assert_cmpuint (lines[1].decisions, ==, both);
+-    if (!blocked && notices) {
++    if (!blocked && !muted && notices) {
+       key = g_strconcat (lines[both].device->session_line_id, ":",
+                          chatty_chat_get_chat_name (thread), NULL);
+       expected = g_compute_checksum_for_string (G_CHECKSUM_SHA256, key, -1);
+@@ -552,6 +568,7 @@ main (int argc, char **argv)
+   g_test_add_data_func ("/mm-alert/absent", "absent", test_alerts);
+   g_test_add_data_func ("/mm-alert/legacy", "legacy", test_alerts);
+   g_test_add_data_func ("/mm-alert/blocked", "blocked", test_alerts);
++  g_test_add_data_func ("/mm-alert/muted", "muted", test_alerts);
+   g_test_add_data_func ("/mm-alert/replaced", "replaced", test_alerts);
+   g_test_add_data_func ("/mm-alert/lost", "lost", test_alerts);
+   g_test_add_data_func ("/mm-alert/recycled", "recycled", test_alerts);

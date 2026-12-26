@@ -1,0 +1,40 @@
+Let the search of Settings find the mobile network panel by the usual names
+of calls over Wi-Fi in English, Ukrainian and German.
+Group: 3 (needs 0042).
+---
+--- a/panels/wwan/gnome-wwan-panel.desktop.in
++++ b/panels/wwan/gnome-wwan-panel.desktop.in
+@@ -12,4 +12,4 @@
+ Categories=GNOME;GTK;Settings;X-GNOME-NetworkSettings;HardwareSettings;X-GNOME-Settings-Panel;X-GNOME-ConnectivitySettings;
+ OnlyShowIn=GNOME;Unity;
+ # Translators: Search terms to find the WWAN panel. Do NOT translate or localize the semicolons! The list MUST also end with a semicolon!
+-Keywords=cellular;wwan;telephony;sim;mobile;
++Keywords=cellular;wwan;telephony;sim;mobile;wi-fi calling;wifi calling;wlan call;vowifi;
+--- a/po/de.po
++++ b/po/de.po
+@@ -9826,8 +9826,8 @@
+ 
+ #. Translators: Search terms to find the WWAN panel. Do NOT translate or localize the semicolons! The list MUST also end with a semicolon!
+ #: panels/wwan/gnome-wwan-panel.desktop.in:15
+-msgid "cellular;wwan;telephony;sim;mobile;"
+-msgstr "cellular;wwan;telephony;sim;mobile;Funknetzwerk;Mobilfunk;Weitverkehrsfunk;Telefonie;"
++msgid "cellular;wwan;telephony;sim;mobile;wi-fi calling;wifi calling;wlan call;vowifi;"
++msgstr "cellular;wwan;telephony;sim;mobile;Funknetzwerk;Mobilfunk;Weitverkehrsfunk;Telefonie;wlan-anrufe;wlan-telefonie;wlan call;anrufe über wlan;wi-fi calling;vowifi;"
+ 
+ #: shell/appdata/org.gnome.Settings.metainfo.xml.in.in:9
+ msgid "Utility to configure the GNOME desktop"
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -10912,10 +10912,10 @@
+ 
+ #. Translators: Search terms to find the WWAN panel. Do NOT translate or localize the semicolons! The list MUST also end with a semicolon!
+ #: panels/wwan/gnome-wwan-panel.desktop.in:15
+-msgid "cellular;wwan;telephony;sim;mobile;"
++msgid "cellular;wwan;telephony;sim;mobile;wi-fi calling;wifi calling;wlan call;vowifi;"
+ msgstr ""
+ "cellular;wwan;telephony;sim;mobile;стільниковий;телефонія;телефон;сім;картка;"
+-"мобільний;вван;"
++"мобільний;вван;дзвінки через wi-fi;дзвінки через вайфай;wi-fi calling;vowifi;wlan call;"
+ 
+ #: shell/appdata/org.gnome.Settings.metainfo.xml.in.in:9
+ msgid "Utility to configure the GNOME desktop"

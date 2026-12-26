@@ -1,0 +1,588 @@
+From 0ab9572d5a65b63b9ac333b10eb35338e51b8266 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Fri, 25 Dec 2026 02:57:21 +0100
+Subject: [PATCH] a22x: calls: never ask for a line in an emergency
+
+With two lines in service and no default the dial pad asked which SIM to use
+for 112, too. The lock screen did not. Now every way to dial goes the way of
+the lock screen for a number for which the service or the card says so.
+
+A line that has a network now goes before one that has none. Of equal ones
+the line which the user has just picked on the dial pad comes first, then the
+line for calls. The next one is asked only if the first has certainly not
+dialed. An open question for another number does not stand in the way.
+Numbers which only look alike ask as before.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/calls-emergency-calls-manager.c |   2 +-
+ src/calls-emergency-dial.c          |  41 ++++--
+ src/calls-emergency-dial.h          |   1 +
+ src/calls-new-call-box.c            |  55 +++++---
+ tests/meson.build                   |   8 ++
+ tests/test-e2e-emergency.c          | 199 ++++++++++++++++++++++++++--
+ tests/test-emergency-dial.c         |  26 +++-
+ 7 files changed, 294 insertions(+), 38 deletions(-)
+
+diff --git a/src/calls-emergency-calls-manager.c b/src/calls-emergency-calls-manager.c
+index 63cb2d6..02b8220 100644
+--- a/src/calls-emergency-calls-manager.c
++++ b/src/calls-emergency-calls-manager.c
+@@ -105,7 +105,7 @@ handle_call_emergency_contact (CallsDBusEmergencyCalls *object,
+   request = g_new0 (EmergencyRequest, 1);
+   request->object = g_object_ref (object);
+   request->invocation = invocation;
+-  calls_emergency_dial_async (self->origins, arg_id, on_emergency_dialed, request);
++  calls_emergency_dial_async (self->origins, NULL, arg_id, on_emergency_dialed, request);
+   return TRUE;
+ }
+ 
+diff --git a/src/calls-emergency-dial.c b/src/calls-emergency-dial.c
+index 3e84281..a8c255d 100644
+--- a/src/calls-emergency-dial.c
++++ b/src/calls-emergency-dial.c
+@@ -9,6 +9,7 @@
+ #include "calls-modem-stopped.h"
+ #include "calls-message-source.h"
+ #include "calls-origin.h"
++#include "mobile-line-authority.h"
+ 
+ #include <glib/gi18n.h>
+ 
+@@ -153,13 +154,32 @@ on_timeout (gpointer data)
+ }
+ 
+ 
+-/* A line that can dial and names the number itself comes first, then any
+- * other that can dial. A line that is not available at this moment may just
+- * be read again. It is asked last, and answers for itself. */
++/* The line which the user has chosen for calls. */
++static gboolean
++is_default (CallsOrigin *origin)
++{
++  LineAuthority *auth = g_object_get_data (G_OBJECT (origin), "mobile-line-authority");
++  GSettings *defaults = g_object_get_data (G_OBJECT (origin), "mobile-line-defaults");
++  g_autofree char *chosen = NULL;
++  g_autofree char *key = NULL;
++
++  if (!auth || !defaults)
++    return FALSE;
++  chosen = g_settings_get_string (defaults, LINE_DEFAULT_VOICE);
++  key = line_authority_key (auth, auth->modem, LINE_VOICE);
++  return key && g_str_equal (chosen, key);
++}
++
++
++/* A line that has a network comes first. Of equal ones it is the one which the
++ * user has just @picked, then the one for calls, then one which names the
++ * number itself. A line that is not available at this moment may just be read
++ * again. It is asked last, and answers for itself. */
+ static CallsOrigin *
+-find_origin (GListModel *origins,
+-             const char *number,
+-             GPtrArray  *except)
++find_origin (GListModel  *origins,
++             CallsOrigin *picked,
++             const char  *number,
++             GPtrArray   *except)
+ {
+   g_autoptr (CallsOrigin) best = NULL;
+   guint best_rank = 0;
+@@ -171,7 +191,8 @@ find_origin (GListModel *origins,
+     if (!calls_origin_supports_protocol (origin, "tel") ||
+         (except && g_ptr_array_find (except, origin, NULL)))
+       continue;
+-    rank = 1 + 2 * calls_origin_is_available (origin) + has_number (origin, number);
++    rank = 1 + 8 * calls_origin_is_available (origin) + 4 * (origin == picked) +
++           2 * is_default (origin) + has_number (origin, number);
+     if (rank > best_rank) {
+       best_rank = rank;
+       g_set_object (&best, origin);
+@@ -252,7 +273,7 @@ calls_emergency_ask_next (CallsOrigin *refused,
+     asked = g_ptr_array_new_with_free_func (g_object_unref);
+   if (!g_ptr_array_find (asked, refused, NULL))
+     g_ptr_array_add (asked, g_object_ref (refused));
+-  next = find_origin (origins, number, asked);
++  next = find_origin (origins, NULL, number, asked);
+   if (!next) {
+     calls_emergency_settled ();
+     return FALSE;
+@@ -269,6 +290,7 @@ calls_emergency_ask_next (CallsOrigin *refused,
+ /**
+  * calls_emergency_dial_async:
+  * @origins: the lines of the phone
++ * @picked: (nullable): the line which the user has just picked for this call
+  * @number: an emergency number
+  * @callback: called once, when the call exists or cannot be placed
+  * @user_data: data for @callback
+@@ -279,6 +301,7 @@ calls_emergency_ask_next (CallsOrigin *refused,
+  */
+ void
+ calls_emergency_dial_async (GListModel          *origins,
++                            CallsOrigin         *picked,
+                             const char          *number,
+                             GAsyncReadyCallback  callback,
+                             gpointer             user_data)
+@@ -295,7 +318,7 @@ calls_emergency_dial_async (GListModel          *origins,
+   }
+   calls_emergency_settled ();
+   calls_emergency_set_lines (origins);
+-  origin = find_origin (origins, number, NULL);
++  origin = find_origin (origins, picked, number, NULL);
+   if (!origin) {
+     g_task_return_new_error (task, G_DBUS_ERROR, G_DBUS_ERROR_SERVICE_UNKNOWN, "%s",
+                              calls_emergency_get_refusal ());
+diff --git a/src/calls-emergency-dial.h b/src/calls-emergency-dial.h
+index 174c325..e7de130 100644
+--- a/src/calls-emergency-dial.h
++++ b/src/calls-emergency-dial.h
+@@ -11,6 +11,7 @@ gboolean    calls_emergency_is_number   (const char  *number,
+                                          GListModel  *origins);
+ const char *calls_emergency_get_refusal (void);
+ void        calls_emergency_dial_async  (GListModel          *origins,
++                                         CallsOrigin         *picked,
+                                          const char          *number,
+                                          GAsyncReadyCallback  callback,
+                                          gpointer             user_data);
+diff --git a/src/calls-new-call-box.c b/src/calls-new-call-box.c
+index cea2481..498342c 100644
+--- a/src/calls-new-call-box.c
++++ b/src/calls-new-call-box.c
+@@ -83,7 +83,6 @@ struct _CallsNewCallBox {
+   gboolean            rebuilding;
+   gboolean            explicit_choice;
+   gboolean            needs_choice;
+-  gboolean            only_line;   /* selected as the only one, nobody chose it */
+ 
+   /* "SIM for calls" in the window menu, like Android's calling account */
+   GMenu              *line_menu;
+@@ -182,15 +181,6 @@ is_only_line (CallsOrigin *origin)
+   return auth && line_authority_only (auth, auth->modem);
+ }
+ 
+-/* Emergency numbers keep the way they had before a line could be selected
+- * without a choice of the user. */
+-static gboolean
+-asks_as_before (CallsNewCallBox *self, const char *target)
+-{
+-  return self->only_line &&
+-         calls_emergency_is_number (target, calls_manager_get_origins (calls_manager_get_default ()));
+-}
+-
+ #include "calls-voicemail.inc"
+ 
+ static void
+@@ -605,7 +595,6 @@ origin_count_changed_cb (CallsNewCallBox *self)
+     else
+       index = 0;
+   }
+-  self->only_line = only && index && !self->explicit_choice && matches != 1;
+   g_set_object (&self->selected, (index ? self->choices->pdata[index - 1] : NULL));
+ 
+   adw_combo_row_set_model (self->origin_list, G_LIST_MODEL (names));
+@@ -1020,6 +1009,33 @@ tell_no_line (gboolean flight,
+ }
+ 
+ 
++/* Whoever calls for help is not asked anything. The line is found as from the
++ * lock screen, except that one picked on the dial pad comes first if it can
++ * dial. The next one is asked if the first certainly has not dialed. */
++static gboolean
++dial_for_help (CallsNewCallBox *self,
++               const char      *target)
++{
++  GListModel *origins = calls_manager_get_origins (calls_manager_get_default ());
++
++  if (!calls_emergency_is_number (target, origins))
++    return FALSE;
++
++  /* A question or a check for another number is over. */
++  self->dial_revision++;
++  if (self->chooser)
++    adw_dialog_force_close (self->chooser);
++  calls_emergency_dial_async (origins, self->explicit_choice ? self->selected : NULL, target,
++                              on_emergency_dialed, NULL);
++  /* It was picked for one call, as always. */
++  if (self->explicit_choice) {
++    self->explicit_choice = FALSE;
++    origin_count_changed_cb (self);
++  }
++  return TRUE;
++}
++
++
+ /* Ask which line to use, like the SIM chooser of a dual-SIM phone. */
+ static void
+ choose_line (CallsNewCallBox *self,
+@@ -1031,6 +1047,9 @@ choose_line (CallsNewCallBox *self,
+   AdwDialog *dialog;
+   GtkRoot *root;
+ 
++  if (dial_for_help (self, target))
++    return;
++
+   self->dial_revision++;
+   if (self->chooser)
+     adw_dialog_force_close (self->chooser);
+@@ -1052,10 +1071,6 @@ choose_line (CallsNewCallBox *self,
+ 
+   if (data->origins->len == 0) {
+     chooser_data_free (data);
+-    if (calls_emergency_is_number (target, origins)) {
+-      calls_emergency_dial_async (origins, target, on_emergency_dialed, NULL);
+-      return;
+-    }
+     /* Never retain a dial request across discovery, PIN, or service loss. */
+     calls_flight_mode_read (tell_no_line, NULL);
+     return;
+@@ -1226,8 +1241,11 @@ calls_new_call_box_dial (CallsNewCallBox *self,
+   }
+   g_clear_object (&origin);
+ 
++  if (dial_for_help (self, target))
++    return;
++
+   origin = get_origin (self, target);
+-  if (!origin || asks_as_before (self, target)) {
++  if (!origin) {
+     choose_line (self, target, NULL);
+     return;
+   }
+@@ -1296,11 +1314,14 @@ calls_new_call_box_dial_contact (CallsNewCallBox *self,
+   g_return_if_fail (G_IS_OBJECT (contact));
+   g_return_if_fail (target && *target);
+ 
++  if (dial_for_help (self, target))
++    return;
++
+   ref = g_object_get_data (contact, CONTACT_VOICE_LINE);
+   if (!choose)
+     origin = ref && !(self->defaults && self->explicit_choice) ?
+              g_weak_ref_get (ref) : get_origin (self, target);
+-  if (origin && origin_can_dial (origin, target) && (ref || !asks_as_before (self, target)))
++  if (origin && origin_can_dial (origin, target))
+     dial_verified_origin (self, origin, target, contact, ref ? VOICE_PERSONAL : VOICE_DEFAULT);
+   else
+     choose_line (self, target, contact);
+diff --git a/tests/meson.build b/tests/meson.build
+index c0d0826..83230ae 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -332,6 +332,14 @@ test(
+   depends: [e2e_emergency, compiled, calls_plugins],
+   timeout: 300,
+ )
++test(
++  'e2e-emergency-lines',
++  find_program('dbus-run-session'),
++  args: [e2e_emergency.full_path(), 'lines'],
++  env: test_env,
++  depends: [e2e_emergency, compiled, calls_plugins],
++  timeout: 300,
++)
+ 
+ folks_stand_in = static_library(
+   'folks-stand-in',
+diff --git a/tests/test-e2e-emergency.c b/tests/test-e2e-emergency.c
+index 473eceb..b0e626c 100644
+--- a/tests/test-e2e-emergency.c
++++ b/tests/test-e2e-emergency.c
+@@ -403,7 +403,7 @@ add_line (guint slot)
+   g_autofree char *modem_path = g_strdup_printf (LINE_MM_ROOT "/Modem/%u", slot);
+   g_autofree char *card = g_strdup_printf (LINE_MM_ROOT "/SIM/%u", slot);
+   const char *cards[] = { slot == 0 ? card : "/", slot == 1 ? card : "/", NULL };
+-  const char *numbers[] = { "112", NULL };
++  const char *numbers[] = { "112", "9991", NULL };
+   MmGdbusModem *modem = mm_gdbus_modem_skeleton_new ();
+   MmGdbusModemVoice *voice = g_object_new (stand_in_voice_get_type (), NULL);
+   static MmGdbusSim *sims[2];
+@@ -935,6 +935,176 @@ check_ring (void)
+ }
+ 
+ 
++/* The line which the settings call the one for calls. Below zero: ask. */
++static void
++set_default_line (int slot)
++{
++  GListModel *origins = calls_manager_get_origins (calls_manager_get_default ());
++  g_autoptr (GSettings) lines = g_settings_new ("org.gnome.Calls.MobileLines");
++  g_autofree char *key = NULL;
++
++  if (slot >= 0) {
++    g_autoptr (GObject) origin = g_list_model_get_item (origins, slot);
++    LineAuthority *auth = g_object_get_data (origin, "mobile-line-authority");
++
++    WAIT_UNTIL ((key = line_authority_key (auth, auth->modem, LINE_VOICE)), 10);
++  }
++  g_settings_set_string (lines, LINE_DEFAULT_VOICE, key ?: LINE_ASK);
++  e2e_pump (0.3);
++}
++
++
++static gboolean
++is_line_row (GtkWidget *w, gconstpointer unused)
++{
++  return ADW_IS_COMBO_ROW (w) &&
++         g_str_equal (gtk_buildable_get_buildable_id (GTK_BUILDABLE (w)) ?: "", "origin_list");
++}
++
++
++/* The user picks a line on the dial pad, for the next call. */
++static void
++pick_line (int slot)
++{
++  GtkWidget *row = NULL;
++
++  WAIT_UNTIL ((row = e2e_find (is_line_row, NULL)), 10);
++  adw_combo_row_set_selected (ADW_COMBO_ROW (row), slot + 1);
++  g_assert_cmpuint (adw_combo_row_get_selected (ADW_COMBO_ROW (row)), ==, slot + 1);
++}
++
++
++/* What is picked by hand goes before the line for calls, but not before a
++ * network, and holds for one call. */
++static void
++check_picked_line (void)
++{
++  const char *first[] = { "sim1 create 112, sim1 start, sim1 dials",
++                          "sim2 create 112, sim2 start, sim2 dials" };
++
++  for (int line = -1; line < 2; line++) {
++    for (int slot = 0; slot < 2; slot++) {
++      if (slot == line)
++        continue;
++      set_world ((World) { { { TRUE }, { TRUE } }, .network = TRUE });
++      set_default_line (line);
++      pick_line (slot);
++      press_dial ("112");
++      expect_log (first[slot]);
++      g_assert_null (e2e_find (is_question, NULL));
++      hang_up ();
++
++      /* The next one goes the usual way again. */
++      set_world ((World) { { { TRUE }, { TRUE } }, .network = TRUE });
++      press_dial ("112");
++      expect_log (first[MAX (line, 0)]);
++      hang_up ();
++    }
++  }
++
++  /* The other line has a network, this one has none. */
++  for (int slot = 0; slot < 2; slot++) {
++    set_world ((World) { { { TRUE, slot == 1 }, { TRUE, slot == 0 } } });
++    set_default_line (slot);
++    pick_line (slot);
++    press_dial ("112");
++    expect_log (first[!slot]);
++    hang_up ();
++  }
++
++  /* It certainly has not dialed. */
++  set_world ((World) { { { TRUE }, { TRUE, FALSE, NO_CREATE } }, .network = TRUE });
++  set_default_line (0);
++  pick_line (1);
++  press_dial ("112");
++  expect_log ("sim2 create 112, sim1 create 112, sim1 start, sim1 dials");
++  hang_up ();
++
++  /* Perhaps it has: nobody else is asked. */
++  set_world ((World) { { { TRUE }, { TRUE, FALSE, DIALS_FIRST } }, .network = TRUE });
++  set_default_line (0);
++  pick_line (1);
++  g_test_expect_message ("CallsMMOrigin", G_LOG_LEVEL_WARNING, "*Error starting a call*");
++  press_dial ("112");
++  expect_log ("sim2 create 112, sim2 start");
++  g_test_assert_expected_messages ();
++}
++
++
++/* Two lines with a network: any other number asks, unless there is a default. */
++static void
++check_no_question (GApplication *app)
++{
++  const char *help[] = { "112", "110", "9991" };
++  const char *others[] = { "1121", "0112", "11", "99912", "+49112", "1101" };
++
++  for (int slot = -1; slot < 2; slot++) {
++    for (guint i = 0; i < (slot < 0 ? G_N_ELEMENTS (help) : 1); i++) {
++      for (guint lock = 0; lock < 2; lock++) {
++        guint line = slot < 0 ? 1 : slot + 1;
++        g_autofree char *log = g_strdup_printf ("sim%u create %s, sim%u start, sim%u dials",
++                                                line, help[i], line, line);
++
++        set_world ((World) { { { TRUE }, { TRUE } }, .network = TRUE });
++        set_default_line (slot);
++        if (lock)
++          g_free (press_lock_screen (app, help[i]));
++        else
++          press_dial (help[i]);
++        expect_log (log);
++        g_assert_null (e2e_find (is_question, NULL));
++        g_assert_cmpuint (e2e_calls_to (help[i]), ==, 1);
++        hang_up ();
++      }
++    }
++  }
++
++  /* A call back whose line is gone asks for another number. */
++  set_world ((World) { { { TRUE }, { TRUE } }, .network = TRUE });
++  set_default_line (-1);
++  g_action_group_activate_action (G_ACTION_GROUP (app), "dial-choose", g_variant_new_string ("112"));
++  expect_log ("sim1 create 112, sim1 start, sim1 dials");
++  g_assert_null (e2e_find (is_question, NULL));
++  hang_up ();
++
++  /* Only the other one has a network, over Wi-Fi. The one for calls waits. */
++  for (int slot = -1; slot < 1; slot++) {
++    set_world ((World) { { { TRUE }, { TRUE, TRUE } } });
++    set_default_line (slot);
++    press_dial ("112");
++    expect_log ("sim2 create 112, sim2 start, sim2 dials");
++    hang_up ();
++  }
++
++  /* It certainly has not dialed, so the other one is asked. */
++  set_world ((World) { { { TRUE }, { TRUE, FALSE, NO_CREATE } }, .network = TRUE });
++  set_default_line (1);
++  press_dial ("112");
++  expect_log ("sim2 create 112, sim1 create 112, sim1 start, sim1 dials");
++  g_assert_null (e2e_find (is_question, NULL));
++  hang_up ();
++
++  for (guint i = 0; i < G_N_ELEMENTS (others); i++) {
++    GtkWidget *question = NULL;
++
++    set_world ((World) { { { TRUE }, { TRUE } }, .network = TRUE });
++    set_default_line (-1);
++    press_dial (others[i]);
++    WAIT_UNTIL ((question = e2e_find (is_question, NULL)), 10);
++    /* Help does not wait behind the question for another number. */
++    if (i == 0) {
++      press_dial ("112");
++      expect_log ("sim1 create 112, sim1 start, sim1 dials");
++      hang_up ();
++    } else {
++      adw_dialog_force_close (ADW_DIALOG (question));
++      expect_log ("");
++    }
++    WAIT_UNTIL (!e2e_find (is_question, NULL), 10);
++  }
++}
++
++
+ static gboolean
+ is_banner (GtkWidget *w, gconstpointer text)
+ {
+@@ -952,11 +1122,7 @@ check_stopped (GApplication *app)
+ 
+     set_world ((World) { { { TRUE }, { TRUE } }, .network = TRUE });
+     WAIT_UNTIL (!e2e_find (is_banner, STOPPED), 10);
+-    {
+-      g_autofree char *begun = press_lock_screen (app, "112");
+-
+-      g_assert_cmpstr (begun, ==, "");
+-    }
++    press_dial ("112");
+     WAIT_UNTIL (e2e_calls_to ("112") == 1, 10);
+     /* Once in the call, and once in the moment of dialing. */
+     if (round == 0)
+@@ -981,7 +1147,7 @@ check_stopped (GApplication *app)
+   /* As after the phone has started again. */
+   set_world ((World) { { { TRUE }, { TRUE } }, .network = TRUE });
+   WAIT_UNTIL (!e2e_find (is_banner, STOPPED), 10);
+-  g_free (press_lock_screen (app, "112"));
++  press_dial ("112");
+   expect_log ("sim1 create 112, sim1 start, sim1 dials");
+   hang_up ();
+   /* An empty holder is something else. */
+@@ -1011,8 +1177,18 @@ scenario (GApplication *app)
+ }
+ 
+ 
++/* Which line is asked, and that the user is not. */
++static void
++scenario_lines (GApplication *app)
++{
++  g_signal_connect (calls_manager_get_default (), "message", G_CALLBACK (on_message), NULL);
++  check_no_question (app);
++  check_picked_line ();
++}
++
++
+ static void
+-test_emergency (void)
++test_emergency (gconstpointer lines)
+ {
+   g_autoptr (GAsyncQueue) ready = g_async_queue_new ();
+   g_autoptr (GThread) thread = NULL;
+@@ -1024,14 +1200,17 @@ test_emergency (void)
+   g_async_queue_pop (ready);
+   g_main_context_invoke (service.context, apply_world, &world);
+   e2e.plugin = "mm";
+-  e2e_run (scenario);
++  e2e_run (lines ? scenario_lines : scenario);
+ }
+ 
+ 
+ int
+ main (int argc, char **argv)
+ {
++  gboolean lines = argc > 1 && g_str_equal (argv[argc - 1], "lines");
++
+   e2e_init (&argc, &argv);
+-  g_test_add_func ("/Calls/e2e/emergency", test_emergency);
++  g_test_add_data_func (lines ? "/Calls/e2e/emergency-lines" : "/Calls/e2e/emergency",
++                        GINT_TO_POINTER (lines), test_emergency);
+   return g_test_run ();
+ }
+diff --git a/tests/test-emergency-dial.c b/tests/test-emergency-dial.c
+index d0f7595..2ddd33d 100644
+--- a/tests/test-emergency-dial.c
++++ b/tests/test-emergency-dial.c
+@@ -146,7 +146,7 @@ expect (GListStore *lines, const char *number, int code, gboolean plain)
+   g_autoptr (GError) error = NULL;
+   gint64 begin = g_get_monotonic_time ();
+ 
+-  calls_emergency_dial_async (G_LIST_MODEL (lines), number, on_done, &result);
++  calls_emergency_dial_async (G_LIST_MODEL (lines), NULL, number, on_done, &result);
+   while (!result)
+     g_main_context_iteration (NULL, TRUE);
+   g_assert_false (calls_emergency_dial_finish (result, &error));
+@@ -190,6 +190,29 @@ test_refused (gconstpointer data)
+ }
+ 
+ 
++/* A network counts most, then the line picked by hand. */
++static void
++test_picked (void)
++{
++  for (guint i = 0; i < 8; i++) {
++    g_autoptr (GListStore) lines = g_list_store_new (CALLS_TYPE_ORIGIN);
++    g_autoptr (GAsyncResult) result = NULL;
++    guint picked = i & 1, first;
++    FakeOrigin *line[2];
++
++    line[0] = add_line (lines, "112", (i & 2) != 0, REFUSED);
++    line[1] = add_line (lines, NULL, (i & 4) != 0, REFUSED);
++    first = line[0]->available == line[1]->available ? picked : line[1]->available;
++    calls_emergency_dial_async (G_LIST_MODEL (lines), CALLS_ORIGIN (line[picked]), "112",
++                                on_done, &result);
++    while (!result)
++      g_main_context_iteration (NULL, TRUE);
++    g_assert_cmpuint (line[first]->dials, ==, 1);
++    g_assert_cmpuint (line[!first]->dials, ==, 0);
++  }
++}
++
++
+ static void
+ test_other_number (void)
+ {
+@@ -213,6 +236,7 @@ main (int argc, char **argv)
+   g_test_add_func ("/emergency/no-line-at-all", test_no_line);
+   g_test_add_data_func ("/emergency/refused-in-plain-words/sim1", GUINT_TO_POINTER (1), test_refused);
+   g_test_add_data_func ("/emergency/refused-in-plain-words/sim2", GUINT_TO_POINTER (2), test_refused);
++  g_test_add_func ("/emergency/picked-line", test_picked);
+   g_test_add_func ("/emergency/other-number", test_other_number);
+   return g_test_run ();
+ }

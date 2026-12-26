@@ -1,0 +1,148 @@
+--- a/subprojects/libcall-ui/po/uk.po
++++ b/subprojects/libcall-ui/po/uk.po
+@@ -63,18 +63,6 @@
+ #~ msgid "Incoming phone call"
+ #~ msgstr "Вхідний телефонний дзвінок"
+
+-#~ msgid "Mute"
+-#~ msgstr "Вимкнути звук"
+-
+-#~ msgid "Speaker"
+-#~ msgstr "Динамік"
+-
+-#~ msgid "Add call"
+-#~ msgstr "Додати дзвінок"
+-
+-#~ msgid "Dial Pad"
+-#~ msgstr "Панель набору"
+-
+ #~ msgid "Hang up"
+ #~ msgstr "Покласти трубку"
+
+@@ -83,16 +71,6 @@
+
+ #~ msgid "Hide the dial pad"
+ #~ msgstr "Приховати панель набору"
+-
+-#~ msgid "Enter a number"
+-#~ msgstr "Введіть число"
+-
+-#~| msgid "Enter a number"
+-#~ msgid "Type a phone number"
+-#~ msgstr "Введіть номер телефону"
+-
+-#~ msgid "Call that phone number"
+-#~ msgstr "Викликати цей номер телефону"
+
+ #~ msgid "This call is not encrypted"
+ #~ msgstr "Цей дзвінок не зашифровано"
+@@ -150,3 +128,31 @@
+
+ msgid "Hold"
+ msgstr "Утримати"
++
++#: src/cui-call-display.ui:173
++msgid "Mute"
++msgstr "Вимкнути мікрофон"
++
++#: src/cui-call-display.ui:188
++msgid "Speaker"
++msgstr "Динамік"
++
++#: src/cui-call-display.ui:203
++msgid "Add call"
++msgstr "Додати виклик"
++
++#: src/cui-call-display.ui:286
++msgid "Dial Pad"
++msgstr "Панель набору"
++
++#: src/cui-dialpad.ui:20
++msgid "Enter a number"
++msgstr "Введіть номер"
++
++#: src/cui-dialpad.ui:21
++msgid "Type a phone number"
++msgstr "Введіть номер телефону"
++
++#: src/cui-dialpad.ui:44
++msgid "Call that phone number"
++msgstr "Подзвонити за цим номером"
+--- a/subprojects/libcall-ui/src/cui-call-display.ui
++++ b/subprojects/libcall-ui/src/cui-call-display.ui
+@@ -170,7 +170,7 @@
+                       <object class="GtkLabel">
+                         <property name="valign">start</property>
+                         <property name="vexpand">True</property>
+-                        <property name="label" translatable="True">Mute</property>
++                        <property name="label" translatable="yes">Mute</property>
+                         <property name="justify">center</property>
+                         <property name="wrap">True</property>
+                         <property name="wrap-mode">word-char</property>
+@@ -185,7 +185,7 @@
+                       <object class="GtkLabel">
+                         <property name="valign">start</property>
+                         <property name="vexpand">True</property>
+-                        <property name="label" translatable="True">Speaker</property>
++                        <property name="label" translatable="yes">Speaker</property>
+                         <property name="justify">center</property>
+                         <property name="wrap">True</property>
+                         <property name="wrap-mode">word-char</property>
+@@ -200,7 +200,7 @@
+                       <object class="GtkLabel" id="audio_route_label">
+                         <property name="valign">start</property>
+                         <property name="vexpand">True</property>
+-                        <property name="label" translatable="True">Add call</property>
++                        <property name="label" translatable="yes">Add call</property>
+                         <property name="justify">center</property>
+                         <property name="wrap">True</property>
+                         <property name="wrap-mode">word-char</property>
+@@ -245,7 +245,7 @@
+                       <object class="GtkLabel" id="hold_label">
+                         <property name="valign">start</property>
+                         <property name="vexpand">True</property>
+-                        <property name="label" translatable="True">Hold</property>
++                        <property name="label" translatable="yes">Hold</property>
+                         <property name="justify">center</property>
+                         <property name="wrap">True</property>
+                         <property name="wrap-mode">word-char</property>
+@@ -283,7 +283,7 @@
+                       <object class="GtkLabel">
+                         <property name="valign">start</property>
+                         <property name="vexpand">True</property>
+-                        <property name="label" translatable="True">Dial Pad</property>
++                        <property name="label" translatable="yes">Dial Pad</property>
+                         <property name="justify">center</property>
+                         <property name="wrap">True</property>
+                         <property name="wrap-mode">word-char</property>
+@@ -344,7 +344,7 @@
+                     <signal name="clicked" handler="on_answer_waiting_clicked" swapped="yes"/>
+                     <child>
+                       <object class="GtkLabel">
+-                        <property name="label" translatable="True">Hold and answer</property>
++                        <property name="label" translatable="yes">Hold and answer</property>
+                         <property name="max-width-chars">11</property>
+                         <property name="wrap">True</property>
+                         <property name="justify">center</property>
+--- a/subprojects/libcall-ui/src/cui-dialpad.ui
++++ b/subprojects/libcall-ui/src/cui-dialpad.ui
+@@ -17,8 +17,8 @@
+               <object class="GtkEntry" id="keypad_entry">
+                 <property name="hexpand">True</property>
+                 <property name="xalign">0.5</property>
+-                <property name="placeholder-text" translatable="True">Enter a number</property>
+-                <property name="tooltip-text" translatable="True">Type a phone number</property>
++                <property name="placeholder-text" translatable="yes">Enter a number</property>
++                <property name="tooltip-text" translatable="yes">Type a phone number</property>
+                 <signal name="activate" handler="dial_clicked_or_activated_cb" swapped="yes"/>
+                 <style>
+                   <class name="phone-number-entry"/>
+@@ -41,7 +41,7 @@
+                 <child type="center">
+                   <object class="GtkButton" id="dial">
+                     <property name="receives-default">True</property>
+-                    <property name="tooltip-text" translatable="True">Call that phone number</property>
++                    <property name="tooltip-text" translatable="yes">Call that phone number</property>
+                     <signal name="clicked" handler="dial_clicked_or_activated_cb" swapped="yes"/>
+                     <child>
+                       <object class="GtkImage">

@@ -1,0 +1,150 @@
+--- a/src/calls-record-store.c
++++ b/src/calls-record-store.c
+@@ -421,23 +421,39 @@
+ }
+
+
++static void record_call (CallsRecordStore *self, CallsUiCallData *call);
++static void update_record (CallsRecordStore *self, CallsCallRecord *record);
++
++
+ struct CallsRecordCallData {
+   CallsRecordStore *self;
+   CallsUiCallData  *call;
++  GDateTime        *answered;
++  GDateTime        *end;
+ };
+
+
+ static void
+-record_call_save_cb (GomResource                *resource,
+-                     GAsyncResult               *res,
+-                     struct CallsRecordCallData *data)
+-{
++record_call_save_cb (GObject      *source,
++                     GAsyncResult *res,
++                     gpointer      user_data)
++{
++  struct CallsRecordCallData *data = user_data;
+   GObject * const call_obj = G_OBJECT (data->call);
+-
++  GomResource *resource = GOM_RESOURCE (source);
+   g_autoptr (GError) error = NULL;
++  gboolean changed = data->answered != NULL || data->end != NULL;
+   gboolean ok;
+
+   ok = gom_resource_save_finish (resource, res, &error);
++  g_object_set_data (source, "calls-inserting", NULL);
++  if (data->answered)
++    g_object_set (source, "answered", data->answered, NULL);
++  if (data->end)
++    g_object_set (source, "end", data->end, NULL);
++  if (ok && changed)
++    update_record (data->self, CALLS_CALL_RECORD (resource));
++
+   if (!ok) {
+     GDateTime *answered = NULL;
+
+@@ -454,6 +470,14 @@
+       g_object_set_data_full (call_obj, "calls-call-answered",
+                               answered, (GDestroyNotify) g_date_time_unref);
+     g_object_set_data (call_obj, "calls-call-record", NULL);
++    /* Replay only transitions observed while the insert was pending.
++     * A failed attempt with no new transition does not schedule another. */
++    if (changed) {
++      if (data->end)
++        g_object_set_data_full (call_obj, "calls-call-end",
++                                g_steal_pointer (&data->end), (GDestroyNotify) g_date_time_unref);
++      record_call (data->self, data->call);
++    }
+
+   } else {
+     g_debug ("Successfully saved new call record to database");
+@@ -464,6 +488,8 @@
+     g_object_set_data (call_obj, "calls-call-start", NULL);
+   }
+
++  g_clear_pointer (&data->answered, g_date_time_unref);
++  g_clear_pointer (&data->end, g_date_time_unref);
+   g_object_unref (data->call);
+   data->self->busy--;
+   g_object_unref (data->self);
+@@ -505,7 +531,8 @@
+   answered = g_object_steal_data (call_obj, "calls-call-answered");
+   if (!answered && (state == CUI_CALL_STATE_ACTIVE || state == CUI_CALL_STATE_HELD))
+     answered = g_date_time_new_now_utc ();
+-  if (state == CUI_CALL_STATE_DISCONNECTED)
++  end = g_object_steal_data (call_obj, "calls-call-end");
++  if (!end && state == CUI_CALL_STATE_DISCONNECTED)
+     end = g_date_time_new_now_utc ();
+
+   record = g_object_new (CALLS_TYPE_CALL_RECORD,
+@@ -523,14 +550,14 @@
+   g_object_set_data_full (call_obj, "calls-call-record",
+                           record, g_object_unref);
+
+-  data = g_new (struct CallsRecordCallData, 1);
++  data = g_new0 (struct CallsRecordCallData, 1);
+   data->self = g_object_ref (self);
+   data->call = g_object_ref (call);
+
++  /* Borrowed by stamp_call until record_call_save_cb clears it. */
++  g_object_set_data (G_OBJECT (record), "calls-inserting", data);
+   self->busy++;
+-  gom_resource_save_async (GOM_RESOURCE (record),
+-                           (GAsyncReadyCallback) record_call_save_cb,
+-                           data);
++  gom_resource_save_async (GOM_RESOURCE (record), record_call_save_cb, data);
+ }
+
+
+@@ -560,10 +587,20 @@
+
+
+ static void
++update_record (CallsRecordStore *self,
++               CallsCallRecord  *record)
++{
++  self->busy++;
++  gom_resource_save_async (GOM_RESOURCE (record), update_cb, g_object_ref (self));
++}
++
++
++static void
+ stamp_call (CallsRecordStore *self,
+             CallsCallRecord  *record,
+             const char       *stamp_name)
+ {
++  struct CallsRecordCallData *pending;
+   g_autoptr (GDateTime) stamp = NULL;
+
+   /* Check the call has not already been stamped */
+@@ -573,6 +610,17 @@
+   if (stamp)
+     return;
+
++  /* A row without an assigned id cannot be updated yet. Preserve
++   * the time of each first transition without modifying the resource. */
++  pending = g_object_get_data (G_OBJECT (record), "calls-inserting");
++  if (pending) {
++    GDateTime **slot = g_str_equal (stamp_name, "answered") ?
++                       &pending->answered : &pending->end;
++
++    if (!*slot)
++      *slot = g_date_time_new_now_utc ();
++    return;
++  }
+
+   g_debug ("Stamping call `%s'", stamp_name);
+   stamp = g_date_time_new_now_utc ();
+@@ -580,8 +628,7 @@
+                 stamp_name, stamp,
+                 NULL);
+
+-  self->busy++;
+-  gom_resource_save_async (GOM_RESOURCE (record), update_cb, g_object_ref (self));
++  update_record (self, record);
+ }
+
+
+--

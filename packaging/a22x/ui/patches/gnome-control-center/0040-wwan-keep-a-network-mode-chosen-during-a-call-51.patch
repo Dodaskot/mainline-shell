@@ -1,0 +1,327 @@
+A network mode chosen during a call waits in the service. Say for what it
+waits and let the user cancel it. Offer only combinations which the modem
+lists; the union of their masks also contained ones it refuses. Tell a
+failure in a banner, because a toast is cut at 360 pixels.
+Group: 3 for the waiting change; the exact combinations are a defect of
+upstream too (group 1) and can be taken out on their own.
+---
+--- a/panels/wwan/cc-wwan-device.c
++++ b/panels/wwan/cc-wwan-device.c
+@@ -755,6 +755,11 @@
+     if (!mm_modem_set_current_modes_finish (modem, result, &error)) {
+         self = g_task_get_source_object (G_TASK (task));
+ 
++        /* The change waits for a free line. The mode dialog tells it. */
++        if (g_error_matches (error, MM_CORE_ERROR, MM_CORE_ERROR_IN_PROGRESS)) {
++            g_task_return_error (task, g_steal_pointer (&error));
++            return;
++        }
+         g_warning ("Error: %s", error->message);
+         g_clear_error (&self->error);
+         /* Say which setting failed. The reason alone can be very terse. */
+@@ -920,6 +925,28 @@
+     return self->modem_3gpp ? mm_modem_3gpp_get_operator_code (self->modem_3gpp) : NULL;
+ }
+ 
++/**
++ * cc_wwan_device_offers_mode:
++ *
++ * Whether the modem lists exactly this combination. The union of all masks
++ * also contains combinations which the modem would refuse.
++ */
++gboolean
++cc_wwan_device_offers_mode (CcWwanDevice *self, MMModemMode allowed, MMModemMode preferred)
++{
++    g_autofree MMModemModeCombination *modes = NULL;
++    guint n_modes = 0;
++
++    g_return_val_if_fail (CC_IS_WWAN_DEVICE (self), FALSE);
++
++    if (!mm_modem_get_supported_modes (self->modem, &modes, &n_modes))
++        return FALSE;
++    for (guint i = 0; i < n_modes; i++)
++        if (modes[i].allowed == allowed && modes[i].preferred == preferred)
++            return TRUE;
++    return FALSE;
++}
++
+ gboolean
+ cc_wwan_device_get_supported_modes (CcWwanDevice *self, MMModemMode *allowed, MMModemMode *preferred)
+ {
+--- a/panels/wwan/cc-wwan-device.h
++++ b/panels/wwan/cc-wwan-device.h
+@@ -82,6 +82,7 @@
+ CcWwanState cc_wwan_device_get_network_state (CcWwanDevice *self);
+ gboolean cc_wwan_device_get_access (CcWwanDevice *self, MMModemAccessTechnology *access);
+ GDBusConnection *cc_wwan_device_peek_connection (CcWwanDevice *self);
++gboolean cc_wwan_device_offers_mode (CcWwanDevice *self, MMModemMode allowed, MMModemMode preferred);
+ gboolean cc_wwan_device_get_supported_modes (CcWwanDevice *self, MMModemMode *allowed, MMModemMode *preferred);
+ void cc_wwan_device_set_current_mode (CcWwanDevice *self, MMModemMode allowed, MMModemMode preferred,
+                                       GCancellable *cancellable, GAsyncReadyCallback callback, gpointer user_data);
+--- a/panels/wwan/cc-wwan-mode-dialog.blp
++++ b/panels/wwan/cc-wwan-mode-dialog.blp
+@@ -36,8 +36,13 @@
+       }
+     }
+ 
+-    content: Adw.ToastOverlay toast_overlay {
+-      child: Adw.PreferencesPage {
++    [top]
++    Adw.Banner banner {
++      use-markup: false;
++      button-clicked => $cc_wwan_mode_dialog_pending_cancel_cb(template);
++    }
++
++    content: Adw.PreferencesPage {
+       Adw.PreferencesGroup {
+         Adw.SwitchRow nr_row {
+           title: _("Allow 5G");
+@@ -71,7 +76,6 @@
+           ]
+         }
+       }
+-      };
+     };
+   };
+ }
+--- a/panels/wwan/cc-wwan-mode-dialog.c
++++ b/panels/wwan/cc-wwan-mode-dialog.c
+@@ -30,9 +30,11 @@
+ #include <libmm-glib.h>
+ 
+ #include "cc-wwan-call-guard.h"
++#include "cc-wwan-line-state-text.h"
+ #include "cc-wwan-mode-dialog.h"
+ #include "cc-wwan-mode-logic.h"
+ #include "cc-wwan-resources.h"
++#include "cc-wwan-state-watch.h"
+ 
+ /**
+  * @short_description: WWAN network type selection dialog
+@@ -46,12 +48,15 @@
+ 
+     CcWwanDevice *device;
+     GtkListBox *network_mode_list;
+-    AdwToastOverlay *toast_overlay;
+     AdwSwitchRow *nr_row;
+     AdwSwitchRow *gsm_row;
+     GtkWidget *nr_note;
+     GtkWidget *button_ok;
+     GtkWidget *applying;
++    /* A toast is cut on a narrow screen; the banner wraps. */
++    AdwBanner *banner;
++    const char *problem;
++    CcWwanStateWatch *state_watch;
+     CcWwanModePair offered[16];
+     guint n_offered;
+     gboolean syncing;
+@@ -194,8 +199,42 @@
+ typedef struct {
+     CcWwanModeDialog *dialog;
+     CcWwanModePair wanted;
++    gboolean keep_open;
+ } ModeRequest;
+ 
++/* A change which waits for a free line, whoever asked for it, or else why
++ * the last change was not made. */
++static void
++cc_wwan_mode_dialog_show_banner (CcWwanModeDialog *self)
++{
++    const CcWwanLineState *state = cc_wwan_state_watch_get (self->state_watch);
++    g_autofree char *waits = state ? cc_wwan_pending_text (state) : NULL;
++
++    if (waits)
++        self->problem = NULL;
++    if (waits || self->problem)
++        adw_banner_set_title (self->banner, waits ? waits : self->problem);
++    adw_banner_set_button_label (self->banner, waits ? _("_Cancel Change") : NULL);
++    adw_banner_set_revealed (self->banner, waits || self->problem);
++}
++
++static void
++cc_wwan_mode_dialog_state_cb (const CcWwanLineState *state, gpointer data)
++{
++    CcWwanModeDialog *self = data;
++    MMModemMode allowed = self->allowed, preferred = self->preferred;
++
++    cc_wwan_mode_dialog_show_banner (self);
++    /* The waiting change has ended, or the modem has moved by itself. */
++    if (self->busy || !cc_wwan_device_get_current_mode (self->device, &allowed, &preferred) ||
++        (allowed == self->allowed && preferred == self->preferred))
++        return;
++    self->allowed = allowed;
++    self->preferred = preferred;
++    cc_wwan_mode_dialog_select_current (self);
++    cc_wwan_mode_dialog_sync_switches (self);
++}
++
+ static void
+ cc_wwan_mode_dialog_set_done_cb (GObject *object, GAsyncResult *result, gpointer user_data)
+ {
+@@ -203,8 +242,10 @@
+     g_autoptr(CcWwanModeDialog) self = request->dialog;
+     g_autoptr(GError) error = NULL;
+     CcWwanModePair got = { 0 };
++    gboolean keep_open = request->keep_open;
+     const char *message = NULL;
+ 
++    cc_wwan_state_watch_refresh (self->state_watch);
+     if (!cc_wwan_device_set_current_mode_finish (self->device, result, &error))
+         message = _("The network mode was not changed.");
+     else if (!cc_wwan_device_get_current_mode (self->device, &got.allowed, &got.preferred))
+@@ -212,7 +253,15 @@
+     else if (got.allowed != request->wanted.allowed)
+         message = _("The modem applied a different choice.");
+     g_free (request);
+-    if (!message) {
++    if (keep_open) {
++        cc_wwan_mode_dialog_set_busy (self, FALSE);
++        return;
++    }
++    /* The choice waits: the new state of the line says for what. */
++    if (g_error_matches (error, MM_CORE_ERROR, MM_CORE_ERROR_IN_PROGRESS) &&
++        cc_wwan_state_watch_get (self->state_watch))
++        message = NULL;
++    else if (!message) {
+         adw_dialog_close (ADW_DIALOG (self));
+         return;
+     }
+@@ -221,7 +270,8 @@
+     cc_wwan_mode_dialog_set_busy (self, FALSE);
+     cc_wwan_mode_dialog_select_current (self);
+     cc_wwan_mode_dialog_sync_switches (self);
+-    adw_toast_overlay_add_toast (self->toast_overlay, adw_toast_new (message));
++    self->problem = message;
++    cc_wwan_mode_dialog_show_banner (self);
+ }
+ 
+ static void
+@@ -233,12 +283,15 @@
+ 
+     if (self->busy || !self->selected_row)
+         return;
+-    /* A change of technology could drop a call. Change nothing now. */
+-    if (cc_wwan_device_calls_active (self->device)) {
+-        adw_toast_overlay_add_toast (self->toast_overlay,
+-                                     adw_toast_new (_("The network mode can’t be changed during a call.")));
++    /* A change of technology could drop a call. The service keeps the choice
++     * until both lines are free; without such a service change nothing. */
++    if (!cc_wwan_state_watch_get (self->state_watch) && cc_wwan_device_calls_active (self->device)) {
++        self->problem = _("The network mode can’t be changed during a call.");
++        cc_wwan_mode_dialog_show_banner (self);
+         return;
+     }
++    self->problem = NULL;
++    cc_wwan_mode_dialog_show_banner (self);
+     request = g_new0 (ModeRequest, 1);
+     request->dialog = g_object_ref (self);
+     request->wanted.allowed = self->selected_row->allowed;
+@@ -248,6 +301,24 @@
+                                      cc_wwan_mode_dialog_set_done_cb, request);
+ }
+ 
++/* Asking for what holds now replaces the waiting change. */
++static void
++cc_wwan_mode_dialog_pending_cancel_cb (CcWwanModeDialog *self)
++{
++    const CcWwanLineState *state = cc_wwan_state_watch_get (self->state_watch);
++    ModeRequest *request;
++
++    if (self->busy || !state || !state->waits_for || !state->selected_known)
++        return;
++    request = g_new0 (ModeRequest, 1);
++    request->dialog = g_object_ref (self);
++    request->keep_open = TRUE;
++    request->wanted.allowed = state->selected;
++    cc_wwan_mode_dialog_set_busy (self, TRUE);
++    cc_wwan_device_set_current_mode (self->device, state->selected, MM_MODEM_MODE_NONE, NULL,
++                                     cc_wwan_mode_dialog_set_done_cb, request);
++}
++
+ static void
+ cc_wwan_mode_dialog_cancel_clicked_cb (CcWwanModeDialog *self)
+ {
+@@ -307,6 +378,7 @@
+         { MM_MODEM_MODE_2G, 0 },
+     };
+     size_t i;
++    gboolean exact = FALSE;
+ 
+     g_assert (CC_IS_WWAN_MODE_DIALOG (self));
+ 
+@@ -315,9 +387,16 @@
+         return;
+     }
+ 
++    /* Some modems list only a broad mask. Then the parts of it are offered. */
++    for (i = 0; i < G_N_ELEMENTS (modes); i++)
++        exact |= cc_wwan_device_offers_mode (self->device, modes[i][0], modes[i][1]);
++
+     for (i = 0; i < G_N_ELEMENTS (modes); i++) {
+         GtkWidget *row;
+ 
++        if (exact && !cc_wwan_device_offers_mode (self->device, modes[i][0], modes[i][1]))
++            continue;
++
+         if ((modes[i][0] & allowed) != modes[i][0])
+             continue;
+ 
+@@ -359,6 +438,9 @@
+     cc_wwan_mode_dialog_update (self);
+     cc_wwan_mode_dialog_select_current (self);
+     cc_wwan_mode_dialog_sync_switches (self);
++    self->state_watch = cc_wwan_state_watch_new (cc_wwan_device_peek_connection (self->device),
++                                                 cc_wwan_device_get_path (self->device),
++                                                 cc_wwan_mode_dialog_state_cb, self);
+ }
+ 
+ static void
+@@ -366,6 +448,7 @@
+ {
+     CcWwanModeDialog *self = CC_WWAN_MODE_DIALOG (object);
+ 
++    g_clear_pointer (&self->state_watch, cc_wwan_state_watch_free);
+     g_clear_object (&self->device);
+ 
+     G_OBJECT_CLASS (cc_wwan_mode_dialog_parent_class)->dispose (object);
+@@ -410,12 +493,13 @@
+     gtk_widget_class_set_template_from_resource (widget_class, "/org/gnome/control-center/wwan/cc-wwan-mode-dialog.ui");
+ 
+     gtk_widget_class_bind_template_child (widget_class, CcWwanModeDialog, network_mode_list);
+-    gtk_widget_class_bind_template_child (widget_class, CcWwanModeDialog, toast_overlay);
+     gtk_widget_class_bind_template_child (widget_class, CcWwanModeDialog, nr_row);
+     gtk_widget_class_bind_template_child (widget_class, CcWwanModeDialog, gsm_row);
+     gtk_widget_class_bind_template_child (widget_class, CcWwanModeDialog, nr_note);
+     gtk_widget_class_bind_template_child (widget_class, CcWwanModeDialog, button_ok);
+     gtk_widget_class_bind_template_child (widget_class, CcWwanModeDialog, applying);
++    gtk_widget_class_bind_template_child (widget_class, CcWwanModeDialog, banner);
++    gtk_widget_class_bind_template_callback (widget_class, cc_wwan_mode_dialog_pending_cancel_cb);
+     gtk_widget_class_bind_template_callback (widget_class, cc_wwan_mode_dialog_toggled_cb);
+ 
+     gtk_widget_class_bind_template_callback (widget_class, cc_wwan_mode_changed_cb);
+--- a/po/de.po
++++ b/po/de.po
+@@ -13301,6 +13301,10 @@
+ msgid "The allowed technologies could not be read."
+ msgstr "Die erlaubten Technologien konnten nicht gelesen werden."
+ 
++#: panels/wwan/cc-wwan-mode-dialog.c
++msgid "_Cancel Change"
++msgstr "Änderung _abbrechen"
++
+ #: panels/wwan/cc-wwan-line-state-text.h
+ msgid "VoLTE switches off after the call."
+ msgstr "VoLTE wird nach dem Anruf ausgeschaltet."
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -14738,6 +14738,10 @@
+ msgid "The modem has not confirmed the allowed technologies yet."
+ msgstr "Модем ще не підтвердив дозволені технології."
+ 
++#: panels/wwan/cc-wwan-mode-dialog.c
++msgid "_Cancel Change"
++msgstr "_Скасувати зміну"
++
+ #: panels/wwan/cc-wwan-line-state-text.h
+ msgid "VoLTE switches off after the call."
+ msgstr "VoLTE вимкнеться після дзвінка."

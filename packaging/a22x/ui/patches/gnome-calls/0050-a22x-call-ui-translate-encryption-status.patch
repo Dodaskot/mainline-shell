@@ -1,0 +1,40 @@
+--- a/subprojects/libcall-ui/po/uk.po
++++ b/subprojects/libcall-ui/po/uk.po
+@@ -72,11 +72,13 @@
+ #~ msgid "Hide the dial pad"
+ #~ msgstr "Приховати панель набору"
+
+-#~ msgid "This call is not encrypted"
+-#~ msgstr "Цей дзвінок не зашифровано"
++#: src/cui-encryption-indicator.ui:23
++msgid "This call is not encrypted"
++msgstr "Виклик не зашифровано"
+
+-#~ msgid "This call is encrypted"
+-#~ msgstr "Цей дзвінок зашифровано"
++#: src/cui-encryption-indicator.ui:44
++msgid "This call is encrypted"
++msgstr "Виклик зашифровано"
+
+ #~ msgid "Call-UI Demo"
+ #~ msgstr "Демонстрація Call-UI"
+--- a/subprojects/libcall-ui/src/cui-encryption-indicator.ui
++++ b/subprojects/libcall-ui/src/cui-encryption-indicator.ui
+@@ -20,7 +20,7 @@
+             </child>
+             <child>
+               <object class="GtkLabel">
+-                <property name="label" translatable="True">This call is not encrypted</property>
++                <property name="label" translatable="yes">This call is not encrypted</property>
+               </object>
+             </child>
+           </object>
+@@ -41,7 +41,7 @@
+             </child>
+             <child>
+               <object class="GtkLabel">
+-                <property name="label" translatable="True">This call is encrypted</property>
++                <property name="label" translatable="yes">This call is encrypted</property>
+               </object>
+             </child>
+           </object>

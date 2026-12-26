@@ -1,0 +1,370 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 15:46:20 +0100
+Subject: [PATCH] mm: Send with the only line without a question
+
+With one SIM in the phone every message asked which SIM to use, or missed
+the saved default when that card was out. The service says when there is
+certainly no other line. The one line is used like the default then and
+checked again before sending. The saved choice stays, and a line chosen
+for a conversation is still not replaced.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/mm/chatty-mm-account.c     |   5 +-
+ src/mm/mobile-line-authority.h |  81 +++++++++++++++--
+ tests/meson.build              |   9 ++
+ tests/mm-only-line.c           | 154 +++++++++++++++++++++++++++++++++
+ 4 files changed, 242 insertions(+), 7 deletions(-)
+ create mode 100644 tests/mm-only-line.c
+
+diff --git a/src/mm/chatty-mm-account.c b/src/mm/chatty-mm-account.c
+index 35cc5fd..f82ebb9 100644
+--- a/src/mm/chatty-mm-account.c
++++ b/src/mm/chatty-mm-account.c
+@@ -686,7 +686,10 @@ chatty_mm_account_routes (ChattyMmAccount *self, gboolean mms, gboolean *ask)
+       route->selection = g_strdup (device->session_line_id);
+       route->epoch = line_authority_key (device->authority, modem, LINE_EPOCH);
+       route->key = line_authority_key (device->authority, modem, LINE_SMS);
+-      route->preferred = route->key && !g_strcmp0 (shared, route->key);
++      /* With certainly one line there is nothing to ask. It is used like the
++       * default, checked again before sending, and the default stays saved. */
++      route->preferred = route->key && (!g_strcmp0 (shared, route->key) ||
++                                        (count == 1 && line_authority_only (device->authority, modem)));
+     } else {
+       route->preferred = !mms && g_strcmp0 (preferred, route->line_id) == 0;
+     }
+diff --git a/src/mm/mobile-line-authority.h b/src/mm/mobile-line-authority.h
+index 9a00e82..fd3aa1a 100644
+--- a/src/mm/mobile-line-authority.h
++++ b/src/mm/mobile-line-authority.h
+@@ -42,6 +42,7 @@ line_defaults_supported (GSettings *settings)
+  * @revision: generation of the requested snapshot
+  * @closed: whether this authority was retired
+  * @pending: whether a background refresh is in flight
++ * @only: whether the service is certain that there is no other line
+  *
+  * Tracks the live service that can confirm a line selection.
+  */
+@@ -56,6 +57,7 @@ typedef struct {
+   guint changed, owner_changed;
+   guint64          revision;
+   gboolean         closed, pending;
++  gboolean         only;
+ } LineAuthority;
+ 
+ /**
+@@ -63,6 +65,7 @@ typedef struct {
+  * @authority: authority retained until the request finishes
+  * @revision: revision captured when the read started
+  * @lines: proposed snapshot awaiting owner verification
++ * @only: the same word for the proposed snapshot
+  * @checked: completion callback, or %NULL for a background refresh
+  * @data: user data passed to the completion callback
+  *
+@@ -72,6 +75,7 @@ typedef struct {
+   LineAuthority *authority;
+   guint64        revision;
+   GVariant      *lines;
++  gboolean      only;
+   void (*checked) (gboolean current, gpointer data);
+   gpointer       data;
+ } LineRequest;
+@@ -114,6 +118,28 @@ line_snapshot (GVariant *body)
+   return g_steal_pointer (&lines);
+ }
+ 
++/* The word of the service about its one line. Without it, as from an older
++ * service, a second card may still be on its way and the user is asked. */
++static inline gboolean
++line_status_only (GVariant *body, GVariant *lines)
++{
++  g_autoptr (GVariant) rows = NULL;
++  g_autoptr (GVariant) fields = NULL;
++  const char *modem, *sim;
++  guint version, slot, flags;
++  guint64 generation, epoch;
++  gboolean only = FALSE;
++
++  if (!body || !g_variant_is_of_type (body, G_VARIANT_TYPE ("(ua{o(outa{sv})})")) ||
++      g_variant_n_children (lines) != 1)
++    return FALSE;
++  g_variant_get_child (lines, 0, "{&o(&outu)}", &modem, &sim, &slot, &generation, &flags);
++  g_variant_get (body, "(u@a{o(outa{sv})})", &version, &rows);
++  return version == 1 && g_variant_n_children (rows) == 1 &&
++         g_variant_lookup (rows, modem, "(&out@a{sv})", &sim, &slot, &epoch, &fields) &&
++         epoch == generation && g_variant_lookup (fields, "only_line", "b", &only) && only;
++}
++
+ static inline gboolean
+ line_authority_live (LineAuthority *auth, GDBusProxy *modem)
+ {
+@@ -168,6 +194,14 @@ line_authority_key (LineAuthority *auth, GDBusProxy *modem, guint service)
+   return g_strconcat ("v1:", digest, NULL);
+ }
+ 
++/* There is certainly no other line than the one of @modem. */
++static inline gboolean
++line_authority_only (LineAuthority *auth, GDBusProxy *modem)
++{
++  return line_authority_live (auth, modem) && auth->lines && auth->only &&
++         g_variant_n_children (auth->lines) == 1;
++}
++
+ static inline void
+ line_authority_destroy (gpointer data)
+ {
+@@ -239,7 +273,9 @@ line_authority_done (LineRequest *read, gboolean valid)
+   if (!read->checked)
+     auth->pending = FALSE;
+   if (current) {
+-    changed = valid ? !auth->lines || !g_variant_equal (auth->lines, read->lines) : !!auth->lines;
++    changed = valid ? !auth->lines || !g_variant_equal (auth->lines, read->lines) ||
++              auth->only != read->only : !!auth->lines;
++    auth->only = valid && read->only;
+     g_clear_pointer (&auth->lines, g_variant_unref);
+     if (valid)
+       auth->lines = g_steal_pointer (&read->lines);
+@@ -270,9 +306,38 @@ line_owner_reply (GObject *object, GAsyncResult *result, gpointer data)
+   line_authority_done (read, !g_strcmp0 (owner, read->authority->owner));
+ }
+ 
++static inline void
++line_owner_check (LineRequest *read)
++{
++  LineAuthority *auth = read->authority;
++
++  g_dbus_connection_call (auth->bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
++                          "org.freedesktop.DBus", "GetNameOwner",
++                          g_variant_new ("(s)", LINE_MM_NAME),
++                          G_VARIANT_TYPE ("(s)"), G_DBUS_CALL_FLAGS_NO_AUTO_START,
++                          1000, auth->cancel, line_owner_reply, read);
++}
++
++/* Only an addition: without an answer the lines stay as they are. */
++static inline void
++line_status_reply (GObject *object, GAsyncResult *result, gpointer data)
++{
++  LineRequest *read = data;
++  LineAuthority *auth = read->authority;
++  g_autoptr (GDBusMessage) reply =
++    g_dbus_connection_send_message_with_reply_finish (G_DBUS_CONNECTION (object), result, NULL);
++
++  read->only = reply && !auth->closed && read->revision == auth->revision &&
++               g_dbus_message_get_message_type (reply) == G_DBUS_MESSAGE_TYPE_METHOD_RETURN &&
++               !g_strcmp0 (g_dbus_message_get_sender (reply), auth->owner) &&
++               line_status_only (g_dbus_message_get_body (reply), read->lines);
++  line_owner_check (read);
++}
++
+ static inline void
+ line_snapshot_reply (GObject *object, GAsyncResult *result, gpointer data)
+ {
++  g_autoptr (GDBusMessage) request = NULL;
+   LineRequest *read = data;
+   LineAuthority *auth = read->authority;
+   g_autoptr (GDBusMessage) reply =
+@@ -286,11 +351,15 @@ line_snapshot_reply (GObject *object, GAsyncResult *result, gpointer data)
+     line_authority_done (read, FALSE);
+     return;
+   }
+-  g_dbus_connection_call (auth->bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
+-                          "org.freedesktop.DBus", "GetNameOwner",
+-                          g_variant_new ("(s)", LINE_MM_NAME),
+-                          G_VARIANT_TYPE ("(s)"), G_DBUS_CALL_FLAGS_NO_AUTO_START,
+-                          1000, auth->cancel, line_owner_reply, read);
++  if (g_variant_n_children (read->lines) != 1) {
++    line_owner_check (read);
++    return;
++  }
++  request = g_dbus_message_new_method_call (auth->owner, LINE_MM_ROOT, LINE_AUTH_IFACE,
++                                            "GetLineStatus");
++  g_dbus_message_set_flags (request, G_DBUS_MESSAGE_FLAGS_NO_AUTO_START);
++  g_dbus_connection_send_message_with_reply (auth->bus, request, G_DBUS_SEND_MESSAGE_FLAGS_NONE,
++                                             1000, NULL, auth->cancel, line_status_reply, read);
+ }
+ 
+ static inline void
+diff --git a/tests/meson.build b/tests/meson.build
+index d2f8165..6c24b0f 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -80,6 +80,15 @@ mm_alert = executable(
+ )
+ test('mm-alert', mm_alert, env: env, timeout: 300)
+ 
++# Whether the user has to be asked for a SIM, on a private bus.
++only_line = executable(
++  'mm-only-line',
++  'mm-only-line.c',
++  include_directories: [tests_inc, include_directories('../src/mm')],
++  dependencies: chatty_deps,
++)
++test('mm-only-line', only_line, env: env)
++
+ # Sending, with a stand-in service that answers on the system bus.
+ mm_send = executable(
+   'mm-send',
+diff --git a/tests/mm-only-line.c b/tests/mm-only-line.c
+new file mode 100644
+index 0000000..3c0567a
+--- /dev/null
++++ b/tests/mm-only-line.c
+@@ -0,0 +1,154 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++/* The word of the service that there is certainly one line. Everything else,
++ * and above all a second card which is still being read, leaves the question
++ * to the user. Private bus only, no modem. */
++#include "mobile-line-authority.h"
++
++#define MODEM LINE_MM_ROOT "/Modem/"
++#define CARD LINE_MM_ROOT "/SIM/"
++
++static const char lines_xml[] =
++  "<method name='GetMobileLines'>"
++  "<arg type='u' direction='out'/><arg type='a{o(outu)}' direction='out'/></method>";
++static const char status_xml[] =
++  "<method name='GetLineStatus'>"
++  "<arg type='u' direction='out'/><arg type='a{o(outa{sv})}' direction='out'/></method>";
++
++typedef enum { OLD_SERVICE, SILENT, READING, ONLY, OTHER_EPOCH, OTHER_MODEM, TWO_LINES } Case;
++
++typedef struct {
++  Case    kind;
++  guint   asked, notified;
++  gboolean checked, current;
++} Fixture;
++
++static Fixture *fixture;
++
++static void
++on_call (GDBusConnection *bus, const char *sender, const char *path, const char *interface,
++         const char *method, GVariant *parameters, GDBusMethodInvocation *invocation, gpointer data)
++{
++  Fixture *f = data;
++  GVariantBuilder rows, fields;
++
++  if (g_str_equal (method, "GetMobileLines")) {
++    g_variant_builder_init (&rows, G_VARIANT_TYPE ("a{o(outu)}"));
++    g_variant_builder_add (&rows, "{o(outu)}", MODEM "1", CARD "1", 2, G_GUINT64_CONSTANT (7), 3);
++    if (f->kind == TWO_LINES)
++      g_variant_builder_add (&rows, "{o(outu)}", MODEM "0", CARD "0", 1, G_GUINT64_CONSTANT (5), 3);
++    g_dbus_method_invocation_return_value (invocation, g_variant_new ("(ua{o(outu)})", 1, &rows));
++    return;
++  }
++  f->asked++;
++  g_variant_builder_init (&fields, G_VARIANT_TYPE_VARDICT);
++  if (f->kind != SILENT)
++    g_variant_builder_add (&fields, "{sv}", "only_line", g_variant_new_boolean (f->kind != READING));
++  g_variant_builder_init (&rows, G_VARIANT_TYPE ("a{o(outa{sv})}"));
++  g_variant_builder_add (&rows, "{o(outa{sv})}", f->kind == OTHER_MODEM ? MODEM "0" : MODEM "1",
++                         CARD "1", 2, (guint64) (f->kind == OTHER_EPOCH ? 6 : 7), &fields);
++  g_dbus_method_invocation_return_value (invocation, g_variant_new ("(ua{o(outa{sv})})", 1, &rows));
++}
++
++static void
++on_notify (GObject *target)
++{
++  fixture->notified++;
++}
++
++static void
++on_checked (gboolean current, gpointer data)
++{
++  Fixture *f = data;
++
++  f->checked = TRUE;
++  f->current = current;
++}
++
++static void
++test_case (gconstpointer data)
++{
++  static const GDBusInterfaceVTable vtable = { on_call, NULL, NULL, { 0 } };
++  Fixture f = { .kind = GPOINTER_TO_INT (data) };
++  g_autoptr (GTestDBus) daemon = g_test_dbus_new (G_TEST_DBUS_NONE);
++  g_autoptr (GDBusConnection) service = NULL;
++  g_autoptr (GDBusConnection) client = NULL;
++  g_autoptr (GDBusNodeInfo) node = NULL;
++  g_autoptr (GDBusProxy) modem = NULL;
++  g_autoptr (GObject) target = g_object_new (G_TYPE_OBJECT, NULL);
++  g_autoptr (GVariant) named = NULL;
++  g_autoptr (GError) error = NULL;
++  g_autofree char *xml = g_strconcat ("<node><interface name='" LINE_AUTH_IFACE "'>", lines_xml,
++                                      f.kind == OLD_SERVICE ? "" : status_xml,
++                                      "</interface></node>", NULL);
++  GDBusConnectionFlags flags = G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT |
++                               G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION;
++  LineAuthority *auth;
++  gint64 end;
++
++  fixture = &f;
++  g_test_dbus_up (daemon);
++  service = g_dbus_connection_new_for_address_sync (g_test_dbus_get_bus_address (daemon), flags,
++                                                    NULL, NULL, &error);
++  g_assert_no_error (error);
++  client = g_dbus_connection_new_for_address_sync (g_test_dbus_get_bus_address (daemon), flags,
++                                                   NULL, NULL, &error);
++  g_assert_no_error (error);
++  node = g_dbus_node_info_new_for_xml (xml, &error);
++  g_assert_no_error (error);
++  g_dbus_connection_register_object (service, LINE_MM_ROOT, node->interfaces[0], &vtable, &f, NULL,
++                                     &error);
++  g_assert_no_error (error);
++  named = g_dbus_connection_call_sync (service, "org.freedesktop.DBus", "/org/freedesktop/DBus",
++                                       "org.freedesktop.DBus", "RequestName",
++                                       g_variant_new ("(su)", LINE_MM_NAME, 4), NULL,
++                                       G_DBUS_CALL_FLAGS_NONE, 5000, NULL, &error);
++  g_assert_no_error (error);
++  modem = g_dbus_proxy_new_sync (client, G_DBUS_PROXY_FLAGS_DO_NOT_LOAD_PROPERTIES, NULL,
++                                 LINE_MM_NAME, MODEM "1", "org.freedesktop.ModemManager1.Modem",
++                                 NULL, &error);
++  g_assert_no_error (error);
++
++  auth = line_authority_new (target, modem, on_notify);
++  g_assert_nonnull (auth);
++  g_assert_false (line_authority_only (auth, modem));
++  end = g_get_monotonic_time () + 5 * G_USEC_PER_SEC;
++  while (auth->pending && g_get_monotonic_time () < end)
++    g_main_context_iteration (NULL, FALSE);
++  g_assert_false (auth->pending);
++
++  /* The lines are there in every case. The extra word decides nothing else. */
++  g_assert_nonnull (auth->lines);
++  g_assert_cmpuint (f.notified, ==, 1);
++  g_assert_cmpint (line_authority_only (auth, modem), ==, f.kind == ONLY);
++  g_assert_cmpuint (f.asked, ==, f.kind == OLD_SERVICE || f.kind == TWO_LINES ? 0 : 1);
++
++  /* A check right before a call reads it anew: a card may have come. */
++  if (f.kind == ONLY) {
++    f.kind = READING;
++    line_authority_read (auth, on_checked, &f);
++    while (!f.checked && g_get_monotonic_time () < end)
++      g_main_context_iteration (NULL, FALSE);
++    g_assert_true (f.checked && f.current);
++    g_assert_false (line_authority_only (auth, modem));
++    g_assert_cmpuint (f.notified, ==, 2);
++  }
++  line_authority_free (auth);
++  g_clear_object (&modem);
++  g_assert_true (g_dbus_connection_close_sync (client, NULL, NULL));
++  g_assert_true (g_dbus_connection_close_sync (service, NULL, NULL));
++  g_test_dbus_down (daemon);
++}
++
++int
++main (int argc, char **argv)
++{
++  g_test_init (&argc, &argv, NULL);
++  g_test_add_data_func ("/only-line/old-service", GINT_TO_POINTER (OLD_SERVICE), test_case);
++  g_test_add_data_func ("/only-line/no-word", GINT_TO_POINTER (SILENT), test_case);
++  g_test_add_data_func ("/only-line/second-card-being-read", GINT_TO_POINTER (READING), test_case);
++  g_test_add_data_func ("/only-line/only", GINT_TO_POINTER (ONLY), test_case);
++  g_test_add_data_func ("/only-line/other-epoch", GINT_TO_POINTER (OTHER_EPOCH), test_case);
++  g_test_add_data_func ("/only-line/other-modem", GINT_TO_POINTER (OTHER_MODEM), test_case);
++  g_test_add_data_func ("/only-line/two-lines", GINT_TO_POINTER (TWO_LINES), test_case);
++  return g_test_run ();
++}
+-- 
+2.56.1
+

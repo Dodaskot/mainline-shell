@@ -1,0 +1,80 @@
+Description: Disconnect editor style handlers when the message bar is destroyed
+Forwarded: no
+Last-Update: 2026-12-21
+---
+diff --git a/src/chatty-message-bar.c b/src/chatty-message-bar.c
+index bede100f7acf8a5e202f0dfd1a1c8dbeb5a6c785..f3147a7d2b774329a73451bc1c654dd89f6bfc59 100644
+--- a/src/chatty-message-bar.c
++++ b/src/chatty-message-bar.c
+@@ -1431,10 +1431,13 @@ chatty_message_bar_init (ChattyMessageBar *self)
+
+   chatty_message_bar_reload_scheme_color (self);
+   manager = adw_style_manager_get_default ();
+-  g_signal_connect_swapped (manager, "notify::dark",
+-                            G_CALLBACK (notify_color_scheme_changed_cb), self);
+-  g_signal_connect_swapped (manager, "notify::high-contrast",
+-                            G_CALLBACK (notify_color_scheme_changed_cb), self);
++  /* The default style manager outlives individual message bars. */
++  g_signal_connect_object (manager, "notify::dark",
++                           G_CALLBACK (notify_color_scheme_changed_cb),
++                           self, G_CONNECT_SWAPPED);
++  g_signal_connect_object (manager, "notify::high-contrast",
++                           G_CALLBACK (notify_color_scheme_changed_cb),
++                           self, G_CONNECT_SWAPPED);
+ }
+
+ typedef struct {
+diff --git a/tests/message-bar.c b/tests/message-bar.c
+index dfe9b1b9afebc6ef4bea4da80c13b81abe424f00..396f2dc25c80a4e6f229486bde49a47b08dfce85 100644
+--- a/tests/message-bar.c
++++ b/tests/message-bar.c
+@@ -198,6 +198,41 @@ test_sms_estimate_editor (void)
+   g_assert_false (gtk_widget_get_visible (label));
+ }
+
++static void
++test_style_lifetime (void)
++{
++  static const char *properties[] = { "dark", "high-contrast" };
++  AdwStyleManager *manager;
++
++  adw_init ();
++  gtk_source_init ();
++  g_type_ensure (CHATTY_TYPE_ATTACHMENTS_BAR);
++  manager = adw_style_manager_get_default ();
++
++  for (guint i = 0; i < 3; i++) {
++    g_autoptr (ChattyMessageBar) bar = NULL;
++    gulong handlers[G_N_ELEMENTS (properties)];
++    gpointer weak;
++
++    bar = g_object_ref_sink (g_object_new (CHATTY_TYPE_MESSAGE_BAR, NULL));
++    weak = bar;
++    g_object_add_weak_pointer (G_OBJECT (bar), &weak);
++
++    for (guint j = 0; j < G_N_ELEMENTS (properties); j++) {
++      handlers[j] = g_signal_handler_find (manager,
++                                            G_SIGNAL_MATCH_DATA | G_SIGNAL_MATCH_DETAIL,
++                                            0, g_quark_from_string (properties[j]),
++                                            NULL, NULL, bar);
++      g_assert_true (handlers[j] != 0);
++    }
++
++    g_clear_object (&bar);
++    g_assert_null (weak);
++    for (guint j = 0; j < G_N_ELEMENTS (properties); j++)
++      g_assert_false (g_signal_handler_is_connected (manager, handlers[j]));
++  }
++}
++
+ int
+ main (int   argc,
+       char *argv[])
+@@ -213,5 +248,7 @@ main (int   argc,
+   g_test_add_func ("/message-bar/sms-estimate", test_sms_estimate);
+   g_test_add_func ("/message-bar/sms-estimate-editor", test_sms_estimate_editor);
+
++  g_test_add_func ("/message-bar/style-lifetime", test_style_lifetime);
++
+   return g_test_run ();
+ }

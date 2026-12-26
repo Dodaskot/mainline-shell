@@ -1,0 +1,42 @@
+From 0e498699acaf681d9c64d5a94be8fff70680f0ba Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Tue, 22 Dec 2026 15:47:09 +0100
+Subject: [PATCH] tests: cancelling a second call leaves the conversation alone
+
+A second call dialled with a post-dial sequence is hung up: its sequence
+is cancelled and the first call keeps its state.
+---
+ tests/test-second-dial.c | 20 ++++++++++++++++++++
+ 1 file changed, 20 insertions(+)
+
+diff --git a/tests/test-second-dial.c b/tests/test-second-dial.c
+index 68cbf6b..0102349 100644
+--- a/tests/test-second-dial.c
++++ b/tests/test-second-dial.c
+@@ -75,6 +75,26 @@ test_second_dial (void)
+       g_assert_null (pending);
+   }
+ 
++  /* Cancelling the second call, also one with a pending post-dial sequence,
++   * leaves the conversation alone. */
++  {
++    CallsCallState before = calls_call_get_state (first);
++    CallsCall *second;
++    CallsPostDial *pending;
++
++    calls_new_call_box_add_to (box, origin);
++    calls_new_call_box_dial (box, "+4930009,5");
++    second = find_call (origin, "+4930009");
++    g_assert_nonnull (second);
++    pending = g_object_get_data (G_OBJECT (second), "calls-post-dial");
++    g_assert_nonnull (pending);
++    calls_call_hang_up (second);
++    g_assert_cmpint (calls_call_get_state (second), ==, CALLS_CALL_STATE_DISCONNECTED);
++    g_assert_cmpint (calls_post_dial_get_state (pending), ==, CALLS_POST_DIAL_STATE_CANCELLED);
++    g_assert_cmpint (calls_call_get_state (first), ==, before);
++    g_assert_cmpint (calls_call_get_state (first), !=, CALLS_CALL_STATE_DISCONNECTED);
++  }
++
+   /* It was never registered: nothing may ask it for a bus on the way out. */
+   g_application_set_default (NULL);
+   g_assert_true (calls_plugin_manager_unload_plugin (plugins, "dummy", &error));

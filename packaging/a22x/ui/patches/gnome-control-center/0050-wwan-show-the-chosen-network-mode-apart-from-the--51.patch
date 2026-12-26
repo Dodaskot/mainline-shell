@@ -1,0 +1,128 @@
+From 3ad43122b4e61480c95db1342660e93c1f7b8d8e Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 17:22:19 +0100
+Subject: [PATCH] wwan: show the chosen network mode apart from the present one
+
+The mode dialog took what the modem side of a SIM holds for the choice.
+A SIM without the mobile data holds 4G at most, so 5G chosen for it looked
+switched off, and choosing it again was answered with "The modem applied a
+different choice". Show the saved choice where the service reports it.
+
+A change of one SIM no longer waits for the other one: say so.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ panels/wwan/cc-wwan-line-state-text.h |  2 +-
+ panels/wwan/cc-wwan-mode-dialog.c     | 24 ++++++++++++++++++++----
+ po/de.po                              |  4 ++--
+ po/uk.po                              |  4 ++--
+ 4 files changed, 25 insertions(+), 9 deletions(-)
+
+diff --git a/panels/wwan/cc-wwan-line-state-text.h b/panels/wwan/cc-wwan-line-state-text.h
+index 49bd041..f3b5ffb 100644
+--- a/panels/wwan/cc-wwan-line-state-text.h
++++ b/panels/wwan/cc-wwan-line-state-text.h
+@@ -216,6 +216,6 @@ cc_wwan_pending_text (const CcWwanLineState *state)
+         return NULL;
+     modes = cc_wwan_modes_label (state->pending);
+     return g_strdup_printf (!strcmp (state->waits_for, "call") ? _("Changes to %s after the call")
+-                                                               : _("Changes to %s as soon as both SIMs are free"),
++                                                               : _("Changes to %s as soon as the line is free"),
+                             modes);
+ }
+diff --git a/panels/wwan/cc-wwan-mode-dialog.c b/panels/wwan/cc-wwan-mode-dialog.c
+index 8b677c4..79f85b3 100644
+--- a/panels/wwan/cc-wwan-mode-dialog.c
++++ b/panels/wwan/cc-wwan-mode-dialog.c
+@@ -218,6 +218,21 @@ cc_wwan_mode_dialog_show_banner (CcWwanModeDialog *self)
+     adw_banner_set_revealed (self->banner, waits || self->problem);
+ }
+ 
++/* The choice of this SIM. What its modem side has now can be less: only the
++ * SIM with the mobile data gets 5G, and the choice comes true with the data. */
++static gboolean
++cc_wwan_mode_dialog_get_choice (CcWwanModeDialog *self, MMModemMode *allowed, MMModemMode *preferred)
++{
++    const CcWwanLineState *state = self->state_watch ? cc_wwan_state_watch_get (self->state_watch) : NULL;
++
++    if (state && state->selected_known) {
++        *allowed = state->selected;
++        *preferred = MM_MODEM_MODE_NONE;
++        return TRUE;
++    }
++    return cc_wwan_device_get_current_mode (self->device, allowed, preferred);
++}
++
+ static void
+ cc_wwan_mode_dialog_state_cb (const CcWwanLineState *state, gpointer data)
+ {
+@@ -226,7 +241,7 @@ cc_wwan_mode_dialog_state_cb (const CcWwanLineState *state, gpointer data)
+ 
+     cc_wwan_mode_dialog_show_banner (self);
+     /* The waiting change has ended, or the modem has moved by itself. */
+-    if (self->busy || !cc_wwan_device_get_current_mode (self->device, &allowed, &preferred) ||
++    if (self->busy || !cc_wwan_mode_dialog_get_choice (self, &allowed, &preferred) ||
+         (allowed == self->allowed && preferred == self->preferred))
+         return;
+     self->allowed = allowed;
+@@ -250,7 +265,8 @@ cc_wwan_mode_dialog_set_done_cb (GObject *object, GAsyncResult *result, gpointer
+         message = _("The network mode was not changed.");
+     else if (!cc_wwan_device_get_current_mode (self->device, &got.allowed, &got.preferred))
+         message = _("The network mode could not be confirmed.");
+-    else if (got.allowed != request->wanted.allowed)
++    /* A service with the state of the line answers when it has the choice. */
++    else if (got.allowed != request->wanted.allowed && !cc_wwan_state_watch_get (self->state_watch))
+         message = _("The modem applied a different choice.");
+     g_free (request);
+     if (keep_open) {
+@@ -266,7 +282,7 @@ cc_wwan_mode_dialog_set_done_cb (GObject *object, GAsyncResult *result, gpointer
+         return;
+     }
+     /* Show what the modem says now, not what was asked for. */
+-    cc_wwan_device_get_current_mode (self->device, &self->allowed, &self->preferred);
++    cc_wwan_mode_dialog_get_choice (self, &self->allowed, &self->preferred);
+     cc_wwan_mode_dialog_set_busy (self, FALSE);
+     cc_wwan_mode_dialog_select_current (self);
+     cc_wwan_mode_dialog_sync_switches (self);
+@@ -284,7 +300,7 @@ cc_wwan_mode_dialog_ok_clicked_cb (CcWwanModeDialog *self)
+     if (self->busy || !self->selected_row)
+         return;
+     /* A change of technology could drop a call. The service keeps the choice
+-     * until both lines are free; without such a service change nothing. */
++     * until the line is free; without such a service change nothing. */
+     if (!cc_wwan_state_watch_get (self->state_watch) && cc_wwan_device_calls_active (self->device)) {
+         self->problem = _("The network mode can’t be changed during a call.");
+         cc_wwan_mode_dialog_show_banner (self);
+diff --git a/po/de.po b/po/de.po
+index 375104c..c6eb1b2 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -13202,8 +13202,8 @@ msgid "Changes to %s after the call"
+ msgstr "Wechselt nach dem Anruf zu %s"
+ 
+ #: panels/wwan/cc-wwan-line-state-text.h
+-msgid "Changes to %s as soon as both SIMs are free"
+-msgstr "Wechselt zu %s, sobald beide SIMs frei sind"
++msgid "Changes to %s as soon as the line is free"
++msgstr "Wechselt zu %s, sobald die Leitung frei ist"
+ 
+ #: panels/wwan/cc-wwan-device-page.blp
+ msgid "Messages"
+diff --git a/po/uk.po b/po/uk.po
+index 31c6ffc..088d82e 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -14695,8 +14695,8 @@ msgid "Changes to %s after the call"
+ msgstr "Зміниться на %s після дзвінка"
+ 
+ #: panels/wwan/cc-wwan-line-state-text.h
+-msgid "Changes to %s as soon as both SIMs are free"
+-msgstr "Зміниться на %s, щойно обидві SIM будуть вільні"
++msgid "Changes to %s as soon as the line is free"
++msgstr "Зміниться на %s, щойно лінія звільниться"
+ 
+ #: panels/wwan/cc-wwan-device-page.blp
+ msgid "Messages"
+-- 
+2.56.1
+

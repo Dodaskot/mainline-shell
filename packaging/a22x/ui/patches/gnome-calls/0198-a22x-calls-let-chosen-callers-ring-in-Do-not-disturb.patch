@@ -1,0 +1,1292 @@
+From 6d5d36a013c271c7e6e0ce0fa9cf1259ef24521e Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Thu, 24 Dec 2026 19:02:42 +0100
+Subject: [PATCH 198/198] calls: let chosen callers ring in "Do not disturb"
+
+Two choices, both off by default: a contact with a star, and the same number for
+the second time within 15 minutes, over either SIM card and also after a
+restart. A hidden number never counts, and a call which the rules or a key have
+silenced stays silent. Such a call has the sound and the vibration of its SIM
+card, as an important event of feedbackd, and only as loud as the phone was
+before "Do not disturb". A name or a history which comes late still counts.
+
+In the headset of someone who wants silence the ring is softer now: a quarter
+of the sound, which comes in slowly.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ data/org.gnome.Calls.gschema.xml              |  12 +
+ src/calls-application.c                       |   3 +
+ src/calls-best-match.c                        |   4 +-
+ src/calls-ring-exception.c                    | 144 +++++
+ src/calls-ring-exception.h                    |  18 +
+ src/calls-ring-extra.c                        |  32 +-
+ src/calls-ring-extra.h                        |   1 +
+ src/calls-ringer.c                            | 100 +++-
+ src/calls-ringer.h                            |   2 +
+ src/calls-ui-call-data.c                      |  15 +
+ src/calls-ui-call-data.h                      |   1 +
+ src/meson.build                               |   1 +
+ .../shell-schema/mobi.phosh.shell.gschema.xml |   4 +
+ tests/fake-feedbackd.h                        |  11 +-
+ tests/meson.build                             |  22 +
+ tests/mock/lfb/lfb-event.c                    |   7 +
+ tests/mock/lfb/lfb-event.h                    |   1 +
+ tests/test-ring-exception.c                   | 498 ++++++++++++++++++
+ tests/test-ring-extra.c                       |  15 +-
+ 19 files changed, 881 insertions(+), 10 deletions(-)
+ create mode 100644 src/calls-ring-exception.c
+ create mode 100644 src/calls-ring-exception.h
+ create mode 100644 tests/test-ring-exception.c
+
+diff --git a/data/org.gnome.Calls.gschema.xml b/data/org.gnome.Calls.gschema.xml
+index 82ecd2a..8bd34c8 100644
+--- a/data/org.gnome.Calls.gschema.xml
++++ b/data/org.gnome.Calls.gschema.xml
+@@ -98,6 +98,18 @@
+       <description>Play the ring sound in a connected Bluetooth headset, and only there, when the profile of the phone allows no sound.</description>
+     </key>
+ 
++    <key name="dnd-favourites" type="b">
++      <default>false</default>
++      <summary>Contacts with a star ring in any case</summary>
++      <description>A call from a favourite contact rings although "Do not disturb" is on.</description>
++    </key>
++
++    <key name="dnd-repeated-calls" type="b">
++      <default>false</default>
++      <summary>A second call rings in any case</summary>
++      <description>A call rings although "Do not disturb" is on when the same number has called within the last 15 minutes. A hidden number never counts.</description>
++    </key>
++
+     <key name="keypad-sound" type="b">
+       <default>true</default>
+       <summary>Tones of the keys on this phone</summary>
+diff --git a/src/calls-application.c b/src/calls-application.c
+index 024a016..e0a23bb 100644
+--- a/src/calls-application.c
++++ b/src/calls-application.c
+@@ -782,6 +782,9 @@ start_proper (CallsApplication *self)
+   self->record_store = calls_record_store_new ();
+   g_assert (self->record_store != NULL);
+ 
++  calls_ringer_set_history (self->ringer,
++                            G_LIST_MODEL (calls_record_store_get_list_model (self->record_store)));
++
+   g_signal_connect (self->record_store, "db-done",
+                     G_CALLBACK (on_db_done),
+                     self);
+diff --git a/src/calls-best-match.c b/src/calls-best-match.c
+index a8a02b3..517b88b 100644
+--- a/src/calls-best-match.c
++++ b/src/calls-best-match.c
+@@ -346,14 +346,14 @@ calls_best_match_has_individual (CallsBestMatch *self)
+ gboolean
+ calls_best_match_is_favourite (CallsBestMatch *self)
+ {
+-  gboolean fav;
++  gboolean fav = FALSE;
+ 
+   g_return_val_if_fail (CALLS_IS_BEST_MATCH (self), FALSE);
+ 
+   if (!self->matched_individual)
+     return FALSE;
+ 
+-  g_object_get (G_OBJECT (self->matched_individual), "favourite", &fav, NULL);
++  g_object_get (G_OBJECT (self->matched_individual), "is-favourite", &fav, NULL);
+ 
+   return fav;
+ }
+diff --git a/src/calls-ring-exception.c b/src/calls-ring-exception.c
+new file mode 100644
+index 0000000..20b8c20
+--- /dev/null
++++ b/src/calls-ring-exception.c
+@@ -0,0 +1,144 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * Who rings although "Do not disturb" is on. Both kinds are off until the user
++ * turns them on. A blocked call never gets here, and a call which the rules or
++ * a key have silenced stays silent: the ringer asks only for the others. */
++#define G_LOG_DOMAIN "CallsRingException"
++
++#include "calls-config.h"
++
++#include "calls-call-record.h"
++#include "calls-known-callers.h"
++#include "calls-manager.h"
++#include "calls-ring-exception.h"
++#include "calls-util.h"
++
++#define FIRST_SEEN "calls-ring-first-seen"
++
++
++static GSettings *
++settings_with (const char *id,
++               const char *key)
++{
++  GSettingsSchemaSource *source = g_settings_schema_source_get_default ();
++  g_autoptr (GSettingsSchema) schema =
++    source ? g_settings_schema_source_lookup (source, id, TRUE) : NULL;
++
++  return schema && g_settings_schema_has_key (schema, key) ? g_settings_new (id) : NULL;
++}
++
++
++/**
++ * calls_ring_exception_dup_profile:
++ *
++ * "Do not disturb" of the shell makes the phone silent and keeps the profile
++ * from before. Who had silenced the phone already, or changed the profile in
++ * the meantime, gets what that says: there is nothing to return to.
++ *
++ * Returns: (transfer full) (nullable): the profile without "Do not disturb",
++ *   or %NULL when it takes no sound away
++ */
++char *
++calls_ring_exception_dup_profile (void)
++{
++  g_autoptr (GSettings) notifications = settings_with ("org.gnome.desktop.notifications", "show-banners");
++  g_autoptr (GSettings) shell = settings_with ("mobi.phosh.shell", "do-not-disturb-restore");
++  g_autofree char *profile = NULL;
++
++  if (!notifications || !shell || g_settings_get_boolean (notifications, "show-banners"))
++    return NULL;
++  profile = g_settings_get_string (shell, "do-not-disturb-restore");
++  if (!g_str_equal (profile, "full") && !g_str_equal (profile, "quiet"))
++    return NULL;
++  return g_steal_pointer (&profile);
++}
++
++
++/* The country in which the card reads a number without a country code. */
++static char *
++dup_country (GSettings       *settings,
++             CallsUiCallData *call)
++{
++  const char *id = calls_ui_call_data_get_origin_id (call);
++  CallsOrigin *origin =
++    id && *id ? calls_manager_get_origin_by_id (calls_manager_get_default (), id) : NULL;
++  const char *country = origin ? calls_origin_get_country_code (origin) : NULL;
++
++  return country && *country ? g_ascii_strup (country, -1)
++                             : g_settings_get_string (settings, "country-code");
++}
++
++
++static gboolean
++called_before (CallsUiCallData *call,
++               GListModel      *history,
++               const char      *country)
++{
++  const char *number = cui_call_get_id (CUI_CALL (call));
++  GObject *own = g_object_get_data (G_OBJECT (call), "calls-call-record");
++  GDateTime *seen = g_object_get_data (G_OBJECT (call), FIRST_SEEN);
++  g_auto (GStrv) spellings = NULL;
++
++  if (!seen) {
++    seen = g_date_time_new_now_utc ();
++    g_object_set_data_full (G_OBJECT (call), FIRST_SEEN, seen, (GDestroyNotify) g_date_time_unref);
++  }
++  if (!history || !number)
++    return FALSE;
++
++  /* Without a digit there is no spelling: two hidden numbers can be two people. */
++  spellings = calls_known_callers_spell (number, country, country);
++  for (guint i = 0; i < g_list_model_get_n_items (history); i++) {
++    g_autoptr (CallsCallRecord) record = g_list_model_get_item (history, i);
++    g_autoptr (GDateTime) start = NULL;
++    g_autofree char *target = NULL;
++    g_auto (GStrv) others = NULL;
++    gboolean inbound, blocked;
++    GTimeSpan ago;
++
++    g_object_get (record, "inbound", &inbound, "blocked", &blocked, "target", &target,
++                  "start", &start, NULL);
++    if (!start)
++      continue;
++    ago = g_date_time_difference (seen, start);
++    /* The newest are first. A little more, because the clock can be corrected. */
++    if (ago > 24 * G_TIME_SPAN_HOUR)
++      break;
++    if (G_OBJECT (record) == own || !inbound || blocked || !target ||
++        ago < 0 || ago > CALLS_RING_AGAIN_SECONDS * G_TIME_SPAN_SECOND)
++      continue;
++    others = calls_known_callers_spell (target, country, country);
++    for (guint n = 0; others[n]; n++) {
++      if (g_strv_contains ((const char * const *) spellings, others[n]))
++        return TRUE;
++    }
++  }
++  return FALSE;
++}
++
++
++/**
++ * calls_ring_exception_applies:
++ * @settings: the settings of Calls
++ * @call: an incoming call that nobody has silenced
++ * @history: (nullable): the records of the calls, the newest first
++ *
++ * Returns: whether the user wants to hear this call in any case
++ */
++gboolean
++calls_ring_exception_applies (GSettings       *settings,
++                              CallsUiCallData *call,
++                              GListModel      *history)
++{
++  g_autofree char *country = NULL;
++
++  g_return_val_if_fail (CALLS_IS_UI_CALL_DATA (call), FALSE);
++
++  if (g_settings_get_boolean (settings, "dnd-favourites") &&
++      calls_ui_call_data_get_favourite (call))
++    return TRUE;
++  if (!g_settings_get_boolean (settings, "dnd-repeated-calls"))
++    return FALSE;
++  country = dup_country (settings, call);
++  return called_before (call, history, country);
++}
+diff --git a/src/calls-ring-exception.h b/src/calls-ring-exception.h
+new file mode 100644
+index 0000000..cf510e7
+--- /dev/null
++++ b/src/calls-ring-exception.h
+@@ -0,0 +1,18 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#pragma once
++
++#include "calls-ui-call-data.h"
++
++#include <gio/gio.h>
++
++G_BEGIN_DECLS
++
++/* Who calls again within this time wants to be heard. */
++#define CALLS_RING_AGAIN_SECONDS (15 * 60)
++
++char     *calls_ring_exception_dup_profile (void);
++gboolean  calls_ring_exception_applies     (GSettings       *settings,
++                                            CallsUiCallData *call,
++                                            GListModel      *history);
++
++G_END_DECLS
+diff --git a/src/calls-ring-extra.c b/src/calls-ring-extra.c
+index d4faf01..71f5c3d 100644
+--- a/src/calls-ring-extra.c
++++ b/src/calls-ring-extra.c
+@@ -22,6 +22,10 @@
+ #define RAMP_STEP_MS  100
+ /* By then a sound that works is audible. */
+ #define RAMP_CHECK_MS 2000
++/* Alone in the headset of someone who wants silence: a quarter of the ring
++ * sound, and it comes in slowly. */
++#define SOFT_VOLUME  0.25
++#define SOFT_RISE_MS 3000
+ /* The window and the services come first. */
+ #define PREPARE_DELAY_S 3
+ 
+@@ -327,6 +331,20 @@ is_headset (GstDevice *device)
+ }
+ 
+ 
++static gboolean
++on_soft_ramp (gpointer data)
++{
++  CallsRingExtra *self = data;
++  double part = MIN (1.0, (double) ++self->ramp_step * RAMP_STEP_MS / SOFT_RISE_MS);
++
++  g_object_set (self->player, "volume", SOFT_VOLUME * part * part * part, NULL);
++  if (part < 1.0)
++    return G_SOURCE_CONTINUE;
++  self->ramp_timer = 0;
++  return G_SOURCE_REMOVE;
++}
++
++
+ static void
+ play_in_headset (CallsRingExtra *self)
+ {
+@@ -336,8 +354,11 @@ play_in_headset (CallsRingExtra *self)
+     if (is_headset (it->data)) {
+       GstElement *sink = gst_device_create_element (it->data, NULL);
+ 
+-      if (sink && start_player (self, sink, 1.0))
++      if (sink && start_player (self, sink, 0.0)) {
+         self->device_name = gst_object_get_name (GST_OBJECT (it->data));
++        self->ramp_step = 0;
++        self->ramp_timer = g_timeout_add (RAMP_STEP_MS, on_soft_ramp, self);
++      }
+     }
+   }
+   g_list_free_full (devices, gst_object_unref);
+@@ -517,6 +538,8 @@ theme_ring (void)
+  * @sound: (nullable): the ring sound of the SIM card, or %NULL for the default
+  * @silent_line: the user wants no sound for this SIM card
+  * @vibrate: the user wants a vibration for this SIM card
++ * @in_silence: the call rings although the phone is silent, and @profile is
++ *   the one which it would have otherwise
+  * @file: (out) (nullable) (transfer full): the sound for feedbackd
+  *
+  * Returns: what is left for feedbackd to do
+@@ -527,6 +550,7 @@ calls_ring_extra_start (CallsRingExtra *self,
+                         const char     *sound,
+                         gboolean        silent_line,
+                         gboolean        vibrate_line,
++                        gboolean        in_silence,
+                         char          **file)
+ {
+   g_autofree char *name = NULL;
+@@ -541,6 +565,10 @@ calls_ring_extra_start (CallsRingExtra *self,
+   name = g_settings_get_string (self->settings, "ring-vibration");
+   vibration = calls_vibration_find (name);
+   own = g_strcmp0 (vibration->name, "default") != 0;
++  /* feedbackd runs no pattern of an application in silence, but its theme for an
++   * important event. A call which has to be heard gets that vibration. */
++  if (in_silence && calls_vibration_pulses (vibration))
++    own = FALSE;
+   path = sound ? g_strdup (sound) : theme_ring ();
+   g_clear_pointer (&self->uri, g_free);
+   if (path)
+@@ -558,7 +586,7 @@ calls_ring_extra_start (CallsRingExtra *self,
+   if (g_strcmp0 (profile, "silent") == 0)
+     return CALLS_RING_PLAN_THEME;  /* a light, at most */
+ 
+-  ramp = full && !silent_line && vibrate_line && calls_vibration_pulses (vibration) &&
++  ramp = full && !in_silence && !silent_line && vibrate_line && calls_vibration_pulses (vibration) &&
+          self->uri && g_settings_get_boolean (self->settings, "ring-rising") &&
+          prepare (self) && have_player ();
+   if (!own && !ramp)
+diff --git a/src/calls-ring-extra.h b/src/calls-ring-extra.h
+index 64a6bb6..6804f98 100644
+--- a/src/calls-ring-extra.h
++++ b/src/calls-ring-extra.h
+@@ -39,6 +39,7 @@ CallsRingPlan   calls_ring_extra_start (CallsRingExtra *self,
+                                         const char     *sound,
+                                         gboolean        silent_line,
+                                         gboolean        vibrate,
++                                        gboolean        in_silence,
+                                         char          **file);
+ void            calls_ring_extra_stop  (CallsRingExtra *self);
+ 
+diff --git a/src/calls-ringer.c b/src/calls-ringer.c
+index 5e34353..3584cc5 100644
+--- a/src/calls-ringer.c
++++ b/src/calls-ringer.c
+@@ -27,6 +27,7 @@
+ 
+ #include "calls-line-ring.h"
+ #include "calls-manager.h"
++#include "calls-ring-exception.h"
+ #include "calls-ring-extra.h"
+ #include "calls-ringer.h"
+ #include "calls-ui-call-data.h"
+@@ -59,9 +60,14 @@ struct _CallsRinger {
+   CallsRingExtra *extra;
+   GSettings     *line_ring;
+   GSettings     *preferences;
++  GSettings     *settings;
+   CallsRingerLineKeyFunc key_func;
+   gpointer       key_data;
+ 
++  GListModel    *history;
++  gboolean       in_silence;  /* this ring breaks "Do not disturb" */
++  gboolean       again;       /* it starts anew, because now it may */
++
+   GCancellable  *cancel;
+ 
+   CallsRingState state;
+@@ -78,6 +84,7 @@ G_DEFINE_TYPE (CallsRinger, calls_ringer, G_TYPE_OBJECT)
+ 
+ static void target_state_step (CallsRinger *self);
+ static LfbEvent *get_event_for_state (CallsRinger *self, CallsRingState state);
++static void ring_again (CallsRinger *self);
+ 
+ 
+ static const char *
+@@ -113,6 +120,9 @@ set_ring_state (CallsRinger   *self,
+ 
+   if (!self->freeze_state_notify)
+     g_object_notify_by_pspec (G_OBJECT (self), props[PROP_RING_STATE]);
++
++  if (self->again && self->state == self->target_state)
++    ring_again (self);
+ }
+ 
+ 
+@@ -284,6 +294,25 @@ phone_profile (void)
+ }
+ 
+ 
++/* Whether a call is one of those which the user wants to hear also with "Do not
++ * disturb". Otherwise, and without that mode, nothing changes. */
++static gboolean
++rings_in_silence (CallsRinger     *self,
++                  CallsUiCallData *call,
++                  char           **profile)
++{
++  g_autofree char *before = call && self->settings ? calls_ring_exception_dup_profile () : NULL;
++
++  if (!before || !calls_ring_exception_applies (self->settings, call, self->history))
++    return FALSE;
++  if (profile) {
++    g_free (*profile);
++    *profile = g_steal_pointer (&before);
++  }
++  return TRUE;
++}
++
++
+ static void
+ apply_line_ring (CallsRinger *self)
+ {
+@@ -297,11 +326,18 @@ apply_line_ring (CallsRinger *self)
+   if (call)
+     key = self->key_func ? self->key_func (call, self->key_data) : default_line_key (self, call);
+ 
++  self->in_silence = rings_in_silence (self, call, &profile);
+   calls_line_ring_resolve (self->line_ring, key, &ring);
+   lfb_event_set_sound_file (self->ringing_event, ring.file);
+-  lfb_event_set_feedback_profile (self->ringing_event, calls_line_ring_profile (&ring));
++  /* A profile which was only for vibration is not louder now. */
++  lfb_event_set_feedback_profile (self->ringing_event,
++                                  calls_line_ring_profile (&ring) ?:
++                                  self->in_silence ? profile : NULL);
++  lfb_event_set_important (self->ringing_event, self->in_silence);
++  lfb_event_set_important (self->sound_event, self->in_silence);
+   switch (calls_ring_extra_start (self->extra, profile, ring.file,
+-                                  ring.kind == CALLS_LINE_RING_NONE, ring.vibrate, &file)) {
++                                  ring.kind == CALLS_LINE_RING_NONE, ring.vibrate,
++                                  self->in_silence, &file)) {
+   case CALLS_RING_PLAN_SOUND:
+     lfb_event_set_sound_file (self->sound_event, file);
+     self->current_event = self->sound_event;
+@@ -395,8 +431,14 @@ target_state_step (CallsRinger *self)
+   self->cancel = g_cancellable_new ();
+ 
+   if (self->state == CALLS_RING_STATE_INACTIVE) {
++    self->again = FALSE;
+     if (self->target_state == CALLS_RING_STATE_RINGING)
+       apply_line_ring (self);
++    else if (self->target_state == CALLS_RING_STATE_RINGING_SOFT) {
++      /* The same light and vibration as without "Do not disturb" */
++      self->in_silence = rings_in_silence (self, ringing_call (self), NULL);
++      lfb_event_set_important (self->ringing_soft_event, self->in_silence);
++    }
+     event = get_event_for_state (self, self->target_state);
+     if (!event) {
+       set_ring_state (self, self->target_state);
+@@ -525,6 +567,32 @@ update_ring (CallsRinger *self)
+ }
+ 
+ 
++/* The ring of now ends first, if it is there. */
++static void
++ring_again (CallsRinger *self)
++{
++  self->again = self->state != self->target_state || self->state != CALLS_RING_STATE_INACTIVE;
++  if (self->state != self->target_state)
++    return;
++  if (self->state == CALLS_RING_STATE_INACTIVE)
++    update_ring (self);
++  else
++    set_target_state (self, CALLS_RING_STATE_INACTIVE);
++}
++
++
++/* The name of the caller and the history can come after the first ring. A ring
++ * which nobody could hear becomes one which is heard, never the other way. */
++static void
++on_caller_known (CallsRinger *self)
++{
++  if (self->again || self->in_silence || self->state == CALLS_RING_STATE_ERROR ||
++      !rings_in_silence (self, ringing_call (self), NULL))
++    return;
++  ring_again (self);
++}
++
++
+ static void
+ call_added_cb (CallsRinger     *self,
+                CallsUiCallData *call)
+@@ -538,6 +606,8 @@ call_added_cb (CallsRinger     *self,
+                     "swapped-signal::notify::state", G_CALLBACK (update_ring), self,
+                     "swapped-signal::notify::silenced", G_CALLBACK (update_ring), self,
+                     "swapped-signal::notify::ui-active", G_CALLBACK (update_ring), self,
++                    "swapped-signal::notify::display-name", G_CALLBACK (on_caller_known), self,
++                    "swapped-signal::notify::id", G_CALLBACK (on_caller_known), self,
+                     NULL);
+ 
+   update_ring (self);
+@@ -564,6 +634,7 @@ calls_ringer_init (CallsRinger *self)
+   self->line_ring = calls_line_ring_settings ();
+   if (self->line_ring)
+     self->preferences = g_settings_new ("org.gnome.Calls");
++  self->settings = g_settings_new ("org.gnome.Calls");
+   self->extra = calls_ring_extra_new ();
+   g_signal_connect_swapped (self->extra, "sound-failed", G_CALLBACK (on_sound_failed), self);
+   if (lfb_init (APP_ID, &err)) {
+@@ -677,6 +748,10 @@ finalize (GObject *object)
+   g_clear_object (&self->ringing_event);
+   g_clear_object (&self->ringing_soft_event);
+   g_clear_object (&self->sound_event);
++  if (self->history)
++    g_signal_handlers_disconnect_by_data (self->history, self);
++  g_clear_object (&self->history);
++  g_clear_object (&self->settings);
+   g_clear_object (&self->line_ring);
+   g_clear_object (&self->preferences);
+ 
+@@ -714,6 +789,27 @@ calls_ringer_new (void)
+ }
+ 
+ 
++/**
++ * calls_ringer_set_history:
++ * @self: the ringer
++ * @history: the records of the calls, the newest first
++ *
++ * Needed to know who calls again. It can still be empty and fill later.
++ */
++void
++calls_ringer_set_history (CallsRinger *self,
++                          GListModel  *history)
++{
++  g_return_if_fail (CALLS_IS_RINGER (self));
++
++  if (self->history)
++    g_signal_handlers_disconnect_by_data (self->history, self);
++  g_set_object (&self->history, history);
++  if (history)
++    g_signal_connect_swapped (history, "items-changed", G_CALLBACK (on_caller_known), self);
++}
++
++
+ /**
+  * calls_ringer_get_state
+  * @self: A #CallsRinger
+diff --git a/src/calls-ringer.h b/src/calls-ringer.h
+index 74d042c..aa29e3f 100644
+--- a/src/calls-ringer.h
++++ b/src/calls-ringer.h
+@@ -45,6 +45,8 @@ G_DECLARE_FINAL_TYPE (CallsRinger, calls_ringer, CALLS, RINGER, GObject)
+ 
+ 
+ CallsRinger   *calls_ringer_new               (void);
++void           calls_ringer_set_history       (CallsRinger            *self,
++                                               GListModel             *history);
+ CallsRingState calls_ringer_get_state         (CallsRinger *self);
+ 
+ typedef char *(*CallsRingerLineKeyFunc) (CallsUiCallData *call, gpointer data);
+diff --git a/src/calls-ui-call-data.c b/src/calls-ui-call-data.c
+index 4def385..7d84900 100644
+--- a/src/calls-ui-call-data.c
++++ b/src/calls-ui-call-data.c
+@@ -1351,6 +1351,21 @@ calls_ui_call_data_silence_ring (CallsUiCallData *self)
+     g_object_notify_by_pspec (G_OBJECT (self), props[PROP_SILENCED]);
+ }
+ 
++/**
++ * calls_ui_call_data_get_favourite:
++ * @self: a #CallsUiCallData
++ *
++ * Returns: whether the caller is known now and has a star in the contacts
++ */
++gboolean
++calls_ui_call_data_get_favourite (CallsUiCallData *self)
++{
++  g_return_val_if_fail (CALLS_IS_UI_CALL_DATA (self), FALSE);
++
++  return calls_best_match_is_favourite (self->best_match);
++}
++
++
+ /**
+  * calls_ui_call_data_get_silenced:
+  * @self: a #CallsUiCallData
+diff --git a/src/calls-ui-call-data.h b/src/calls-ui-call-data.h
+index 2979e4e..92b274b 100644
+--- a/src/calls-ui-call-data.h
++++ b/src/calls-ui-call-data.h
+@@ -48,6 +48,7 @@ gboolean      calls_ui_call_data_can_release       (CallsUiCallData *self);
+ gboolean      calls_ui_call_data_can_answer        (CallsUiCallData *self);
+ void          calls_ui_call_data_silence_ring      (CallsUiCallData *self);
+ gboolean      calls_ui_call_data_get_silenced      (CallsUiCallData *self);
++gboolean      calls_ui_call_data_get_favourite     (CallsUiCallData *self);
+ guint         calls_ui_call_data_get_accent        (CallsUiCallData *self);
+ gboolean      calls_ui_call_data_get_ui_active     (CallsUiCallData *self);
+ CallsCallType calls_ui_call_data_get_call_type     (CallsUiCallData *self);
+diff --git a/src/meson.build b/src/meson.build
+index dca7f29..22e9a24 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -131,6 +131,7 @@ calls_sources = files(
+   'calls-record-store.c',
+   'calls-line-ring.c',
+   'calls-key-feedback.c',
++  'calls-ring-exception.c',
+   'calls-ring-extra.c',
+   'calls-ring-rule.c',
+   'calls-ringer.c',
+diff --git a/tests/data/shell-schema/mobi.phosh.shell.gschema.xml b/tests/data/shell-schema/mobi.phosh.shell.gschema.xml
+index fa13927..a0afca0 100644
+--- a/tests/data/shell-schema/mobi.phosh.shell.gschema.xml
++++ b/tests/data/shell-schema/mobi.phosh.shell.gschema.xml
+@@ -18,5 +18,9 @@
+       <default>false</default>
+       <summary>End a call with the power key</summary>
+     </key>
++    <key name="do-not-disturb-restore" type="s">
++      <default>''</default>
++      <summary>The profile from before "Do not disturb"</summary>
++    </key>
+   </schema>
+ </schemalist>
+diff --git a/tests/fake-feedbackd.h b/tests/fake-feedbackd.h
+index 0a6c0e9..66dfa00 100644
+--- a/tests/fake-feedbackd.h
++++ b/tests/fake-feedbackd.h
+@@ -13,6 +13,7 @@ typedef struct {
+   GDBusConnection *bus;
+   GDBusConnection *haptic_bus;
+   const char      *profile;
++  gboolean         dark;      /* nothing to show in silence: over at once */
+   GString         *log;
+   guint32          last;
+   GHashTable      *running;
+@@ -79,6 +80,7 @@ fake_method (GDBusConnection *bus, const char *sender, const char *path, const c
+     g_autoptr (GVariant) hints = NULL;
+     const char *event, *sound = NULL, *profile = NULL;
+     g_autofree char *name = NULL;
++    gboolean important = FALSE;
+     int timeout;
+ 
+     g_variant_get (parameters, "(&s&s@a{sv}i)", NULL, &event, &hints, &timeout);
+@@ -87,11 +89,14 @@ fake_method (GDBusConnection *bus, const char *sender, const char *path, const c
+     name = sound ? g_path_get_basename (sound) : g_strdup ("-");
+     if (sound)
+       g_assert_true (g_file_test (sound, G_FILE_TEST_IS_REGULAR));
+-    g_string_append_printf (self->log, "%s:%s%s%s ", event, name, profile ? "@" : "",
+-                            profile ? profile : "");
++    g_variant_lookup (hints, "important", "b", &important);
++    g_string_append_printf (self->log, "%s:%s%s%s%s ", event, name, profile ? "@" : "",
++                            profile ? profile : "", important ? "!" : "");
+     g_hash_table_add (self->running, GUINT_TO_POINTER (++self->last));
+     g_dbus_method_invocation_return_value (invocation, g_variant_new ("(u)", self->last));
+-    if (timeout != 0) {
++    if (self->dark && !important) {
++      fake_ended (self, self->last, (guint) -1);
++    } else if (timeout != 0) {
+       g_autoptr (GSource) source = NULL;
+       FakeSound *over = g_new (FakeSound, 1);
+ 
+diff --git a/tests/meson.build b/tests/meson.build
+index 2b48894..e088744 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -394,6 +394,28 @@ shell_schema = custom_target(
+     meson.current_source_dir() / 'data' / 'shell-schema',
+   ],
+ )
++ring_exception = executable(
++  'ring-exception',
++  ['test-ring-exception.c', 'mock-call.c'],
++  c_args: ['-DFOR_TESTING'],
++  link_args: test_link_args,
++  pie: true,
++  link_with: [calls_vala, libcalls, folks_stand_in],
++  dependencies: calls_deps,
++  include_directories: [calls_includes],
++)
++test(
++  'ring-exception',
++  ring_exception,
++  env: test_env + [
++    'GSETTINGS_SCHEMA_DIR=@0@/data:@1@'.format(
++      meson.project_build_root(),
++      meson.current_build_dir(),
++    ),
++  ],
++  depends: [compiled, shell_schema],
++  timeout: 300,
++)
+ test(
+   'e2e-call-keys',
+   find_program('dbus-run-session'),
+diff --git a/tests/mock/lfb/lfb-event.c b/tests/mock/lfb/lfb-event.c
+index 24147ea..ef5e6a6 100644
+--- a/tests/mock/lfb/lfb-event.c
++++ b/tests/mock/lfb/lfb-event.c
+@@ -393,3 +393,10 @@ lfb_event_get_sound_file (LfbEvent *self)
+ 
+   return self->sound_file;
+ }
++
++/* The mock tells nobody. */
++void
++lfb_event_set_important (LfbEvent *self, gboolean important)
++{
++  g_return_if_fail (LFB_IS_EVENT (self));
++}
+diff --git a/tests/mock/lfb/lfb-event.h b/tests/mock/lfb/lfb-event.h
+index 61f4dcb..e01a60d 100644
+--- a/tests/mock/lfb/lfb-event.h
++++ b/tests/mock/lfb/lfb-event.h
+@@ -55,6 +55,7 @@ gboolean    lfb_event_end_feedback_finish (LfbEvent            *self,
+ void        lfb_event_set_timeout (LfbEvent *self, gint timeout);
+ gint        lfb_event_get_timeout (LfbEvent *self);
+ void        lfb_event_set_feedback_profile (LfbEvent *self, const char *profile);
++void        lfb_event_set_important (LfbEvent *self, gboolean important);
+ char       *lfb_event_get_feedback_profile (LfbEvent *self);
+ void        lfb_event_set_sound_file (LfbEvent *self, const char *sound_file);
+ const char *lfb_event_get_sound_file (LfbEvent *self);
+diff --git a/tests/test-ring-exception.c b/tests/test-ring-exception.c
+new file mode 100644
+index 0000000..e06a010
+--- /dev/null
++++ b/tests/test-ring-exception.c
+@@ -0,0 +1,498 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * "Do not disturb" is on, and a call comes in: from the address book, the
++ * history and the settings to what feedbackd is asked for. An event with "!"
++ * is important, and only such a one is heard while the phone is silent. */
++
++#include "calls-call-record.h"
++#include "calls-line-ring.h"
++#include "calls-manager.h"
++#include "calls-record-store.h"
++#include "calls-ringer.h"
++#include "calls-ui-call-data.h"
++#include "fake-feedbackd.h"
++#include "folks-stand-in.h"
++#include "mock-call.h"
++
++#include <gtk/gtk.h>
++#include <libebook-contacts/libebook-contacts.h>
++#define LIBFEEDBACK_USE_UNSTABLE_API
++#include <libfeedback.h>
++
++#define WAIT 200
++#define NOT_HEARD "phone-incoming-call:- "
++#define HEARD "phone-incoming-call:-@full! "
++#define OVER "end "
++
++static FakeFeedbackd fbd;
++static StandInBackend *backend;
++
++typedef struct {
++  GSettings       *settings;
++  GSettings       *notifications;
++  GSettings       *shell;
++  GListStore      *history;
++  CallsRinger     *ringer;
++  CallsCall       *call;
++  CallsUiCallData *ui;
++} Fixture;
++
++
++static void
++phone (Fixture *f, gboolean do_not_disturb, const char *restore, const char *profile)
++{
++  g_settings_set_boolean (f->notifications, "show-banners", !do_not_disturb);
++  g_settings_set_string (f->shell, "do-not-disturb-restore", restore);
++  fbd.dark = g_str_equal (profile, "silent");
++  fake_set_profile (&fbd, profile);
++  fake_expect (&fbd, 50, "");
++}
++
++
++static void
++setup (Fixture *f, gconstpointer unused)
++{
++  f->settings = g_settings_new ("org.gnome.Calls");
++  f->notifications = g_settings_new ("org.gnome.desktop.notifications");
++  f->shell = g_settings_new ("mobi.phosh.shell");
++  g_settings_set_string (f->settings, "country-code", "DE");
++  f->history = g_list_store_new (CALLS_TYPE_CALL_RECORD);
++  f->ringer = calls_ringer_new ();
++  calls_ringer_set_history (f->ringer, G_LIST_MODEL (f->history));
++  phone (f, TRUE, "full", "silent");
++}
++
++
++static CallsUiCallData *
++incoming (const char *number, const char *line, CallsCall **call)
++{
++  CallsUiCallData *ui;
++
++  *call = g_object_new (CALLS_TYPE_MOCK_CALL, "inbound", TRUE, "id", number,
++                        "call-type", CALLS_CALL_TYPE_CELLULAR, NULL);
++  ui = calls_ui_call_data_new (*call, line);
++  g_signal_emit_by_name (calls_manager_get_default (), "ui-call-added", ui, NULL);
++  return ui;
++}
++
++
++static void
++ring (Fixture *f, const char *number)
++{
++  f->ui = incoming (number, "one", &f->call);
++}
++
++
++static void
++hang_up (Fixture *f)
++{
++  calls_call_set_state (f->call, CALLS_CALL_STATE_DISCONNECTED);
++  g_signal_emit_by_name (calls_manager_get_default (), "ui-call-removed", f->ui, NULL);
++  g_clear_object (&f->ui);
++  g_clear_object (&f->call);
++}
++
++
++/* One call from the ring to its end. */
++static void
++expect_ring (Fixture *f, const char *number, gboolean heard)
++{
++  ring (f, number);
++  fake_expect (&fbd, WAIT, heard ? HEARD : NOT_HEARD);
++  hang_up (f);
++  fake_expect (&fbd, WAIT, heard ? OVER : "");
++}
++
++
++/* What feedbackd got so far, and a fresh start. */
++static char *
++take_log (void)
++{
++  char *log;
++
++  g_mutex_lock (&fbd.lock);
++  log = g_strdup (fbd.log->str);
++  g_string_truncate (fbd.log, 0);
++  g_mutex_unlock (&fbd.lock);
++  return log;
++}
++
++
++static void
++teardown (Fixture *f, gconstpointer unused)
++{
++  const char *keys[] = { "dnd-favourites", "dnd-repeated-calls", "country-code", "ring-vibration", "ring-rising" };
++
++  g_assert_finalize_object (f->ringer);
++  for (guint i = 0; i < G_N_ELEMENTS (keys); i++)
++    g_settings_reset (f->settings, keys[i]);
++  g_settings_reset (f->notifications, "show-banners");
++  g_settings_reset (f->shell, "do-not-disturb-restore");
++  g_object_unref (f->history);
++  g_object_unref (f->shell);
++  g_object_unref (f->notifications);
++  g_object_unref (f->settings);
++  fbd.dark = FALSE;
++}
++
++
++static void
++remember (Fixture *f, const char *number, const char *line, double minutes, gboolean inbound, gboolean blocked)
++{
++  g_autoptr (GDateTime) now = g_date_time_new_now_utc ();
++  g_autoptr (GDateTime) start = g_date_time_add_seconds (now, -60 * minutes);
++  g_autoptr (CallsCallRecord) record =
++    g_object_new (CALLS_TYPE_CALL_RECORD, "target", number, "inbound", inbound, "protocol", "tel",
++                  "line-id", line, "blocked", blocked, "start", start, "end", start, NULL);
++
++  g_list_store_insert (f->history, 0, record);
++}
++
++
++static void
++test_off (Fixture *f, gconstpointer unused)
++{
++  /* Nobody has turned anything on. */
++  g_assert_false (g_settings_get_boolean (f->settings, "dnd-favourites"));
++  g_assert_false (g_settings_get_boolean (f->settings, "dnd-repeated-calls"));
++  remember (f, "+4915550000001", "one", 1, TRUE, FALSE);
++  expect_ring (f, "+4915550000001", FALSE);
++}
++
++
++static void
++test_again (Fixture *f, gconstpointer unused)
++{
++  static const struct {
++    const char *before, *now;
++    double      minutes;
++    gboolean    heard;
++  } calls[] = {
++    { "+4915550000002", "+4915550000002", 14, TRUE },
++    { "+4915550000002", "+4915550000002", 16, FALSE },
++    { "+4915550000002", "015550000002", 14, TRUE },
++    { "015550000002", "+4915550000002", 14, TRUE },
++    { "004915550000002", "+4915550000002", 14, TRUE },
++    { "01555 / 000 00 02", "+4915550000002", 0.1, TRUE },
++    { "+4915550000002", "+4915550000003", 1, FALSE },
++    /* The same digits in another country are somebody else. */
++    { "+4315550000002", "015550000002", 1, FALSE },
++    { "", "", 1, FALSE },
++    { "", "+4915550000002", 1, FALSE },
++    { "+4915550000002", "", 1, FALSE },
++    { "anonymous", "anonymous", 1, FALSE },
++  };
++
++  if (!e_phone_number_is_supported ()) {
++    g_test_skip ("libebook without telephone numbers");
++    return;
++  }
++  g_settings_set_boolean (f->settings, "dnd-repeated-calls", TRUE);
++  for (guint i = 0; i < G_N_ELEMENTS (calls); i++) {
++    g_test_message ("call %u", i);
++    g_list_store_remove_all (f->history);
++    /* The first call can have come over the other SIM card. */
++    remember (f, calls[i].before, i % 2 ? "one" : "two", calls[i].minutes, TRUE, FALSE);
++    expect_ring (f, calls[i].now, calls[i].heard);
++  }
++
++  /* What the user dialed or what was blocked is no call for attention. */
++  g_list_store_remove_all (f->history);
++  remember (f, "+4915550000002", "one", 1, FALSE, FALSE);
++  remember (f, "+4915550000002", "one", 2, TRUE, TRUE);
++  expect_ring (f, "+4915550000002", FALSE);
++  /* Behind newer calls of others. */
++  remember (f, "+4915550000002", "one", 10, TRUE, FALSE);
++  remember (f, "+4915550000009", "two", 3, TRUE, FALSE);
++  expect_ring (f, "+4915550000002", TRUE);
++}
++
++
++static void
++test_star (Fixture *f, gconstpointer unused)
++{
++  StandInStore *book = stand_in_backend_get_book (backend);
++  g_autoptr (StandInPersona) anna = NULL;
++  g_autofree char *log = NULL;
++
++  stand_in_store_put (book, "anna", "Anna", "+4915550000004");
++  stand_in_store_put (book, "bob", "Bob", "+4915550000005");
++  anna = g_object_ref (stand_in_store_find (book, "anna"));
++  g_settings_set_boolean (f->settings, "dnd-favourites", TRUE);
++  fake_wait (500);
++
++  expect_ring (f, "+4915550000004", FALSE);
++  g_object_set (anna, "is-favourite", TRUE, NULL);
++  fake_wait (200);
++  ring (f, "+4915550000004");
++  /* The name can follow the first ring, and then it rings once more. */
++  fake_wait (600);
++  log = take_log ();
++  g_assert_true (g_str_has_suffix (log, HEARD));
++  hang_up (f);
++  fake_expect (&fbd, WAIT, OVER);
++  expect_ring (f, "+4915550000005", FALSE);
++  expect_ring (f, "", FALSE);
++
++  g_settings_set_boolean (f->settings, "dnd-favourites", FALSE);
++  expect_ring (f, "+4915550000004", FALSE);
++}
++
++
++/* The rules for calls and the keys come first. */
++static void
++test_silenced (Fixture *f, gconstpointer unused)
++{
++  g_settings_set_boolean (f->settings, "dnd-repeated-calls", TRUE);
++  remember (f, "+4915550000001", "one", 1, TRUE, FALSE);
++
++  f->call = g_object_new (CALLS_TYPE_MOCK_CALL, "inbound", TRUE, "id", "+4915550000001",
++                          "call-type", CALLS_CALL_TYPE_CELLULAR, NULL);
++  f->ui = calls_ui_call_data_new (f->call, "one");
++  calls_ui_call_data_silence_ring (f->ui);
++  g_signal_emit_by_name (calls_manager_get_default (), "ui-call-added", f->ui, NULL);
++  fake_expect (&fbd, WAIT, "");
++  hang_up (f);
++  fake_expect (&fbd, WAIT, "");
++
++  /* A key stops the ring for good, also when the history changes. */
++  ring (f, "+4915550000001");
++  fake_expect (&fbd, WAIT, HEARD);
++  calls_ui_call_data_silence_ring (f->ui);
++  fake_expect (&fbd, WAIT, OVER);
++  remember (f, "+4915550000001", "one", 0.5, TRUE, FALSE);
++  fake_expect (&fbd, WAIT, "");
++  hang_up (f);
++  fake_expect (&fbd, WAIT, "");
++}
++
++
++static void
++test_profiles (Fixture *f, gconstpointer unused)
++{
++  static const char *own[] = { "silent", "-", "" };
++
++  g_settings_set_boolean (f->settings, "dnd-repeated-calls", TRUE);
++  remember (f, "+4915550000001", "one", 1, TRUE, FALSE);
++
++  /* The user has silenced the phone apart from "Do not disturb". */
++  for (guint i = 0; i < G_N_ELEMENTS (own); i++) {
++    phone (f, TRUE, own[i], "silent");
++    expect_ring (f, "+4915550000001", FALSE);
++  }
++  phone (f, FALSE, "", "silent");
++  expect_ring (f, "+4915550000001", FALSE);
++
++  /* The mode is over, only the shell has not cleared up yet. */
++  phone (f, FALSE, "full", "full");
++  ring (f, "+4915550000001");
++  fake_expect (&fbd, WAIT, NOT_HEARD);
++  hang_up (f);
++  fake_expect (&fbd, WAIT, OVER);
++
++  /* It vibrated only, and it does again. */
++  phone (f, TRUE, "quiet", "silent");
++  ring (f, "+4915550000001");
++  fake_expect (&fbd, WAIT, "phone-incoming-call:-@quiet! ");
++  hang_up (f);
++  fake_expect (&fbd, WAIT, OVER);
++
++  /* Without "Do not disturb" a second call is a call like any other. */
++  phone (f, FALSE, "", "full");
++  ring (f, "+4915550000001");
++  fake_expect (&fbd, WAIT, NOT_HEARD);
++  hang_up (f);
++  fake_expect (&fbd, WAIT, OVER);
++}
++
++
++static char *
++line_key (CallsUiCallData *call, gpointer unused)
++{
++  return g_strconcat ("card-", calls_ui_call_data_get_origin_id (call), NULL);
++}
++
++
++/* The sound and the vibration of the SIM card of the call. */
++static void
++test_line_sound (Fixture *f, gconstpointer unused)
++{
++  static const char *lines[] = { "one", "two", "three" };
++  static const char *wanted[] = {
++    "phone-incoming-call:ring.wav@full! ", "phone-incoming-call:-@quiet! ", "phone-incoming-call:-@silent! ",
++  };
++  g_autoptr (GSettings) rings = calls_line_ring_settings ();
++  g_autofree char *file = g_build_filename (g_get_tmp_dir (), "ring.wav", NULL);
++  GVariantBuilder b;
++
++  g_assert_true (g_file_set_contents (file, "RIFF", -1, NULL));
++  g_variant_builder_init (&b, G_VARIANT_TYPE ("a{s(sb)}"));
++  g_variant_builder_add (&b, "{s(sb)}", "card-one", file, TRUE);
++  g_variant_builder_add (&b, "{s(sb)}", "card-two", CALLS_LINE_RING_NO_SOUND, TRUE);
++  g_variant_builder_add (&b, "{s(sb)}", "card-three", CALLS_LINE_RING_NO_SOUND, FALSE);
++  g_settings_set_value (rings, CALLS_LINE_RING_KEY, g_variant_builder_end (&b));
++  calls_ringer_set_line_key_func (f->ringer, line_key, NULL);
++  g_settings_set_boolean (f->settings, "dnd-repeated-calls", TRUE);
++  remember (f, "+4915550000001", "two", 1, TRUE, FALSE);
++
++  for (guint i = 0; i < G_N_ELEMENTS (lines); i++) {
++    f->ui = incoming ("+4915550000001", lines[i], &f->call);
++    fake_expect (&fbd, WAIT, wanted[i]);
++    hang_up (f);
++    fake_expect (&fbd, WAIT, OVER);
++  }
++
++  /* feedbackd takes no pattern in silence: the standard vibration comes with
++   * the sound, at once. No vibration at all stays none. */
++  g_settings_set_string (f->settings, "ring-vibration", "long");
++  g_settings_set_boolean (f->settings, "ring-rising", TRUE);
++  f->ui = incoming ("+4915550000001", "one", &f->call);
++  fake_expect (&fbd, WAIT, wanted[0]);
++  hang_up (f);
++  fake_expect (&fbd, WAIT, OVER);
++  g_settings_set_string (f->settings, "ring-vibration", "none");
++  f->ui = incoming ("+4915550000001", "one", &f->call);
++  fake_expect (&fbd, WAIT, "x-gnome-calls-ring:ring.wav! ");
++  hang_up (f);
++  fake_expect (&fbd, WAIT, OVER);
++  g_settings_reset (rings, CALLS_LINE_RING_KEY);
++}
++
++
++/* The history is read from the disk while the phone rings already. */
++static void
++test_late (Fixture *f, gconstpointer dark)
++{
++  g_settings_set_boolean (f->settings, "dnd-repeated-calls", TRUE);
++  /* Some phones show a light in silence, others have nothing. */
++  fbd.dark = GPOINTER_TO_INT (dark);
++  ring (f, "+4915550000001");
++  fake_expect (&fbd, WAIT, NOT_HEARD);
++  remember (f, "+4915550000002", "one", 5, TRUE, FALSE);
++  fake_expect (&fbd, WAIT, "");
++  remember (f, "+4915550000001", "one", 4, TRUE, FALSE);
++  fake_expect (&fbd, WAIT, fbd.dark ? HEARD : OVER HEARD);
++  /* It rings, and nothing starts it anew. */
++  remember (f, "+4915550000001", "one", 3, TRUE, FALSE);
++  fake_expect (&fbd, WAIT, "");
++  calls_call_answer (f->call);
++  fake_expect (&fbd, WAIT, OVER);
++  hang_up (f);
++  fake_expect (&fbd, WAIT, "");
++
++  /* The next caller has no part in it. */
++  fbd.dark = TRUE;
++  expect_ring (f, "+4915550000003", FALSE);
++}
++
++
++/* A second call during a conversation never rings loud. */
++static void
++test_conversation (Fixture *f, gconstpointer unused)
++{
++  CallsCall *talk;
++  CallsUiCallData *talk_ui;
++  g_autofree char *log = NULL;
++
++  g_settings_set_boolean (f->settings, "dnd-repeated-calls", TRUE);
++  remember (f, "+4915550000001", "one", 1, TRUE, FALSE);
++  talk_ui = incoming ("+4915550000008", "two", &talk);
++  calls_call_answer (talk);
++  fake_wait (WAIT);
++  g_free (take_log ());
++
++  /* The hint comes again and again, here every 60 ms. */
++  ring (f, "+4915550000001");
++  fake_wait (WAIT);
++  hang_up (f);
++  fake_wait (WAIT);
++  log = take_log ();
++  g_assert_true (g_str_has_prefix (log, "phone-incoming-call:-@quiet! "));
++  g_assert_null (strstr (log, "@full"));
++  g_assert_null (strstr (log, "quiet "));
++  ring (f, "+4915550000007");
++  fake_expect (&fbd, WAIT, "phone-incoming-call:-@quiet ");
++  hang_up (f);
++  fake_expect (&fbd, WAIT, "");
++
++  /* The conversation ends, and the call which waits rings aloud. */
++  ring (f, "+4915550000001");
++  fake_wait (WAIT);
++  calls_call_set_state (talk, CALLS_CALL_STATE_DISCONNECTED);
++  g_signal_emit_by_name (calls_manager_get_default (), "ui-call-removed", talk_ui, NULL);
++  g_object_unref (talk_ui);
++  g_object_unref (talk);
++  fake_wait (WAIT);
++  g_free (log);
++  log = take_log ();
++  g_assert_true (g_str_has_suffix (log, HEARD));
++  hang_up (f);
++  fake_expect (&fbd, WAIT, OVER);
++
++  /* And the phone still rings afterwards. */
++  expect_ring (f, "+4915550000001", TRUE);
++}
++
++
++/* Calls starts anew between the two calls, with the real history. */
++static void
++test_restart (Fixture *f, gconstpointer unused)
++{
++  g_autoptr (CallsRecordStore) store = calls_record_store_new ();
++
++  g_settings_set_boolean (f->settings, "dnd-repeated-calls", TRUE);
++  calls_ringer_set_history (f->ringer, G_LIST_MODEL (calls_record_store_get_list_model (store)));
++  /* The record of the call itself does not count. */
++  ring (f, "+4915550000006");
++  fake_expect (&fbd, 1000, NOT_HEARD);
++  hang_up (f);
++  while (calls_record_store_is_busy (store))
++    fake_wait (10);
++  fake_expect (&fbd, WAIT, "");
++
++  g_assert_finalize_object (f->ringer);
++  g_clear_object (&store);
++  store = calls_record_store_new ();
++  f->ringer = calls_ringer_new ();
++  calls_ringer_set_history (f->ringer, G_LIST_MODEL (calls_record_store_get_list_model (store)));
++  while (calls_record_store_is_busy (store))
++    fake_wait (10);
++  expect_ring (f, "015550000006", TRUE);
++  while (calls_record_store_is_busy (store))
++    fake_wait (10);
++  calls_ringer_set_history (f->ringer, NULL);
++}
++
++
++int
++main (int argc, char **argv)
++{
++  g_autofree char *records = g_dir_make_tmp ("ring-exception-XXXXXX", NULL);
++  int status;
++
++  g_setenv ("CALLS_RECORD_DIR", records, TRUE);
++  g_setenv ("FOLKS_BACKENDS_ALLOWED", "stand-in", TRUE);
++  g_setenv ("FOLKS_PRIMARY_STORE", "stand-in:book", TRUE);
++  gtk_test_init (&argc, &argv, NULL);
++  fake_feedbackd_up (&fbd);
++  backend = stand_in_backend_install ();
++
++#define ADD(name, data) \
++  g_test_add ("/Calls/ring-exception/" #name, Fixture, data, setup, test_ ## name, teardown)
++  ADD (off, NULL);
++  ADD (again, NULL);
++  ADD (star, NULL);
++  ADD (silenced, NULL);
++  ADD (profiles, NULL);
++  ADD (line_sound, NULL);
++  ADD (late, NULL);
++  g_test_add ("/Calls/ring-exception/late-dark", Fixture, GINT_TO_POINTER (TRUE), setup, test_late, teardown);
++  ADD (conversation, NULL);
++  ADD (restart, NULL);
++  status = g_test_run ();
++
++  if (lfb_is_initted ())
++    lfb_uninit ();
++  fake_feedbackd_down (&fbd);
++  return status;
++}
+diff --git a/tests/test-ring-extra.c b/tests/test-ring-extra.c
+index 527b4d4..9821d8b 100644
+--- a/tests/test-ring-extra.c
++++ b/tests/test-ring-extra.c
+@@ -36,12 +36,21 @@ GType fake_provider_get_type (void);
+ G_DEFINE_TYPE (FakeProvider, fake_provider, GST_TYPE_DEVICE_PROVIDER)
+ 
+ static gint heard;
++static gdouble volume;  /* of the player, when the headset last got something */
+ static GstDeviceProvider *provider;
+ 
+ 
+ static void
+ on_buffer (GstElement *sink, GstBuffer *buffer, GstPad *pad, gpointer unused)
+ {
++  g_autoptr (GstObject) player = gst_object_ref (GST_OBJECT (sink));
++  GstObject *parent;
++
++  while ((parent = gst_object_get_parent (player))) {
++    gst_object_unref (player);
++    player = parent;
++  }
++  g_object_get (player, "volume", &volume, NULL);
+   g_atomic_int_inc (&heard);
+ }
+ 
+@@ -391,6 +400,10 @@ test_headset (Fixture *f, gconstpointer unused)
+   /* The headset connects while the call rings. */
+   buds = plug ("bluez5", "headset");
+   until_ringing ();
++  /* Softer than the ring of the phone, and it comes in slowly. */
++  g_assert_cmpfloat (volume, <, 0.1);
++  fake_wait (3500);
++  g_assert_cmpfloat_with_epsilon (volume, 0.25, 0.01);
+   /* It leaves: the sound does not move anywhere else. */
+   unplug (buds);
+   fake_expect (&fbd, 200, "");
+@@ -595,7 +608,7 @@ test_damaged_file (Fixture *f, gconstpointer unused)
+   g_assert_no_error (error);
+   g_settings_set_boolean (f->settings, "ring-rising", TRUE);
+   g_signal_connect (extra, "sound-failed", G_CALLBACK (on_failed), &failed);
+-  g_assert_cmpint (calls_ring_extra_start (extra, "full", path, FALSE, TRUE, &file), ==,
++  g_assert_cmpint (calls_ring_extra_start (extra, "full", path, FALSE, TRUE, FALSE, &file), ==,
+                    CALLS_RING_PLAN_NONE);
+   g_test_expect_message ("CallsRingExtra", G_LOG_LEVEL_WARNING, "Ring sound: *");
+   fake_wait (6000);

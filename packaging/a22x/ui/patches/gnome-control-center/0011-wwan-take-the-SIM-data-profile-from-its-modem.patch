@@ -1,0 +1,359 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Dodaskot <Dodaskot@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 00:10:29 +0100
+Subject: [PATCH] wwan: take the SIM's data profile from its modem
+
+Description: Take the SIM's data profile from its modem, with or without gsm.sim-id.
+ On phones the working profile is often unbound while an unused provider
+ wizard profile is bound to the SIM. The SIM's profile is now the one
+ active on the SIM's NetworkManager device, else the most recently used
+ candidate not active on the other modem, else a SIM-bound one with
+ autoconnect, else the first SIM-bound one. Candidates are profiles bound
+ to this SIM or not bound to any SIM or modem. The choice follows the
+ active profile while nothing is being edited. Writes keep a profile's
+ binding instead of requiring one. Data on reactivates nothing that is
+ already up, so the working connection is never replaced. A change made
+ by the user wins over the still active connection until it is saved,
+ and programmatic switch updates never save settings, which made the
+ data switch bounce back on. Only the chosen profile's autoconnect and
+ only this SIM's modem are touched.
+Author: Dodaskot <Dodaskot@users.noreply.github.com>
+Forwarded: no
+Last-Update: 2026-12-19
+---
+ panels/wwan/cc-wwan-data.c           | 163 +++++++++++++++++++++++----
+ panels/wwan/cc-wwan-device-page.c    |  11 ++
+ panels/wwan/cc-wwan-slot-roaming.inc |   4 +
+ 3 files changed, 158 insertions(+), 20 deletions(-)
+
+diff --git a/panels/wwan/cc-wwan-data.c b/panels/wwan/cc-wwan-data.c
+index 9ceeb67..9bc4c01 100644
+--- a/panels/wwan/cc-wwan-data.c
++++ b/panels/wwan/cc-wwan-data.c
+@@ -373,15 +373,84 @@ cc_wwan_data_dup_bound_profiles (CcWwanData *self)
+     return profiles;
+ }
+ 
+-/* The profile that carries this SIM's data: the one active on the modem,
+- * else the most recently used one, else one that connects automatically,
+- * else the first. Several profiles may be bound to one SIM, for example a
+- * working one and an unused provider wizard profile. */
++/* Whether NetworkManager has @profile active on another device. */
++static gboolean
++active_elsewhere (CcWwanData *self, NMRemoteConnection *profile)
++{
++    const GPtrArray *actives = self->nm_client ? nm_client_get_active_connections (self->nm_client) : NULL;
++
++    for (guint i = 0; actives && i < actives->len; i++) {
++        NMActiveConnection *active = actives->pdata[i];
++        const GPtrArray *devices = nm_active_connection_get_devices (active);
++
++        if (nm_active_connection_get_connection (active) == profile &&
++            !(devices && g_ptr_array_find ((GPtrArray *) devices, self->nm_device, NULL)))
++            return TRUE;
++    }
++    return FALSE;
++}
++
+ static NMRemoteConnection *
+-choose_profile (CcWwanData *self, GPtrArray *profiles)
++active_profile (CcWwanData *self)
+ {
+     NMActiveConnection *active = self->nm_device ? nm_device_get_active_connection (self->nm_device) : NULL;
+-    NMRemoteConnection *current = active ? nm_active_connection_get_connection (active) : NULL;
++
++    return active ? nm_active_connection_get_connection (active) : NULL;
++}
++
++/* Saved GSM profiles this modem can use for this SIM: those bound to the
++ * SIM and those without a SIM binding. A profile bound to another SIM or
++ * modem is never a candidate. */
++static GPtrArray *
++dup_candidate_profiles (CcWwanData *self)
++{
++    GPtrArray *profiles = g_ptr_array_new_with_free_func (g_object_unref);
++    const GPtrArray *available;
++    const char *device_id;
++
++    if (!self->nm_device || !self->sim_id || !*self->sim_id)
++        return profiles;
++    device_id = mm_modem_get_device_identifier (self->modem);
++    available = nm_device_get_available_connections (self->nm_device);
++    for (guint i = 0; available && i < available->len; i++) {
++        NMRemoteConnection *profile = available->pdata[i];
++        NMSettingGsm *gsm;
++        const char *sim, *binding;
++
++        if (!NM_IS_REMOTE_CONNECTION (profile) || !nm_remote_connection_get_visible (profile) ||
++            nm_remote_connection_get_unsaved (profile) || !nm_remote_connection_get_version_id (profile))
++            continue;
++        gsm = nm_connection_get_setting_gsm (NM_CONNECTION (profile));
++        if (!gsm)
++            continue;
++        sim = nm_setting_gsm_get_sim_id (gsm);
++        binding = nm_setting_gsm_get_device_id (gsm);
++        if ((sim && *sim && g_strcmp0 (sim, self->sim_id)) || (binding && *binding && g_strcmp0 (binding, device_id)))
++            continue;
++        g_ptr_array_add (profiles, g_object_ref (profile));
++    }
++    return profiles;
++}
++
++static gboolean
++bound_to_sim (CcWwanData *self, NMRemoteConnection *profile)
++{
++    NMSettingGsm *gsm = nm_connection_get_setting_gsm (NM_CONNECTION (profile));
++    const char *sim = gsm ? nm_setting_gsm_get_sim_id (gsm) : NULL;
++
++    return sim && *sim && g_strcmp0 (sim, self->sim_id) == 0;
++}
++
++/* The profile that carries this SIM's data: the one active on this SIM's
++ * modem, also without a SIM binding; else the most recently used one that
++ * is not active on the other modem; else a SIM-bound one that connects
++ * automatically; else the first SIM-bound one. gsm.sim-id is only a hint,
++ * as working profiles are often unbound and wizard profiles bound. */
++static NMRemoteConnection *
++choose_profile (CcWwanData *self)
++{
++    g_autoptr(GPtrArray) profiles = dup_candidate_profiles (self);
++    NMRemoteConnection *current = active_profile (self);
+     NMRemoteConnection *best = NULL;
+     guint64 best_time = 0;
+ 
+@@ -391,7 +460,7 @@ choose_profile (CcWwanData *self, GPtrArray *profiles)
+         NMSettingConnection *setting = nm_connection_get_setting_connection (profiles->pdata[i]);
+         guint64 used = setting ? nm_setting_connection_get_timestamp (setting) : 0;
+ 
+-        if (used > best_time) {
++        if (used > best_time && !active_elsewhere (self, profiles->pdata[i])) {
+             best_time = used;
+             best = profiles->pdata[i];
+         }
+@@ -401,10 +470,22 @@ choose_profile (CcWwanData *self, GPtrArray *profiles)
+     for (guint i = 0; i < profiles->len; i++) {
+         NMSettingConnection *setting = nm_connection_get_setting_connection (profiles->pdata[i]);
+ 
+-        if (setting && nm_setting_connection_get_autoconnect (setting))
++        if (bound_to_sim (self, profiles->pdata[i]) && setting && nm_setting_connection_get_autoconnect (setting))
++            return profiles->pdata[i];
++    }
++    for (guint i = 0; i < profiles->len; i++) {
++        if (bound_to_sim (self, profiles->pdata[i]))
+             return profiles->pdata[i];
+     }
+-    return profiles->len ? profiles->pdata[0] : NULL;
++    return NULL;
++}
++
++/* A stored profile keeps its SIM and modem binding in a write. */
++static gboolean
++same_binding (NMSettingGsm *parsed, NMSettingGsm *stored)
++{
++    return parsed && g_strcmp0 (nm_setting_gsm_get_sim_id (parsed), nm_setting_gsm_get_sim_id (stored)) == 0 &&
++           g_strcmp0 (nm_setting_gsm_get_device_id (parsed), nm_setting_gsm_get_device_id (stored)) == 0;
+ }
+ 
+ /* Return the saved profile chosen for this subscription. */
+@@ -413,7 +494,6 @@ cc_wwan_data_get_priority_profile (CcWwanData *self)
+ {
+     NMRemoteConnection *profile;
+     const GPtrArray *available;
+-    const char *device_id;
+ 
+     if (!self->default_apn || !self->default_apn->remote_connection || !self->sim ||
+         !self->nm_device || nm_device_get_state (self->nm_device) <= NM_DEVICE_STATE_UNAVAILABLE ||
+@@ -423,17 +503,14 @@ cc_wwan_data_get_priority_profile (CcWwanData *self)
+     if (!nm_remote_connection_get_visible (profile) || nm_remote_connection_get_unsaved (profile) ||
+         !nm_remote_connection_get_version_id (profile))
+         return NULL;
+-    device_id = mm_modem_get_device_identifier (self->modem);
+-    if (!matches_profile (nm_connection_get_setting_gsm (NM_CONNECTION (profile)), self->sim_id, device_id))
+-        return NULL;
+     available = nm_device_get_available_connections (self->nm_device);
+     if (!g_ptr_array_find ((GPtrArray *) available, profile, NULL))
+         return NULL;
+     {
+-        g_autoptr(GPtrArray) bound = cc_wwan_data_dup_bound_profiles (self);
++        g_autoptr(GPtrArray) candidates = dup_candidate_profiles (self);
+ 
+-        /* The chosen profile of this SIM, even when others are bound to it. */
+-        return g_ptr_array_find (bound, profile, NULL) ? profile : NULL;
++        /* The chosen profile of this SIM, bound to it or not. */
++        return g_ptr_array_find (candidates, profile, NULL) && !active_elsewhere (self, profile) ? profile : NULL;
+     }
+ }
+ 
+@@ -451,8 +528,7 @@ cc_wwan_data_build_priority (NMRemoteConnection *profile, GVariant *settings, gb
+     gboolean ip = FALSE;
+ 
+     if (!parsed || !gsm || g_strcmp0 (nm_connection_get_uuid (stored), nm_connection_get_uuid (parsed)) ||
+-        !matches_profile (nm_connection_get_setting_gsm (parsed), nm_setting_gsm_get_sim_id (gsm),
+-                          nm_setting_gsm_get_device_id (gsm)))
++        !same_binding (nm_connection_get_setting_gsm (parsed), gsm))
+         return NULL;
+     g_variant_builder_init (&out, G_VARIANT_TYPE ("a{sa{sv}}"));
+     g_variant_iter_init (&iter, settings);
+@@ -509,7 +585,7 @@ wwan_data_update_apn_list (CcWwanData *self)
+     if (self->nm_device) {
+         nm_connections = nm_device_get_available_connections (self->nm_device);
+         bound = cc_wwan_data_dup_bound_profiles (self);
+-        chosen = choose_profile (self, bound);
++        chosen = choose_profile (self);
+ 
+         for (i = 0; i < nm_connections->len; i++) {
+             g_autoptr(CcWwanDataApn) apn = NULL;
+@@ -540,7 +616,8 @@ wwan_data_update_apn_list (CcWwanData *self)
+                 connection_setting = nm_connection_get_setting_connection (connection);
+ 
+                 if (connection_setting &&
+-                    matches_profile (setting, self->sim_id, mm_modem_get_device_identifier (self->modem))) {
++                    (chosen ? apn->remote_connection == chosen
++                         : matches_profile (setting, self->sim_id, mm_modem_get_device_identifier (self->modem)))) {
+                     g_signal_connect_object (connection, "changed", G_CALLBACK (wwan_priority_changed),
+                                              self, G_CONNECT_SWAPPED);
+                     self->default_apn = apn;
+@@ -557,9 +634,44 @@ wwan_data_update_apn_list (CcWwanData *self)
+     }
+ }
+ 
++/* Follow the profile that NetworkManager actually uses on this modem. */
++static void
++wwan_data_rechoose (CcWwanData *self)
++{
++    NMRemoteConnection *chosen;
++
++    if (!self->default_apn || self->default_apn->modified || !self->apn_list)
++        return;
++    chosen = choose_profile (self);
++    if (!chosen || chosen == self->default_apn->remote_connection)
++        return;
++    for (guint i = 0; i < g_list_model_get_n_items (G_LIST_MODEL (self->apn_list)); i++) {
++        g_autoptr(CcWwanDataApn) apn = g_list_model_get_item (G_LIST_MODEL (self->apn_list), i);
++        NMConnection *connection = NM_CONNECTION (chosen);
++        NMSettingConnection *setting;
++        NMSettingGsm *gsm;
++        NMSettingIPConfig *ip;
++
++        if (apn->remote_connection != chosen)
++            continue;
++        setting = nm_connection_get_setting_connection (connection);
++        gsm = nm_connection_get_setting_gsm (connection);
++        ip = nm_connection_get_setting_ip4_config (connection);
++        g_signal_handlers_disconnect_by_func (self->default_apn->remote_connection, wwan_priority_changed, self);
++        g_signal_connect_object (connection, "changed", G_CALLBACK (wwan_priority_changed), self, G_CONNECT_SWAPPED);
++        self->default_apn = apn;
++        self->home_only = gsm ? nm_setting_gsm_get_home_only (gsm) : self->home_only;
++        self->data_enabled = setting && nm_setting_connection_get_autoconnect (setting);
++        self->priority = ip && nm_setting_ip_config_get_route_metric (ip) == CC_WWAN_ROUTE_PRIORITY_HIGH
++                             ? CC_WWAN_APN_PRIORITY_HIGH : CC_WWAN_APN_PRIORITY_LOW;
++        return;
++    }
++}
++
+ static void
+ wwan_device_state_changed_cb (CcWwanData *self)
+ {
++    wwan_data_rechoose (self);
+     wwan_data_update_apn_list (self);
+     wwan_data_update_apn_list_db (self);
+     g_object_notify_by_pspec (G_OBJECT (self), properties[PROP_ENABLED]);
+@@ -1002,6 +1114,12 @@ cc_wwan_data_settings_saved_cb (GObject *object, GAsyncResult *result, gpointer
+ 
+     self->default_apn->modified = FALSE;
+ 
++    /* Data is already up with this profile. Activating it again would
++     * drop the working connection. */
++    if (self->data_enabled && active_profile (self) == self->default_apn->remote_connection) {
++        g_task_return_boolean (task, TRUE);
++        return;
++    }
+     if (self->data_enabled) {
+         nm_client_activate_connection_async (self->nm_client, NM_CONNECTION (self->default_apn->remote_connection),
+                                              self->nm_device, NULL, cancellable, cc_wwan_data_activated_cb,
+@@ -1171,6 +1289,11 @@ cc_wwan_data_get_enabled (CcWwanData *self)
+ 
+     g_return_val_if_fail (CC_IS_WWAN_DATA (self), FALSE);
+ 
++    /* A change the user just made wins until it is saved, even while the
++     * connection it replaces is still up. */
++    if (self->default_apn && self->default_apn->modified)
++        return self->data_enabled;
++
+     state = nm_device_get_state (self->nm_device);
+ 
+     if (state == NM_DEVICE_STATE_DISCONNECTED || state == NM_DEVICE_STATE_DEACTIVATING)
+diff --git a/panels/wwan/cc-wwan-device-page.c b/panels/wwan/cc-wwan-device-page.c
+index f547be1..481bd85 100644
+--- a/panels/wwan/cc-wwan-device-page.c
++++ b/panels/wwan/cc-wwan-device-page.c
+@@ -96,6 +96,9 @@ struct _CcWwanDevicePage {
+      * emitted async and the block/unblock may not work right
+      */
+     gboolean is_self_change;
++    /* Template signal handlers are not blocked by function. Programmatic
++     * updates of the switches must never save settings. */
++    guint syncing;
+     gboolean is_retry;
+     /* Waiting for the user to move mobile data to this line */
+     gboolean asking_data_line;
+@@ -343,6 +346,8 @@ static void wwan_data_settings_apply (CcWwanDevicePage *self, AdwSwitchRow *data
+ static void
+ wwan_data_settings_changed_cb (CcWwanDevicePage *self, GParamSpec *pspec, AdwSwitchRow *data_row)
+ {
++    if (self->syncing)
++        return;
+     if (self->slot_nm && !self->wwan_data) {
+         slot_toggle (self, data_row);
+         return;
+@@ -403,7 +408,9 @@ cc_wwan_device_page_finish_data_line (CcWwanDevicePage *self, gboolean accepted)
+         return;
+     }
+     g_signal_handlers_block_by_func (self->data_enable_row, wwan_data_settings_changed_cb, self);
++    self->syncing++;
+     adw_switch_row_set_active (self->data_enable_row, self->wwan_data && cc_wwan_data_get_enabled (self->wwan_data));
++    self->syncing--;
+     g_signal_handlers_unblock_by_func (self->data_enable_row, wwan_data_settings_changed_cb, self);
+ }
+ 
+@@ -471,13 +478,17 @@ cc_wwan_device_page_update_data (CcWwanDevicePage *self)
+         return;
+ 
+     g_signal_handlers_block_by_func (self->data_roaming_row, wwan_data_settings_changed_cb, self);
++    self->syncing++;
+     g_signal_handlers_block_by_func (self->data_enable_row, wwan_data_settings_changed_cb, self);
++    self->syncing++;
+ 
+     g_object_set (self->data_roaming_row, "active", cc_wwan_data_get_roaming_enabled (self->wwan_data), NULL);
+ 
+     g_object_set (self->data_enable_row, "active", cc_wwan_data_get_enabled (self->wwan_data), NULL);
+ 
++    self->syncing--;
+     g_signal_handlers_unblock_by_func (self->data_roaming_row, wwan_data_settings_changed_cb, self);
++    self->syncing--;
+     g_signal_handlers_unblock_by_func (self->data_enable_row, wwan_data_settings_changed_cb, self);
+ }
+ 
+diff --git a/panels/wwan/cc-wwan-slot-roaming.inc b/panels/wwan/cc-wwan-slot-roaming.inc
+index 2c45c84..445d32e 100644
+--- a/panels/wwan/cc-wwan-slot-roaming.inc
++++ b/panels/wwan/cc-wwan-slot-roaming.inc
+@@ -176,14 +176,18 @@ slot_refresh (CcWwanDevicePage *self)
+     g_set_object (&self->slot_entry, entry);
+     self->slot_version = entry ? nm_remote_connection_get_version_id (entry) : 0;
+     g_signal_handlers_block_by_func (self->data_roaming_row, wwan_data_settings_changed_cb, self);
++    self->syncing++;
+     g_signal_handlers_block_by_func (self->data_enable_row, wwan_data_settings_changed_cb, self);
++    self->syncing++;
+     gtk_widget_set_sensitive (GTK_WIDGET (self->data_settings_list), TRUE);
+     gtk_widget_set_sensitive (GTK_WIDGET (self->apn_settings_row), FALSE);
+     gtk_widget_set_sensitive (GTK_WIDGET (self->data_enable_row), FALSE);
+     gtk_widget_set_sensitive (GTK_WIDGET (self->data_roaming_row), entry && !self->slot_busy);
+     adw_switch_row_set_active (self->data_enable_row, FALSE);
+     adw_switch_row_set_active (self->data_roaming_row, slot_roaming (entry));
++    self->syncing--;
+     g_signal_handlers_unblock_by_func (self->data_enable_row, wwan_data_settings_changed_cb, self);
++    self->syncing--;
+     g_signal_handlers_unblock_by_func (self->data_roaming_row, wwan_data_settings_changed_cb, self);
+ }
+ 

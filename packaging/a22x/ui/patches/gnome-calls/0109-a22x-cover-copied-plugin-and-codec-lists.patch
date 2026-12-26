@@ -1,0 +1,45 @@
+diff --git a/tests/test-settings.c b/tests/test-settings.c
+index ef338a2147215fd662af093d81fbc193b7612ce7..b005a6a51c7bf7c5cb15142804effbed81d23249 100644
+--- a/tests/test-settings.c
++++ b/tests/test-settings.c
+@@ -29,6 +29,32 @@ test_default (void)
+ }
+
+
++static void
++test_vector_lifetime (void)
++{
++  const char *plugins[] = { "dummy", "mm", NULL };
++  const char *codecs[] = { "PCMA", "PCMU", NULL };
++  const char *empty[] = { NULL };
++  g_autoptr (GSettings) stored = g_settings_new ("org.gnome.Calls");
++  g_auto (GStrv) plugin_copy = NULL;
++  g_auto (GStrv) codec_copy = NULL;
++  CallsSettings *settings = g_object_new (CALLS_TYPE_SETTINGS, NULL);
++
++  g_assert_true (g_settings_set_strv (stored, "autoload-plugins", empty));
++  g_assert_true (g_settings_set_strv (stored, "preferred-audio-codecs", empty));
++  g_assert_true (g_settings_set_strv (stored, "autoload-plugins", plugins));
++  g_assert_true (g_settings_set_strv (stored, "preferred-audio-codecs", codecs));
++  plugin_copy = calls_settings_get_autoload_plugins (settings);
++  codec_copy = calls_settings_get_preferred_audio_codecs (settings);
++  g_assert_finalize_object (settings);
++
++  g_assert_cmpstrv (plugin_copy, plugins);
++  g_assert_cmpstrv (codec_copy, codecs);
++  g_settings_reset (stored, "autoload-plugins");
++  g_settings_reset (stored, "preferred-audio-codecs");
++}
++
++
+ int
+ main (gint   argc,
+       gchar *argv[])
+@@ -36,6 +62,7 @@ main (gint   argc,
+   g_test_init (&argc, &argv, NULL);
+
+   g_test_add_func ("/Calls/Settings/default", test_default);
++  g_test_add_func ("/Calls/Settings/vector_lifetime", test_vector_lifetime);
+
+   return g_test_run ();
+ }

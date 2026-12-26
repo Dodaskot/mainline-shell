@@ -1,0 +1,623 @@
+From ba0471e2e2dd6153dcbcfc6bf39d1958fb98cfc5 Mon Sep 17 00:00:00 2001
+From: Dodaskot <86083703+Dodaskot@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 06:24:01 +0100
+Subject: [PATCH] calls: search the call history
+
+Add a search entry to the history. Name (accents and case ignored),
+address and number fragments in any formatting are matched, the whole
+history is searched, and rows look again when a contact name arrives.
+---
+ po/POTFILES.in              |  1 +
+ po/de.po                    |  7 +++
+ po/uk.po                    |  7 +++
+ src/calls-call-record-row.c | 56 +++++++++++++++++++++
+ src/calls-call-record-row.h |  4 ++
+ src/calls-history-box.c     | 35 +++++++++++++
+ src/calls-util.c            | 98 +++++++++++++++++++++++++++++++++++++
+ src/calls-util.h            |  3 ++
+ src/ui/history-box.ui       | 73 ++++++++++++++++-----------
+ tests/meson.build           | 19 +++++++
+ tests/test-history-search.c | 54 ++++++++++++++++++++
+ tests/test-util.c           | 31 ++++++++++++
+ 12 files changed, 360 insertions(+), 28 deletions(-)
+ create mode 100644 tests/test-history-search.c
+
+diff --git a/po/POTFILES.in b/po/POTFILES.in
+index adb699d..3a8ef4c 100644
+--- a/po/POTFILES.in
++++ b/po/POTFILES.in
+@@ -7,6 +7,7 @@ src/calls-account.c
+ src/calls-account-overview.c
+ src/calls-application.c
+ src/calls-best-match.c
++src/calls-history-box.c
+ src/calls-call-record-row.c
+ src/calls-call-window.c
+ src/calls-ui-call-data.c
+diff --git a/po/de.po b/po/de.po
+index 7933fdf..6b7fff7 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -783,6 +783,13 @@ msgstr "Automatisch verbinden"
+ #~ msgid "A text string describing the status for display to the user"
+ #~ msgstr "Ein Text der den Status, der für den User bestimmt ist, anzeigt"
+ 
++#: src/ui/history-box.ui
++msgid "Search calls"
++msgstr "Anrufe durchsuchen"
++
++#: src/calls-history-box.c
++msgid "No Matching Calls"
++msgstr "Keine passenden Anrufe"
+ #: src/calls-manager.c
+ msgid "Waiting to send tones"
+ msgstr "Warten auf das Senden der Töne"
+diff --git a/po/uk.po b/po/uk.po
+index 4e7a3fd..c645402 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -923,6 +923,13 @@ msgstr "Наступні виклики й далі відображатимут
+ msgid "Save"
+ msgstr "Зберегти"
+ 
++#: src/ui/history-box.ui
++msgid "Search calls"
++msgstr "Пошук у журналі"
++
++#: src/calls-history-box.c
++msgid "No Matching Calls"
++msgstr "Нічого не знайдено"
+ #: src/calls-manager.c
+ msgid "Waiting to send tones"
+ msgstr "Очікування для надсилання тонів"
+diff --git a/src/calls-call-record-row.c b/src/calls-call-record-row.c
+index 18acb3a..43be396 100644
+--- a/src/calls-call-record-row.c
++++ b/src/calls-call-record-row.c
+@@ -65,6 +65,7 @@ struct _CallsCallRecordRow {
+   guint date_change_timeout;
+ 
+   CallsBestMatch  *contact;
++  char            *filter;     /* active history search, or NULL */
+ };
+ 
+ G_DEFINE_TYPE (CallsCallRecordRow, calls_call_record_row, GTK_TYPE_LIST_BOX_ROW)
+@@ -461,6 +462,14 @@ set_property (GObject      *object,
+ }
+ 
+ 
++static void
++apply_filter (CallsCallRecordRow *self)
++{
++  gtk_widget_set_visible (GTK_WIDGET (self),
++                          !self->filter || calls_call_record_row_matches (self, self->filter));
++}
++
++
+ static void
+ constructed (GObject *object)
+ {
+@@ -515,6 +524,11 @@ constructed (GObject *object)
+   setup_time (self, inbound, answered, end);
+ 
+   setup_contact (self, protocol);
++
++  /* The contact name arrives later than the row: let an active search
++   * look at the row again. */
++  g_signal_connect_swapped (self->target, "notify::label",
++                            G_CALLBACK (apply_filter), self);
+ }
+ 
+ 
+@@ -794,6 +808,7 @@ dispose (GObject *object)
+ 
+   g_clear_object (&self->contact);
+   g_clear_object (&self->action_map);
++  g_clear_pointer (&self->filter, g_free);
+ 
+   g_clear_handle_id (&self->date_change_timeout, g_source_remove);
+   g_clear_signal_handler (&self->answered_notify_handler_id, self->record);
+@@ -988,3 +1003,44 @@ calls_call_record_row_get_record (CallsCallRecordRow *self)
+ {
+   return self->record;
+ }
++
++
++/**
++ * calls_call_record_row_matches:
++ * @self: a history row
++ * @query: the search text
++ *
++ * Whether the entry matches @query by the name shown in the row or by its
++ * number, see calls_search_matches().
++ */
++gboolean
++calls_call_record_row_matches (CallsCallRecordRow *self,
++                               const char         *query)
++{
++  g_autofree char *target = NULL;
++
++  g_return_val_if_fail (CALLS_IS_CALL_RECORD_ROW (self), FALSE);
++
++  g_object_get (self->record, "target", &target, NULL);
++  return calls_search_matches (gtk_label_get_text (self->target), target, query);
++}
++
++
++/**
++ * calls_call_record_row_set_filter:
++ * @self: a history row
++ * @query: (nullable): the search text, %NULL or empty shows the row
++ *
++ * Hides the row unless it matches @query. The row looks again when the
++ * contact name arrives.
++ */
++void
++calls_call_record_row_set_filter (CallsCallRecordRow *self,
++                                  const char         *query)
++{
++  g_return_if_fail (CALLS_IS_CALL_RECORD_ROW (self));
++
++  g_free (self->filter);
++  self->filter = STR_IS_NULL_OR_EMPTY (query) ? NULL : g_strdup (query);
++  apply_filter (self);
++}
+diff --git a/src/calls-call-record-row.h b/src/calls-call-record-row.h
+index 5d189e7..607870c 100644
+--- a/src/calls-call-record-row.h
++++ b/src/calls-call-record-row.h
+@@ -38,6 +38,10 @@ G_DECLARE_FINAL_TYPE (CallsCallRecordRow, calls_call_record_row,
+ 
+ CallsCallRecordRow *calls_call_record_row_new        (CallsCallRecord *record);
+ CallsCallRecord    *calls_call_record_row_get_record (CallsCallRecordRow *self);
++void                calls_call_record_row_set_filter (CallsCallRecordRow *self,
++                                                      const char         *query);
++gboolean            calls_call_record_row_matches    (CallsCallRecordRow *self,
++                                                      const char         *query);
+ 
+ G_END_DECLS
+ 
+diff --git a/src/calls-history-box.c b/src/calls-history-box.c
+index f2c7ebf..64863bc 100644
+--- a/src/calls-history-box.c
++++ b/src/calls-history-box.c
+@@ -41,6 +41,7 @@ struct _CallsHistoryBox {
+   AdwBin             parent_instance;
+ 
+   GtkStack          *stack;
++  GtkWidget         *search_entry;
+   GtkListBox        *history;
+   GtkScrolledWindow *scrolled_window;
+   GtkAdjustment     *scroll_adjustment;
+@@ -80,10 +81,31 @@ on_model_changed (GListModel      *model,
+   else
+     child_name = "history";
+ 
++  /* Searching an empty history is pointless; with a long one it is needed. */
++  gtk_widget_set_visible (self->search_entry, self->n_items > 0);
++
+   gtk_stack_set_visible_child_name (self->stack, child_name);
+ }
+ 
+ 
++static void
++search_changed_cb (CallsHistoryBox *self)
++{
++  const char *query = gtk_editable_get_text (GTK_EDITABLE (self->search_entry));
++
++  /* A search covers the whole history, not just the visible slice. */
++  if (*query)
++    gtk_slice_list_model_set_size (self->slice_model, self->n_items);
++  else
++    gtk_slice_list_model_set_size (self->slice_model, CALLS_HISTORY_SIZE_INITIAL);
++  for (GtkWidget *row = gtk_widget_get_first_child (GTK_WIDGET (self->history));
++       row; row = gtk_widget_get_next_sibling (row)) {
++    if (CALLS_IS_CALL_RECORD_ROW (row))
++      calls_call_record_row_set_filter (CALLS_CALL_RECORD_ROW (row), query);
++  }
++}
++
++
+ static void
+ delete_call_cb (CallsCallRecord    *record,
+                 CallsCallRecordRow *row)
+@@ -126,6 +148,8 @@ create_row_cb (CallsCallRecord *record,
+   GtkWidget *row_widget;
+ 
+   row_widget = GTK_WIDGET (calls_call_record_row_new (record));
++  calls_call_record_row_set_filter (CALLS_CALL_RECORD_ROW (row_widget),
++                                    gtk_editable_get_text (GTK_EDITABLE (self->search_entry)));
+ 
+   g_debug ("Created new row [%p] for record [%p]",
+            row_widget, record);
+@@ -148,6 +172,10 @@ on_adjustment_position_changed (GtkAdjustment   *adjustment,
+ 
+   g_assert (CALLS_IS_HISTORY_BOX (self));
+ 
++  /* The whole history is loaded while searching. */
++  if (*gtk_editable_get_text (GTK_EDITABLE (self->search_entry)))
++    return;
++
+   position = gtk_adjustment_get_value (adjustment);
+   page_size = gtk_adjustment_get_page_size (adjustment);
+   old_size = gtk_slice_list_model_get_size (self->slice_model);
+@@ -266,6 +294,8 @@ calls_history_box_class_init (CallsHistoryBoxClass *klass)
+   gtk_widget_class_set_template_from_resource (widget_class, "/org/gnome/Calls/ui/history-box.ui");
+   gtk_widget_class_bind_template_child (widget_class, CallsHistoryBox, stack);
+   gtk_widget_class_bind_template_child (widget_class, CallsHistoryBox, history);
++  gtk_widget_class_bind_template_child (widget_class, CallsHistoryBox, search_entry);
++  gtk_widget_class_bind_template_callback (widget_class, search_changed_cb);
+   gtk_widget_class_bind_template_child (widget_class, CallsHistoryBox, scrolled_window);
+ }
+ 
+@@ -276,6 +306,11 @@ calls_history_box_init (CallsHistoryBox *self)
+   gtk_widget_init_template (GTK_WIDGET (self));
+ 
+   self->scroll_adjustment = gtk_scrolled_window_get_vadjustment (self->scrolled_window);
++  gtk_list_box_set_placeholder (self->history,
++                                g_object_new (ADW_TYPE_STATUS_PAGE,
++                                              "icon-name", "system-search-symbolic",
++                                              "title", _("No Matching Calls"),
++                                              NULL));
+ 
+   g_signal_connect (self->scroll_adjustment,
+                     "value-changed",
+diff --git a/src/calls-util.c b/src/calls-util.c
+index ed41585..48cf068 100644
+--- a/src/calls-util.c
++++ b/src/calls-util.c
+@@ -24,6 +24,7 @@
+ 
+ #include "calls-util.h"
+ 
++#include <string.h>
+ #include <sys/socket.h>
+ #include <netdb.h>
+ 
+@@ -276,3 +277,100 @@ get_address_family_for_ip (const char *ip,
+ 
+   return family;
+ }
++
++
++static char *
++fold_for_search (const char *text)
++{
++  g_autofree char *norm = NULL;
++  g_autofree char *folded = NULL;
++  GString *out;
++
++  if (!text)
++    return g_strdup ("");
++
++  norm = g_utf8_normalize (text, -1, G_NORMALIZE_ALL);
++  if (!norm)
++    return g_utf8_casefold (text, -1);
++  folded = g_utf8_casefold (norm, -1);
++  out = g_string_new (NULL);
++  for (const char *p = folded; *p; p = g_utf8_next_char (p)) {
++    gunichar c = g_utf8_get_char (p);
++
++    /* "é" matches "e": drop combining marks left by the decomposition */
++    if (g_unichar_type (c) != G_UNICODE_NON_SPACING_MARK)
++      g_string_append_unichar (out, c);
++  }
++  return g_string_free (out, FALSE);
++}
++
++
++static char *
++digits_only (const char *text)
++{
++  GString *out = g_string_new (NULL);
++
++  for (; text && *text; text++) {
++    if (g_ascii_isdigit (*text))
++      g_string_append_c (out, *text);
++  }
++  return g_string_free (out, FALSE);
++}
++
++
++/**
++ * calls_search_matches:
++ * @name: (nullable): display name of the contact
++ * @number: (nullable): telephone number or address
++ * @query: what the user typed
++ *
++ * Search used by the call history. Case, accents and the width of letters
++ * do not matter. Every word of the query must be found in the name or the
++ * address. A query of only digits and phone separators matches the digits
++ * of the number, whatever the number's formatting.
++ *
++ * Returns: %TRUE if the entry matches, always for an empty query
++ */
++gboolean
++calls_search_matches (const char *name,
++                      const char *number,
++                      const char *query)
++{
++  g_autofree char *q = NULL;
++  g_autofree char *hay_name = NULL;
++  g_autofree char *hay_number = NULL;
++  g_auto (GStrv) words = NULL;
++  gboolean phone_like = TRUE;
++
++  if (!query)
++    return TRUE;
++  q = g_strstrip (g_strdup (query));
++  if (!*q)
++    return TRUE;
++
++  for (const char *p = q; *p; p++) {
++    if (!g_ascii_isdigit (*p) && !strchr ("+-.()* #", *p))
++      phone_like = FALSE;
++  }
++
++  if (phone_like && strpbrk (q, "0123456789")) {
++    g_autofree char *want = digits_only (q);
++    g_autofree char *have = digits_only (number);
++
++    return strstr (have, want) != NULL;
++  }
++
++  hay_name = fold_for_search (name);
++  hay_number = fold_for_search (number);
++  words = g_strsplit_set (q, " \t", -1);
++  for (guint i = 0; words[i]; i++) {
++    g_autofree char *w = NULL;
++
++    if (!*words[i])
++      continue;
++    w = fold_for_search (words[i]);
++    if (!strstr (hay_name, w) && !strstr (hay_number, w))
++      return FALSE;
++  }
++  return TRUE;
++}
+diff --git a/src/calls-util.h b/src/calls-util.h
+index fbea6ce..176977a 100644
+--- a/src/calls-util.h
++++ b/src/calls-util.h
+@@ -96,6 +96,9 @@ gboolean    calls_date_time_is_yesterday (GDateTime  *now,
+ gboolean    calls_date_time_is_same_year (GDateTime  *a,
+                                            GDateTime *b);
+ gboolean    calls_number_is_ussd         (const char *number);
++gboolean    calls_search_matches         (const char *name,
++                                          const char *number,
++                                          const char *query);
+ 
+ gboolean    calls_find_in_model (GListModel *list,
+                                   gpointer   item,
+diff --git a/src/ui/history-box.ui b/src/ui/history-box.ui
+index accf36d..adad4af 100644
+--- a/src/ui/history-box.ui
++++ b/src/ui/history-box.ui
+@@ -2,43 +2,60 @@
+ <interface>
+   <template class="CallsHistoryBox" parent="AdwBin">
+     <child>
+-      <object class="GtkStack" id="stack">
+-        <property name="hexpand">True</property>
++      <object class="GtkBox">
++        <property name="orientation">vertical</property>
+         <child>
+-          <object class="GtkStackPage">
+-            <property name="name">empty</property>
+-            <property name="child">
+-              <object class="AdwStatusPage">
+-                <property name="icon-name">call-start-symbolic</property>
+-                <property name="title" translatable="yes">No Recent Calls</property>
+-              </object>
+-            </property>
++          <object class="GtkSearchEntry" id="search_entry">
++            <property name="visible">False</property>
++            <property name="margin-start">12</property>
++            <property name="margin-end">12</property>
++            <property name="margin-top">6</property>
++            <property name="margin-bottom">6</property>
++            <property name="placeholder-text" translatable="yes">Search calls</property>
++            <signal name="search-changed" handler="search_changed_cb" swapped="yes"/>
+           </object>
+         </child>
+         <child>
+-          <object class="GtkStackPage">
+-            <property name="name">history</property>
+-            <property name="child">
+-              <object class="GtkScrolledWindow" id="scrolled_window">
+-                <property name="hscrollbar-policy">never</property>
+-                <child>
+-                  <object class="AdwClamp">
++          <object class="GtkStack" id="stack">
++            <property name="vexpand">True</property>
++            <property name="hexpand">True</property>
++            <child>
++              <object class="GtkStackPage">
++                <property name="name">empty</property>
++                <property name="child">
++                  <object class="AdwStatusPage">
++                    <property name="icon-name">call-start-symbolic</property>
++                    <property name="title" translatable="yes">No Recent Calls</property>
++                  </object>
++                </property>
++              </object>
++            </child>
++            <child>
++              <object class="GtkStackPage">
++                <property name="name">history</property>
++                <property name="child">
++                  <object class="GtkScrolledWindow" id="scrolled_window">
++                    <property name="hscrollbar-policy">never</property>
+                     <child>
+-                      <object class="GtkListBox" id="history">
+-                        <property name="margin-start">12</property>
+-                        <property name="margin-end">12</property>
+-                        <property name="margin-top">12</property>
+-                        <property name="margin-bottom">12</property>
+-                        <property name="valign">start</property>
+-                        <style>
+-                          <class name="boxed-list"/>
+-                        </style>
++                      <object class="AdwClamp">
++                        <child>
++                          <object class="GtkListBox" id="history">
++                            <property name="margin-start">12</property>
++                            <property name="margin-end">12</property>
++                            <property name="margin-top">12</property>
++                            <property name="margin-bottom">12</property>
++                            <property name="valign">start</property>
++                            <style>
++                              <class name="boxed-list"/>
++                            </style>
++                          </object>
++                        </child>
+                       </object>
+                     </child>
+                   </object>
+-                </child>
++                </property>
+               </object>
+-            </property>
++            </child>
+           </object>
+         </child>
+       </object>
+diff --git a/tests/meson.build b/tests/meson.build
+index 26a55e4..b3a8bc6 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -161,6 +161,25 @@ test(
+   depends: [mobile_navigation, compiled],
+ )
+ 
++history_search = executable(
++  'history-search',
++  'test-history-search.c',
++  calls_resources,
++  c_args: ['-DFOR_TESTING'],
++  link_args: test_link_args,
++  pie: true,
++  link_with: [calls_vala, libcalls],
++  dependencies: calls_deps,
++  include_directories: [calls_includes],
++)
++test(
++  'history-search',
++  find_program('dbus-run-session'),
++  args: history_search.full_path(),
++  env: test_env,
++  depends: [history_search, compiled],
++)
++
+ mm_call_test = executable(
+   'mm-call',
+   'test-mm-call.c',
+diff --git a/tests/test-history-search.c b/tests/test-history-search.c
+new file mode 100644
+index 0000000..8774a0b
+--- /dev/null
++++ b/tests/test-history-search.c
+@@ -0,0 +1,54 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++
++#include "calls-call-record.h"
++#include "calls-call-record-row.h"
++
++#include <adwaita.h>
++
++static CallsCallRecord *
++make_record (const char *target)
++{
++  g_autoptr (GDateTime) now = g_date_time_new_now_utc ();
++
++  return g_object_new (CALLS_TYPE_CALL_RECORD,
++                       "target", target, "inbound", TRUE,
++                       "protocol", "tel", "start", now, NULL);
++}
++
++
++static void
++test_row_filter (void)
++{
++  g_autoptr (CallsCallRecord) record = make_record ("+49 30 1234567");
++  GtkWidget *row = g_object_ref_sink (GTK_WIDGET (calls_call_record_row_new (record)));
++
++  g_assert_true (gtk_widget_get_visible (row));
++
++  /* a number fragment in any formatting */
++  calls_call_record_row_set_filter (CALLS_CALL_RECORD_ROW (row), "30 12");
++  g_assert_true (gtk_widget_get_visible (row));
++  calls_call_record_row_set_filter (CALLS_CALL_RECORD_ROW (row), "99999");
++  g_assert_false (gtk_widget_get_visible (row));
++  g_assert_false (calls_call_record_row_matches (CALLS_CALL_RECORD_ROW (row), "99999"));
++  g_assert_true (calls_call_record_row_matches (CALLS_CALL_RECORD_ROW (row), "1234567"));
++
++  /* clearing the search shows the row again */
++  calls_call_record_row_set_filter (CALLS_CALL_RECORD_ROW (row), "");
++  g_assert_true (gtk_widget_get_visible (row));
++  calls_call_record_row_set_filter (CALLS_CALL_RECORD_ROW (row), "99999");
++  calls_call_record_row_set_filter (CALLS_CALL_RECORD_ROW (row), NULL);
++  g_assert_true (gtk_widget_get_visible (row));
++
++  g_object_unref (row);
++}
++
++
++int
++main (int argc, char **argv)
++{
++  g_test_init (&argc, &argv, G_TEST_OPTION_ISOLATE_DIRS, NULL);
++  g_assert_true (g_setenv ("GDK_DISABLE", "gl,vulkan", TRUE));
++  adw_init ();
++  g_test_add_func ("/Calls/HistorySearch/row-filter", test_row_filter);
++  return g_test_run ();
++}
+diff --git a/tests/test-util.c b/tests/test-util.c
+index 5851ac3..0b5efa5 100644
+--- a/tests/test-util.c
++++ b/tests/test-util.c
+@@ -27,6 +27,36 @@ test_protocol_prefix (void)
+ }
+ 
+ 
++static void
++test_search_matches (void)
++{
++  g_assert_true (calls_search_matches ("Anna Müller", "+49 30 1234567", NULL));
++  g_assert_true (calls_search_matches ("Anna Müller", "+49 30 1234567", ""));
++  g_assert_true (calls_search_matches ("Anna Müller", "+49 30 1234567", "   "));
++  /* case and accents */
++  g_assert_true (calls_search_matches ("Anna Müller", NULL, "muller"));
++  g_assert_true (calls_search_matches ("Anna Müller", NULL, "ANNA"));
++  g_assert_true (calls_search_matches ("José", NULL, "jose"));
++  /* every word must match, in any order */
++  g_assert_true (calls_search_matches ("Anna Müller", NULL, "mül an"));
++  g_assert_false (calls_search_matches ("Anna Müller", NULL, "anna schmidt"));
++  /* Cyrillic */
++  g_assert_true (calls_search_matches ("Олена Коваленко", NULL, "ковал"));
++  g_assert_true (calls_search_matches ("Олена Коваленко", NULL, "олена КОВАЛЕНКО"));
++  g_assert_false (calls_search_matches ("Олена Коваленко", NULL, "іван"));
++  /* digits match the number whatever its formatting */
++  g_assert_true (calls_search_matches ("Anna", "+49 30 1234567", "301234"));
++  g_assert_false (calls_search_matches ("Anna", "+49 30 1234567", "0301234"));
++  g_assert_true (calls_search_matches ("Anna", "+49 30 1234567", "30 12-34"));
++  g_assert_true (calls_search_matches (NULL, "0301234567", "1234"));
++  g_assert_false (calls_search_matches ("Anna 1234", NULL, "1234"));
++  /* numbers without a contact, SIP addresses */
++  g_assert_true (calls_search_matches (NULL, "sip:bob@example.org", "bob"));
++  g_assert_false (calls_search_matches (NULL, NULL, "bob"));
++  g_assert_false (calls_search_matches (NULL, NULL, "123"));
++}
++
++
+ static gboolean
+ string_contains_char (char *str, char c)
+ {
+@@ -99,6 +129,7 @@ main (int   argc,
+ {
+   g_test_init (&argc, &argv, NULL);
+ 
++  g_test_add_func ("/Calls/Util/search-matches", test_search_matches);
+   g_test_add_func ("/Calls/util/protocol_prefix", (GTestFunc) test_protocol_prefix);
+   g_test_add_func ("/Calls/util/dtmf_tones", (GTestFunc) test_dtmf_tone_validity);
+   g_test_add_func ("/Calls/util/call_icon_names", (GTestFunc) test_call_icon_names);

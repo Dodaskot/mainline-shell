@@ -1,0 +1,1322 @@
+Description: wwan: Manage shared call and SMS preferences in Mobile Network
+ G021 (rules-ui106) on top of the series up to 0029 and g01, no other changes.
+Group: 3
+Forwarded: no
+Last-Update: 2026-12-22
+---
+diff --git a/panels/wwan/cc-wwan-incoming-rules.c b/panels/wwan/cc-wwan-incoming-rules.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..095af850661659e5526ca6c2af0f8c85d74e95e6
+--- /dev/null
++++ b/panels/wwan/cc-wwan-incoming-rules.c
+@@ -0,0 +1,902 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++
++#include <config.h>
++#include <glib/gi18n.h>
++
++#include "cc-wwan-incoming-rules.h"
++#include "mobile-line-authority.h"
++
++/* There is no public MM property or signal carrying these private entries.
++ * Fetch the selected list only when the user opens the dialog. */
++#define MAX_RULES 1024
++#define PAGE_SIZE 10
++#define MODEM_IFACE LINE_MM_NAME ".Modem"
++
++#define CC_TYPE_WWAN_RULES_DIALOG (cc_wwan_rules_dialog_get_type ())
++G_DECLARE_FINAL_TYPE (CcWwanRulesDialog, cc_wwan_rules_dialog, CC, WWAN_RULES_DIALOG, AdwDialog)
++
++struct _CcWwanRulesDialog {
++    AdwDialog parent_instance;
++    GDBusObjectManagerClient *manager;
++    GDBusConnection *bus;
++    GCancellable *pending;
++    guint subscription;
++    guint refresh_id;
++    char *owner;
++    GVariant *scope;
++    GVariant *rows;
++    guint64 revision;
++    guint page;
++
++    AdwComboRow *selector;
++    AdwPreferencesGroup *options;
++    GtkListBox *list;
++    GtkWidget *add;
++    GtkWidget *refresh;
++    GtkWidget *back;
++    GtkWidget *next;
++    GtkLabel *status;
++    AdwAlertDialog *editor;
++    const char *notice;
++    gboolean changing;
++    gboolean stopped;
++};
++
++G_DEFINE_FINAL_TYPE (CcWwanRulesDialog, cc_wwan_rules_dialog, ADW_TYPE_DIALOG)
++
++typedef enum {
++    READ_LINES,
++    READ_RULES,
++    CHECK_READ_OWNER,
++    CHECK_WRITE_OWNER,
++    WRITE_RULE,
++} RuleStep;
++
++typedef struct {
++    GWeakRef dialog;
++    GCancellable *cancel;
++    char *owner;
++    GVariant *scope;
++    GVariant *lines;
++    GVariant *rows;
++    GVariant *change;
++    guint64 revision;
++    RuleStep step;
++} RuleRequest;
++
++typedef struct {
++    AdwEntryRow *number;
++    AdwComboRow *voice;
++    AdwComboRow *sms;
++    GVariant *original;
++} RuleEdit;
++
++static const char *const voice_values[] = { "", "ring", "silence", "reject", NULL };
++static const char *const sms_values[] = { "", "notify", "filter", NULL };
++
++static void rules_start (CcWwanRulesDialog *self, GVariant *change);
++static void rules_schedule (CcWwanRulesDialog *self);
++static void rule_send (CcWwanRulesDialog *self, RuleRequest *request, RuleStep step);
++
++static guint
++action_index (const char *const *values, const char *value)
++{
++    for (guint i = 0; values[i]; i++) {
++        if (g_str_equal (values[i], value))
++            return i;
++    }
++    return GTK_INVALID_LIST_POSITION;
++}
++
++static const char *
++rule_kind_title (const char *kind)
++{
++    if (g_str_equal (kind, "withheld"))
++        return _("Hidden number");
++    if (g_str_equal (kind, "unknown"))
++        return _("Unknown number");
++    if (g_str_equal (kind, "unavailable"))
++        return _("Unavailable number");
++    return NULL;
++}
++
++static gboolean
++valid_address (const char *value)
++{
++    gboolean has_content = FALSE;
++
++    if (strlen (value) > 256)
++        return FALSE;
++    for (const char *p = value; *p; p = g_utf8_next_char (p)) {
++        gunichar c = g_utf8_get_char (p);
++
++        if (g_unichar_iscntrl (c))
++            return FALSE;
++        if (!g_unichar_isspace (c))
++            has_content = TRUE;
++    }
++    return has_content;
++}
++
++static gboolean
++rules_valid (GVariant *rows)
++{
++    g_autoptr(GHashTable) addresses = g_hash_table_new (g_str_hash, g_str_equal);
++    g_autoptr(GHashTable) hidden = g_hash_table_new (g_str_hash, g_str_equal);
++    GVariantIter iter;
++    const char *kind, *value, *voice, *sms;
++
++    if (g_variant_n_children (rows) > MAX_RULES)
++        return FALSE;
++
++    g_variant_iter_init (&iter, rows);
++    while (g_variant_iter_next (&iter, "(&s&s&s&s)", &kind, &value, &voice, &sms)) {
++        if ((!*voice && !*sms) || !g_strv_contains (voice_values, voice) || !g_strv_contains (sms_values, sms))
++            return FALSE;
++        if (g_str_equal (kind, "address")) {
++            if (!valid_address (value) || !g_hash_table_add (addresses, (gpointer) value))
++                return FALSE;
++        } else if (!rule_kind_title (kind) || *value || *sms || !g_hash_table_add (hidden, (gpointer) kind)) {
++            return FALSE;
++        }
++    }
++    return TRUE;
++}
++
++static void
++editor_free (gpointer data)
++{
++    RuleEdit *edit = data;
++
++    g_clear_pointer (&edit->original, g_variant_unref);
++    g_free (edit);
++}
++
++static void
++editor_close (CcWwanRulesDialog *self)
++{
++    AdwAlertDialog *editor = self->editor;
++
++    if (editor) {
++        g_clear_weak_pointer (&self->editor);
++        adw_dialog_force_close (ADW_DIALOG (editor));
++    }
++}
++
++/* Only create unambiguous telephone keys here. Existing alphanumeric senders
++ * remain addressable using the exact opaque key returned by the service. */
++static gboolean
++number_is_new (CcWwanRulesDialog *self, const char *text)
++{
++    const char *digits = text[0] == '+' ? text + 1 : text;
++    const char *kind, *value, *voice, *sms;
++    GVariantIter iter;
++
++    if (!self->rows || !*digits || strlen (text) > 256)
++        return FALSE;
++    for (const char *p = digits; *p; p++) {
++        if (!g_ascii_isdigit (*p))
++            return FALSE;
++    }
++    g_variant_iter_init (&iter, self->rows);
++    while (g_variant_iter_next (&iter, "(&s&s&s&s)", &kind, &value, &voice, &sms)) {
++        if (g_str_equal (value, text))
++            return FALSE;
++    }
++    return TRUE;
++}
++
++static gboolean
++editor_valid (CcWwanRulesDialog *self, RuleEdit *edit)
++{
++    guint call = adw_combo_row_get_selected (edit->voice);
++    guint sms = edit->sms ? adw_combo_row_get_selected (edit->sms) : 0;
++
++    return self->revision && !self->pending && !self->stopped && call < G_N_ELEMENTS (voice_values) - 1
++           && sms < G_N_ELEMENTS (sms_values) - 1 && (call || sms)
++           && (edit->original || number_is_new (self, gtk_editable_get_text (GTK_EDITABLE (edit->number))));
++}
++
++static void
++editor_changed (CcWwanRulesDialog *self)
++{
++    RuleEdit *edit;
++
++    if (!self->editor)
++        return;
++    edit = g_object_get_data (G_OBJECT (self->editor), "edit");
++    adw_alert_dialog_set_response_enabled (self->editor, "save", editor_valid (self, edit));
++}
++
++static void
++editor_response (AdwAlertDialog *dialog, const char *response, CcWwanRulesDialog *self)
++{
++    RuleEdit *edit = g_object_get_data (G_OBJECT (dialog), "edit");
++    const char *kind = "address", *value, *voice, *sms;
++
++    if (self->editor != dialog || self->stopped || self->pending || !self->revision)
++        return;
++    g_clear_weak_pointer (&self->editor);
++
++    if (edit->original)
++        g_variant_get (edit->original, "(&s&s&s&s)", &kind, &value, &voice, &sms);
++    else
++        value = gtk_editable_get_text (GTK_EDITABLE (edit->number));
++
++    if (g_str_equal (response, "remove") && edit->original) {
++        voice = "";
++        sms = "";
++    } else if (g_str_equal (response, "save") && editor_valid (self, edit)) {
++        voice = voice_values[adw_combo_row_get_selected (edit->voice)];
++        sms = edit->sms ? sms_values[adw_combo_row_get_selected (edit->sms)] : "";
++    } else {
++        return;
++    }
++    rules_start (self, g_variant_new ("(ssss)", kind, value, voice, sms));
++}
++
++static AdwComboRow *
++rule_choice (CcWwanRulesDialog *self, AdwPreferencesGroup *group, const char *title, const char *const *items,
++             guint selected)
++{
++    AdwComboRow *choice = ADW_COMBO_ROW (adw_combo_row_new ());
++    g_autoptr(GtkStringList) model = gtk_string_list_new (items);
++
++    adw_preferences_row_set_title (ADW_PREFERENCES_ROW (choice), title);
++    adw_combo_row_set_use_subtitle (choice, TRUE);
++    adw_combo_row_set_model (choice, G_LIST_MODEL (model));
++    adw_combo_row_set_selected (choice, selected);
++    adw_preferences_group_add (group, GTK_WIDGET (choice));
++    g_signal_connect_object (choice, "notify::selected", G_CALLBACK (editor_changed), self, G_CONNECT_SWAPPED);
++    return choice;
++}
++
++static void
++rule_edit (GtkWidget *row, CcWwanRulesDialog *self)
++{
++    GVariant *entry = g_object_get_data (G_OBJECT (row), "entry");
++    const char *kind = "address", *value = "", *voice = "", *sms = "";
++    const char *inherit = self->scope ? _("Use shared rule") : _("Use app default");
++    const char *calls[] = { inherit, _("Allow ringing"), _("Silence calls"), NULL, NULL };
++    const char *messages[] = { inherit, _("Allow notifications"), _("Filter SMS"), NULL };
++    AdwPreferencesGroup *group;
++    AdwAlertDialog *dialog;
++    RuleEdit *edit;
++
++    if (self->stopped || self->pending || !self->revision || self->editor || !self->rows
++        || (row != self->add && gtk_widget_get_parent (row) != GTK_WIDGET (self->list)))
++        return;
++    if (entry)
++        g_variant_get (entry, "(&s&s&s&s)", &kind, &value, &voice, &sms);
++
++    dialog = ADW_ALERT_DIALOG (adw_alert_dialog_new (entry ? _("Edit Rule") : _("Add Rule"), NULL));
++    g_set_weak_pointer (&self->editor, dialog);
++    edit = g_new0 (RuleEdit, 1);
++    g_object_set_data_full (G_OBJECT (dialog), "edit", edit, editor_free);
++    group = ADW_PREFERENCES_GROUP (adw_preferences_group_new ());
++    adw_alert_dialog_set_extra_child (dialog, GTK_WIDGET (group));
++
++    if (entry) {
++        edit->original = g_variant_ref (entry);
++        adw_alert_dialog_set_body_use_markup (dialog, FALSE);
++        adw_alert_dialog_set_body (dialog, *value ? value : rule_kind_title (kind));
++        /* Preserve an existing preference, without offering it as a new action. */
++        if (g_str_equal (voice, "reject"))
++            calls[3] = _("Reject calls (unavailable)");
++    } else {
++        adw_alert_dialog_set_body (dialog, _("Enter a new number using digits and an optional leading +."));
++        edit->number = ADW_ENTRY_ROW (adw_entry_row_new ());
++        adw_preferences_row_set_title (ADW_PREFERENCES_ROW (edit->number), _("Phone Number"));
++        adw_entry_row_set_input_purpose (edit->number, GTK_INPUT_PURPOSE_PHONE);
++        adw_entry_row_set_input_hints (edit->number, GTK_INPUT_HINT_PRIVATE | GTK_INPUT_HINT_NO_SPELLCHECK);
++        adw_preferences_group_add (group, GTK_WIDGET (edit->number));
++        g_signal_connect_object (edit->number, "changed", G_CALLBACK (editor_changed), self, G_CONNECT_SWAPPED);
++    }
++    edit->voice = rule_choice (self, group, _("Calls"), calls, action_index (voice_values, voice));
++    if (g_str_equal (kind, "address"))
++        edit->sms = rule_choice (self, group, _("SMS"), messages, action_index (sms_values, sms));
++
++    adw_alert_dialog_add_response (dialog, "cancel", _("_Cancel"));
++    if (entry) {
++        adw_alert_dialog_add_response (dialog, "remove", _("_Remove"));
++        adw_alert_dialog_set_response_appearance (dialog, "remove", ADW_RESPONSE_DESTRUCTIVE);
++    }
++    adw_alert_dialog_add_response (dialog, "save", _("_Save"));
++    adw_alert_dialog_set_response_appearance (dialog, "save", ADW_RESPONSE_SUGGESTED);
++    adw_alert_dialog_set_close_response (dialog, "cancel");
++    g_signal_connect_object (dialog, "response", G_CALLBACK (editor_response), self, 0);
++    editor_changed (self);
++    adw_dialog_present (ADW_DIALOG (dialog), GTK_WIDGET (self));
++}
++
++static void
++rules_show_page (CcWwanRulesDialog *self)
++{
++    guint count = self->rows ? g_variant_n_children (self->rows) : 0;
++    const char *calls[] = { NULL, _("Allow ringing"), _("Silence calls"), _("Reject calls (unavailable)")};
++    const char *messages[] = { NULL, _("Allow notifications"), _("Filter SMS")};
++
++    while (gtk_widget_get_first_child (GTK_WIDGET (self->list)))
++        gtk_list_box_remove (self->list, gtk_widget_get_first_child (GTK_WIDGET (self->list)));
++    self->page = MIN (self->page, count ? (count - 1) / PAGE_SIZE : 0);
++
++    for (guint i = self->page * PAGE_SIZE; i < MIN (count, (self->page + 1) * PAGE_SIZE); i++) {
++        GVariant *entry = g_variant_get_child_value (self->rows, i);
++        const char *kind, *value, *voice, *sms;
++        const char *call_text, *sms_text;
++        g_autofree char *description = NULL;
++        AdwActionRow *row = ADW_ACTION_ROW (adw_action_row_new ());
++
++        g_variant_get (entry, "(&s&s&s&s)", &kind, &value, &voice, &sms);
++        call_text = calls[action_index (voice_values, voice)];
++        sms_text = messages[action_index (sms_values, sms)];
++        if (call_text && sms_text) {
++            /* Translators: the call preference followed by the SMS preference for one sender. */
++            description = g_strdup_printf (_("%s · %s"), call_text, sms_text);
++        } else {
++            description = g_strdup (call_text ? call_text : sms_text);
++        }
++        adw_preferences_row_set_use_markup (ADW_PREFERENCES_ROW (row), FALSE);
++        adw_preferences_row_set_title (ADW_PREFERENCES_ROW (row), *value ? value : rule_kind_title (kind));
++        adw_action_row_set_subtitle (row, description);
++        adw_action_row_set_title_lines (row, 2);
++        gtk_list_box_row_set_activatable (GTK_LIST_BOX_ROW (row), TRUE);
++        adw_action_row_add_suffix (row, gtk_image_new_from_icon_name ("go-next-symbolic"));
++        g_object_set_data_full (G_OBJECT (row), "entry", entry, (GDestroyNotify) g_variant_unref);
++        g_signal_connect_object (row, "activated", G_CALLBACK (rule_edit), self, 0);
++        gtk_list_box_append (self->list, GTK_WIDGET (row));
++    }
++    gtk_widget_set_visible (GTK_WIDGET (self->list), count > 0);
++    gtk_widget_set_visible (self->back, count > PAGE_SIZE);
++    gtk_widget_set_visible (self->next, count > PAGE_SIZE);
++    gtk_widget_set_sensitive (self->back, self->page > 0);
++    gtk_widget_set_sensitive (self->next, (self->page + 1) * PAGE_SIZE < count);
++    gtk_widget_set_sensitive (self->add, self->revision && count < MAX_RULES);
++}
++
++static void
++page_clicked (GtkButton *button, CcWwanRulesDialog *self)
++{
++    if (GTK_WIDGET (button) == self->next)
++        self->page++;
++    else if (self->page)
++        self->page--;
++    rules_show_page (self);
++}
++
++static void
++request_free (RuleRequest *request)
++{
++    g_weak_ref_clear (&request->dialog);
++    g_clear_object (&request->cancel);
++    g_free (request->owner);
++    g_clear_pointer (&request->scope, g_variant_unref);
++    g_clear_pointer (&request->lines, g_variant_unref);
++    g_clear_pointer (&request->rows, g_variant_unref);
++    g_clear_pointer (&request->change, g_variant_unref);
++    g_free (request);
++}
++
++static void
++rules_clear (CcWwanRulesDialog *self)
++{
++    if (self->pending)
++        g_cancellable_cancel (self->pending);
++    g_clear_object (&self->pending);
++    editor_close (self);
++    self->revision = 0;
++    g_clear_pointer (&self->rows, g_variant_unref);
++    rules_show_page (self);
++    gtk_widget_set_sensitive (GTK_WIDGET (self->selector), FALSE);
++    gtk_widget_set_sensitive (self->refresh, FALSE);
++}
++
++static void
++rules_unavailable (CcWwanRulesDialog *self)
++{
++    g_clear_object (&self->pending);
++    gtk_label_set_label (self->status, _("The list is unavailable. Refresh to try again."));
++    gtk_widget_set_sensitive (self->refresh, TRUE);
++    gtk_widget_set_sensitive (GTK_WIDGET (self->selector), self->scope != NULL);
++    gtk_widget_set_visible (GTK_WIDGET (self->options), self->scope != NULL);
++    adw_preferences_group_set_description (self->options, NULL);
++}
++
++/* Check the authority snapshot against the actual MM interfaces. A slot is
++ * only a display label. Preserve a choice only for the same modem, SIM and
++ * epoch on the same connection and owner. No personal identifier is stored. */
++static GVariant *
++line_scope (CcWwanRulesDialog *self, RuleRequest *request, const char *path)
++{
++    g_autoptr(GDBusInterface) iface = NULL;
++    g_autofree char *key = NULL;
++    const char *sim;
++    guint slot, flags;
++    guint64 epoch;
++    LineAuthority snapshot = { .bus = self->bus, .owner = request->owner, .lines = request->lines };
++
++    if (!g_variant_lookup (request->lines, path, "(&outu)", &sim, &slot, &epoch, &flags))
++        return NULL;
++    iface = g_dbus_object_manager_get_interface (G_DBUS_OBJECT_MANAGER (self->manager), path, MODEM_IFACE);
++    if (!G_IS_DBUS_PROXY (iface))
++        return NULL;
++    key = line_authority_key (&snapshot, G_DBUS_PROXY (iface), LINE_EPOCH);
++    if (!key)
++        return NULL;
++    return g_variant_ref_sink (g_variant_new ("(oout)", path, sim, slot, epoch));
++}
++
++static gboolean
++scope_current (CcWwanRulesDialog *self, RuleRequest *request)
++{
++    g_autoptr(GVariant) live = NULL;
++    const char *path;
++
++    if (!request->scope)
++        return TRUE;
++    g_variant_get_child (request->scope, 0, "&o", &path);
++    live = line_scope (self, request, path);
++    return live && g_variant_equal (request->scope, live);
++}
++
++static void
++scope_update (CcWwanRulesDialog *self, RuleRequest *request)
++{
++    g_autoptr(GtkStringList) names = gtk_string_list_new (NULL);
++    GVariantIter iter;
++    const char *path, *sim;
++    guint slot, flags, selected = 0;
++    guint64 epoch;
++
++    /* A lookup can serialize a tree-backed GVariant and free its children.
++     * Stabilize the backing bytes before borrowing keys from this iterator. */
++    g_variant_get_data (request->lines);
++    gtk_string_list_append (names, _("All SIMs"));
++    for (guint i = 1; i <= 2; i++) {
++        g_variant_iter_init (&iter, request->lines);
++        while (g_variant_iter_next (&iter, "{&o(&outu)}", &path, &sim, &slot, &epoch, &flags)) {
++            g_autoptr(GVariant) scope = NULL;
++            g_autoptr(GObject) item = NULL;
++            g_autofree char *label = NULL;
++            guint pos;
++
++            if (slot != i)
++                continue;
++            scope = line_scope (self, request, path);
++            if (!scope)
++                continue;
++            /* Translators: the SIM slot confirmed by the mobile service. */
++            label = g_strdup_printf (_("SIM %u"), slot);
++            pos = g_list_model_get_n_items (G_LIST_MODEL (names));
++            gtk_string_list_append (names, label);
++            item = g_list_model_get_item (G_LIST_MODEL (names), pos);
++            if (request->scope && g_variant_equal (request->scope, scope))
++                selected = pos;
++            g_object_set_data_full (item, "scope", g_steal_pointer (&scope), (GDestroyNotify) g_variant_unref);
++        }
++    }
++    self->changing = TRUE;
++    adw_combo_row_set_model (self->selector, G_LIST_MODEL (names));
++    adw_combo_row_set_selected (self->selector, selected);
++    self->changing = FALSE;
++}
++
++static void
++scope_changed (CcWwanRulesDialog *self)
++{
++    GObject *item;
++    GVariant *scope;
++
++    if (self->changing || self->pending || self->stopped)
++        return;
++    item = adw_combo_row_get_selected_item (self->selector);
++    if (!item)
++        return;
++    scope = g_object_get_data (item, "scope");
++    g_clear_pointer (&self->scope, g_variant_unref);
++    self->scope = scope ? g_variant_ref (scope) : NULL;
++    self->notice = NULL;
++    rules_start (self, NULL);
++}
++
++static void
++rules_ready (CcWwanRulesDialog *self, RuleRequest *request)
++{
++    const char *notice = self->notice;
++
++    g_clear_object (&self->pending);
++    self->revision = request->revision;
++    self->rows = g_steal_pointer (&request->rows);
++    gtk_widget_set_visible (GTK_WIDGET (self->options), TRUE);
++    adw_preferences_group_set_description (
++        self->options, self->scope ? _("Exceptions end when this SIM changes or the mobile service restarts.")
++                                   : _("Shared rules are saved on this device. A SIM exception can override them."));
++    if (!notice)
++        notice =
++            g_variant_n_children (self->rows) ? _("Select a rule to edit or remove it.") : _("No rules in this list.");
++    self->notice = NULL;
++    gtk_label_set_label (self->status, notice);
++    gtk_widget_set_sensitive (GTK_WIDGET (self->selector), TRUE);
++    gtk_widget_set_sensitive (self->refresh, TRUE);
++    rules_show_page (self);
++}
++
++static void
++rule_reply (GObject *object, GAsyncResult *result, gpointer data)
++{
++    RuleRequest *request = data;
++    g_autoptr(CcWwanRulesDialog) self = g_weak_ref_get (&request->dialog);
++    g_autoptr(GDBusMessage) message =
++                  g_dbus_connection_send_message_with_reply_finish (G_DBUS_CONNECTION (object), result, NULL);
++    g_autofree char *owner = NULL;
++    GVariant *body;
++    const char *sender;
++    guint64 version;
++
++    if (!self || self->stopped || self->pending != request->cancel)
++        goto done;
++    owner = g_dbus_object_manager_client_get_name_owner (self->manager);
++    if (object != G_OBJECT (self->bus) || g_strcmp0 (owner, request->owner)
++        || g_dbus_connection_is_closed (self->bus)) {
++        rules_schedule (self);
++        goto done;
++    }
++    sender = request->step == CHECK_READ_OWNER || request->step == CHECK_WRITE_OWNER ? "org.freedesktop.DBus" : owner;
++    if (!message || g_dbus_message_get_message_type (message) != G_DBUS_MESSAGE_TYPE_METHOD_RETURN
++        || g_strcmp0 (g_dbus_message_get_sender (message), sender))
++        goto failed;
++    body = g_dbus_message_get_body (message);
++    if (!body)
++        goto failed;
++
++    switch (request->step) {
++    case READ_LINES:
++        request->lines = line_snapshot (body);
++        if (!request->lines)
++            goto failed;
++        if (!scope_current (self, request)) {
++            g_clear_pointer (&self->scope, g_variant_unref);
++            self->notice = _("The selected SIM changed. Review the shared list.");
++            rules_start (self, NULL);
++            goto done;
++        }
++        scope_update (self, request);
++        rule_send (self, request, request->change ? CHECK_WRITE_OWNER : READ_RULES);
++        return;
++    case READ_RULES:
++        if (!g_variant_is_of_type (body, G_VARIANT_TYPE ("(ta(ssss))")))
++            goto failed;
++        g_variant_get (body, "(t@a(ssss))", &request->revision, &request->rows);
++        if (!request->revision || !rules_valid (request->rows))
++            goto failed;
++        rule_send (self, request, CHECK_READ_OWNER);
++        return;
++    case CHECK_READ_OWNER:
++    case CHECK_WRITE_OWNER:
++        if (!g_variant_is_of_type (body, G_VARIANT_TYPE ("(s)")))
++            goto failed;
++        g_variant_get (body, "(&s)", &sender);
++        if (g_strcmp0 (sender, request->owner) || !scope_current (self, request))
++            goto failed;
++        if (request->step == CHECK_WRITE_OWNER) {
++            rule_send (self, request, WRITE_RULE);
++            return;
++        }
++        rules_ready (self, request);
++        goto done;
++    case WRITE_RULE:
++        if (!g_variant_is_of_type (body, G_VARIANT_TYPE ("(t)")))
++            goto failed;
++        g_variant_get (body, "(t)", &version);
++        if (version <= request->revision)
++            goto failed;
++        rules_start (self, NULL);
++        goto done;
++    }
++
++failed:
++    if (request->change) {
++        /* A timeout may mean that the first write succeeded. Only read back. */
++        self->notice = _("The change could not be confirmed. Review the current list.");
++        rules_start (self, NULL);
++    } else {
++        rules_unavailable (self);
++    }
++done:
++    request_free (request);
++}
++
++static void
++rule_send (CcWwanRulesDialog *self, RuleRequest *request, RuleStep step)
++{
++    g_autoptr(GDBusMessage) message = NULL;
++    const char *path = LINE_MM_ROOT;
++    guint64 epoch = 0;
++
++    request->step = step;
++    if (request->scope) {
++        g_variant_get_child (request->scope, 0, "&o", &path);
++        g_variant_get_child (request->scope, 3, "t", &epoch);
++    }
++    if (step == CHECK_READ_OWNER || step == CHECK_WRITE_OWNER) {
++        message = g_dbus_message_new_method_call ("org.freedesktop.DBus", "/org/freedesktop/DBus",
++                                                  "org.freedesktop.DBus", "GetNameOwner");
++        g_dbus_message_set_body (message, g_variant_new ("(s)", LINE_MM_NAME));
++    } else {
++        const char *method = step == READ_LINES   ? "GetMobileLines"
++                             : step == READ_RULES ? "GetIncomingRules"
++                                                  : "SetIncomingRule";
++        message = g_dbus_message_new_method_call (request->owner, LINE_MM_ROOT, LINE_AUTH_IFACE, method);
++        if (step == READ_RULES)
++            g_dbus_message_set_body (message, g_variant_new ("(ot)", path, epoch));
++        else if (step == WRITE_RULE)
++            g_dbus_message_set_body (message,
++                                     g_variant_new ("(ott@(ssss))", path, epoch, request->revision, request->change));
++    }
++    g_dbus_message_set_flags (message, G_DBUS_MESSAGE_FLAGS_NO_AUTO_START);
++    g_dbus_connection_send_message_with_reply (self->bus, message, G_DBUS_SEND_MESSAGE_FLAGS_NONE, 2500, NULL,
++                                               request->cancel, rule_reply, request);
++}
++
++static void
++rules_start (CcWwanRulesDialog *self, GVariant *change)
++{
++    g_autoptr(GVariant) edit = change ? g_variant_ref_sink (change) : NULL;
++    g_autofree char *owner = NULL;
++    RuleRequest *request;
++    guint64 revision = self->revision;
++
++    if (self->stopped)
++        return;
++    g_clear_handle_id (&self->refresh_id, g_source_remove);
++    rules_clear (self);
++    if (self->manager && !g_dbus_connection_is_closed (self->bus))
++        owner = g_dbus_object_manager_client_get_name_owner (self->manager);
++
++    if (g_strcmp0 (self->owner, owner)) {
++        if (self->scope || edit)
++            self->notice = _("The mobile service changed. Review the shared list.");
++        g_clear_pointer (&edit, g_variant_unref);
++        g_clear_pointer (&self->scope, g_variant_unref);
++        g_free (self->owner);
++        self->owner = g_strdup (owner);
++        self->changing = TRUE;
++        adw_combo_row_set_model (self->selector, NULL);
++        self->changing = FALSE;
++    }
++    if (!owner || !g_dbus_is_unique_name (owner) || g_dbus_connection_is_closed (self->bus)) {
++        rules_unavailable (self);
++        return;
++    }
++
++    self->pending = g_cancellable_new ();
++    request = g_new0 (RuleRequest, 1);
++    g_weak_ref_init (&request->dialog, self);
++    request->cancel = g_object_ref (self->pending);
++    request->owner = g_steal_pointer (&owner);
++    request->scope = self->scope ? g_variant_ref (self->scope) : NULL;
++    request->revision = revision;
++    request->change = g_steal_pointer (&edit);
++    gtk_label_set_label (self->status, request->change ? _("Saving rule…") : _("Loading rules…"));
++    rule_send (self, request, READ_LINES);
++}
++
++static void
++rules_reload (CcWwanRulesDialog *self)
++{
++    rules_start (self, NULL);
++}
++
++static void
++rules_refresh (gpointer data)
++{
++    CcWwanRulesDialog *self = data;
++
++    self->refresh_id = 0;
++    rules_reload (self);
++}
++
++static void
++rules_schedule (CcWwanRulesDialog *self)
++{
++    if (self->stopped || self->refresh_id)
++        return;
++
++    rules_clear (self);
++    self->refresh_id = g_timeout_add_once (0, rules_refresh, self);
++}
++
++static void
++authority_changed (GDBusConnection *bus, const char *sender, const char *path, const char *interface,
++                   const char *member, GVariant *body, gpointer data)
++{
++    CcWwanRulesDialog *self = data;
++
++    if (g_strcmp0 (self->owner, sender) == 0)
++        rules_schedule (self);
++}
++
++static void
++object_changed (GDBusObjectManager *manager, GDBusObject *object, CcWwanRulesDialog *self)
++{
++    const char *path = g_dbus_object_get_object_path (object);
++
++    if (line_path_valid (path, LINE_MM_ROOT "/Modem/") || line_path_valid (path, LINE_MM_ROOT "/SIM/"))
++        rules_schedule (self);
++}
++
++static void
++interface_changed (GDBusObjectManager *manager, GDBusObject *object, GDBusInterface *iface, CcWwanRulesDialog *self)
++{
++    if (G_IS_DBUS_PROXY (iface) && g_str_equal (g_dbus_proxy_get_interface_name (G_DBUS_PROXY (iface)), MODEM_IFACE))
++        rules_schedule (self);
++}
++
++static void
++properties_changed (GDBusObjectManagerClient *manager, GDBusObjectProxy *object, GDBusProxy *iface, GVariant *changed,
++                    const char *const *invalidated, CcWwanRulesDialog *self)
++{
++    static const char *const fields[] = { "Sim", "PrimarySimSlot", "SimSlots", "UnlockRequired", NULL };
++
++    if (!g_str_equal (g_dbus_proxy_get_interface_name (iface), MODEM_IFACE))
++        return;
++    for (guint i = 0; fields[i]; i++) {
++        g_autoptr(GVariant) value = g_variant_lookup_value (changed, fields[i], NULL);
++
++        if (value || (invalidated && g_strv_contains (invalidated, fields[i]))) {
++            rules_schedule (self);
++            return;
++        }
++    }
++}
++
++static void
++rules_stop (CcWwanRulesDialog *self)
++{
++    if (self->stopped)
++        return;
++    self->stopped = TRUE;
++    g_clear_handle_id (&self->refresh_id, g_source_remove);
++    if (self->subscription) {
++        g_dbus_connection_signal_unsubscribe (self->bus, self->subscription);
++        self->subscription = 0;
++    }
++    if (self->manager)
++        g_signal_handlers_disconnect_by_data (self->manager, self);
++    if (self->bus)
++        g_signal_handlers_disconnect_by_data (self->bus, self);
++    rules_clear (self);
++    g_clear_object (&self->manager);
++    g_clear_object (&self->bus);
++    g_clear_pointer (&self->scope, g_variant_unref);
++    g_clear_pointer (&self->owner, g_free);
++}
++
++static void
++cc_wwan_rules_dialog_dispose (GObject *object)
++{
++    rules_stop (CC_WWAN_RULES_DIALOG (object));
++    G_OBJECT_CLASS (cc_wwan_rules_dialog_parent_class)->dispose (object);
++}
++
++static void
++cc_wwan_rules_dialog_class_init (CcWwanRulesDialogClass *klass)
++{
++    G_OBJECT_CLASS (klass)->dispose = cc_wwan_rules_dialog_dispose;
++}
++
++static GtkWidget *
++rule_button (const char *icon, const char *label)
++{
++    GtkWidget *button = gtk_button_new_from_icon_name (icon);
++
++    gtk_widget_set_tooltip_text (button, label);
++    gtk_accessible_update_property (GTK_ACCESSIBLE (button), GTK_ACCESSIBLE_PROPERTY_LABEL, label, -1);
++    return button;
++}
++
++static void
++cc_wwan_rules_dialog_init (CcWwanRulesDialog *self)
++{
++    AdwToolbarView *toolbar = ADW_TOOLBAR_VIEW (adw_toolbar_view_new ());
++    AdwHeaderBar *header = ADW_HEADER_BAR (adw_header_bar_new ());
++    AdwPreferencesPage *page = ADW_PREFERENCES_PAGE (adw_preferences_page_new ());
++    AdwPreferencesGroup *rules = ADW_PREFERENCES_GROUP (adw_preferences_group_new ());
++    GtkWidget *navigation = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 12);
++
++    /* Translators: short dialog title for incoming calls and SMS. */
++    adw_dialog_set_title (ADW_DIALOG (self), _("Rules"));
++    adw_dialog_set_content_width (ADW_DIALOG (self), 440);
++    adw_dialog_set_content_height (ADW_DIALOG (self), 600);
++    adw_dialog_set_child (ADW_DIALOG (self), GTK_WIDGET (toolbar));
++    adw_toolbar_view_add_top_bar (toolbar, GTK_WIDGET (header));
++    adw_toolbar_view_set_content (toolbar, GTK_WIDGET (page));
++    self->refresh = rule_button ("view-refresh-symbolic", _("Refresh List"));
++    adw_header_bar_pack_start (header, self->refresh);
++    g_signal_connect_object (self->refresh, "clicked", G_CALLBACK (rules_reload), self, G_CONNECT_SWAPPED);
++
++    self->options = ADW_PREFERENCES_GROUP (adw_preferences_group_new ());
++    self->selector = ADW_COMBO_ROW (adw_combo_row_new ());
++    adw_preferences_row_set_title (ADW_PREFERENCES_ROW (self->selector), _("Apply to"));
++    adw_combo_row_set_use_subtitle (self->selector, TRUE);
++    adw_preferences_group_add (self->options, GTK_WIDGET (self->selector));
++    adw_preferences_page_add (page, self->options);
++    g_signal_connect_object (self->selector, "notify::selected-item", G_CALLBACK (scope_changed), self,
++                             G_CONNECT_SWAPPED);
++
++    adw_preferences_group_set_title (rules, _("Calls and SMS"));
++    adw_preferences_group_set_description (
++        rules, _("Apps may not apply these rules yet. Network call rejection is unavailable."));
++    self->add = rule_button ("list-add-symbolic", _("Add Rule"));
++    gtk_widget_set_valign (self->add, GTK_ALIGN_START);
++    gtk_widget_set_size_request (self->add, 40, 40);
++    adw_preferences_group_set_header_suffix (rules, self->add);
++    g_signal_connect_object (self->add, "clicked", G_CALLBACK (rule_edit), self, 0);
++    self->status = GTK_LABEL (gtk_label_new (NULL));
++    gtk_label_set_wrap (self->status, TRUE);
++    gtk_label_set_wrap_mode (self->status, PANGO_WRAP_WORD_CHAR);
++    gtk_label_set_xalign (self->status, 0);
++    gtk_widget_set_margin_bottom (GTK_WIDGET (self->status), 12);
++    adw_preferences_group_add (rules, GTK_WIDGET (self->status));
++
++    self->list = GTK_LIST_BOX (gtk_list_box_new ());
++    gtk_list_box_set_selection_mode (self->list, GTK_SELECTION_NONE);
++    gtk_widget_add_css_class (GTK_WIDGET (self->list), "boxed-list");
++    adw_preferences_group_add (rules, GTK_WIDGET (self->list));
++    self->back = rule_button ("go-previous-symbolic", _("Previous Rules"));
++    self->next = rule_button ("go-next-symbolic", _("Next Rules"));
++    gtk_widget_set_halign (navigation, GTK_ALIGN_CENTER);
++    gtk_box_append (GTK_BOX (navigation), self->back);
++    gtk_box_append (GTK_BOX (navigation), self->next);
++    g_signal_connect_object (self->back, "clicked", G_CALLBACK (page_clicked), self, 0);
++    g_signal_connect_object (self->next, "clicked", G_CALLBACK (page_clicked), self, 0);
++    adw_preferences_group_add (rules, navigation);
++    adw_preferences_page_add (page, rules);
++    g_signal_connect_swapped (self, "closed", G_CALLBACK (rules_stop), self);
++}
++
++static void
++rules_present (AdwActionRow *row)
++{
++    GDBusObjectManagerClient *manager = g_object_get_data (G_OBJECT (row), "manager");
++    CcWwanRulesDialog *self = g_object_new (CC_TYPE_WWAN_RULES_DIALOG, NULL);
++
++    if (manager) {
++        self->manager = g_object_ref (manager);
++        self->bus = g_object_ref (g_dbus_object_manager_client_get_connection (manager));
++        g_signal_connect_object (self->bus, "closed", G_CALLBACK (rules_schedule), self, G_CONNECT_SWAPPED);
++        g_signal_connect_object (manager, "notify::name-owner", G_CALLBACK (rules_schedule), self, G_CONNECT_SWAPPED);
++        g_signal_connect_object (manager, "object-added", G_CALLBACK (object_changed), self, 0);
++        g_signal_connect_object (manager, "object-removed", G_CALLBACK (object_changed), self, 0);
++        g_signal_connect_object (manager, "interface-added", G_CALLBACK (interface_changed), self, 0);
++        g_signal_connect_object (manager, "interface-removed", G_CALLBACK (interface_changed), self, 0);
++        g_signal_connect_object (manager, "interface-proxy-properties-changed", G_CALLBACK (properties_changed), self,
++                                 0);
++        self->subscription =
++            g_dbus_connection_signal_subscribe (self->bus, LINE_MM_NAME, LINE_AUTH_IFACE, "Changed", LINE_MM_ROOT, NULL,
++                                                G_DBUS_SIGNAL_FLAGS_NONE, authority_changed, self, NULL);
++    }
++    g_signal_connect_object (row, "unmap", G_CALLBACK (adw_dialog_force_close), self, G_CONNECT_SWAPPED);
++    adw_dialog_present (ADW_DIALOG (self), GTK_WIDGET (row));
++    rules_reload (self);
++}
++
++GtkWidget *
++cc_wwan_incoming_rules_new (GDBusObjectManagerClient *manager)
++{
++    GtkWidget *list = gtk_list_box_new ();
++    AdwActionRow *row = ADW_ACTION_ROW (adw_action_row_new ());
++
++    gtk_widget_set_margin_top (list, 18);
++    gtk_widget_add_css_class (list, "boxed-list");
++    gtk_list_box_set_selection_mode (GTK_LIST_BOX (list), GTK_SELECTION_NONE);
++    gtk_list_box_append (GTK_LIST_BOX (list), GTK_WIDGET (row));
++    adw_preferences_row_set_title (ADW_PREFERENCES_ROW (row), _("Call and SMS Rules"));
++    adw_action_row_set_subtitle (row, _("Manage the shared block list and SIM exceptions"));
++    adw_action_row_add_suffix (row, gtk_image_new_from_icon_name ("go-next-symbolic"));
++    gtk_list_box_row_set_activatable (GTK_LIST_BOX_ROW (row), TRUE);
++    if (manager)
++        g_object_set_data_full (G_OBJECT (row), "manager", g_object_ref (manager), g_object_unref);
++    g_signal_connect (row, "activated", G_CALLBACK (rules_present), NULL);
++    return list;
++}
+diff --git a/panels/wwan/cc-wwan-incoming-rules.h b/panels/wwan/cc-wwan-incoming-rules.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..442af2de5ccc67d3955ae2aedee611974c621f13
+--- /dev/null
++++ b/panels/wwan/cc-wwan-incoming-rules.h
+@@ -0,0 +1,10 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#pragma once
++
++#include <adwaita.h>
++
++G_BEGIN_DECLS
++
++GtkWidget *cc_wwan_incoming_rules_new (GDBusObjectManagerClient *manager);
++
++G_END_DECLS
+diff --git a/panels/wwan/cc-wwan-panel.c b/panels/wwan/cc-wwan-panel.c
+index ab3e3def9444daaa97784b8306b9dd4a3603a8f9..d4e096db1b1084fcac7fadba603d935e50744e86 100644
+--- a/panels/wwan/cc-wwan-panel.c
++++ b/panels/wwan/cc-wwan-panel.c
+@@ -34,6 +34,7 @@
+ #include "cc-wwan-call-guard.h"
+ #include "cc-wwan-switch-watch.h"
+ #include "cc-wwan-device.h"
++#include "cc-wwan-incoming-rules.h"
+ #include "cc-wwan-panel.h"
+ #include "a22x-line-style.h"
+ #include "cc-wwan-resources.h"
+@@ -1353,6 +1354,9 @@ cc_wwan_panel_init (CcWwanPanel *self)
+         g_warn_if_reached ();
+     }
+ 
++    gtk_box_append (GTK_BOX (gtk_widget_get_parent (GTK_WIDGET (self->main_stack))),
++                    cc_wwan_incoming_rules_new (G_DBUS_OBJECT_MANAGER_CLIENT (self->mm_manager)));
++
+     /* Acquire Airplane Mode proxy */
+     self->rfkill_proxy = cc_object_storage_create_dbus_proxy_sync (
+         G_BUS_TYPE_SESSION, G_DBUS_PROXY_FLAGS_NONE, "org.gnome.SettingsDaemon.Rfkill",
+diff --git a/panels/wwan/meson.build b/panels/wwan/meson.build
+index 3a2ce2bf555bced71021ef2b612c51188491a64e..cbebec7183db113b0a4a1098564931a5fdeceeeb 100644
+--- a/panels/wwan/meson.build
++++ b/panels/wwan/meson.build
+@@ -37,6 +37,7 @@ sources = files(
+   'cc-wwan-panel.c',
+   'cc-wwan-device.c',
+   'cc-wwan-data.c',
++  'cc-wwan-incoming-rules.c',
+   'cc-wwan-device-page.c',
+   'cc-wwan-line-services.c',
+   'cc-wwan-mode-dialog.c',
+diff --git a/po/POTFILES.in b/po/POTFILES.in
+index 50268f41fb39b18a0e721f0c9cebfb2cb27f8364..67b8e70f036cadf342cfb911446bc96554282cd9 100644
+--- a/po/POTFILES.in
++++ b/po/POTFILES.in
+@@ -291,6 +291,7 @@ panels/wwan/cc-wwan-mode-dialog.blp
+ panels/wwan/cc-wwan-network-dialog.blp
+ panels/wwan/cc-wwan-network-dialog.c
+ panels/wwan/cc-wwan-panel.blp
++panels/wwan/cc-wwan-incoming-rules.c
+ panels/wwan/cc-wwan-panel.c
+ panels/wwan/cc-wwan-scan-result.h
+ panels/wwan/cc-wwan-sim-lock-dialog.blp
+diff --git a/po/de.po b/po/de.po
+index ca119e1c51e7b7db740dfc415c2cdd534a26dc1c..c03b629373fb84cbe738e475de640e36960f391e 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -9407,6 +9407,171 @@ msgstr "Datenverbindung"
+ msgid "SIM card used for internet"
+ msgstr "Für Internet genutzte SIM-Karte"
+ 
++#: panels/wwan/cc-wwan-incoming-rules.c:95
++msgid "Hidden number"
++msgstr "Unterdrückte Nummer"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:97
++msgid "Unknown number"
++msgstr "Unbekannte Nummer"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:99
++msgid "Unavailable number"
++msgstr "Nicht verfügbare Nummer"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:259
++msgid "Use shared rule"
++msgstr "Gemeinsame Regel"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:259
++msgid "Use app default"
++msgstr "App-Vorgabe"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:260
++#: panels/wwan/cc-wwan-incoming-rules.c:316
++msgid "Allow ringing"
++msgstr "Klingeln zulassen"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:260
++#: panels/wwan/cc-wwan-incoming-rules.c:316
++msgid "Silence calls"
++msgstr "Anrufe stummschalten"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:261
++#: panels/wwan/cc-wwan-incoming-rules.c:317
++msgid "Allow notifications"
++msgstr "Benachrichtigungen zulassen"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:261
++#: panels/wwan/cc-wwan-incoming-rules.c:317
++msgid "Filter SMS"
++msgstr "SMS filtern"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:272
++msgid "Edit Rule"
++msgstr "Regel bearbeiten"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:272
++#: panels/wwan/cc-wwan-incoming-rules.c:830
++msgid "Add Rule"
++msgstr "Regel hinzufügen"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:285
++#: panels/wwan/cc-wwan-incoming-rules.c:316
++msgid "Reject calls (unavailable)"
++msgstr "Anrufe abweisen (nicht verfügbar)"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:287
++msgid "Enter a new number using digits and an optional leading +."
++msgstr "Geben Sie eine neue Nummer mit Ziffern ein. Am Anfang ist ein + möglich."
++
++#: panels/wwan/cc-wwan-incoming-rules.c:289
++msgid "Phone Number"
++msgstr "Telefonnummer"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:295
++msgid "Calls"
++msgstr "Anrufe"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:297
++msgid "SMS"
++msgstr "SMS"
++
++#. Translators: the call preference followed by the SMS preference for one sender.
++#: panels/wwan/cc-wwan-incoming-rules.c:335
++#, c-format
++msgid "%s · %s"
++msgstr "%s · %s"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:398
++msgid "The list is unavailable. Refresh to try again."
++msgstr "Die Liste ist nicht verfügbar. Aktualisieren Sie sie, um es erneut zu versuchen."
++
++#: panels/wwan/cc-wwan-incoming-rules.c:454
++msgid "All SIMs"
++msgstr "Alle SIM-Karten"
++
++#. Translators: the SIM slot confirmed by the mobile service.
++#: panels/wwan/cc-wwan-incoming-rules.c:469
++#, c-format
++msgid "SIM %u"
++msgstr "SIM %u"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:512
++msgid "Exceptions end when this SIM changes or the mobile service restarts."
++msgstr "Ausnahmen gelten bis zum Wechsel dieser SIM-Karte oder zum Neustart des Mobilfunkdienstes."
++
++#: panels/wwan/cc-wwan-incoming-rules.c:513
++msgid ""
++"Shared rules are saved on this device. A SIM exception can override them."
++msgstr "Gemeinsame Regeln werden auf diesem Gerät gespeichert. Eine SIM-Ausnahme hat Vorrang."
++
++#: panels/wwan/cc-wwan-incoming-rules.c:516
++msgid "Select a rule to edit or remove it."
++msgstr "Wählen Sie eine Regel zum Bearbeiten oder Entfernen aus."
++
++#: panels/wwan/cc-wwan-incoming-rules.c:516
++msgid "No rules in this list."
++msgstr "Diese Liste enthält keine Regeln."
++
++#: panels/wwan/cc-wwan-incoming-rules.c:559
++msgid "The selected SIM changed. Review the shared list."
++msgstr "Die gewählte SIM-Karte hat sich geändert. Prüfen Sie die gemeinsame Liste."
++
++#: panels/wwan/cc-wwan-incoming-rules.c:600
++msgid "The change could not be confirmed. Review the current list."
++msgstr "Die Änderung konnte nicht bestätigt werden. Prüfen Sie die aktuelle Liste."
++
++#: panels/wwan/cc-wwan-incoming-rules.c:658
++msgid "The mobile service changed. Review the shared list."
++msgstr "Der Mobilfunkdienst hat sich geändert. Prüfen Sie die gemeinsame Liste."
++
++#: panels/wwan/cc-wwan-incoming-rules.c:680
++msgid "Saving rule…"
++msgstr "Regel wird gespeichert …"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:680
++msgid "Loading rules…"
++msgstr "Regeln werden geladen …"
++
++#. Translators: short dialog title for incoming calls and SMS.
++#: panels/wwan/cc-wwan-incoming-rules.c:808
++msgid "Rules"
++msgstr "Regeln"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:814
++msgid "Refresh List"
++msgstr "Liste aktualisieren"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:820
++msgid "Apply to"
++msgstr "Anwenden auf"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:827
++msgid "Calls and SMS"
++msgstr "Anrufe und SMS"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:829
++msgid ""
++"Apps may not apply these rules yet. Network call rejection is unavailable."
++msgstr "Apps unterstützen diese Regeln möglicherweise noch nicht. Anrufe können im Netz nicht abgewiesen werden."
++
++#: panels/wwan/cc-wwan-incoming-rules.c:846
++msgid "Previous Rules"
++msgstr "Vorherige Regeln"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:847
++msgid "Next Rules"
++msgstr "Nächste Regeln"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:894
++msgid "Call and SMS Rules"
++msgstr "Regeln für Anrufe und SMS"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:895
++msgid "Manage the shared block list and SIM exceptions"
++msgstr "Gemeinsame Sperrliste und SIM-Ausnahmen verwalten"
++
+ #: panels/wwan/cc-wwan-panel.c:340 panels/wwan/cc-wwan-panel.c:371
+ #, c-format
+ msgid "SIM %d"
+diff --git a/po/uk.po b/po/uk.po
+index 3737f4159747e8492bc96ceac3c2023aad4933ba..d6290f8de5d49a24b0d949dbb4e87572daa88e3a 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -10499,6 +10499,165 @@ msgstr "З'єднання із передаванням даних"
+ msgid "SIM card used for internet"
+ msgstr "SIM-картка для інтернету"
+ 
++#: panels/wwan/cc-wwan-incoming-rules.c:95
++msgid "Hidden number"
++msgstr "Прихований номер"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:97
++msgid "Unknown number"
++msgstr "Невідомий номер"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:99
++msgid "Unavailable number"
++msgstr "Недоступний номер"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:259
++msgid "Use shared rule"
++msgstr "Як у спільному списку"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:259
++msgid "Use app default"
++msgstr "Як у застосунку"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:260
++#: panels/wwan/cc-wwan-incoming-rules.c:316
++msgid "Allow ringing"
++msgstr "Дозволити дзвінок"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:260
++#: panels/wwan/cc-wwan-incoming-rules.c:316
++msgid "Silence calls"
++msgstr "Заглушати виклики"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:261
++#: panels/wwan/cc-wwan-incoming-rules.c:317
++msgid "Allow notifications"
++msgstr "Дозволити сповіщення"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:261
++#: panels/wwan/cc-wwan-incoming-rules.c:317
++msgid "Filter SMS"
++msgstr "Фільтрувати SMS"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:272
++msgid "Edit Rule"
++msgstr "Змінити правило"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:272
++#: panels/wwan/cc-wwan-incoming-rules.c:830
++msgid "Add Rule"
++msgstr "Додати правило"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:285
++#: panels/wwan/cc-wwan-incoming-rules.c:316
++msgid "Reject calls (unavailable)"
++msgstr "Відхиляти виклики (недоступно)"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:287
++msgid "Enter a new number using digits and an optional leading +."
++msgstr "Введіть новий номер цифрами. На початку можна додати +."
++
++#: panels/wwan/cc-wwan-incoming-rules.c:289
++msgid "Phone Number"
++msgstr "Номер телефону"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:295
++msgid "Calls"
++msgstr "Виклики"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:297
++msgid "SMS"
++msgstr "SMS"
++
++#. Translators: the call preference followed by the SMS preference for one sender.
++#: panels/wwan/cc-wwan-incoming-rules.c:335
++#, c-format
++msgid "%s · %s"
++msgstr "%s · %s"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:398
++msgid "The list is unavailable. Refresh to try again."
++msgstr "Список недоступний. Оновіть його, щоб спробувати ще раз."
++
++#: panels/wwan/cc-wwan-incoming-rules.c:454
++msgid "All SIMs"
++msgstr "Усі SIM-картки"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:512
++msgid "Exceptions end when this SIM changes or the mobile service restarts."
++msgstr "Винятки діють до заміни цієї SIM-картки або перезапуску служби мобільного зв’язку."
++
++#: panels/wwan/cc-wwan-incoming-rules.c:513
++msgid ""
++"Shared rules are saved on this device. A SIM exception can override them."
++msgstr "Спільні правила зберігаються на цьому пристрої. Виняток для SIM-картки має перевагу."
++
++#: panels/wwan/cc-wwan-incoming-rules.c:516
++msgid "Select a rule to edit or remove it."
++msgstr "Виберіть правило, щоб змінити або вилучити його."
++
++#: panels/wwan/cc-wwan-incoming-rules.c:516
++msgid "No rules in this list."
++msgstr "У цьому списку немає правил."
++
++#: panels/wwan/cc-wwan-incoming-rules.c:559
++msgid "The selected SIM changed. Review the shared list."
++msgstr "Вибрана SIM-картка змінилася. Перевірте спільний список."
++
++#: panels/wwan/cc-wwan-incoming-rules.c:600
++msgid "The change could not be confirmed. Review the current list."
++msgstr "Не вдалося підтвердити зміну. Перевірте поточний список."
++
++#: panels/wwan/cc-wwan-incoming-rules.c:658
++msgid "The mobile service changed. Review the shared list."
++msgstr "Служба мобільного зв’язку змінилася. Перевірте спільний список."
++
++#: panels/wwan/cc-wwan-incoming-rules.c:680
++msgid "Saving rule…"
++msgstr "Збереження правила…"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:680
++msgid "Loading rules…"
++msgstr "Завантаження правил…"
++
++#. Translators: short dialog title for incoming calls and SMS.
++#: panels/wwan/cc-wwan-incoming-rules.c:808
++msgid "Rules"
++msgstr "Правила"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:814
++msgid "Refresh List"
++msgstr "Оновити список"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:820
++msgid "Apply to"
++msgstr "Застосувати до"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:827
++msgid "Calls and SMS"
++msgstr "Виклики й SMS"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:829
++msgid ""
++"Apps may not apply these rules yet. Network call rejection is unavailable."
++msgstr "Застосунки можуть ще не підтримувати ці правила. Відхилення викликів у мережі недоступне."
++
++#: panels/wwan/cc-wwan-incoming-rules.c:846
++msgid "Previous Rules"
++msgstr "Попередні правила"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:847
++msgid "Next Rules"
++msgstr "Наступні правила"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:894
++msgid "Call and SMS Rules"
++msgstr "Правила викликів і SMS"
++
++#: panels/wwan/cc-wwan-incoming-rules.c:895
++msgid "Manage the shared block list and SIM exceptions"
++msgstr "Спільний список блокування та винятки для SIM-карток"
++
+ #: panels/wwan/cc-wwan-panel.c:340 panels/wwan/cc-wwan-panel.c:371
+ #, c-format
+ msgid "SIM %d"

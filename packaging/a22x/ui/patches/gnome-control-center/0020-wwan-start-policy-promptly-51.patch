@@ -1,0 +1,31 @@
+Description: Start the WWAN data policy check at normal priority
+ Defer the bounded call until the main loop runs, but do not require
+ it to be idle. Keep the existing source cancellation on disposal and
+ owner changes. Do not change deadlines or the admission policy.
+Forwarded: no
+Last-Update: 2026-12-21
+---
+diff --git a/panels/wwan/cc-wwan-panel.c b/panels/wwan/cc-wwan-panel.c
+index 744d3264a005c4940aec3fd06b67958046d61bb1..9b47d571c15e0c4f128af02b78430afaef18fb10 100644
+--- a/panels/wwan/cc-wwan-panel.c
++++ b/panels/wwan/cc-wwan-panel.c
+@@ -508,8 +508,8 @@ data_policy_ready (CcWwanDataPolicy *policy, gboolean valid, gpointer user_data)
+     g_free (ref);
+ }
+
+-/* Start the bounded request from the main loop, after synchronous
+- * device enumeration and widget construction have returned. */
++/* Let synchronous construction return before starting the bounded read.
++ * Normal priority keeps it runnable while input events remain ready. */
+ static void
+ data_policy_start (gpointer data)
+ {
+@@ -533,7 +533,7 @@ data_policy_owner_changed (CcWwanPanel *self)
+     self->data_policy = cc_wwan_policy_new (G_DBUS_OBJECT_MANAGER_CLIENT (self->mm_manager));
+     cc_wwan_panel_update_data_connections (self);
+     if (self->data_policy)
+-        self->data_policy_id = g_idle_add_once (data_policy_start, self);
++        self->data_policy_id = g_timeout_add_once (0, data_policy_start, self);
+ }
+
+ #include "cc-wwan-data-preference.inc"

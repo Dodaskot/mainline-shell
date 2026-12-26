@@ -1,0 +1,70 @@
+Description: ambient: raise the default automatic high contrast threshold to 2000 lux
+ The default of 500 lux is reached in a bright room by day (about 455 lx
+ measured on a desk, about 3030 lx in bright light on this phone). Switch at
+ 2000 and leave below 60 percent of it. A value set by the user is kept.
+Forwarded: no
+Last-Update: 2026-12-22
+---
+diff --git a/data/mobi.phosh.shell.gschema.xml b/data/mobi.phosh.shell.gschema.xml
+index 12df7249e19f1b293cb4e901d5bba460f279053a..2d1f1bb747adb190eec0a219d390caeb10c19b97 100644
+--- a/data/mobi.phosh.shell.gschema.xml
++++ b/data/mobi.phosh.shell.gschema.xml
+@@ -59,10 +59,12 @@
+     </key>
+ 
+     <key name="automatic-high-contrast-threshold" type="u">
+-      <default>500</default>
++      <default>2000</default>
+       <summary>The light level (in Lux) to switch to HighContrast theme</summary>
+       <description>
+         When automatic high contrast is enabled this defines the light level at which to switch.
++        High contrast is left again below 60% of this level. Typical indoor daylight on a desk
++        reads a few hundred lux, direct sunlight several thousand.
+       </description>
+     </key>
+ 
+diff --git a/tests/meson.build b/tests/meson.build
+index 4ed608784e2f4bbd969807118843703046c10f8a..73fed3333e0d192a4945b760bc5620ea9a2043ed 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -345,6 +345,7 @@ test(
+   'ambient-contrast',
+   t,
+   env: test_env_unit,
++  depends: [compiled_schemas],
+   suite: ['unit'],
+ )
+ 
+diff --git a/tests/test-ambient-contrast.c b/tests/test-ambient-contrast.c
+index 65ffe98435519f87e57925873aefe013be53cf56..4c8656c246b7cbc54a1cd40e91506fcb38eb939c 100644
+--- a/tests/test-ambient-contrast.c
++++ b/tests/test-ambient-contrast.c
+@@ -115,10 +115,28 @@ test_theme_keys_untouched (void)
+   g_rmdir (dir);
+ }
+ 
++/* The shipped default must not trigger in a bright room */
++static void
++test_default_threshold (void)
++{
++  g_autoptr (GSettings) settings = g_settings_new ("mobi.phosh.shell");
++  guint threshold = g_settings_get_uint (settings, "automatic-high-contrast-threshold");
++
++  g_assert_cmpuint (threshold, ==, 2000);
++  /* about 455 lx on a desk by day: no. About 3030 lx in bright light: yes. */
++  g_assert_false (phosh_ambient_contrast_wants (455.0, threshold, FALSE));
++  g_assert_true (phosh_ambient_contrast_wants (3030.0, threshold, FALSE));
++  /* once in, stay in down to 60 percent of it */
++  g_assert_true (phosh_ambient_contrast_wants (1300.0, threshold, TRUE));
++  g_assert_false (phosh_ambient_contrast_wants (1100.0, threshold, TRUE));
++}
++
++
+ int
+ main (int argc, char **argv)
+ {
+   g_test_init (&argc, &argv, NULL);
++  g_test_add_func ("/phosh/ambient-contrast/default-threshold", test_default_threshold);
+   g_test_add_func ("/phosh/ambient-contrast/hysteresis", test_hysteresis);
+   g_test_add_func ("/phosh/ambient-contrast/hold-and-calls", test_hold_and_calls);
+   g_test_add_func ("/phosh/ambient-contrast/restore-exact", test_restore_exact);

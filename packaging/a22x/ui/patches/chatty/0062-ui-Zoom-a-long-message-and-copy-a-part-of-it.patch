@@ -1,0 +1,578 @@
+From bab4e9f286fb5176d66fe508f9684353fd0a2d05 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 02:46:57 +0100
+Subject: [PATCH 62/64] ui: Zoom a long message and copy a part of it
+
+The message opens on its own page. Two fingers or the buttons change the text size from 100 to 400 percent. Copying takes exactly the selected part and only on request.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ po/POTFILES.in                      |   1 +
+ po/de.po                            |  19 +++
+ po/uk.po                            |  19 +++
+ src/chatty-chat-page.c              |  13 ++
+ src/chatty-message-row.c            |   6 +-
+ src/dialogs/chatty-message-viewer.c | 223 ++++++++++++++++++++++++++++
+ src/dialogs/chatty-message-viewer.h |  15 ++
+ src/meson.build                     |   1 +
+ src/ui/chatty-message-row.ui        |   9 ++
+ tests/message-actions.c             | 117 +++++++++++++++
+ 10 files changed, 422 insertions(+), 1 deletion(-)
+ create mode 100644 src/dialogs/chatty-message-viewer.c
+ create mode 100644 src/dialogs/chatty-message-viewer.h
+
+diff --git a/po/POTFILES.in b/po/POTFILES.in
+index 638d41c..13829b1 100644
+--- a/po/POTFILES.in
++++ b/po/POTFILES.in
+@@ -63,6 +63,7 @@ src/dialogs/chatty-ma-account-details.h
+ src/dialogs/chatty-pp-account-details.c
+ src/dialogs/chatty-pp-account-details.h
+ src/dialogs/chatty-message-dialogs.c
++src/dialogs/chatty-message-viewer.c
+ src/dialogs/chatty-schedule-dialog.c
+ src/dialogs/chatty-search-dialog.c
+ src/dialogs/chatty-settings-dialog.c
+diff --git a/po/de.po b/po/de.po
+index edd1a8c..696ca64 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -2539,3 +2539,22 @@ msgstr "Teilen …"
+ 
+ msgid "Remind Me…"
+ msgstr "Erinnern …"
++
++#, c-format
++msgid "%.0f %%"
++msgstr "%.0f %%"
++
++msgid "Smaller text"
++msgstr "Kleinerer Text"
++
++msgid "Larger text"
++msgstr "Größerer Text"
++
++msgid "Select All"
++msgstr "Alles auswählen"
++
++msgid "Copy"
++msgstr "Kopieren"
++
++msgid "Zoom and Select Text"
++msgstr "Text vergrößern und auswählen"
+diff --git a/po/uk.po b/po/uk.po
+index d8355b6..4b9f77b 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -2571,3 +2571,22 @@ msgstr "Поширити…"
+ 
+ msgid "Remind Me…"
+ msgstr "Нагадати…"
++
++#, c-format
++msgid "%.0f %%"
++msgstr "%.0f %%"
++
++msgid "Smaller text"
++msgstr "Менший текст"
++
++msgid "Larger text"
++msgstr "Більший текст"
++
++msgid "Select All"
++msgstr "Вибрати все"
++
++msgid "Copy"
++msgstr "Копіювати"
++
++msgid "Zoom and Select Text"
++msgstr "Збільшити й вибрати текст"
+diff --git a/src/chatty-chat-page.c b/src/chatty-chat-page.c
+index 85b04f5..958b504 100644
+--- a/src/chatty-chat-page.c
++++ b/src/chatty-chat-page.c
+@@ -22,6 +22,7 @@
+ #include "chatty-chat-page.h"
+ #include "chatty-chat-search.h"
+ #include "dialogs/chatty-message-dialogs.h"
++#include "dialogs/chatty-message-viewer.h"
+ #include "dialogs/chatty-schedule-dialog.h"
+ 
+ struct _ChattyChatPage
+@@ -628,6 +629,17 @@ chat_page_forward_message (GtkWidget  *widget,
+     gtk_widget_activate_action (widget, "win.forward-text", "s", chatty_message_get_text (message));
+ }
+ 
++static void
++chat_page_view_message (GtkWidget  *widget,
++                        const char *action_name,
++                        GVariant   *param)
++{
++  ChattyMessage *message = chat_page_find_message (CHATTY_CHAT_PAGE (widget), param);
++
++  if (message)
++    adw_dialog_present (chatty_message_viewer_new (chatty_message_get_text (message)), widget);
++}
++
+ static void
+ chat_page_share_message (GtkWidget  *widget,
+                          const char *action_name,
+@@ -920,6 +932,7 @@ chatty_chat_page_class_init (ChattyChatPageClass *klass)
+   gtk_widget_class_bind_template_callback (widget_class, chat_page_adjustment_changed_cb);
+ 
+   gtk_widget_class_install_action (widget_class, "page.forward-message", "s", chat_page_forward_message);
++  gtk_widget_class_install_action (widget_class, "page.view-message", "s", chat_page_view_message);
+   gtk_widget_class_install_action (widget_class, "page.share-message", "s", chat_page_share_message);
+   gtk_widget_class_install_action (widget_class, "page.remind-message", "s", chat_page_remind_message);
+ 
+diff --git a/src/chatty-message-row.c b/src/chatty-message-row.c
+index 1772515..7c8c62b 100644
+--- a/src/chatty-message-row.c
++++ b/src/chatty-message-row.c
+@@ -46,6 +46,7 @@ struct _ChattyMessageRow
+   GtkWidget  *content;
+ 
+   GtkWidget  *popover;
++  GtkWidget  *view_button;
+   GtkWidget  *forward_button;
+   GtkWidget  *share_button;
+   GtkWidget  *remind_button;
+@@ -434,6 +435,7 @@ chatty_message_row_class_init (ChattyMessageRowClass *klass)
+   gtk_widget_class_bind_template_child (widget_class, ChattyMessageRow, avatar_image);
+   gtk_widget_class_bind_template_child (widget_class, ChattyMessageRow, author_label);
+   gtk_widget_class_bind_template_child (widget_class, ChattyMessageRow, popover);
++  gtk_widget_class_bind_template_child (widget_class, ChattyMessageRow, view_button);
+   gtk_widget_class_bind_template_child (widget_class, ChattyMessageRow, forward_button);
+   gtk_widget_class_bind_template_child (widget_class, ChattyMessageRow, share_button);
+   gtk_widget_class_bind_template_child (widget_class, ChattyMessageRow, remind_button);
+@@ -504,7 +506,9 @@ chatty_message_row_new (ChattyMessage *message,
+   text = chatty_message_get_text (message);
+ 
+   {
+-    GtkWidget *buttons[] = { self->forward_button, self->share_button, self->remind_button };
++    GtkWidget *buttons[] = {
++      self->view_button, self->forward_button, self->share_button, self->remind_button,
++    };
+     const char *uid = chatty_message_get_uid (message);
+     gboolean offered = protocol & (CHATTY_PROTOCOL_MMS_SMS | CHATTY_PROTOCOL_MMS) && uid;
+ 
+diff --git a/src/dialogs/chatty-message-viewer.c b/src/dialogs/chatty-message-viewer.c
+new file mode 100644
+index 0000000..8e44af6
+--- /dev/null
++++ b/src/dialogs/chatty-message-viewer.c
+@@ -0,0 +1,223 @@
++/* chatty-message-viewer.c
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#define G_LOG_DOMAIN "chatty-message-viewer"
++
++#ifdef HAVE_CONFIG_H
++# include "config.h"
++#endif
++
++#include <glib/gi18n.h>
++
++#include "chatty-message-viewer.h"
++
++#define ZOOM_MIN  1.0
++#define ZOOM_MAX  4.0
++#define ZOOM_STEP 0.25
++
++#define CHATTY_TYPE_MESSAGE_VIEWER (chatty_message_viewer_get_type ())
++G_DECLARE_FINAL_TYPE (ChattyMessageViewer, chatty_message_viewer, CHATTY, MESSAGE_VIEWER, AdwDialog)
++
++struct _ChattyMessageViewer {
++  AdwDialog      parent_instance;
++
++  GtkTextBuffer *buffer;
++  GtkTextTag    *zoom_tag;
++  GtkWidget     *smaller;
++  GtkWidget     *larger;
++  GtkLabel      *percent;
++  GtkWidget     *copy;
++  double         pinch_start;
++};
++
++G_DEFINE_FINAL_TYPE (ChattyMessageViewer, chatty_message_viewer, ADW_TYPE_DIALOG)
++
++/* Relative to the text size of the system. The next message opens alike. */
++static double zoom = ZOOM_MIN;
++
++static void
++viewer_set_zoom (ChattyMessageViewer *self, double value)
++{
++  g_autofree char *percent = NULL;
++
++  zoom = CLAMP (value, ZOOM_MIN, ZOOM_MAX);
++  g_object_set (self->zoom_tag, "scale", zoom, NULL);
++  /* Translators: size of the text in percent. */
++  percent = g_strdup_printf (_("%.0f %%"), zoom * 100);
++  gtk_label_set_text (self->percent, percent);
++  gtk_widget_set_sensitive (self->smaller, zoom > ZOOM_MIN);
++  gtk_widget_set_sensitive (self->larger, zoom < ZOOM_MAX);
++}
++
++static void
++viewer_smaller_cb (ChattyMessageViewer *self)
++{
++  viewer_set_zoom (self, zoom - ZOOM_STEP);
++}
++
++static void
++viewer_larger_cb (ChattyMessageViewer *self)
++{
++  viewer_set_zoom (self, zoom + ZOOM_STEP);
++}
++
++static void
++viewer_pinch_begin_cb (ChattyMessageViewer *self)
++{
++  self->pinch_start = zoom;
++}
++
++/* The size stays when the fingers leave. */
++static void
++viewer_pinch_cb (ChattyMessageViewer *self, double scale)
++{
++  viewer_set_zoom (self, self->pinch_start * scale);
++}
++
++static void
++viewer_selection_cb (ChattyMessageViewer *self)
++{
++  gtk_widget_set_sensitive (self->copy, gtk_text_buffer_get_has_selection (self->buffer));
++}
++
++static void
++viewer_select_all_cb (ChattyMessageViewer *self)
++{
++  GtkTextIter start, end;
++
++  gtk_text_buffer_get_bounds (self->buffer, &start, &end);
++  gtk_text_buffer_select_range (self->buffer, &start, &end);
++}
++
++/* Exactly the selected part, as plain text. */
++static void
++viewer_copy_cb (ChattyMessageViewer *self)
++{
++  g_autofree char *text = NULL;
++  GtkTextIter start, end;
++
++  if (!gtk_text_buffer_get_selection_bounds (self->buffer, &start, &end))
++    return;
++  text = gtk_text_buffer_get_text (self->buffer, &start, &end, FALSE);
++  gdk_clipboard_set_text (gtk_widget_get_clipboard (GTK_WIDGET (self)), text);
++}
++
++static void
++chatty_message_viewer_class_init (ChattyMessageViewerClass *klass)
++{
++}
++
++static GtkWidget *
++viewer_icon_button (ChattyMessageViewer *self, const char *icon, const char *name, GCallback clicked)
++{
++  GtkWidget *button = gtk_button_new_from_icon_name (icon);
++
++  gtk_widget_set_tooltip_text (button, name);
++  gtk_accessible_update_property (GTK_ACCESSIBLE (button), GTK_ACCESSIBLE_PROPERTY_LABEL, name, -1);
++  gtk_widget_set_valign (button, GTK_ALIGN_CENTER);
++  g_signal_connect_object (button, "clicked", clicked, self, G_CONNECT_SWAPPED);
++
++  return button;
++}
++
++static GtkWidget *
++viewer_text_button (ChattyMessageViewer *self, const char *text, GCallback clicked)
++{
++  GtkWidget *button = gtk_button_new ();
++  GtkWidget *label = gtk_label_new (text);
++
++  gtk_label_set_wrap (GTK_LABEL (label), TRUE);
++  gtk_label_set_wrap_mode (GTK_LABEL (label), PANGO_WRAP_WORD_CHAR);
++  gtk_label_set_justify (GTK_LABEL (label), GTK_JUSTIFY_CENTER);
++  gtk_button_set_child (GTK_BUTTON (button), label);
++  gtk_widget_set_hexpand (button, TRUE);
++  g_signal_connect_object (button, "clicked", clicked, self, G_CONNECT_SWAPPED);
++
++  return button;
++}
++
++static void
++chatty_message_viewer_init (ChattyMessageViewer *self)
++{
++  GtkWidget *view = adw_toolbar_view_new ();
++  GtkWidget *scroller = gtk_scrolled_window_new ();
++  GtkWidget *text = gtk_text_view_new ();
++  GtkWidget *bottom = gtk_box_new (GTK_ORIENTATION_VERTICAL, 6);
++  GtkWidget *sizes = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 12);
++  GtkWidget *actions = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 6);
++  GtkGesture *pinch = gtk_gesture_zoom_new ();
++
++  self->buffer = gtk_text_view_get_buffer (GTK_TEXT_VIEW (text));
++  self->zoom_tag = gtk_text_buffer_create_tag (self->buffer, "zoom", NULL);
++  g_signal_connect_object (self->buffer, "notify::has-selection", G_CALLBACK (viewer_selection_cb),
++                           self, G_CONNECT_SWAPPED);
++  gtk_text_view_set_editable (GTK_TEXT_VIEW (text), FALSE);
++  gtk_text_view_set_cursor_visible (GTK_TEXT_VIEW (text), FALSE);
++  gtk_text_view_set_wrap_mode (GTK_TEXT_VIEW (text), GTK_WRAP_WORD_CHAR);
++  gtk_text_view_set_left_margin (GTK_TEXT_VIEW (text), 12);
++  gtk_text_view_set_right_margin (GTK_TEXT_VIEW (text), 12);
++  gtk_text_view_set_top_margin (GTK_TEXT_VIEW (text), 12);
++  gtk_text_view_set_bottom_margin (GTK_TEXT_VIEW (text), 12);
++  gtk_accessible_update_property (GTK_ACCESSIBLE (text),
++                                  GTK_ACCESSIBLE_PROPERTY_LABEL, _("Message"), -1);
++
++  gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (scroller),
++                                  GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
++  gtk_scrolled_window_set_child (GTK_SCROLLED_WINDOW (scroller), text);
++  g_signal_connect_object (pinch, "begin", G_CALLBACK (viewer_pinch_begin_cb), self,
++                           G_CONNECT_SWAPPED);
++  g_signal_connect_object (pinch, "scale-changed", G_CALLBACK (viewer_pinch_cb), self,
++                           G_CONNECT_SWAPPED);
++  gtk_event_controller_set_propagation_phase (GTK_EVENT_CONTROLLER (pinch), GTK_PHASE_CAPTURE);
++  gtk_widget_add_controller (scroller, GTK_EVENT_CONTROLLER (pinch));
++
++  self->smaller = viewer_icon_button (self, "zoom-out-symbolic", _("Smaller text"),
++                                      G_CALLBACK (viewer_smaller_cb));
++  self->larger = viewer_icon_button (self, "zoom-in-symbolic", _("Larger text"),
++                                     G_CALLBACK (viewer_larger_cb));
++  self->percent = GTK_LABEL (gtk_label_new (NULL));
++  gtk_widget_set_halign (sizes, GTK_ALIGN_CENTER);
++  gtk_box_append (GTK_BOX (sizes), self->smaller);
++  gtk_box_append (GTK_BOX (sizes), GTK_WIDGET (self->percent));
++  gtk_box_append (GTK_BOX (sizes), self->larger);
++
++  gtk_box_set_homogeneous (GTK_BOX (actions), TRUE);
++  gtk_box_append (GTK_BOX (actions), viewer_text_button (self, _("Select All"),
++                                                         G_CALLBACK (viewer_select_all_cb)));
++  self->copy = viewer_text_button (self, _("Copy"), G_CALLBACK (viewer_copy_cb));
++  gtk_widget_add_css_class (self->copy, "suggested-action");
++  gtk_box_append (GTK_BOX (actions), self->copy);
++
++  gtk_widget_set_margin_start (bottom, 12);
++  gtk_widget_set_margin_end (bottom, 12);
++  gtk_widget_set_margin_top (bottom, 6);
++  gtk_widget_set_margin_bottom (bottom, 12);
++  gtk_box_append (GTK_BOX (bottom), sizes);
++  gtk_box_append (GTK_BOX (bottom), actions);
++
++  adw_toolbar_view_add_top_bar (ADW_TOOLBAR_VIEW (view), adw_header_bar_new ());
++  adw_toolbar_view_set_content (ADW_TOOLBAR_VIEW (view), scroller);
++  adw_toolbar_view_add_bottom_bar (ADW_TOOLBAR_VIEW (view), bottom);
++  adw_toolbar_view_set_bottom_bar_style (ADW_TOOLBAR_VIEW (view), ADW_TOOLBAR_RAISED);
++  adw_dialog_set_title (ADW_DIALOG (self), _("Message"));
++  adw_dialog_set_content_width (ADW_DIALOG (self), 480);
++  adw_dialog_set_content_height (ADW_DIALOG (self), 600);
++  adw_dialog_set_child (ADW_DIALOG (self), view);
++}
++
++AdwDialog *
++chatty_message_viewer_new (const char *text)
++{
++  ChattyMessageViewer *self = g_object_new (CHATTY_TYPE_MESSAGE_VIEWER, NULL);
++  GtkTextIter start, end;
++
++  gtk_text_buffer_set_text (self->buffer, text ? text : "", -1);
++  gtk_text_buffer_get_bounds (self->buffer, &start, &end);
++  gtk_text_buffer_apply_tag (self->buffer, self->zoom_tag, &start, &end);
++  viewer_set_zoom (self, zoom);
++  viewer_selection_cb (self);
++
++  return ADW_DIALOG (self);
++}
+diff --git a/src/dialogs/chatty-message-viewer.h b/src/dialogs/chatty-message-viewer.h
+new file mode 100644
+index 0000000..4ed5393
+--- /dev/null
++++ b/src/dialogs/chatty-message-viewer.h
+@@ -0,0 +1,15 @@
++/* chatty-message-viewer.h
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#pragma once
++
++#include <adwaita.h>
++
++G_BEGIN_DECLS
++
++/* One long message on a page of its own: larger text and parts of it to copy. */
++AdwDialog *chatty_message_viewer_new (const char *text);
++
++G_END_DECLS
+diff --git a/src/meson.build b/src/meson.build
+index 220796b..23610b4 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -22,6 +22,7 @@ libsrc += [
+   'dialogs/chatty-ma-chat-info.c',
+   'dialogs/chatty-mm-chat-info.c',
+   'dialogs/chatty-message-dialogs.c',
++  'dialogs/chatty-message-viewer.c',
+   'dialogs/chatty-new-chat-dialog.c',
+   'dialogs/chatty-new-muc-dialog.c',
+   'dialogs/chatty-pp-account-details.c',
+diff --git a/src/ui/chatty-message-row.ui b/src/ui/chatty-message-row.ui
+index e6628f0..3de776a 100644
+--- a/src/ui/chatty-message-row.ui
++++ b/src/ui/chatty-message-row.ui
+@@ -162,6 +162,15 @@
+             <property name="action-name">win.copy-text</property>
+           </object>
+         </child>
++        <child>
++          <object class="GtkModelButton" id="view_button">
++            <property name="visible">0</property>
++            <property name="can-focus">0</property>
++            <property name="receives-default">0</property>
++            <property name="text" translatable="yes">Zoom and Select Text</property>
++            <property name="action-name">page.view-message</property>
++          </object>
++        </child>
+         <child>
+           <object class="GtkModelButton" id="forward_button">
+             <property name="visible">0</property>
+diff --git a/tests/message-actions.c b/tests/message-actions.c
+index 76bf5ed..4f4de9c 100644
+--- a/tests/message-actions.c
++++ b/tests/message-actions.c
+@@ -254,6 +254,122 @@ test_remind (void)
+   remove_dir (dir);
+ }
+ 
++static void
++clipboard_cb (GObject *object, GAsyncResult *result, gpointer data)
++{
++  *(char **)data = gdk_clipboard_read_text_finish (GDK_CLIPBOARD (object), result, NULL);
++}
++
++static char *
++clipboard_text (void)
++{
++  char *text = NULL;
++
++  gdk_clipboard_read_text_async (gdk_display_get_clipboard (gdk_display_get_default ()), NULL,
++                                 clipboard_cb, &text);
++  spin (300);
++  return text;
++}
++
++static GtkWidget *
++labelled_button (GtkWidget *root, const char *text)
++{
++  for (GtkWidget *child = gtk_widget_get_first_child (root); child;
++       child = gtk_widget_get_next_sibling (child)) {
++    GtkWidget *found = labelled_button (child, text);
++
++    if (found)
++      return found;
++    if (GTK_IS_LABEL (child) && g_str_equal (gtk_label_get_text (GTK_LABEL (child)), text))
++      return gtk_widget_get_ancestor (child, GTK_TYPE_BUTTON);
++  }
++
++  return NULL;
++}
++
++static double
++text_scale (GtkTextBuffer *buffer)
++{
++  double scale;
++
++  g_object_get (gtk_text_tag_table_lookup (gtk_text_buffer_get_tag_table (buffer), "zoom"),
++                "scale", &scale, NULL);
++  return scale;
++}
++
++static void
++test_view (void)
++{
++  g_autofree char *dir = g_dir_make_tmp ("chatty-actions-XXXXXX", NULL);
++  g_autoptr (GString) text = g_string_new ("Їжак 🦔 перший\n");
++  Phone phone = phone_start (dir);
++  ChattyChat *chat = chatty_mm_account_start_chat (phone.account, "Orchid");
++  g_autofree char *uid = NULL, *before = NULL, *part = NULL, *all = NULL;
++  GtkWidget *window, *copy, *larger, *smaller, *view;
++  ChattyChatPage *page;
++  GtkTextBuffer *buffer;
++  GtkTextIter start, end;
++  AdwDialog *dialog;
++  int height;
++
++  for (int i = 0; i < 20; i++)
++    g_string_append_printf (text, "A line of a long message, number %d.\n", i);
++  uid = phone_write (&phone, chat, text->str, 1000, CHATTY_DIRECTION_IN, "SIM 1");
++  page = open_page (&phone, chat, &window);
++  gdk_clipboard_set_text (gdk_display_get_clipboard (gdk_display_get_default ()), "untouched");
++  press (page, uid, "view");
++  dialog = await_dialog (window);
++  view = await (GTK_WIDGET (dialog), GTK_TYPE_TEXT_VIEW, NULL);
++  buffer = gtk_text_view_get_buffer (GTK_TEXT_VIEW (view));
++  copy = labelled_button (GTK_WIDGET (dialog), _("Copy"));
++
++  /* Without a selection there is nothing to copy, and selecting is no copy. */
++  g_assert_false (gtk_widget_get_sensitive (copy));
++  gtk_text_buffer_get_start_iter (buffer, &start);
++  end = start;
++  gtk_text_iter_forward_chars (&end, 6);
++  gtk_text_buffer_select_range (buffer, &start, &end);
++  spin (200);
++  g_assert_true (gtk_widget_get_sensitive (copy));
++  before = clipboard_text ();
++  g_assert_cmpstr (before, ==, "untouched");
++  g_signal_emit_by_name (copy, "clicked");
++  part = clipboard_text ();
++  g_assert_cmpstr (part, ==, "Їжак 🦔");
++
++  /* Larger text takes more room, within limits, and leaves the text alone. */
++  smaller = find_button (GTK_WIDGET (dialog), "zoom-out-symbolic");
++  larger = find_button (GTK_WIDGET (dialog), "zoom-in-symbolic");
++  gtk_widget_measure (view, GTK_ORIENTATION_VERTICAL, 340, &height, NULL, NULL, NULL);
++  g_assert_cmpfloat_with_epsilon (text_scale (buffer), 1.0, 0.001);
++  g_assert_false (gtk_widget_get_sensitive (smaller));
++  shots (window, "view");
++  for (int i = 0; i < 4; i++)
++    g_signal_emit_by_name (larger, "clicked");
++  spin (300);
++  g_assert_cmpfloat_with_epsilon (text_scale (buffer), 2.0, 0.001);
++  {
++    int grown;
++
++    gtk_widget_measure (view, GTK_ORIENTATION_VERTICAL, 340, &grown, NULL, NULL, NULL);
++    g_assert_cmpint (grown, >, height * 3 / 2);
++  }
++  shot (window, "view-zoomed");
++  for (int i = 0; i < 20; i++)
++    g_signal_emit_by_name (larger, "clicked");
++  g_assert_cmpfloat_with_epsilon (text_scale (buffer), 4.0, 0.001);
++  g_assert_false (gtk_widget_get_sensitive (larger));
++
++  g_signal_emit_by_name (labelled_button (GTK_WIDGET (dialog), _("Select All")), "clicked");
++  g_signal_emit_by_name (copy, "clicked");
++  all = clipboard_text ();
++  g_assert_cmpstr (all, ==, text->str);
++
++  close_page (window);
++  phone_stop (&phone);
++  remove_dir (dir);
++}
++
+ int
+ main (int argc, char **argv)
+ {
+@@ -266,6 +382,7 @@ main (int argc, char **argv)
+   g_test_add_func ("/actions/forward", test_forward);
+   g_test_add_func ("/actions/share", test_share);
+   g_test_add_func ("/actions/remind", test_remind);
++  g_test_add_func ("/actions/view", test_view);
+   status = g_test_run ();
+   modem_down ();
+ 
+-- 
+2.56.1
+

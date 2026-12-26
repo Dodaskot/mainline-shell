@@ -1,0 +1,177 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 10:36:06 +0100
+Subject: [PATCH] call-ui: let the lock screen hold, resume and swap calls
+
+The controls of a call which the shell gets on the bus have a new action
+"hold": its state is whether the call is held, with the label and the hint
+of the button on the call screen. It is enabled when that button is, so the
+permission of the service (A22xCanHold) counts as before, also when it comes
+only after the call was answered.
+---
+ subprojects/libcall-ui/src/cui-a22x-audio.inc |  8 ++++
+ subprojects/libcall-ui/src/cui-call-display.c | 20 +++++++++
+ tests/test-mm-join.c                          | 44 ++++++++++++++++++-
+ 3 files changed, 71 insertions(+), 1 deletion(-)
+
+diff --git a/subprojects/libcall-ui/src/cui-a22x-audio.inc b/subprojects/libcall-ui/src/cui-a22x-audio.inc
+index 5f16a99..94bbe67 100644
+--- a/subprojects/libcall-ui/src/cui-a22x-audio.inc
++++ b/subprojects/libcall-ui/src/cui-a22x-audio.inc
+@@ -615,6 +615,12 @@ activate_audio_control (GSimpleAction  *action,
+     return;
+ 
+   wanted = g_variant_get_boolean (parameter);
++  if (g_str_equal (name, "hold")) {
++    /* As if the button here was pressed. The network confirms the state. */
++    if (self->hold_action && wanted != gtk_toggle_button_get_active (self->hold))
++      g_action_activate (self->hold_action, g_variant_new_boolean (wanted));
++    return;
++  }
+   if (g_str_equal (name, "bluetooth")) {
+     /* No menu on another screen: the chosen or the newest headset. */
+     if (wanted != self->bt_requested)
+@@ -665,6 +671,7 @@ watch_audio_route (CuiCallDisplay *self,
+     add_audio_control (self, "mute", g_variant_new_boolean (FALSE));
+     add_audio_control (self, "bluetooth",
+                        g_variant_new ("(bbbss)", FALSE, FALSE, FALSE, "", ""));
++    add_audio_control (self, "hold", g_variant_new ("(bss)", FALSE, "", ""));
+   }
+   g_variant_get_child (identity, 1, "&o", &modem);
+   /* GDBusProxy performs GetAll and tracks owner changes. Never route a
+@@ -700,6 +707,7 @@ clear_audio_route (CuiCallDisplay *self)
+     g_action_map_remove_action (G_ACTION_MAP (self->audio_actions), "speaker");
+     g_action_map_remove_action (G_ACTION_MAP (self->audio_actions), "mute");
+     g_action_map_remove_action (G_ACTION_MAP (self->audio_actions), "bluetooth");
++    g_action_map_remove_action (G_ACTION_MAP (self->audio_actions), "hold");
+     g_clear_object (&self->audio_actions);
+   }
+   g_clear_pointer (&self->audio_identity, g_variant_unref);
+diff --git a/subprojects/libcall-ui/src/cui-call-display.c b/subprojects/libcall-ui/src/cui-call-display.c
+index 78c0dce..423f505 100644
+--- a/subprojects/libcall-ui/src/cui-call-display.c
++++ b/subprojects/libcall-ui/src/cui-call-display.c
+@@ -223,6 +223,25 @@ on_hang_up_clicked (CuiCallDisplay *self)
+ }
+ 
+ 
++/* The lock screen shows the same button for the same call: the state, the
++ * label and the hint, or nothing to press. */
++static void
++publish_hold (CuiCallDisplay *self, gboolean enabled)
++{
++  GAction *action = self->audio_actions ?
++    g_action_map_lookup_action (G_ACTION_MAP (self->audio_actions), "hold") : NULL;
++
++  if (!action)
++    return;
++
++  g_simple_action_set_state (G_SIMPLE_ACTION (action),
++                             g_variant_new ("(bss)", gtk_toggle_button_get_active (self->hold),
++                                            gtk_label_get_text (self->hold_label),
++                                            gtk_widget_get_tooltip_text (GTK_WIDGET (self->hold)) ?: ""));
++  g_simple_action_set_enabled (G_SIMPLE_ACTION (action), enabled);
++}
++
++
+ static void
+ update_hold (CuiCallDisplay *self)
+ {
+@@ -235,6 +254,7 @@ update_hold (CuiCallDisplay *self)
+   gtk_toggle_button_set_active (self->hold, state == CUI_CALL_STATE_HELD);
+   gtk_widget_set_sensitive (GTK_WIDGET (self->hold), enabled);
+   self->updating_hold = FALSE;
++  publish_hold (self, enabled);
+ }
+ 
+ 
+diff --git a/tests/test-mm-join.c b/tests/test-mm-join.c
+index e98ad0a..71d313c 100644
+--- a/tests/test-mm-join.c
++++ b/tests/test-mm-join.c
+@@ -27,6 +27,7 @@ static const char xml[] =
+   "  <property name='Multiparty' type='b' access='read'/>"
+   "  <method name='JoinMultiparty'/>"
+   "  <method name='Hangup'/>"
++  "  <method name='A22xSetHeld'><arg type='b' direction='in'/></method>"
+   " </interface>"
+   "</node>";
+ 
+@@ -36,6 +37,7 @@ typedef struct {
+   guint      joined;                 /* JoinMultiparty on the held call */
+   guint      hung_up[2];
+   gboolean   refuse;
++  int        asked[2];               /* the last A22xSetHeld: 0 none, 1 hold, 2 resume */
+   guint      all_hung_up;            /* HangupAll of the line */
+   int        state[2];
+   gboolean   multiparty;
+@@ -90,7 +92,12 @@ on_method (GDBusConnection       *bus,
+ {
+   Fixture *f = user_data;
+ 
+-  if (g_str_equal (method, "Hangup")) {
++  if (g_str_equal (method, "A22xSetHeld")) {
++    gboolean held;
++
++    g_variant_get (parameters, "(b)", &held);
++    f->asked[g_str_equal (path, SECOND_PATH)] = held ? 1 : 2;
++  } else if (g_str_equal (method, "Hangup")) {
+     f->hung_up[g_str_equal (path, SECOND_PATH)]++;
+   } else {
+     g_assert_cmpstr (method, ==, "JoinMultiparty");
+@@ -211,6 +218,31 @@ can_hold (gpointer call)
+ }
+ 
+ 
++/* What the lock screen gets for the button "Hold" of this call */
++static gboolean
++shell_shows (CallsUiCallData *call, gboolean held, const char *label, gboolean enabled)
++{
++  GActionGroup *actions = g_object_get_data (G_OBJECT (call), "cui-audio-actions");
++  g_autoptr (GVariant) state = g_action_group_get_action_state (actions, "hold");
++  const char *shown;
++  gboolean is_held;
++
++  if (!state)
++    return FALSE;
++  g_variant_get (state, "(b&s&s)", &is_held, &shown, NULL);
++  return is_held == held && g_str_equal (shown, label) &&
++         g_action_group_get_action_enabled (actions, "hold") == enabled;
++}
++
++
++static void
++shell_presses (CallsUiCallData *call, gboolean held)
++{
++  g_action_group_activate_action (g_object_get_data (G_OBJECT (call), "cui-audio-actions"), "hold",
++                                  g_variant_new_boolean (held));
++}
++
++
+ static gboolean
+ on_hang_up_all (MmGdbusModemVoice     *voice,
+                 GDBusMethodInvocation *invocation,
+@@ -437,6 +469,13 @@ test_join (gconstpointer data)
+   tell (bus, FIRST_PATH, MM_DBUS_INTERFACE_CALL, "A22xCanHold", g_variant_new_boolean (TRUE));
+   tell (bus, SECOND_PATH, MM_DBUS_INTERFACE_CALL, "A22xCanHold", g_variant_new_boolean (TRUE));
+ 
++  /* The lock screen can swap the calls with the same button. */
++  WAIT_FOR (shell_shows (first_ui, TRUE, "Swap", TRUE) && shell_shows (second_ui, FALSE, "Swap", TRUE));
++  shell_presses (second_ui, FALSE);              /* it is not held: nothing to do */
++  shell_presses (second_ui, TRUE);
++  WAIT_FOR (f.asked[1] == 1);
++  g_assert_cmpint (f.asked[0], ==, 0);
++
+   /* An older service does not know the property: no button. */
+   g_assert_null (find (window, is_join, NULL));
+   tell (bus, FIRST_PATH, MM_DBUS_INTERFACE_CALL, "A22xCanJoin", g_variant_new_boolean (TRUE));
+@@ -516,6 +555,9 @@ test_join (gconstpointer data)
+   g_assert_true (calls_ui_call_data_get_conference (first_ui));
+   g_assert_nonnull (find (window, is_member, "+4930222222"));
+   WAIT_FOR (can_hold (f.calls->pdata[0]) && can_hold (f.calls->pdata[1]));
++  WAIT_FOR (shell_shows (first_ui, TRUE, "Resume", TRUE));
++  shell_presses (first_ui, FALSE);
++  WAIT_FOR (f.asked[0] == 2);
+   tell_state (bus, &f, 0, MM_CALL_STATE_ACTIVE);
+   tell_state (bus, &f, 1, MM_CALL_STATE_ACTIVE);
+ 

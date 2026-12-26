@@ -1,0 +1,323 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 02:03:57 +0100
+Subject: [PATCH] calls: suggest numbers for an empty speed dial digit
+
+A long press on a digit without a number offers the numbers called most
+often, with the contact name; the choice is stored, nothing is dialled
+until the next long press.
+---
+ po/de.po                  |  8 ++++
+ po/uk.po                  |  8 ++++
+ src/calls-main-window.c   |  1 +
+ src/calls-new-call-box.c  | 17 +++++++
+ src/calls-new-call-box.h  |  4 ++
+ src/calls-speed-dial-ui.c | 93 +++++++++++++++++++++++++++++++++++++++
+ src/calls-speed-dial-ui.h |  6 +++
+ tests/test-e2e-notify.c   | 47 +++++++++++++++++++-
+ 8 files changed, 183 insertions(+), 1 deletion(-)
+
+diff --git a/po/de.po b/po/de.po
+index 3982773..c1d7074 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -1081,3 +1081,11 @@ msgstr "Farbe des Anrufbildschirms"
+ #: src/calls-speed-dial-ui.c
+ msgid "Call Screen _Colour…"
+ msgstr "_Farbe des Anrufbildschirms…"
++
++#: src/calls-speed-dial-ui.c
++msgid "Speed dial %c"
++msgstr "Kurzwahl %c"
++
++#: src/calls-speed-dial-ui.c
++msgid "Choose a number you call often."
++msgstr "Wählen Sie eine Nummer, die Sie oft anrufen."
+diff --git a/po/uk.po b/po/uk.po
+index e9d9df3..830faa0 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -1154,3 +1154,11 @@ msgstr "Колір екрана дзвінка"
+ #: src/calls-speed-dial-ui.c
+ msgid "Call Screen _Colour…"
+ msgstr "_Колір екрана дзвінка…"
++
++#: src/calls-speed-dial-ui.c
++msgid "Speed dial %c"
++msgstr "Швидкий набір %c"
++
++#: src/calls-speed-dial-ui.c
++msgid "Choose a number you call often."
++msgstr "Оберіть номер, на який ви часто телефонуєте."
+diff --git a/src/calls-main-window.c b/src/calls-main-window.c
+index b33f2ad..64c6f3b 100644
+--- a/src/calls-main-window.c
++++ b/src/calls-main-window.c
+@@ -434,6 +434,7 @@ constructed (GObject *object)
+ 
+   // Add new call box
+   self->new_call = calls_new_call_box_new ();
++  calls_new_call_box_set_history (self->new_call, self->record_store);
+   widget = GTK_WIDGET (self->new_call);
+   adw_view_stack_add_titled (self->main_stack, widget,
+                              "dial-pad", _("Dial Pad"));
+diff --git a/src/calls-new-call-box.c b/src/calls-new-call-box.c
+index 867063d..ecb3841 100644
+--- a/src/calls-new-call-box.c
++++ b/src/calls-new-call-box.c
+@@ -69,6 +69,7 @@ struct _CallsNewCallBox {
+   AdwExpanderRow     *mail_group;
+   MailView           *mail;
+   GSettings          *preferences;
++  GListModel         *history;
+   GSettings          *defaults;
+   guint64             dial_revision;
+   GPtrArray          *choices;
+@@ -465,6 +466,13 @@ dialpad_digit_long_pressed_cb (CallsNewCallBox *self,
+   speed_dial = calls_speed_dial_new (self->preferences);
+   number = calls_speed_dial_get (speed_dial, (char) digit);
+   if (!number) {
++    AdwDialog *dialog = calls_speed_dial_ui_build_suggest_dialog ((char) digit, self->history,
++                                                                  self->preferences);
++
++    if (dialog) {
++      adw_dialog_present (dialog, GTK_WIDGET (self));
++      return;
++    }
+     gtk_widget_error_bell (GTK_WIDGET (self));
+     return;
+   }
+@@ -658,6 +666,7 @@ calls_new_call_box_dispose (GObject *object)
+   clear_choices (self);
+   self->dial_revision++;
+   g_clear_object (&self->preferences);
++  g_clear_object (&self->history);
+   g_clear_object (&self->defaults);
+   g_clear_object (&self->line_menu);
+   g_clear_object (&self->voice_line_action);
+@@ -711,6 +720,14 @@ calls_new_call_box_class_init (CallsNewCallBoxClass *klass)
+ }
+ 
+ 
++void
++calls_new_call_box_set_history (CallsNewCallBox *self, GListModel *history)
++{
++  g_return_if_fail (CALLS_IS_NEW_CALL_BOX (self));
++  g_set_object (&self->history, history);
++}
++
++
+ CallsNewCallBox *
+ calls_new_call_box_new (void)
+ {
+diff --git a/src/calls-new-call-box.h b/src/calls-new-call-box.h
+index 0e350d3..d681797 100644
+--- a/src/calls-new-call-box.h
++++ b/src/calls-new-call-box.h
+@@ -59,4 +59,8 @@ void          calls_new_call_box_add_to           (CallsNewCallBox *self,
+ GMenuModel *  calls_new_call_box_get_line_menu    (CallsNewCallBox *self);
+ GActionGroup *calls_new_call_box_get_line_actions (CallsNewCallBox *self);
+ 
++/* The call history, for speed dial suggestions. */
++void          calls_new_call_box_set_history (CallsNewCallBox *self,
++                                             GListModel      *history);
++
+ G_END_DECLS
+diff --git a/src/calls-speed-dial-ui.c b/src/calls-speed-dial-ui.c
+index 88338e4..5252925 100644
+--- a/src/calls-speed-dial-ui.c
++++ b/src/calls-speed-dial-ui.c
+@@ -290,3 +290,96 @@ calls_number_menu_attach (GtkWidget *label, const char *number, const char *name
+   g_signal_connect (click, "pressed", G_CALLBACK (number_right_click_cb), label);
+   gtk_widget_add_controller (label, GTK_EVENT_CONTROLLER (click));
+ }
++
++
++/* Suggestions --------------------------------------------------------------- */
++
++#define SUGGESTIONS 5
++
++static void
++suggestion_clicked_cb (GtkButton *button, AdwDialog *dialog)
++{
++  GSettings *settings = g_object_get_data (G_OBJECT (dialog), "settings");
++  char digit = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (dialog), "digit"));
++  g_autoptr (CallsSpeedDial) speed_dial = calls_speed_dial_new (settings);
++
++  /* Nothing is dialled here: the digit only remembers the number. */
++  calls_speed_dial_set (speed_dial, digit,
++                        g_object_get_data (G_OBJECT (button), "number"), NULL);
++  adw_dialog_close (dialog);
++}
++
++
++static GtkWidget *
++suggestion_button (const char *number)
++{
++  CallsContactsProvider *contacts =
++    calls_manager_get_contacts_provider (calls_manager_get_default ());
++  CallsBestMatch *match = contacts ? calls_contacts_provider_lookup_id (contacts, number) : NULL;
++  GtkWidget *button = gtk_button_new ();
++  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
++  GtkWidget *name = gtk_label_new (number);
++  GtkWidget *sub = gtk_label_new (number);
++
++  gtk_label_set_ellipsize (GTK_LABEL (name), PANGO_ELLIPSIZE_END);
++  gtk_widget_add_css_class (sub, "dim-label");
++  gtk_widget_add_css_class (sub, "caption");
++  gtk_box_append (GTK_BOX (box), name);
++  gtk_box_append (GTK_BOX (box), sub);
++  gtk_button_set_child (GTK_BUTTON (button), box);
++  g_object_set_data_full (G_OBJECT (button), "number", g_strdup (number), g_free);
++  if (match) {
++    g_object_bind_property (match, "name", name, "label", G_BINDING_SYNC_CREATE);
++    g_object_set_data_full (G_OBJECT (button), "match", match, g_object_unref);
++  }
++  return button;
++}
++
++
++AdwDialog *
++calls_speed_dial_ui_build_suggest_dialog (char digit, GListModel *history, GSettings *settings)
++{
++  g_autoptr (GSettings) own = settings ? g_object_ref (settings) :
++                              g_settings_new ("org.gnome.Calls");
++  g_autoptr (CallsSpeedDial) speed_dial = calls_speed_dial_new (own);
++  g_autoptr (GPtrArray) numbers = g_ptr_array_new_with_free_func (g_free);
++  g_auto (GStrv) picks = NULL;
++  g_autofree char *heading = NULL;
++  GtkWidget *box;
++  AdwDialog *dialog;
++
++  if (!history)
++    return NULL;
++  for (guint i = 0, n = g_list_model_get_n_items (history); i < n; i++) {
++    g_autoptr (GObject) record = g_list_model_get_item (history, i);
++    char *target = NULL;
++    gboolean inbound;
++
++    g_object_get (record, "target", &target, "inbound", &inbound, NULL);
++    if (target && !inbound)
++      g_ptr_array_add (numbers, target);
++    else
++      g_free (target);
++  }
++  g_ptr_array_add (numbers, NULL);
++  picks = calls_speed_dial_suggest (speed_dial, (const char * const *) numbers->pdata, SUGGESTIONS);
++  if (!picks || !*picks)
++    return NULL;
++
++  /* Translators: %c is the digit of the speed dial */
++  heading = g_strdup_printf (_("Speed dial %c"), digit);
++  dialog = adw_alert_dialog_new (heading, _("Choose a number you call often."));
++  box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 6);
++  for (guint i = 0; picks[i]; i++) {
++    GtkWidget *button = suggestion_button (picks[i]);
++
++    g_signal_connect (button, "clicked", G_CALLBACK (suggestion_clicked_cb), dialog);
++    gtk_box_append (GTK_BOX (box), button);
++  }
++  adw_alert_dialog_set_extra_child (ADW_ALERT_DIALOG (dialog), box);
++  adw_alert_dialog_add_response (ADW_ALERT_DIALOG (dialog), "cancel", _("_Cancel"));
++  adw_alert_dialog_set_close_response (ADW_ALERT_DIALOG (dialog), "cancel");
++  g_object_set_data_full (G_OBJECT (dialog), "settings", g_object_ref (own), g_object_unref);
++  g_object_set_data (G_OBJECT (dialog), "digit", GINT_TO_POINTER (digit));
++  return dialog;
++}
+diff --git a/src/calls-speed-dial-ui.h b/src/calls-speed-dial-ui.h
+index 53dd9d4..adcc157 100644
+--- a/src/calls-speed-dial-ui.h
++++ b/src/calls-speed-dial-ui.h
+@@ -24,4 +24,10 @@ void calls_number_menu_attach (GtkWidget  *label,
+ AdwDialog *calls_call_accent_build_dialog (const char *number,
+                                            GSettings  *settings);
+ 
++/* Suggestions for an empty digit from the numbers of the history; NULL if
++ * there is nothing to suggest. */
++AdwDialog *calls_speed_dial_ui_build_suggest_dialog (char        digit,
++                                                     GListModel *history,
++                                                     GSettings  *settings);
++
+ G_END_DECLS
+diff --git a/tests/test-e2e-notify.c b/tests/test-e2e-notify.c
+index 4d904a0..cbc8a05 100644
+--- a/tests/test-e2e-notify.c
++++ b/tests/test-e2e-notify.c
+@@ -7,7 +7,8 @@
+  *    withdraws the prompt and sends nothing;
+  *  - a missed call: the reminder comes after the set delay, the "Call back"
+  *    button of the notification dials the number and ends the reminders.
+- * The caller has an own colour, which the call screen shows.
++ * The caller has an own colour, which the call screen shows. Later an empty
++ * speed dial digit suggests the number that was called back.
+  */
+ 
+ #include "e2e-app.h"
+@@ -15,6 +16,7 @@
+ #include "calls-mm-call.h"
+ #include "calls-origin.h"
+ #include "calls-post-dial.h"
++#include "calls-speed-dial.h"
+ #include "calls-ui-call-data.h"
+ 
+ #include <call-ui.h>
+@@ -307,16 +309,59 @@ check_reminder (void)
+                  out; }), 15);
+   e2e_pump (70);
+   g_assert_null (find_shown ("Reminder: missed call", n_missed));
++  e2e_hang_up_all ();
+   g_settings_reset (settings, "missed-call-reminder-minutes");
+   g_settings_reset (settings, "contact-call-colours");
+ }
+ 
+ 
++static gboolean
++is_dialpad (GtkWidget *w, gconstpointer unused)
++{
++  return CUI_IS_DIALPAD (w);
++}
++
++
++static gboolean
++is_suggestion (GtkWidget *w, gconstpointer number)
++{
++  return GTK_IS_BUTTON (w) && !g_strcmp0 (g_object_get_data (G_OBJECT (w), "number"), number);
++}
++
++
++/* An empty digit offers numbers from the history; the chosen one is stored and
++ * the next long press dials it. */
++static void
++check_suggestions (void)
++{
++  g_autoptr (GSettings) settings = g_settings_new ("org.gnome.Calls");
++  g_autoptr (CallsSpeedDial) speed_dial = calls_speed_dial_new (settings);
++  GtkWidget *dialpad, *button;
++  g_autofree char *stored = NULL;
++
++  g_settings_reset (settings, "speed-dial");
++  WAIT_UNTIL ((dialpad = e2e_find (is_dialpad, NULL)), 10);
++  g_signal_emit_by_name (dialpad, "digit-long-pressed", (guint) '6');
++  WAIT_UNTIL ((button = e2e_find (is_suggestion, "0987654321")), 10);
++  g_assert_null (calls_speed_dial_get (speed_dial, '6'));
++  g_signal_emit_by_name (button, "clicked");
++  stored = calls_speed_dial_get (speed_dial, '6');
++  g_assert_cmpstr (stored, ==, "0987654321");
++  g_assert_cmpuint (e2e_calls_to ("0987654321"), ==, 0);
++
++  g_signal_emit_by_name (dialpad, "digit-long-pressed", (guint) '6');
++  WAIT_UNTIL (e2e_calls_to ("0987654321") == 1, 15);
++  e2e_hang_up_all ();
++  g_settings_reset (settings, "speed-dial");
++}
++
++
+ static void
+ scenario (GApplication *app)
+ {
+   check_prompt ();
+   check_reminder ();
++  check_suggestions ();
+ }
+ 
+ 

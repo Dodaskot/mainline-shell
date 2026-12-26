@@ -1,0 +1,126 @@
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -13616,30 +13616,6 @@
+ #~ msgstr "Вичерпано"
+ 
+ #: panels/wwan/cc-wwan-line-style.inc
+-msgid "🔵 Blue"
+-msgstr "🔵 Синій"
+-
+-#: panels/wwan/cc-wwan-line-style.inc
+-msgid "🟢 Green"
+-msgstr "🟢 Зелений"
+-
+-#: panels/wwan/cc-wwan-line-style.inc
+-msgid "🟠 Orange"
+-msgstr "🟠 Помаранчевий"
+-
+-#: panels/wwan/cc-wwan-line-style.inc
+-msgid "🔴 Red"
+-msgstr "🔴 Червоний"
+-
+-#: panels/wwan/cc-wwan-line-style.inc
+-msgid "🟣 Purple"
+-msgstr "🟣 Фіолетовий"
+-
+-#: panels/wwan/cc-wwan-line-style.inc
+-msgid "🟤 Brown"
+-msgstr "🟤 Коричневий"
+-
+-#: panels/wwan/cc-wwan-line-style.inc
+ msgid "SIM cards"
+ msgstr "SIM-картки"
+ 
+--- a/panels/wwan/cc-wwan-line-style.inc
++++ b/panels/wwan/cc-wwan-line-style.inc
+@@ -368,9 +368,7 @@
+ static void
+ line_editor_show (CcWwanPanel *self)
+ {
+-  const char *colors[] = { _("Automatic"), _("🔵 Blue"), _("🟢 Green"), _("🟠 Orange"),
+-                           _("🔴 Red"), _("🟣 Purple"), _("🟤 Brown"), NULL };
+-  g_autoptr (GtkStringList) model = gtk_string_list_new (colors);
++  g_autoptr (GListModel) model = a22x_color_model_new ();
+   LineEditor *edit = g_new0 (LineEditor, 1);
+   GtkWidget *box;
+   AdwAlertDialog *dialog;
+@@ -401,7 +399,14 @@
+     gtk_list_box_append (GTK_LIST_BOX (list), GTK_WIDGET (edit->names[i]));
+     edit->colors[i] = ADW_COMBO_ROW (adw_combo_row_new ());
+     adw_preferences_row_set_title (ADW_PREFERENCES_ROW (edit->colors[i]), _("Colour"));
+-    adw_combo_row_set_model (edit->colors[i], G_LIST_MODEL (model));
++    adw_combo_row_set_model (edit->colors[i], model);
++    {
++      g_autoptr (GtkListItemFactory) factory = a22x_dot_factory_new ();
++
++      /* A drawn circle beside the name, for the shown value and for each choice. */
++      adw_combo_row_set_factory (edit->colors[i], factory);
++      adw_combo_row_set_list_factory (edit->colors[i], factory);
++    }
+     adw_combo_row_set_selected (edit->colors[i], a22x_slot_color (self->line_styles, slot));
+     gtk_list_box_append (GTK_LIST_BOX (list), GTK_WIDGET (edit->colors[i]));
+     gtk_box_append (GTK_BOX (box), list);
+--- a/panels/wwan/cc-wwan-panel.c
++++ b/panels/wwan/cc-wwan-panel.c
+@@ -839,6 +840,14 @@
+         }
+         label = line_label (self, device);
+         row = gtk_string_object_new (label);
++        {
++            GSettings *styles;
++            guint slot = line_display_slot (self, device, &styles);
++
++            /* The drawn colour mark; its name is in the text, not in a glyph. */
++            if (slot)
++                g_object_set_data (G_OBJECT (row), "a22x-color", GUINT_TO_POINTER (a22x_slot_color (styles, slot) + 1));
++        }
+         g_object_set_data_full (G_OBJECT (row), "device", g_object_ref (device), g_object_unref);
+         g_list_store_append (self->data_devices, device);
+         g_list_store_append (self->data_devices_name_list, row);
+@@ -1323,6 +1332,12 @@
+     self->data_devices = g_list_store_new (CC_TYPE_WWAN_DEVICE);
+     self->data_devices_name_list = g_list_store_new (GTK_TYPE_STRING_OBJECT);
+     adw_combo_row_set_model (ADW_COMBO_ROW (self->data_list_row), G_LIST_MODEL (self->data_devices_name_list));
++  {
++    g_autoptr (GtkListItemFactory) factory = a22x_dot_factory_new ();
++
++    adw_combo_row_set_factory (ADW_COMBO_ROW (self->data_list_row), factory);
++    adw_combo_row_set_list_factory (ADW_COMBO_ROW (self->data_list_row), factory);
++  }
+ 
+     if (cc_object_storage_has_object (CC_OBJECT_NMCLIENT)) {
+         self->nm_client = cc_object_storage_get_object (CC_OBJECT_NMCLIENT);
+--- a/panels/wwan/a22x-line-style.h
++++ b/panels/wwan/a22x-line-style.h
+@@ -104,17 +104,25 @@
+   }
+ }
+ 
+-/* Plain text travels through both the accessible label and notifications.
+- * Always keep a numeric slot next to its optional colour. */
++/* Plain text only: no symbol outside ordinary letters, so it shows without
++ * any colour font. The colour is drawn by a22x-line-dot.h, or left out. */
+ static inline char *
+ a22x_style_label (GSettings *settings, guint slot, const char *sim, const char *network)
+ {
+-  static const char * const marks[] = {"", "🔵 ", "🟢 ", "🟠 ", "🔴 ", "🟣 ", "🟤 "};
+   g_autofree char *name = a22x_slot_name (settings, slot);
+-  const char *mark = marks[a22x_slot_color (settings, slot)];
+   const char *suffix = name ? name : network;
+ 
+   if (suffix && *suffix)
+-    return g_strdup_printf ("%s%s · %s", mark, sim, suffix);
+-  return g_strconcat (mark, sim, NULL);
++    return g_strdup_printf ("%s · %s", sim, suffix);
++  return g_strdup (sim);
++}
++
++/* For a screen reader: the label and, when one is chosen, the colour name. */
++static inline char *
++a22x_style_description (GSettings *settings, guint slot, const char *sim, const char *network)
++{
++  g_autofree char *label = a22x_style_label (settings, slot, sim, network);
++  guint color = a22x_slot_color (settings, slot);
++
++  return color ? g_strdup_printf ("%s, %s", label, a22x_color_name (color)) : g_steal_pointer (&label);
+ }

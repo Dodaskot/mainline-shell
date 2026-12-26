@@ -1,0 +1,78 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Dodaskot <Dodaskot@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 17:26:58 +0100
+Subject: [PATCH 11/11] po: Ukrainian translations for the dual-SIM strings
+
+Description: Translate the strings added by the SIM selection, history
+ origin and line label patches.
+Author: Dodaskot <Dodaskot@users.noreply.github.com>
+Forwarded: no
+Last-Update: 2026-12-19
+---
+ po/uk.po | 53 +++++++++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 53 insertions(+)
+
+diff --git a/po/uk.po b/po/uk.po
+index 0c20eb5..c8393a7 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -2051,6 +2051,59 @@ msgstr "Робочий:"
+ msgid "Other:"
+ msgstr "Інший:"
+ 
++#: src/chatty-message-bar.c
++msgid "Choose the SIM card to send from."
++msgstr "Виберіть SIM-картку, з якої надіслати."
++
++#: src/chatty-message-bar.c
++msgid "Clear SMS preference"
++msgstr "Скинути типову SIM для SMS"
++
++#: src/chatty-message-bar.c
++msgid "_Close"
++msgstr "_Закрити"
++
++#: src/chatty-message-bar.c
++msgid "If the SIM cannot be identified, the preference lasts until the modem changes."
++msgstr "Якщо SIM-картку не вдається впізнати, вибір діє, доки не зміниться модем."
++
++#: src/chatty-message-bar.c
++msgid "Message"
++msgstr "Повідомлення"
++
++#: src/chatty-message-bar.c
++msgid "MMS requires a single available modem."
++msgstr "Для MMS потрібен лише один доступний модем."
++
++#: src/chatty-message-bar.c
++msgid "No unambiguous SIM card is available for SMS."
++msgstr "Немає однозначно визначеної SIM-картки для SMS."
++
++#: src/chatty-message-bar.c
++msgid "Prefer this line for SMS after sending"
++msgstr "Після надсилання використовувати цю SIM для SMS типово"
++
++#: src/chatty-message-bar.c
++msgid "The message or SIM card changed. Please choose again."
++msgstr "Повідомлення або SIM-картка змінилися. Виберіть ще раз."
++
++#: src/chatty-message-bar.c
++msgid "Your draft was kept. Check delivery before trying again."
++msgstr "Чернетку збережено. Перевірте доставлення, перш ніж надсилати ще раз."
++
++#: src/chatty-message-bar.c
++msgid "Send SMS from"
++msgstr "Надіслати SMS з"
++
++#: src/mm/chatty-mm-line-label.c
++msgid "SIM"
++msgstr "SIM"
++
++#: src/mm/chatty-mm-line-label.c
++#, c-format
++msgid "SIM %u"
++msgstr "SIM %u"
++
+ #~ msgctxt "show archived chat list when clicked"
+ #~ msgid "Archived"
+ #~ msgstr "Архівовано"

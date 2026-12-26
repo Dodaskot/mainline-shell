@@ -1,0 +1,507 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 08:15:26 +0100
+Subject: [PATCH] mm: Mark a filtered SMS and tell about it only on request
+
+An SMS that a rule of the user filtered stayed in its conversation without
+any sign, so nobody could see why there was no notification. The row now
+says "Filtered" next to the SIM card, also after a restart (one more table,
+which an older Chatty ignores and cleans up). A switch in the SMS settings
+turns on one quiet notification for such messages. It has no sound, no text
+of the message, and replaces the previous one. Off by default, as on Android.
+
+Matrix: FILTER-05. Group: 3
+---
+ data/sm.puri.Chatty.gschema.xml      |  6 +++++
+ po/de.po                             | 17 ++++++++++++++
+ po/uk.po                             | 17 ++++++++++++++
+ src/chatty-chat.c                    |  2 +-
+ src/chatty-history.c                 | 25 ++++++++++++++++++--
+ src/chatty-message-row.c             |  3 +++
+ src/chatty-message.c                 | 24 +++++++++++++++++++
+ src/chatty-message.h                 |  4 ++--
+ src/dialogs/chatty-settings-dialog.c | 16 +++++++++++++
+ src/mm/chatty-mm-account.c           | 35 +++++++++++++++++++++++++---
+ src/ui/chatty-settings-dialog.ui     | 13 +++++++++++
+ tests/history.c                      | 14 ++++++++++-
+ tests/message-row.c                  | 14 +++++++++++
+ tests/mm-alert.c                     | 14 ++++++++++-
+ 14 files changed, 194 insertions(+), 10 deletions(-)
+
+diff --git a/data/sm.puri.Chatty.gschema.xml b/data/sm.puri.Chatty.gschema.xml
+index 2b7cedb..f75ef13 100644
+--- a/data/sm.puri.Chatty.gschema.xml
++++ b/data/sm.puri.Chatty.gschema.xml
+@@ -109,6 +109,12 @@
+       <description>Whether to request delivery reports for outgoing SMS</description>
+     </key>
+ 
++    <key name="notify-filtered-sms" type="b">
++      <default>false</default>
++      <summary>Show a notification for a filtered SMS</summary>
++      <description>Whether a silent notification without the text tells about an SMS which a rule of the user filtered. The conversation shows such an SMS in any case.</description>
++    </key>
++
+     <key name="clear-out-stuck-sms" type="b">
+       <default>false</default>
+       <summary>Clear out stuck SMS</summary>
+diff --git a/po/de.po b/po/de.po
+index 696ca64..d42b2f1 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -2562,3 +2562,20 @@
+ #, c-format
+ msgid "Will be sent on %s from %s. If the phone is asleep then, the message is sent when it wakes up."
+ msgstr "Wird gesendet: %s, von %s. Schläft das Telefon dann, wird die Nachricht gesendet, sobald es aufwacht."
++
++#: src/chatty-message-row.c
++msgctxt "Incoming message status"
++msgid "Filtered"
++msgstr "Gefiltert"
++
++#: src/mm/chatty-mm-account.c
++msgid "Filtered SMS"
++msgstr "Gefilterte SMS"
++
++#: src/ui/chatty-settings-dialog.ui
++msgid "Notify About Filtered SMS"
++msgstr "Gefilterte SMS melden"
++
++#: src/ui/chatty-settings-dialog.ui
++msgid "Without a sound and without the text"
++msgstr "Ohne Ton und ohne den Text"
+diff --git a/po/uk.po b/po/uk.po
+index 4b9f77b..649b731 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -2594,3 +2594,20 @@
+ #, c-format
+ msgid "Will be sent on %s from %s. If the phone is asleep then, the message is sent when it wakes up."
+ msgstr "Буде надіслано: %s, з %s. Якщо телефон тоді спатиме, повідомлення буде надіслано, коли він прокинеться."
++
++#: src/chatty-message-row.c
++msgctxt "Incoming message status"
++msgid "Filtered"
++msgstr "Відфільтровано"
++
++#: src/mm/chatty-mm-account.c
++msgid "Filtered SMS"
++msgstr "Відфільтрована SMS"
++
++#: src/ui/chatty-settings-dialog.ui
++msgid "Notify About Filtered SMS"
++msgstr "Сповіщати про відфільтровані SMS"
++
++#: src/ui/chatty-settings-dialog.ui
++msgid "Without a sound and without the text"
++msgstr "Без звуку й без тексту повідомлення"
+diff --git a/src/chatty-chat.c b/src/chatty-chat.c
+index 26282b6..cf1154f 100644
+--- a/src/chatty-chat.c
++++ b/src/chatty-chat.c
+@@ -393,7 +393,7 @@ chatty_chat_notify_message (ChattyChat    *self,
+   g_return_if_fail (CHATTY_IS_MESSAGE (message));
+ 
+   if (chatty_item_get_state (CHATTY_ITEM (self)) == CHATTY_ITEM_BLOCKED ||
+-      g_object_get_data (G_OBJECT (message), CHATTY_FILTERED_SMS_KEY) ||
++      chatty_message_get_filtered (message) ||
+       message == priv->last_message)
+     return;
+ 
+diff --git a/src/chatty-history.c b/src/chatty-history.c
+index 77a429d..37d6992 100644
+--- a/src/chatty-history.c
++++ b/src/chatty-history.c
+@@ -1964,6 +1964,12 @@ history_init_sms_lines (sqlite3 *db)
+                     "CREATE TRIGGER IF NOT EXISTS chatty_sms_lines_delete_v1 "
+                     "AFTER DELETE ON messages BEGIN "
+                     "DELETE FROM chatty_sms_lines_v1 WHERE message_id=OLD.id; END;"
++                    /* SMS which a rule of the user filtered when they arrived */
++                    "CREATE TABLE IF NOT EXISTS chatty_filtered_sms_v1 ("
++                    "message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE);"
++                    "CREATE TRIGGER IF NOT EXISTS chatty_filtered_sms_delete_v1 "
++                    "AFTER DELETE ON messages BEGIN "
++                    "DELETE FROM chatty_filtered_sms_v1 WHERE message_id=OLD.id; END;"
+                     "CREATE TABLE IF NOT EXISTS chatty_sms_key_v1 ("
+                     "id INTEGER PRIMARY KEY CHECK(id=1), seed BLOB NOT NULL);"
+                     "INSERT OR IGNORE INTO chatty_sms_key_v1 VALUES(1, randomblob(32));",
+@@ -2308,10 +2314,11 @@ get_messages_before_time (ChattyHistory *self,
+                                "p_files.name,p_files.url,p_files.path,p_mime_type.name,p_files.size,p_files.status,"
+                                 /* 12      13       14      */
+                                "m.width,m.height,m.duration,"
+-                               /*     15            16        17 */
+-                               "messages.status,messages.id,subject,sms.line_id,sms.label "
++                               /*     15            16        17        18         19             20 */
++                               "messages.status,messages.id,subject,sms.line_id,sms.label,filtered.message_id "
+                                "FROM messages "
+                                "LEFT JOIN chatty_sms_lines_v1 AS sms ON messages.id=sms.message_id "
++                               "LEFT JOIN chatty_filtered_sms_v1 AS filtered ON messages.id=filtered.message_id "
+ 
+                                "LEFT JOIN files AS p_files ON messages.preview_id=p_files.id "
+                                "LEFT JOIN mime_type AS p_mime_type ON p_files.mime_type_id=p_mime_type.id "
+@@ -2402,6 +2409,8 @@ get_messages_before_time (ChattyHistory *self,
+     if (sqlite3_column_type (stmt, 18) != SQLITE_NULL)
+       chatty_message_set_sms_line (message, (const char *)sqlite3_column_text (stmt, 18),
+                                    (const char *)sqlite3_column_text (stmt, 19));
++    if (sqlite3_column_type (stmt, 20) != SQLITE_NULL)
++      chatty_message_set_filtered (message);
+     g_ptr_array_insert (messages, 0, message);
+   }
+ 
+@@ -2881,6 +2890,18 @@ history_add_message (ChattyHistory *self,
+       if (status != SQLITE_DONE || sqlite3_changes (self->db) != 1)
+         goto rollback;
+     }
++    if (chatty_message_get_filtered (message)) {
++      status = sqlite3_prepare_v2 (self->db,
++                                   "INSERT OR IGNORE INTO chatty_filtered_sms_v1(message_id) VALUES(?)",
++                                   -1, &stmt, NULL);
++      if (status != SQLITE_OK)
++        goto rollback;
++      history_bind_int (stmt, 1, message_id, "binding filtered message id");
++      status = sqlite3_step (stmt);
++      sqlite3_finalize (stmt);
++      if (status != SQLITE_DONE)
++        goto rollback;
++    }
+     history_add_files (self, message, message_id);
+   }
+   status = sqlite3_exec (self->db, "COMMIT", NULL, NULL, NULL);
+diff --git a/src/chatty-message-row.c b/src/chatty-message-row.c
+index 7c8c62b..1f65f42 100644
+--- a/src/chatty-message-row.c
++++ b/src/chatty-message-row.c
+@@ -271,6 +271,9 @@ chatty_message_row_update_footer (ChattyMessageRow *self)
+     if (chatty_message_get_msg_direction (self->message) ==
+         CHATTY_DIRECTION_OUT)
+       description = message_row_mobile_status (status);
++    else if (chatty_message_get_filtered (self->message))
++      /* Translators: a rule of the user held back the notification of this SMS */
++      description = C_("Incoming message status", "Filtered");
+     if (line)
+       footer = g_strjoin (" · ", line, time_str, description, NULL);
+     else
+diff --git a/src/chatty-message.c b/src/chatty-message.c
+index 47c9fac..6c0d06a 100644
+--- a/src/chatty-message.c
++++ b/src/chatty-message.c
+@@ -50,6 +50,7 @@ struct _ChattyMessage
+   time_t           time;
+ 
+   guint            encrypted : 1;
++  guint            filtered : 1;
+   /* Set if files are created with file path string */
+   guint            files_are_path : 1;
+   guint            sms_id;
+@@ -279,6 +280,29 @@ chatty_message_get_sms_line_label (ChattyMessage *self)
+   return self->sms_line_label;
+ }
+ 
++/**
++ * chatty_message_get_filtered:
++ * @self: A #ChattyMessage
++ *
++ * Returns: whether a rule of the user filtered this SMS when it arrived. It
++ * stays in its conversation, which is not blocked.
++ */
++gboolean
++chatty_message_get_filtered (ChattyMessage *self)
++{
++  g_return_val_if_fail (CHATTY_IS_MESSAGE (self), FALSE);
++
++  return self->filtered;
++}
++
++void
++chatty_message_set_filtered (ChattyMessage *self)
++{
++  g_return_if_fail (CHATTY_IS_MESSAGE (self));
++
++  self->filtered = TRUE;
++}
++
+ gboolean
+ chatty_message_set_sms_line (ChattyMessage *self,
+                              const char    *line_id,
+diff --git a/src/chatty-message.h b/src/chatty-message.h
+index 0b50fbb..4599ed7 100644
+--- a/src/chatty-message.h
++++ b/src/chatty-message.h
+@@ -27,8 +27,6 @@ G_BEGIN_DECLS
+ 
+ /* Per-message origin for notifications, never inferred from chat type or history. */
+ #define CHATTY_RECEIVED_SMS_KEY "chatty-received-sms"
+-/* Suppress this message only. Never change the conversation block state. */
+-#define CHATTY_FILTERED_SMS_KEY "chatty-filtered-sms"
+ /* Class 0 ("flash") SMS: shown at once, still kept in the conversation. */
+ #define CHATTY_FLASH_SMS_KEY "chatty-flash-sms"
+ 
+@@ -79,6 +77,8 @@ ChattyMsgDirection  chatty_message_get_msg_direction (ChattyMessage    *self);
+ /* History metadata never selects the modem for a new message. */
+ const char        *chatty_message_get_sms_line_id    (ChattyMessage *self);
+ const char        *chatty_message_get_sms_line_label (ChattyMessage *self);
++gboolean           chatty_message_get_filtered       (ChattyMessage *self);
++void               chatty_message_set_filtered       (ChattyMessage *self);
+ gboolean           chatty_message_set_sms_line       (ChattyMessage *self,
+                                                      const char    *line_id,
+                                                      const char    *label);
+diff --git a/src/dialogs/chatty-settings-dialog.c b/src/dialogs/chatty-settings-dialog.c
+index 8e2085f..46f4b8f 100644
+--- a/src/dialogs/chatty-settings-dialog.c
++++ b/src/dialogs/chatty-settings-dialog.c
+@@ -104,6 +104,7 @@ struct _ChattySettingsDialog
+   GtkWidget      *new_password_entry_row;
+ 
+   GtkWidget      *delivery_reports_switch;
++  GtkWidget      *filtered_sms_switch;
+   GtkWidget      *clear_stuck_sms_switch;
+   GtkWidget      *handle_smil_switch;
+   GtkWidget      *blocked_list;
+@@ -546,6 +547,13 @@ sms_mms_settings_row_activated_cb (ChattySettingsDialog *self)
+   gtk_switch_set_active (GTK_SWITCH (self->clear_stuck_sms_switch),
+                         chatty_settings_get_clear_out_stuck_sms (self->settings));
+ 
++  {
++    g_autoptr(GSettings) settings = g_settings_new ("sm.puri.Chatty");
++
++    gtk_switch_set_active (GTK_SWITCH (self->filtered_sms_switch),
++                           g_settings_get_boolean (settings, "notify-filtered-sms"));
++  }
++
+   gtk_stack_set_visible_child_name (GTK_STACK (self->main_stack), "message-settings-view");
+ }
+ 
+@@ -1225,6 +1233,13 @@ mms_carrier_settings_apply_button_clicked_cb (ChattySettingsDialog *self)
+                 gtk_switch_get_state (GTK_SWITCH (self->delivery_reports_switch)),
+                 NULL);
+ 
++  {
++    g_autoptr(GSettings) settings = g_settings_new ("sm.puri.Chatty");
++
++    g_settings_set_boolean (settings, "notify-filtered-sms",
++                            gtk_switch_get_active (GTK_SWITCH (self->filtered_sms_switch)));
++  }
++
+   g_object_set (self->settings,
+                 "clear-out-stuck-sms",
+                 gtk_switch_get_state (GTK_SWITCH (self->clear_stuck_sms_switch)),
+@@ -1714,6 +1729,7 @@ chatty_settings_dialog_class_init (ChattySettingsDialogClass *klass)
+   gtk_widget_class_bind_template_child (widget_class, ChattySettingsDialog, generate_pgp_passphrase_entry);
+ 
+   gtk_widget_class_bind_template_child (widget_class, ChattySettingsDialog, delivery_reports_switch);
++  gtk_widget_class_bind_template_child (widget_class, ChattySettingsDialog, filtered_sms_switch);
+   gtk_widget_class_bind_template_child (widget_class, ChattySettingsDialog, clear_stuck_sms_switch);
+   gtk_widget_class_bind_template_child (widget_class, ChattySettingsDialog, handle_smil_switch);
+   gtk_widget_class_bind_template_child (widget_class, ChattySettingsDialog, blocked_list);
+diff --git a/src/mm/chatty-mm-account.c b/src/mm/chatty-mm-account.c
+index 2806b94..2ea8688 100644
+--- a/src/mm/chatty-mm-account.c
++++ b/src/mm/chatty-mm-account.c
+@@ -1314,6 +1314,34 @@ chatty_mm_account_check_eds (gpointer user_data)
+   return G_SOURCE_REMOVE;
+ }
+ 
++/* Only if the user wants to know. Without a sound, without the text, and in
++ * place of the notification about an earlier filtered SMS. */
++static void
++mm_notify_filtered (ChattyChat    *chat,
++                    ChattyMessage *message)
++{
++  g_autoptr(GSettings) settings = g_settings_new ("sm.puri.Chatty");
++  g_autoptr(GNotification) notification = NULL;
++  g_autofree char *line = chatty_mm_line_short_label (chatty_message_get_sms_line_label (message));
++  g_autofree char *title = NULL;
++  GApplication *app = g_application_get_default ();
++  ChattyItem *item = CHATTY_ITEM (chat);
++
++  if (!app || !g_settings_get_boolean (settings, "notify-filtered-sms") ||
++      chatty_item_get_state (item) == CHATTY_ITEM_BLOCKED)
++    return;
++
++  title = line ? g_strdup_printf ("%s · %s", _("Filtered SMS"), line) : g_strdup (_("Filtered SMS"));
++  notification = g_notification_new (title);
++  g_notification_set_body (notification, chatty_item_get_name (item));
++  g_notification_set_priority (notification, G_NOTIFICATION_PRIORITY_LOW);
++  g_notification_set_default_action_and_target (notification, "app.open-chat", "(ssi)",
++                                                chatty_chat_get_chat_name (chat),
++                                                chatty_item_get_username (item),
++                                                chatty_item_get_protocols (item));
++  g_application_send_notification (app, "filtered-sms", notification);
++}
++
+ static gboolean
+ chatty_mm_account_append_message (ChattyMmAccount *self,
+                                   ChattyMessage   *message,
+@@ -1342,8 +1370,9 @@ chatty_mm_account_append_message (ChattyMmAccount *self,
+   chatty_mm_chat_append_message (CHATTY_MM_CHAT (chat), message);
+   chatty_chat_set_unread_count (chat, chatty_chat_get_unread_count (chat) + 1);
+   g_signal_emit_by_name (chat, "changed", 0);
+-  if (chatty_message_get_msg_direction (message) == CHATTY_DIRECTION_IN &&
+-      !g_object_get_data (G_OBJECT (message), CHATTY_FILTERED_SMS_KEY)) {
++  if (chatty_message_get_filtered (message)) {
++    mm_notify_filtered (chat, message);
++  } else if (chatty_message_get_msg_direction (message) == CHATTY_DIRECTION_IN) {
+     /* If Chatty is loading, the contact provider might not be ready yet */
+     if (chatty_mm_account_is_eds_ready (self->chatty_eds)) {
+       chatty_chat_notify_message (chat, message, chatty_item_get_name (CHATTY_ITEM (chat)));
+@@ -1624,7 +1653,7 @@ mm_account_add_sms (ChattyMmAccount *self,
+     return FALSE;
+ 
+   if (filtered)
+-    g_object_set_data (G_OBJECT (message), CHATTY_FILTERED_SMS_KEY, GINT_TO_POINTER (1));
++    chatty_message_set_filtered (message);
+ 
+   /* A text-only MMS and a received SMS can share a chat and message type. */
+   if (direction == CHATTY_DIRECTION_IN && *msg)
+diff --git a/src/ui/chatty-settings-dialog.ui b/src/ui/chatty-settings-dialog.ui
+index 643f3be..10ba5e2 100644
+--- a/src/ui/chatty-settings-dialog.ui
++++ b/src/ui/chatty-settings-dialog.ui
+@@ -329,6 +329,19 @@
+                                 </child>
+                               </object>
+                             </child>
++                            <child>
++                              <object class="AdwActionRow">
++                                <property name="selectable">0</property>
++                                <property name="title" translatable="yes">Notify About Filtered SMS</property>
++                                <property name="subtitle" translatable="yes">Without a sound and without the text</property>
++                                <property name="activatable-widget">filtered_sms_switch</property>
++                                <child>
++                                  <object class="GtkSwitch" id="filtered_sms_switch">
++                                    <property name="valign">center</property>
++                                  </object>
++                                </child>
++                              </object>
++                            </child>
+                             <child>
+                               <object class="AdwActionRow">
+                                 <property name="selectable">0</property>
+diff --git a/tests/history.c b/tests/history.c
+index b1d2457..73f9db2 100644
+--- a/tests/history.c
++++ b/tests/history.c
+@@ -1156,7 +1156,12 @@ test_history_migration_db (void)
+                            "id INTEGER PRIMARY KEY CHECK(id=1), seed BLOB NOT NULL);"
+                            "CREATE TRIGGER IF NOT EXISTS chatty_sms_lines_delete_v1 "
+                            "AFTER DELETE ON messages BEGIN "
+-                           "DELETE FROM chatty_sms_lines_v1 WHERE message_id=OLD.id; END;",
++                           "DELETE FROM chatty_sms_lines_v1 WHERE message_id=OLD.id; END;"
++                           "CREATE TABLE IF NOT EXISTS chatty_filtered_sms_v1 ("
++                           "message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE);"
++                           "CREATE TRIGGER IF NOT EXISTS chatty_filtered_sms_delete_v1 "
++                           "AFTER DELETE ON messages BEGIN "
++                           "DELETE FROM chatty_filtered_sms_v1 WHERE message_id=OLD.id; END;",
+                            NULL, NULL, NULL);
+     g_assert_cmpint (status, ==, SQLITE_OK);
+ 
+@@ -1218,6 +1223,8 @@ test_sms_lines (void)
+       g_assert_true (chatty_message_set_sms_line (msg, i ? b : a, i ? "Line B" : "Line A"));
+       g_assert_false (chatty_message_set_sms_line (msg, c, "Replacement"));
+     }
++    if (i == 0)
++      chatty_message_set_filtered (msg);
+     g_assert_true (chatty_history_add_message (history, chat, msg));
+     /* Repeated status updates do not duplicate or change the source. */
+     g_assert_true (chatty_history_add_message (history, chat, msg));
+@@ -1239,6 +1246,9 @@ test_sms_lines (void)
+   g_assert_cmpstr (chatty_message_get_sms_line_label (rows->pdata[0]), ==, "Line A");
+   g_assert_cmpstr (chatty_message_get_sms_line_label (rows->pdata[1]), ==, "Line B");
+   g_assert_null (chatty_message_get_sms_line_label (rows->pdata[2]));
++  /* A filtered SMS is still one after a restart. */
++  for (guint i = 0; i < 3; i++)
++    g_assert_cmpint (chatty_message_get_filtered (rows->pdata[i]), ==, i == 0);
+ 
+   {
+     g_autoptr(ChattyMessage) conflicting = NULL;
+@@ -1255,11 +1265,13 @@ test_sms_lines (void)
+   g_assert_cmpint (sqlite3_open (path, &db), ==, SQLITE_OK);
+   g_assert_cmpint (history_db_get_int (db, "PRAGMA user_version"), ==, 4);
+   g_assert_cmpint (history_db_get_int (db, "SELECT COUNT(*) FROM chatty_sms_lines_v1"), ==, 2);
++  g_assert_cmpint (history_db_get_int (db, "SELECT COUNT(*) FROM chatty_filtered_sms_v1"), ==, 1);
+   g_assert_cmpint (history_db_get_int (db, "SELECT COUNT(*) FROM messages WHERE status IS NOT NULL"), ==, 0);
+   /* A legacy client can remove rows without knowing about the extension. */
+   g_assert_cmpint (sqlite3_exec (db, "PRAGMA foreign_keys=OFF; DELETE FROM messages;",
+                                  NULL, NULL, NULL), ==, SQLITE_OK);
+   g_assert_cmpint (history_db_get_int (db, "SELECT COUNT(*) FROM chatty_sms_lines_v1"), ==, 0);
++  g_assert_cmpint (history_db_get_int (db, "SELECT COUNT(*) FROM chatty_filtered_sms_v1"), ==, 0);
+   sqlite3_close (db);
+   g_remove (path);
+ }
+diff --git a/tests/message-row.c b/tests/message-row.c
+index 82ea890..c7257a9 100644
+--- a/tests/message-row.c
++++ b/tests/message-row.c
+@@ -196,6 +196,20 @@ test_sms_footer (void)
+   footer = GTK_LABEL (CHATTY_MESSAGE_ROW (widget)->footer_label);
+   g_assert_true (g_str_has_suffix (gtk_label_get_text (footer), " · Sent"));
+   g_assert_null (strstr (gtk_label_get_text (footer), "SIM"));
++
++  /* A filtered SMS says so, next to its SIM card. */
++  g_clear_object (&widget);
++  g_clear_object (&message);
++  message = chatty_message_new (NULL, "Test", NULL, 0, CHATTY_MESSAGE_TEXT,
++                                CHATTY_DIRECTION_IN, CHATTY_STATUS_RECEIVED);
++  chatty_message_set_sms_line (message, "line", "SIM 2 · Operator");
++  chatty_message_set_filtered (message);
++  widget = g_object_ref_sink (chatty_message_row_new (message,
++                                                      CHATTY_PROTOCOL_MMS_SMS,
++                                                      TRUE));
++  footer = GTK_LABEL (CHATTY_MESSAGE_ROW (widget)->footer_label);
++  g_assert_true (g_str_has_prefix (gtk_label_get_text (footer), "SIM 2 · "));
++  g_assert_true (g_str_has_suffix (gtk_label_get_text (footer), " · Filtered"));
+ }
+ 
+ int
+diff --git a/tests/mm-alert.c b/tests/mm-alert.c
+index dfdced1..0acda59 100644
+--- a/tests/mm-alert.c
++++ b/tests/mm-alert.c
+@@ -333,6 +333,10 @@ test_alerts (gconstpointer data)
+   gboolean flashed = g_str_equal (scenario, "flash");
+   gboolean flashfilter = g_str_equal (scenario, "flashfilter");
+   gboolean flash = flashed || flashfilter;
++  /* The user wants to know about filtered messages. */
++  gboolean told = g_str_equal (scenario, "filternotice");
++  gboolean filtered = told || flashfilter || wrongonce;
++  g_autoptr (GSettings) settings = g_settings_new ("sm.puri.Chatty");
+   /* A muted conversation is counted as unread and never announced. */
+   gboolean muted = g_str_equal (scenario, "muted");
+   gboolean both = g_str_equal (scenario, "lines");
+@@ -359,6 +363,7 @@ test_alerts (gconstpointer data)
+   /* The class is exported with the SMS object, so set it first. */
+   lines[0].flash = flash;
+   notices = 0;
++  g_settings_set_boolean (settings, "notify-filtered-sms", told);
+   g_test_dbus_up (bus);
+   service = connect_bus (bus);
+   client = connect_bus (bus);
+@@ -506,6 +511,8 @@ test_alerts (gconstpointer data)
+     while (!stored)
+       g_main_context_iteration (NULL, TRUE);
+     g_assert_cmpuint (stored->len, ==, expected_messages);
++    if (!both)
++      g_assert_cmpint (chatty_message_get_filtered (stored->pdata[0]), ==, filtered);
+     g_assert_cmpuint (g_list_model_get_n_items (chatty_chat_get_messages (thread)), ==,
+                       expected_messages);
+     /* A delayed Added with the original object still listed is a duplicate. */
+@@ -529,7 +536,11 @@ test_alerts (gconstpointer data)
+     }
+     g_assert_cmpuint (lines[0].decisions, ==, recycled || swapped || stale || retry ? 2 : !absent);
+     g_assert_cmpuint (lines[1].decisions, ==, both);
+-    if (!blocked && !muted && notices) {
++    if (told) {
++      /* Neither the text nor the place of an ordinary notification. */
++      g_assert_cmpstr (last_id, ==, "filtered-sms");
++      g_assert_cmpstr (last_body, ==, "Orchid");
++    } else if (!blocked && !muted && notices) {
+       key = g_strconcat (lines[both].device->session_line_id, ":",
+                          chatty_chat_get_chat_name (thread), NULL);
+       expected = g_compute_checksum_for_string (G_CHECKSUM_SHA256, key, -1);
+@@ -585,5 +596,6 @@ main (int argc, char **argv)
+   g_test_add_data_func ("/mm-alert/drift", "drift", test_alerts);
+   g_test_add_data_func ("/mm-alert/flash", "flash", test_alerts);
+   g_test_add_data_func ("/mm-alert/flashfilter", "flashfilter", test_alerts);
++  g_test_add_data_func ("/mm-alert/filternotice", "filternotice", test_alerts);
+   return g_test_run ();
+ }

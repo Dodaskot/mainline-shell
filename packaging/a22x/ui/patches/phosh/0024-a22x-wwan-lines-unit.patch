@@ -1,0 +1,352 @@
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -224,6 +224,16 @@
+   )
+ endforeach
+
++t = executable(
++  'test-wwan-lines',
++  'test-wwan-lines.c',
++  c_args: test_cflags,
++  pie: true,
++  link_args: test_link_args,
++  dependencies: [phosh_static_lib_dep, testlib_dep],
++)
++test('wwan-lines', t, env: test_env_unit, depends: [compiled_schemas], suite: ['unit'])
++
+ if run_phoc_tests
+   test_env_phoc = test_env_common
+   # Make sure this is valid when running the compositor
+--- /dev/null
++++ b/tests/test-wwan-lines.c
+@@ -0,0 +1,330 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * No MM types. Test the mandatory provider and its optional extension. */
++#include "wwan/phosh-wwan-iface.h"
++#include "wwan/phosh-wwan-lines.h"
++#include "wwan/wwan-manager.h"
++
++typedef struct {
++  PhoshWWanManager parent;
++  guint count;
++  PhoshWWanLineState states[2];
++  guint visiting;
++} TestRadio;
++typedef PhoshWWanManagerClass TestRadioClass;
++typedef struct { TestRadio parent; } TestRich;
++typedef TestRadioClass TestRichClass;
++
++static void basic_iface (PhoshWWanInterface *iface);
++static void rich_iface (PhoshWWanLinesInterface *iface);
++GType test_radio_get_type (void);
++GType test_rich_get_type (void);
++
++G_DEFINE_TYPE_WITH_CODE (TestRadio, test_radio, PHOSH_TYPE_WWAN_MANAGER,
++                         G_IMPLEMENT_INTERFACE (PHOSH_TYPE_WWAN, basic_iface))
++G_DEFINE_TYPE_WITH_CODE (TestRich, test_rich, test_radio_get_type (),
++                         G_IMPLEMENT_INTERFACE (PHOSH_TYPE_WWAN_LINES, rich_iface))
++
++static guint
++signal_quality (PhoshWWan *provider)
++{
++  return ((TestRadio *) provider)->states[0] == PHOSH_WWAN_LINE_STATE_MEASURED ? 62 : 0;
++}
++
++
++static const char *
++primary_tec (PhoshWWan *provider)
++{
++  return ((TestRadio *) provider)->states[0] >= PHOSH_WWAN_LINE_STATE_MEASURED ? "4G" : NULL;
++}
++
++
++static gboolean
++test_unlocked (PhoshWWan *provider)
++{
++  return ((TestRadio *) provider)->states[0] != PHOSH_WWAN_LINE_STATE_LOCKED;
++}
++
++
++static gboolean
++test_sim (PhoshWWan *provider)
++{
++  return ((TestRadio *) provider)->states[0] != PHOSH_WWAN_LINE_STATE_ABSENT;
++}
++
++
++static gboolean
++test_present (PhoshWWan *provider)
++{
++  return ((TestRadio *) provider)->count > 0;
++}
++
++
++static const char *
++test_operator (PhoshWWan *provider)
++{
++  return primary_tec (provider) ? "Blue" : NULL;
++}
++
++
++static void
++basic_iface (PhoshWWanInterface *iface)
++{
++  iface->get_signal_quality = signal_quality;
++  iface->get_access_tec = primary_tec;
++  iface->is_unlocked = test_unlocked;
++  iface->has_sim = test_sim;
++  iface->is_present = test_present;
++  iface->is_enabled = test_present;
++  iface->get_operator = test_operator;
++}
++
++
++static const char *names[] = { NULL, "signal-quality", "access-tec", "unlocked",
++                               "sim", "present", "enabled", "operator" };
++
++static void
++read_value (GObject *object, guint prop, GValue *value, GParamSpec *spec)
++{
++  PhoshWWan *radio = PHOSH_WWAN (object);
++
++  switch (prop) {
++  case 1:
++    g_value_set_int (value, signal_quality (radio));
++    break;
++  case 2:
++    g_value_set_string (value, primary_tec (radio));
++    break;
++  case 3:
++    g_value_set_boolean (value, test_unlocked (radio));
++    break;
++  case 4:
++    g_value_set_boolean (value, test_sim (radio));
++    break;
++  case 5:
++  case 6:
++    g_value_set_boolean (value, test_present (radio));
++    break;
++  case 7:
++    g_value_set_string (value, test_operator (radio));
++    break;
++  default:
++    G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop, spec);
++  }
++}
++
++
++static void
++test_radio_class_init (TestRadioClass *klass)
++{
++  GObjectClass *object_class = G_OBJECT_CLASS (klass);
++
++  /* The fixture only exercises cached values. Don't start an NMClient. */
++  object_class->constructed = G_OBJECT_CLASS (g_type_class_peek (G_TYPE_OBJECT))->constructed;
++  object_class->get_property = read_value;
++  for (guint i = 1; i < G_N_ELEMENTS (names); i++)
++    g_object_class_override_property (object_class, i, names[i]);
++}
++
++
++static void
++test_radio_init (TestRadio *self)
++{
++}
++
++
++static void
++test_rich_class_init (TestRichClass *klass)
++{
++}
++
++
++static void
++test_rich_init (TestRich *self)
++{
++}
++
++
++static guint
++extra_count (PhoshWWanLines *provider)
++{
++  return ((TestRadio *) provider)->count == 2 ? 1 : 0;
++}
++
++
++static PhoshWWanLineState
++test_line (PhoshWWanLines  *provider,
++           guint            index,
++           guint           *quality,
++           const char     **access,
++           const char     **operator_name,
++           gboolean        *roaming)
++{
++  TestRadio *radio = (TestRadio *) provider;
++  PhoshWWanLineState state;
++
++  g_assert_cmpuint (index, <=, 1);
++  state = radio->states[index];
++  if (state == PHOSH_WWAN_LINE_STATE_MEASURED ||
++      state == PHOSH_WWAN_LINE_STATE_REGISTERED) {
++    *access = index ? "5G" : "4G";
++    *operator_name = index ? "Green" : "Blue";
++    *roaming = !!(radio->visiting & (1u << index));
++    if (state == PHOSH_WWAN_LINE_STATE_MEASURED)
++      *quality = index ? 49 : 62;
++  }
++  return state;
++}
++
++
++static void
++rich_iface (PhoshWWanLinesInterface *iface)
++{
++  iface->get_n_extra = extra_count;
++  iface->get_line = test_line;
++}
++
++
++static void
++test_plain (void)
++{
++  g_autoptr (PhoshWWan) radio = g_object_new (test_radio_get_type (), NULL);
++  TestRadio *basic = (TestRadio *) radio;
++  gint quality = -1;
++  gboolean enabled = FALSE;
++
++  g_assert_false (PHOSH_IS_WWAN_LINES (radio));
++  g_assert_false (phosh_wwan_is_present (radio));
++  basic->count = 1;
++  basic->states[0] = PHOSH_WWAN_LINE_STATE_MEASURED;
++  g_object_get (radio, "signal-quality", &quality, "enabled", &enabled, NULL);
++  g_assert_true (enabled);
++  g_assert_cmpint (quality, ==, 62);
++  g_assert_cmpuint (phosh_wwan_get_signal_quality (radio), ==, quality);
++  g_assert_cmpstr (phosh_wwan_get_operator (radio), ==, "Blue");
++}
++
++
++static void
++assert_empty (PhoshWWanLines *lines, guint index, PhoshWWanLineState expected)
++{
++  const char *access = "old";
++  const char *name = "old";
++  guint quality = 99;
++  gboolean roaming = TRUE;
++  PhoshWWanLineState state;
++
++  state = phosh_wwan_lines_get_line (lines, index, &quality, &access, &name, &roaming);
++  g_assert_cmpint (state, ==, expected);
++  g_assert_cmpuint (quality, ==, 0);
++  g_assert_null (access);
++  g_assert_null (name);
++  g_assert_false (roaming);
++}
++
++
++static void
++test_bounds (void)
++{
++  g_autoptr (PhoshWWanLines) lines = g_object_new (test_rich_get_type (), NULL);
++  TestRadio *radio = (TestRadio *) lines;
++
++  g_assert_cmpuint (phosh_wwan_lines_get_n_extra (lines), ==, 0);
++  assert_empty (lines, 0, PHOSH_WWAN_LINE_STATE_ABSENT);
++  radio->count = 2;
++  radio->states[1] = PHOSH_WWAN_LINE_STATE_MEASURED;
++  g_assert_cmpuint (phosh_wwan_lines_get_n_extra (lines), ==, 1);
++  assert_empty (lines, 2, PHOSH_WWAN_LINE_STATE_ABSENT);
++  assert_empty (lines, G_MAXUINT, PHOSH_WWAN_LINE_STATE_ABSENT);
++
++  /* The former second line still exists in the fixture's cache. */
++  radio->count = 1;
++  g_assert_cmpuint (phosh_wwan_lines_get_n_extra (lines), ==, 0);
++  assert_empty (lines, 1, PHOSH_WWAN_LINE_STATE_ABSENT);
++}
++
++
++static void
++test_display_state (void)
++{
++  g_autoptr (PhoshWWanLines) lines = g_object_new (test_rich_get_type (), NULL);
++  TestRadio *radio = (TestRadio *) lines;
++  const char *access, *name;
++  guint quality;
++  gboolean roaming;
++  PhoshWWanLineState state;
++
++  radio->count = 2;
++  radio->visiting = 2;
++  for (guint i = 0; i < 2; i++) {
++    radio->states[i] = PHOSH_WWAN_LINE_STATE_MEASURED;
++    state = phosh_wwan_lines_get_line (lines, i, &quality, &access, &name, &roaming);
++    g_assert_cmpint (state, ==, PHOSH_WWAN_LINE_STATE_MEASURED);
++    g_assert_cmpuint (quality, ==, i ? 49 : 62);
++    g_assert_cmpstr (access, ==, i ? "5G" : "4G");
++    g_assert_cmpstr (name, ==, i ? "Green" : "Blue");
++    g_assert_cmpint (roaming, ==, i);
++
++    radio->states[i] = PHOSH_WWAN_LINE_STATE_REGISTERED;
++    state = phosh_wwan_lines_get_line (lines, i, &quality, &access, &name, &roaming);
++    g_assert_cmpint (state, ==, PHOSH_WWAN_LINE_STATE_REGISTERED);
++    g_assert_cmpuint (quality, ==, 0);
++    g_assert_cmpstr (access, ==, i ? "5G" : "4G");
++    g_assert_cmpstr (name, ==, i ? "Green" : "Blue");
++    g_assert_cmpint (roaming, ==, i);
++
++    radio->states[i] = PHOSH_WWAN_LINE_STATE_LOCKED;
++    assert_empty (lines, i, PHOSH_WWAN_LINE_STATE_LOCKED);
++    radio->states[i] = PHOSH_WWAN_LINE_STATE_OFFLINE;
++    assert_empty (lines, i, PHOSH_WWAN_LINE_STATE_OFFLINE);
++    radio->states[i] = PHOSH_WWAN_LINE_STATE_UNKNOWN;
++    assert_empty (lines, i, PHOSH_WWAN_LINE_STATE_UNKNOWN);
++    radio->states[i] = PHOSH_WWAN_LINE_STATE_ABSENT;
++    assert_empty (lines, i, PHOSH_WWAN_LINE_STATE_ABSENT);
++  }
++}
++
++
++static void
++on_changed (PhoshWWanLines *lines, GObject *observer)
++{
++  guint *n = g_object_get_data (observer, "changes");
++
++  g_assert_cmpuint (phosh_wwan_lines_get_n_extra (lines), ==, *n);
++  (*n)++;
++}
++
++
++static void
++test_signal (void)
++{
++  g_autoptr (PhoshWWanLines) lines = g_object_new (test_rich_get_type (), NULL);
++  g_autoptr (GObject) observer = g_object_new (G_TYPE_OBJECT, NULL);
++  TestRadio *radio = (TestRadio *) lines;
++  guint changes = 0;
++
++  g_object_set_data (observer, "changes", &changes);
++  g_signal_connect_object (lines, "lines-changed", G_CALLBACK (on_changed), observer, 0);
++  radio->count = 1;
++  g_signal_emit_by_name (lines, "lines-changed");
++  radio->count = 2;
++  g_signal_emit_by_name (lines, "lines-changed");
++  g_assert_cmpuint (changes, ==, 2);
++  g_clear_object (&observer);
++  radio->count = 1;
++  g_signal_emit_by_name (lines, "lines-changed");
++  g_assert_cmpuint (changes, ==, 2);
++}
++
++
++int
++main (int argc, char **argv)
++{
++  g_test_init (&argc, &argv, NULL);
++
++  g_test_add_func ("/phosh/wwan-lines/plain", test_plain);
++  g_test_add_func ("/phosh/wwan-lines/bounds", test_bounds);
++  g_test_add_func ("/phosh/wwan-lines/display-state", test_display_state);
++  g_test_add_func ("/phosh/wwan-lines/changed", test_signal);
++
++  return g_test_run ();
++}

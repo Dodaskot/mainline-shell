@@ -1,0 +1,312 @@
+--- a/panels/wwan/cc-wwan-apn-dialog.c
++++ b/panels/wwan/cc-wwan-apn-dialog.c
+@@ -299,6 +299,22 @@
+     gtk_widget_add_css_class (apn_label, "dim-label");
+     gtk_grid_attach (GTK_GRID (grid), apn_label, 1, 1, 1, 1);
+ 
++    /* Say so when a profile does not seem to belong to this SIM. Nothing is hidden or deleted. */
++    {
++        CcWwanApnFit fit = cc_wwan_data_get_apn_fit (self->wwan_data, apn);
++        const char *remark = cc_wwan_apn_fit_remark (fit, cc_wwan_data_get_default_apn (self->wwan_data) == apn);
++
++        g_object_set_data (G_OBJECT (row), "fit", GINT_TO_POINTER (fit + 1));
++        if (remark) {
++            GtkWidget *remark_label = gtk_label_new (remark);
++
++            gtk_label_set_wrap (GTK_LABEL (remark_label), TRUE);
++            gtk_label_set_xalign (GTK_LABEL (remark_label), 0.0);
++            gtk_widget_add_css_class (remark_label, fit == CC_WWAN_APN_FIT_FOREIGN ? "warning" : "dim-label");
++            gtk_grid_attach (GTK_GRID (grid), remark_label, 1, 2, 1, 1);
++        }
++    }
++
+     edit_button = gtk_button_new_from_icon_name ("cog-wheel-symbolic");
+     gtk_accessible_update_property (GTK_ACCESSIBLE (edit_button), GTK_ACCESSIBLE_PROPERTY_LABEL, _("Edit"), -1);
+     g_signal_connect_object (edit_button, "clicked", G_CALLBACK (cc_wwan_apn_edit_clicked_cb), self, G_CONNECT_SWAPPED);
+@@ -324,6 +340,38 @@
+     }
+ }
+ 
++static int
++apn_fit_compare (gconstpointer a, gconstpointer b, gpointer user_data)
++{
++    CcWwanData *data = user_data;
++    int ra = cc_wwan_apn_fit_rank (cc_wwan_data_get_apn_fit (data, (CcWwanDataApn *) a));
++    int rb = cc_wwan_apn_fit_rank (cc_wwan_data_get_apn_fit (data, (CcWwanDataApn *) b));
++
++    return ra < rb ? -1 : ra > rb;
++}
++
++/* A heading only where profiles that do not suit the SIM begin. */
++static void
++apn_fit_header (GtkListBoxRow *row, GtkListBoxRow *before, gpointer user_data)
++{
++    gboolean foreign = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (row), "fit")) - 1 == CC_WWAN_APN_FIT_FOREIGN;
++    gboolean before_foreign = before &&
++        GPOINTER_TO_INT (g_object_get_data (G_OBJECT (before), "fit")) - 1 == CC_WWAN_APN_FIT_FOREIGN;
++
++    if (foreign && !before_foreign) {
++        GtkWidget *label = gtk_label_new (cc_wwan_apn_fit_header (CC_WWAN_APN_FIT_FOREIGN));
++
++        gtk_widget_add_css_class (label, "heading");
++        gtk_widget_set_halign (label, GTK_ALIGN_START);
++        gtk_widget_set_margin_top (label, 12);
++        gtk_widget_set_margin_bottom (label, 6);
++        gtk_widget_set_margin_start (label, 6);
++        gtk_list_box_row_set_header (row, label);
++    } else {
++        gtk_list_box_row_set_header (row, NULL);
++    }
++}
++
+ static void
+ cc_wwan_apn_dialog_constructed (GObject *object)
+ {
+@@ -333,8 +381,16 @@
+ 
+     self->wwan_data = cc_wwan_device_get_data (self->device);
+ 
+-    gtk_list_box_bind_model (self->apn_list, cc_wwan_data_get_apn_list (self->wwan_data),
+-                             (GtkListBoxCreateWidgetFunc) cc_wwan_apn_dialog_row_new, self, NULL);
++    /* Profiles that suit this SIM come first. The rest stay available under their own heading. */
++    {
++        g_autoptr(GtkCustomSorter) sorter = gtk_custom_sorter_new (apn_fit_compare, self->wwan_data, NULL);
++        g_autoptr(GtkSortListModel) sorted =
++            gtk_sort_list_model_new (g_object_ref (cc_wwan_data_get_apn_list (self->wwan_data)), GTK_SORTER (g_steal_pointer (&sorter)));
++
++        gtk_list_box_bind_model (self->apn_list, G_LIST_MODEL (sorted),
++                                 (GtkListBoxCreateWidgetFunc) cc_wwan_apn_dialog_row_new, self, NULL);
++        gtk_list_box_set_header_func (self->apn_list, apn_fit_header, NULL, NULL);
++    }
+ }
+ 
+ static void
+--- /dev/null
++++ b/panels/wwan/cc-wwan-apn-fit.h
+@@ -0,0 +1,107 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * Decide whether an access point profile belongs to the inserted SIM. No
++ * profile is changed or removed. The decision only orders and labels the
++ * list, and uses the SIM's own identifiers, never fixed operator codes. */
++#pragma once
++
++#include <glib.h>
++#include <glib/gi18n.h>
++#include <string.h>
++
++typedef enum {
++    CC_WWAN_APN_FIT_SIM,        /* bound to this SIM or its operator */
++    CC_WWAN_APN_FIT_COUNTRY,    /* same country, another operator */
++    CC_WWAN_APN_FIT_UNBOUND,    /* no binding and no evidence against it */
++    CC_WWAN_APN_FIT_FOREIGN,    /* bound to another SIM, or only known in another country */
++} CcWwanApnFit;
++
++/* What the provider database says about the APN string of a profile that
++ * carries no binding. It is looked up by the caller from the SIM's country. */
++typedef enum {
++    CC_WWAN_APN_DB_UNKNOWN,       /* not listed, or database not available */
++    CC_WWAN_APN_DB_THIS_COUNTRY,  /* listed for the SIM's country */
++    CC_WWAN_APN_DB_OTHER_COUNTRY, /* listed only for other countries */
++} CcWwanApnDb;
++
++static inline gboolean
++cc_wwan_apn_text (const char *s)
++{
++    return s && *s;
++}
++
++/* Mobile country code: the first three digits of an operator code. */
++static inline gboolean
++cc_wwan_apn_same_country (const char *a, const char *b)
++{
++    return cc_wwan_apn_text (a) && cc_wwan_apn_text (b) && strlen (a) >= 5 && strlen (b) >= 5 &&
++           !strncmp (a, b, 3);
++}
++
++static inline CcWwanApnFit
++cc_wwan_apn_fit (const char *profile_sim_id, const char *profile_operator, CcWwanApnDb db,
++                 const char *sim_id, const char *sim_operator)
++{
++    if (cc_wwan_apn_text (profile_sim_id)) {
++        if (cc_wwan_apn_text (sim_id) && !g_strcmp0 (profile_sim_id, sim_id))
++            return CC_WWAN_APN_FIT_SIM;
++        return CC_WWAN_APN_FIT_FOREIGN;
++    }
++    if (cc_wwan_apn_text (profile_operator)) {
++        if (!g_strcmp0 (profile_operator, sim_operator))
++            return CC_WWAN_APN_FIT_SIM;
++        if (cc_wwan_apn_same_country (profile_operator, sim_operator))
++            return CC_WWAN_APN_FIT_COUNTRY;
++        if (cc_wwan_apn_text (sim_operator))
++            return CC_WWAN_APN_FIT_FOREIGN;
++        return CC_WWAN_APN_FIT_UNBOUND;
++    }
++    if (db == CC_WWAN_APN_DB_OTHER_COUNTRY)
++        return CC_WWAN_APN_FIT_FOREIGN;
++    return CC_WWAN_APN_FIT_UNBOUND;
++}
++
++/* Lower is shown first. */
++static inline int
++cc_wwan_apn_fit_rank (CcWwanApnFit fit)
++{
++    switch (fit) {
++    case CC_WWAN_APN_FIT_SIM:
++        return 0;
++    case CC_WWAN_APN_FIT_COUNTRY:
++        return 1;
++    case CC_WWAN_APN_FIT_UNBOUND:
++        return 2;
++    case CC_WWAN_APN_FIT_FOREIGN:
++        return 3;
++    }
++    g_return_val_if_reached (3);
++}
++
++static inline gboolean
++cc_wwan_apn_fit_suitable (CcWwanApnFit fit)
++{
++    return fit != CC_WWAN_APN_FIT_FOREIGN;
++}
++
++/* NULL: no remark is needed. */
++static inline const char *
++cc_wwan_apn_fit_remark (CcWwanApnFit fit, gboolean selected)
++{
++    switch (fit) {
++    case CC_WWAN_APN_FIT_FOREIGN:
++        return selected ? _("Chosen, but it does not seem to belong to this SIM")
++                        : _("Does not seem to belong to this SIM");
++    case CC_WWAN_APN_FIT_COUNTRY:
++        return _("For another network in the same country");
++    case CC_WWAN_APN_FIT_UNBOUND:
++    case CC_WWAN_APN_FIT_SIM:
++        return NULL;
++    }
++    g_return_val_if_reached (NULL);
++}
++
++static inline const char *
++cc_wwan_apn_fit_header (CcWwanApnFit fit)
++{
++    return cc_wwan_apn_fit_suitable (fit) ? _("Access points for this SIM") : _("Other access points");
++}
+--- a/panels/wwan/cc-wwan-data.c
++++ b/panels/wwan/cc-wwan-data.c
+@@ -1461,6 +1461,59 @@
+     g_return_val_if_fail (CC_IS_WWAN_DATA (self), NULL);
+ 
+     return self->default_apn;
++}
++
++/* Look the APN string of an unbound profile up in the provider database.
++ * Only the country of the inserted SIM is compared, taken from its own
++ * operator code. Nothing is added to or removed from any profile. */
++static CcWwanApnDb
++apn_database_country (CcWwanData *self, const char *apn_name)
++{
++    GHashTableIter countries;
++    gpointer value;
++    gboolean here = FALSE, elsewhere = FALSE;
++
++    if (!apn_name || !*apn_name || !self->apn_db || !cc_wwan_apn_text (self->operator_code))
++        return CC_WWAN_APN_DB_UNKNOWN;
++    g_hash_table_iter_init (&countries, nma_mobile_providers_database_get_countries (self->apn_db));
++    while (g_hash_table_iter_next (&countries, NULL, &value)) {
++        for (GSList *p = nma_country_info_get_providers (value); p; p = p->next) {
++            gboolean listed = FALSE, same = FALSE;
++            const char **codes = nma_mobile_provider_get_3gpp_mcc_mnc (p->data);
++
++            for (GSList *m = nma_mobile_provider_get_methods (p->data); m; m = m->next)
++                listed |= !g_strcmp0 (nma_mobile_access_method_get_3gpp_apn (m->data), apn_name);
++            if (!listed)
++                continue;
++            for (guint i = 0; codes && codes[i]; i++)
++                same |= cc_wwan_apn_same_country (codes[i], self->operator_code);
++            if (same)
++                here = TRUE;
++            else
++                elsewhere = TRUE;
++        }
++    }
++    return here ? CC_WWAN_APN_DB_THIS_COUNTRY : elsewhere ? CC_WWAN_APN_DB_OTHER_COUNTRY : CC_WWAN_APN_DB_UNKNOWN;
++}
++
++/* Read-only: whether a listed profile suits the inserted SIM. */
++CcWwanApnFit
++cc_wwan_data_get_apn_fit (CcWwanData *self, CcWwanDataApn *apn)
++{
++    NMSettingGsm *gsm;
++
++    g_return_val_if_fail (CC_IS_WWAN_DATA (self), CC_WWAN_APN_FIT_UNBOUND);
++    g_return_val_if_fail (CC_IS_WWAN_DATA_APN (apn), CC_WWAN_APN_FIT_UNBOUND);
++
++    /* A suggestion from the database was looked up with this SIM's operator. */
++    if (!apn->remote_connection)
++        return CC_WWAN_APN_FIT_SIM;
++    gsm = nm_connection_get_setting_gsm (NM_CONNECTION (apn->remote_connection));
++    if (!gsm)
++        return CC_WWAN_APN_FIT_UNBOUND;
++    return cc_wwan_apn_fit (nm_setting_gsm_get_sim_id (gsm), nm_setting_gsm_get_sim_operator_id (gsm),
++                            apn_database_country (self, nm_setting_gsm_get_apn (gsm)), self->sim_id,
++                            self->operator_code);
+ }
+ 
+ gboolean
+--- a/panels/wwan/cc-wwan-data.h
++++ b/panels/wwan/cc-wwan-data.h
+@@ -25,6 +25,7 @@
+ #pragma once
+ 
+ #include "cc-wwan-data-policy.h"
++#include "cc-wwan-apn-fit.h"
+ 
+ #include <NetworkManager.h>
+ #include <glib-object.h>
+@@ -60,6 +61,7 @@
+ gboolean cc_wwan_data_delete_apn (CcWwanData *self, CcWwanDataApn *apn, GCancellable *cancellable, GError **error);
+ gboolean cc_wwan_data_set_default_apn (CcWwanData *self, CcWwanDataApn *apn);
+ CcWwanDataApn *cc_wwan_data_get_default_apn (CcWwanData *self);
++CcWwanApnFit cc_wwan_data_get_apn_fit (CcWwanData *self, CcWwanDataApn *apn);
+ gboolean cc_wwan_data_get_enabled (CcWwanData *self);
+ void cc_wwan_data_set_enabled (CcWwanData *self, gboolean enabled);
+ gboolean cc_wwan_data_get_roaming_enabled (CcWwanData *self);
+--- a/po/POTFILES.in
++++ b/po/POTFILES.in
+@@ -275,6 +275,7 @@
+ panels/wellbeing/gnome-wellbeing-panel.desktop.in
+ panels/wwan/cc-wwan-apn-dialog.blp
+ panels/wwan/cc-wwan-apn-dialog.c
++panels/wwan/cc-wwan-apn-fit.h
+ panels/wwan/cc-wwan-data.c
+ panels/wwan/cc-wwan-details-dialog.blp
+ panels/wwan/cc-wwan-details-dialog.c
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -13688,6 +13688,26 @@
+ msgid "Names and colours belong to slots. Choose defaults again after a SIM or modem change."
+ msgstr "Назви й кольори належать слотам. Після зміни SIM-картки або модема виберіть типові SIM ще раз."
+ 
++#: panels/wwan/cc-wwan-apn-fit.h
++msgid "Chosen, but it does not seem to belong to this SIM"
++msgstr "Обрано, але цей профіль, схоже, не належить цій SIM"
++
++#: panels/wwan/cc-wwan-apn-fit.h
++msgid "Does not seem to belong to this SIM"
++msgstr "Схоже, не належить цій SIM"
++
++#: panels/wwan/cc-wwan-apn-fit.h
++msgid "For another network in the same country"
++msgstr "Для іншої мережі в тій самій країні"
++
++#: panels/wwan/cc-wwan-apn-fit.h
++msgid "Access points for this SIM"
++msgstr "Точки доступу для цієї SIM"
++
++#: panels/wwan/cc-wwan-apn-fit.h
++msgid "Other access points"
++msgstr "Інші точки доступу"
++
+ #: panels/wwan/cc-wwan-panel.c
+ msgid "A SIM has several mobile data profiles and Settings can’t tell which one it uses. Choose the one to use in Access Points."
+ msgstr "У SIM кілька профілів мобільного інтернету, і Налаштування не можуть визначити, який із них використовується. Виберіть потрібний у «Точках доступу»."

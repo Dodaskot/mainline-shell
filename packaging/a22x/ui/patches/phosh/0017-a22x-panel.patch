@@ -1,0 +1,400 @@
+--- a/src/layout-manager.h
++++ b/src/layout-manager.h
+@@ -21,6 +21,9 @@
+ PhoshLayoutManager          *phosh_layout_manager_new (void);
+ PhoshLayoutClockPosition     phosh_layout_manager_get_clock_pos        (PhoshLayoutManager *self);
+ guint                        phosh_layout_manager_get_clock_box_shift  (PhoshLayoutManager *self);
++void                         phosh_layout_manager_get_top_bar_cutout   (PhoshLayoutManager *self,
++                                                                        guint *left,
++                                                                        guint *right);
+ void                         phosh_layout_manager_get_box_shifts       (PhoshLayoutManager *self,
+                                                                         guint *network_shift,
+                                                                         guint *indicators_shift,
+--- a/src/layout-manager.c
++++ b/src/layout-manager.c
+@@ -48,6 +48,7 @@
+   guint                       clock_box_shift;
+   guint                       corner_shift;
+   guint                       network_box_shift;
++  GdkRectangle                top_bar_cutout;
+   guint                       indicators_box_shift;
+
+   PhoshMonitor               *builtin;
+@@ -87,6 +88,7 @@
+  * get_clock_pos:
+  * @self: The layout manager
+  * @clock_box_shift:(out): How far to shift the settings clock box downwards
++ * @top_bar_cutout: (out): Central cutout in the top bar
+  *
+  * Update the clock's positions.
+  *
+@@ -99,12 +101,12 @@
+  * Returns: The desired clock position
+  */
+ static PhoshLayoutClockPosition
+-get_clock_pos (PhoshLayoutManager *self, guint *clock_box_shift)
++get_clock_pos (PhoshLayoutManager *self, guint *clock_box_shift, GdkRectangle *top_bar_cutout)
+ {
+   PhoshLayoutClockPosition clock_pos = PHOSH_LAYOUT_CLOCK_POS_CENTER;
+   GListModel *cutouts;
+   GdkRectangle clock_rect;
+-  GdkRectangle clock_box_rect;
++  GdkRectangle clock_box_rect = { 0 };
+   float scale;
+   guint shift = 0;
+
+@@ -147,16 +149,16 @@
+     if (!gdk_rectangle_intersect (&notch, &clock_rect, NULL))
+         continue;
+
+-    overlap_left = network_box_rect.width + center_clock_rect.width - notch.x;
+-    if (overlap_left <= 0) {
+-      clock_pos = PHOSH_LAYOUT_CLOCK_POS_LEFT;
+-      break;
+-    }
+-
+-    overlap_right = (indicators_box_rect.width + center_clock_rect.width -
++    *top_bar_cutout = notch;
++    /* If both positions fit, leave the larger space for network details. */
++    overlap_left = network_box_rect.width + center_clock_rect.width +
++                   PHOSH_TOP_BAR_MIN_PADDING - notch.x;
++    overlap_right = (indicators_box_rect.width + center_clock_rect.width +
++                     PHOSH_TOP_BAR_MIN_PADDING -
+                      ((self->builtin->width / scale) - notch.x - notch.width));
+-    if (overlap_right <= 0) {
+-      clock_pos = PHOSH_LAYOUT_CLOCK_POS_RIGHT;
++    if (MIN (overlap_left, overlap_right) <= 0) {
++      clock_pos = overlap_left < overlap_right ? PHOSH_LAYOUT_CLOCK_POS_LEFT :
++        PHOSH_LAYOUT_CLOCK_POS_RIGHT;
+       break;
+     }
+
+@@ -299,16 +301,18 @@
+ {
+   PhoshLayoutClockPosition pos;
+   guint corner_shift, clock_box_shift = 0;
++  GdkRectangle top_bar_cutout = { 0 };
+   guint network_box_shift = 0, indicators_box_shift = 0;
+
+   corner_shift = get_corner_shift (self);
+   get_cutout_shifts (self, &network_box_shift, &indicators_box_shift);
+-  pos = get_clock_pos (self, &clock_box_shift);
++  pos = get_clock_pos (self, &clock_box_shift, &top_bar_cutout);
+
+   indicators_box_shift = MAX (indicators_box_shift, corner_shift);
+   network_box_shift = MAX (network_box_shift, corner_shift);
+
+   if (self->corner_shift == corner_shift &&
++      gdk_rectangle_equal (&self->top_bar_cutout, &top_bar_cutout) &&
+       self->network_box_shift == network_box_shift &&
+       self->indicators_box_shift == indicators_box_shift &&
+       self->clock_pos == pos &&
+@@ -316,6 +320,7 @@
+     return;
+   }
+
++  self->top_bar_cutout = top_bar_cutout;
+   self->clock_pos = pos;
+   self->clock_box_shift = clock_box_shift;
+   self->corner_shift = corner_shift;
+@@ -469,6 +474,23 @@
+ }
+
+ /**
++ * phosh_layout_manager_get_top_bar_cutout:
++ * @self: The layout manager
++ * @left: (out): Left edge in logical pixels
++ * @right: (out): Right edge in logical pixels
++ *
++ * Both edges are zero if there is no central cutout in the top bar.
++ */
++void
++phosh_layout_manager_get_top_bar_cutout (PhoshLayoutManager *self, guint *left, guint *right)
++{
++  g_return_if_fail (PHOSH_IS_LAYOUT_MANAGER (self));
++
++  *left = MAX (0, self->top_bar_cutout.x);
++  *right = MAX (0, self->top_bar_cutout.x + self->top_bar_cutout.width);
++}
++
++/**
+  * phosh_layout_manager_get_clock_box_shift:
+  * @self: The layout manager
+  *
+--- a/src/top-panel.c
++++ b/src/top-panel.c
+@@ -28,6 +28,8 @@
+ #include "arrow.h"
+ #include "util.h"
+ #include "wall-clock.h"
++#include "wwan-info.h"
++#include "revealer.h"
+
+ #include <handy.h>
+
+@@ -90,6 +92,9 @@
+
+   GtkWidget *top_bar_bin;
+   GtkWidget *box_top_bar;
++  GtkWidget *box_network;
++  PhoshWWanInfo *wwaninfo;
++  guint fit_bar_id;
+   GtkWidget *lbl_clock;      /* top-bar clock */
+   GtkWidget *lbl_lang;
+   PhoshStatusIconsBox *status_icons_box;
+@@ -806,6 +811,7 @@
+ {
+   PhoshTopPanel *self = PHOSH_TOP_PANEL (object);
+
++  g_clear_handle_id (&self->fit_bar_id, g_source_remove);
+   g_cancellable_cancel (self->cancel);
+   g_clear_object (&self->cancel);
+   g_clear_object (&self->custom_status_icons_settings);
+@@ -942,6 +948,8 @@
+   gtk_widget_class_bind_template_child (widget_class, PhoshTopPanel, box);
+   gtk_widget_class_bind_template_child (widget_class, PhoshTopPanel, box_clock);
+   gtk_widget_class_bind_template_child (widget_class, PhoshTopPanel, box_top_bar);
++  gtk_widget_class_bind_template_child (widget_class, PhoshTopPanel, box_network);
++  gtk_widget_class_bind_template_child (widget_class, PhoshTopPanel, wwaninfo);
+   gtk_widget_class_bind_template_child (widget_class, PhoshTopPanel, btn_lock);
+   gtk_widget_class_bind_template_child (widget_class, PhoshTopPanel, btn_power);
+   gtk_widget_class_bind_template_child (widget_class, PhoshTopPanel, click_gesture);
+@@ -1081,6 +1089,74 @@
+ }
+
+
++/* Keep at least three pixels between adjacent status icons. The regular
++ * spacing is the margin-end in top-panel.ui. */
++#define NETWORK_MARGIN 8
++#define NETWORK_MIN_MARGIN 3
++
++static gboolean
++fit_top_bar (gpointer data)
++{
++  PhoshTopPanel *self = data;
++  PhoshLayoutManager *layout;
++  GtkWidget *icons = GTK_WIDGET (self->status_icons_box);
++  GtkWidget *bar = self->box_top_bar;
++  g_autoptr (GList) children = NULL;
++  int width = G_MAXINT, margin = NETWORK_MARGIN;
++  guint left, right;
++  int x, offset = 0;
++
++  self->fit_bar_id = 0;
++  if (!gtk_widget_get_mapped (bar))
++    return G_SOURCE_REMOVE;
++
++  layout = phosh_shell_get_layout_manager (phosh_shell_get_default ());
++  phosh_layout_manager_get_top_bar_cutout (layout, &left, &right);
++
++  /* Leave overflow handling and priorities to PhoshStatusIconsBox. */
++  if (right && gtk_widget_translate_coordinates (gtk_widget_get_parent (icons), bar, 0, 0, &x, NULL))
++    offset = MAX (0, (int) right - x);
++  gtk_widget_set_margin_start (icons, offset);
++
++  children = gtk_container_get_children (GTK_CONTAINER (self->box_network));
++  if (left && gtk_widget_translate_coordinates (self->box_network, bar, 0, 0, &x, NULL)) {
++    int space = (int) left - x - gtk_widget_get_allocated_width (self->box_network);
++    int visible = 0;
++
++    for (GList *l = children; l; l = l->next) {
++      GtkWidget *child = phosh_revealer_get_child (PHOSH_REVEALER (l->data));
++
++      if (!child || !gtk_widget_get_mapped (child))
++        continue;
++      space += gtk_widget_get_margin_end (child);
++      visible++;
++    }
++    if (visible) {
++      margin = CLAMP (space / visible, NETWORK_MIN_MARGIN, NETWORK_MARGIN);
++      width = space + gtk_widget_get_allocated_width (GTK_WIDGET (self->wwaninfo)) -
++              NETWORK_MIN_MARGIN * visible;
++    }
++  }
++
++  for (GList *l = children; l; l = l->next) {
++    GtkWidget *child = phosh_revealer_get_child (PHOSH_REVEALER (l->data));
++
++    if (child)
++      gtk_widget_set_margin_end (child, margin);
++  }
++  phosh_wwan_info_set_available_width (self->wwaninfo, MAX (0, width));
++  return G_SOURCE_REMOVE;
++}
++
++
++static void
++on_top_bar_allocated (GtkWidget *bar, GtkAllocation *allocation, PhoshTopPanel *self)
++{
++  if (!self->fit_bar_id)
++    self->fit_bar_id = g_idle_add (fit_top_bar, self);
++}
++
++
+ static void
+ phosh_top_panel_init (PhoshTopPanel *self)
+ {
+@@ -1088,6 +1164,8 @@
+   const char *plugin_dirs[] = { PHOSH_PLUGINS_DIR, NULL};
+
+   gtk_widget_init_template (GTK_WIDGET (self));
++  g_signal_connect_object (self->box_top_bar, "size-allocate",
++                           G_CALLBACK (on_top_bar_allocated), self, G_CONNECT_AFTER);
+
+   self->cancel = g_cancellable_new ();
+   self->state = PHOSH_TOP_PANEL_STATE_UNFOLDED;
+--- a/src/wwan-info.h
++++ b/src/wwan-info.h
+@@ -19,4 +19,6 @@
+ void        phosh_wwan_info_set_show_detail (PhoshWWanInfo *self, gboolean show);
+ gboolean    phosh_wwan_info_get_show_detail (PhoshWWanInfo *self);
+
++void        phosh_wwan_info_set_available_width (PhoshWWanInfo *self, int width);
++
+ G_END_DECLS
+--- a/src/wwan-info.c
++++ b/src/wwan-info.c
+@@ -44,6 +44,7 @@
+   gboolean         present;
+   gboolean         enabled;
+   gboolean         show_detail;
++  gboolean         compact;
+
+   GtkWidget       *details;
+   GtkWidget       *access_tec;
+@@ -218,6 +219,44 @@
+ }
+
+
++/* The symbol remains visible at the user's font size even if the
++ * access technology moves to the tooltip and accessible description. */
++static void
++set_technology (PhoshWWanInfo *self, GtkWidget *label, const char *text)
++{
++  const char *shown = text ?: "";
++
++  g_object_set_data_full (G_OBJECT (label), "full-label",
++                          self->compact ? g_strdup (shown) : NULL, g_free);
++  if (self->compact && self->show_detail) {
++    if (*shown == 'R')
++      shown = "R";
++    else if (g_ascii_isdigit (*shown))
++      shown = "";
++  }
++  if (g_strcmp0 (gtk_label_get_text (GTK_LABEL (label)), shown))
++    gtk_label_set_text (GTK_LABEL (label), shown);
++}
++
++
++static int
++hidden_width (GtkWidget *label)
++{
++  const char *full = g_object_get_data (G_OBJECT (label), "full-label");
++  g_autoptr (PangoLayout) layout = NULL;
++  int original, shown;
++
++  if (!gtk_widget_get_mapped (label) || !full ||
++      !g_strcmp0 (gtk_label_get_text (GTK_LABEL (label)), full))
++    return 0;
++
++  layout = gtk_widget_create_pango_layout (label, full);
++  pango_layout_get_pixel_size (layout, &original, NULL);
++  pango_layout_get_pixel_size (gtk_label_get_layout (GTK_LABEL (label)), &shown, NULL);
++  return MAX (0, original - shown);
++}
++
++
+ static void
+ update_extra_widgets (PhoshWWanInfo *self, GArray *extras, guint first)
+ {
+@@ -247,8 +286,8 @@
+
+     extra = &g_array_index (extras, PhoshWWanInfoExtra, first + i);
+     gtk_image_set_from_icon_name (GTK_IMAGE (children->data), extra->icon_name, GTK_ICON_SIZE_MENU);
+-    gtk_label_set_text (GTK_LABEL (children->next->data), extra->label);
+-    gtk_widget_set_tooltip_text (box, extra->operator_name);
++    set_technology (self, children->next->data, extra->label);
++    gtk_widget_set_tooltip_text (box, self->compact ? NULL : extra->operator_name);
+     gtk_widget_set_visible (box, TRUE);
+   }
+ }
+@@ -313,10 +352,65 @@
+   }
+   phosh_status_icon_set_icon_name (PHOSH_STATUS_ICON (self), icon_name);
+
+-  gtk_label_set_text (GTK_LABEL (self->access_tec), access_tec ?: "");
++  set_technology (self, self->access_tec, access_tec);
+   gtk_widget_set_visible (self->access_tec, !!access_tec);
+   update_extra_widgets (self, extras, promote_extra ? 1 : 0);
++  if (PHOSH_IS_WWAN_MM (self->wwan)) {
++    g_autoptr (GString) text = g_string_new (NULL);
++    AtkObject *accessible = gtk_widget_get_accessible (GTK_WIDGET (self));
++
++    if (self->compact && self->show_detail) {
++      for (guint i = promote_extra ? 1 : 0; i <= extras->len; i++) {
++        PhoshWWanInfoExtra *line = i ? &g_array_index (extras, PhoshWWanInfoExtra, i - 1) : &primary;
++
++        if (text->len)
++          g_string_append_c (text, '\n');
++        if (line->operator_name)
++          g_string_append (text, line->operator_name);
++        if (line->operator_name && *line->label)
++          g_string_append (text, " · ");
++        g_string_append (text, line->label);
++      }
++    }
++    gtk_widget_set_tooltip_text (GTK_WIDGET (self), text->len ? text->str : NULL);
++    if (g_strcmp0 (atk_object_get_description (accessible), text->str))
++      atk_object_set_description (accessible, text->str);
++  }
+   gtk_widget_set_visible (self->details, access_tec || extras->len > (promote_extra ? 1 : 0));
++}
++
++
++/**
++ * phosh_wwan_info_set_available_width:
++ * @self: The status indicator
++ * @width: Space available for the indicator in logical pixels
++ *
++ * Called after allocating the panel and its siblings.
++ */
++void
++phosh_wwan_info_set_available_width (PhoshWWanInfo *self, int width)
++{
++  gboolean compact;
++  int natural;
++
++  g_return_if_fail (PHOSH_IS_WWAN_INFO (self));
++
++  if (!self->show_detail || !PHOSH_IS_WWAN_MM (self->wwan) ||
++      !gtk_widget_get_mapped (GTK_WIDGET (self)))
++    return;
++
++  natural = gtk_widget_get_allocated_width (GTK_WIDGET (self)) + hidden_width (self->access_tec);
++  for (guint i = 0; i < self->extra_boxes->len; i++) {
++    GtkWidget *box = g_ptr_array_index (self->extra_boxes, i);
++    g_autoptr (GList) children = gtk_container_get_children (GTK_CONTAINER (box));
++
++    natural += hidden_width (children->next->data);
++  }
++  compact = natural > width;
++  if (self->compact != compact) {
++    self->compact = compact;
++    update_icon_data (self, NULL, NULL);
++  }
+ }
+
+
+--- a/src/stylesheet/common.css
++++ b/src/stylesheet/common.css
+@@ -24,8 +24,8 @@
+ }
+
+ #top-bar {
+-  padding-top: 4px;
+-  padding-bottom: 4px;
++  /* Let large status labels use the whole row. */
++  min-height: 32px;
+ }
+
+ .phosh-wwan-indicator,

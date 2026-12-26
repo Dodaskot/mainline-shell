@@ -100,7 +100,7 @@ install_and_verify() {
             xdg-desktop-portal-gtk xdg-desktop-portal-wlr
         dnf check
         rpm -q --qf '%{NAME} %{VERSION}-%{RELEASE} %{ARCH}\n' "${names[@]}" | sort > /tmp/installed
-        if grep -Ev '^[a-z-]+ [0-9.]+-[0-9]+\.fc45\.a22x2 (aarch64|noarch)$' /tmp/installed; then
+        if grep -Ev '^[a-z-]+ [0-9.]+-[0-9]+\.fc45\.a22x10 (aarch64|noarch)$' /tmp/installed; then
             exit 1
         fi
         files=(rpm -ql)
@@ -110,7 +110,7 @@ install_and_verify() {
         pacman -U --noconfirm ./*.pkg.tar.*
         pacman -Dk
         pacman -Q "${names[@]}" | sort > /tmp/installed
-        if grep -Ev '^[a-z-]+ [0-9.]+-[0-9]+\.2$' /tmp/installed; then
+        if grep -Ev '^[a-z-]+ [0-9.]+-[0-9]+\.10$' /tmp/installed; then
             exit 1
         fi
         files=(pacman -Qql)
@@ -139,6 +139,10 @@ install_and_verify() {
         [[ -s /usr/share/dbus-1/services/$name.service ]]
         [[ -s /usr/share/applications/$name.desktop ]]
     done
+    # Chatty ships the SIM contacts helper and starts it with the session.
+    helper=$("${files[@]}" chatty | grep -E '/chatty-sim-contacts$')
+    [[ -x $helper ]]
+    grep -Fx "Exec=$helper" /etc/xdg/autostart/sm.puri.Chatty-sim-contacts.desktop
     [[ -s /usr/share/xdg-desktop-portal/portals/phosh-shell.portal ]]
     [[ -s /usr/share/xdg-desktop-portal/phosh-portals.conf ]]
     glib-compile-schemas --strict --dry-run /usr/share/glib-2.0/schemas

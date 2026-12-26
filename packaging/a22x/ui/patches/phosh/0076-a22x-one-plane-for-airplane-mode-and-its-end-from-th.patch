@@ -1,0 +1,653 @@
+From dd4661f0a605356a9e3787ece65322a8356f5c1e Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Thu, 24 Dec 2026 19:19:09 +0100
+Subject: [PATCH 76/78] a22x: one plane for airplane mode, and its end from the
+ tile
+
+When Wi-Fi is turned on again in airplane mode, the desktop calls the mode over,
+but the mobile radio stays off. The top bar showed two SIM cards without a
+network then. Ask the mobile service: as long as it says so, there is one plane,
+beside it the badge of Wi-Fi calling if a line can call, and the cellular tile
+is named after the mode and ends it, for Wi-Fi and Bluetooth too if they are
+still off.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ po/de.po                      |   8 +++
+ po/uk.po                      |   8 +++
+ src/wwan-info.c               |  56 +++++++++++++++++--
+ src/wwan/phosh-wifi-calling.c | 102 ++++++++++++++++++++++++++++++++++
+ src/wwan/phosh-wifi-calling.h |   1 +
+ src/wwan/phosh-wwan-lines.c   |  22 ++++++++
+ src/wwan/phosh-wwan-lines.h   |   3 +
+ src/wwan/phosh-wwan-mm.c      |  12 ++++
+ src/wwan/wwan-manager.c       |  17 ++++++
+ src/wwan/wwan-manager.h       |   2 +
+ tests/test-wifi-calling.c     |  63 ++++++++++++++++++++-
+ tests/test-wwan-lines.c       |  26 +++++++++
+ 12 files changed, 315 insertions(+), 5 deletions(-)
+
+diff --git a/po/de.po b/po/de.po
+index 18ca091..916bb36 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -1680,6 +1680,14 @@ msgstr "Hotspot"
+ msgid "Location"
+ msgstr "Standort"
+ 
++#: src/wwan-info.c
++msgid "Airplane Mode"
++msgstr "Flugmodus"
++
++#: src/wwan-info.c
++msgid "Airplane mode is on. The mobile network is off."
++msgstr "Der Flugmodus ist an. Das Mobilfunknetz ist aus."
++
+ #: src/notifications/mobile-data-notifier.c
+ #, c-format
+ msgid "Use mobile data of SIM %u during this call?"
+diff --git a/po/uk.po b/po/uk.po
+index 9e89827..a6fd557 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -1881,6 +1881,14 @@ msgstr "Точка доступу"
+ msgid "Location"
+ msgstr "Геодані"
+ 
++#: src/wwan-info.c
++msgid "Airplane Mode"
++msgstr "Режим польоту"
++
++#: src/wwan-info.c
++msgid "Airplane mode is on. The mobile network is off."
++msgstr "Режим польоту ввімкнено. Мобільна мережа вимкнена."
++
+ #: src/notifications/mobile-data-notifier.c
+ #, c-format
+ msgid "Use mobile data of SIM %u during this call?"
+diff --git a/src/wwan-info.c b/src/wwan-info.c
+index cb2d1b0..5017ad8 100644
+--- a/src/wwan-info.c
++++ b/src/wwan-info.c
+@@ -11,6 +11,7 @@
+ #include <glib/gi18n.h>
+ 
+ #include "phosh-config.h"
++#include "dbus/gsd-rfkill-dbus.h"
+ #include "wwan-info.h"
+ #include "wwan/wwan-manager.h"
+ #include "wwan/phosh-wwan-lines.h"
+@@ -45,6 +46,7 @@ struct _PhoshWWanInfo {
+   gboolean        present;
+   gboolean        enabled;
+   gboolean        can_toggle;
++  gboolean        flight;
+   gboolean        show_detail;
+   gboolean        compact;
+ 
+@@ -430,7 +432,10 @@ update_data_status (PhoshWWanInfo      *self,
+     }
+   }
+ 
+-  if (!self->present) {
++  if (self->flight) {
++    /* Translators: Calls can still go over Wi-Fi. */
++    g_string_append (text, _("Airplane mode is on. The mobile network is off."));
++  } else if (!self->present) {
+     /* Translators: No modem is visible to the cellular service. */
+     g_string_append (text, _("No cellular modem"));
+   } else if (!phosh_wwan_has_sim (self->wwan) && !count) {
+@@ -532,11 +537,13 @@ update_icon_data (PhoshWWanInfo *self, GParamSpec *pspec, PhoshWWan *wwan)
+     else if (data == PHOSH_WWAN_DATA_DEFAULT)
+       data = udi ? PHOSH_WWAN_DATA_ACTIVE : PHOSH_WWAN_DATA_IDLE;
+   }
++  self->flight = PHOSH_IS_WWAN_LINES (self->wwan) &&
++                 phosh_wwan_lines_get_flight (PHOSH_WWAN_LINES (self->wwan));
+   extras = get_extra_modems (self, data, active, &pending);
+   present = phosh_wwan_is_present (self->wwan);
+   /* When the tracked modem has no usable SIM show the first extra one instead */
+   promote_extra = extras->len && (!present || !phosh_wwan_has_sim (self->wwan));
+-  present = present || extras->len;
++  present = present || extras->len || self->flight;
+   g_debug ("Updating wwan present: %d", present);
+   if (present != self->present) {
+     self->present = present;
+@@ -605,9 +612,28 @@ update_icon_data (PhoshWWanInfo *self, GParamSpec *pspec, PhoshWWan *wwan)
+      * indicator separate from the primary operator and signal level. */
+     info = NULL;
+     g_array_set_size (extras, 0);
++    /* The modems can be gone meanwhile. This tile is the way back. */
++    if (self->flight) {
++      can_toggle = ready;
++      enabled = FALSE;
++      access_tec = NULL;
++      icon_name = "airplane-mode-symbolic";
++      info = _("Airplane Mode");
++    }
+   } else if (self->data_icon) {
+     gtk_widget_hide (self->data_icon);
+   }
++  if (self->show_detail && self->flight) {
++    /* One plane for all lines, and one badge if any of them can still call */
++    for (guint i = 0; i < extras->len; i++)
++      primary.wifi = MAX (primary.wifi, g_array_index (extras, PhoshWWanInfoExtra, i).wifi);
++    info = primary.operator_name = _("Airplane Mode");
++    primary.label[0] = '\0';
++    icon_name = "airplane-mode-symbolic";
++    access_tec = NULL;
++    promote_extra = FALSE;
++    g_array_set_size (extras, 0);
++  }
+ 
+   if (self->can_toggle != can_toggle) {
+     self->can_toggle = can_toggle;
+@@ -901,6 +927,19 @@ phosh_wwan_info_get_show_detail (PhoshWWanInfo *self)
+ 
+ /* Recheck the cached services at activation, including programmatic clicks.
+  * Never turn a gesture into a profile activation or a SIM preference. */
++static void
++on_rfkill_proxy (GObject *object, GAsyncResult *result, gpointer unused)
++{
++  g_autoptr (GError) err = NULL;
++  g_autoptr (PhoshDBusRfkill) proxy = phosh_dbus_rfkill_proxy_new_for_bus_finish (result, &err);
++
++  if (!proxy)
++    g_debug ("No airplane mode of the desktop: %s", err->message);
++  else if (phosh_dbus_rfkill_get_airplane_mode (proxy))
++    phosh_dbus_rfkill_set_airplane_mode (proxy, FALSE);
++}
++
++
+ void
+ phosh_wwan_info_toggle_radio (PhoshWWanInfo *self)
+ {
+@@ -913,6 +952,15 @@ phosh_wwan_info_toggle_radio (PhoshWWanInfo *self)
+ 
+   enabled = self->enabled;
+   update_icon_data (self, NULL, NULL);
+-  if (self->wwan && self->can_toggle && self->enabled == enabled)
+-    phosh_wwan_set_enabled (self->wwan, !enabled);
++  if (!self->wwan || !self->can_toggle || self->enabled != enabled)
++    return;
++
++  /* The end of airplane mode is one for Wi-Fi and Bluetooth too, unless the
++   * user has brought them back before. */
++  if (self->flight)
++    phosh_dbus_rfkill_proxy_new_for_bus (G_BUS_TYPE_SESSION, G_DBUS_PROXY_FLAGS_DO_NOT_AUTO_START,
++                                         "org.gnome.SettingsDaemon.Rfkill",
++                                         "/org/gnome/SettingsDaemon/Rfkill", NULL,
++                                         on_rfkill_proxy, NULL);
++  phosh_wwan_set_enabled (self->wwan, !enabled);
+ }
+diff --git a/src/wwan/phosh-wifi-calling.c b/src/wwan/phosh-wifi-calling.c
+index 688e71f..5828e24 100644
+--- a/src/wwan/phosh-wifi-calling.c
++++ b/src/wwan/phosh-wifi-calling.c
+@@ -50,11 +50,20 @@ struct _PhoshWifiCalling {
+   guint            check_id;
+   gboolean         reading;
+   gboolean         again;
++  /* Airplane mode of the service, which can outlast the one of the desktop */
++  guint            status_ids[2];
++  gboolean         flight;
++  gboolean         asking;
++  gboolean         ask_again;
+ };
+ 
+ G_DEFINE_TYPE (PhoshWifiCalling, phosh_wifi_calling, G_TYPE_OBJECT)
+ 
+ static void read_lines (PhoshWifiCalling *self);
++static void read_flight (PhoshWifiCalling *self);
++
++/* Either can be the only one which follows the change. */
++static const char *const status_signals[] = { "LineStatusChanged", "Changed" };
+ 
+ 
+ static void
+@@ -143,6 +152,7 @@ on_check (gpointer data)
+ 
+   self->check_id = 0;
+   read_lines (self);
++  read_flight (self);
+ }
+ 
+ 
+@@ -172,6 +182,7 @@ on_retry (gpointer data)
+ 
+   self->retry_id = 0;
+   read_lines (self);
++  read_flight (self);
+ }
+ 
+ 
+@@ -218,6 +229,69 @@ read_lines (PhoshWifiCalling *self)
+ }
+ 
+ 
++static void
++take_flight (PhoshWifiCalling *self, gboolean flight)
++{
++  if (self->flight == flight)
++    return;
++  self->flight = flight;
++  g_signal_emit (self, signals[CHANGED], 0);
++}
++
++
++static void
++on_flight (GObject *object, GAsyncResult *result, gpointer data)
++{
++  g_autoptr (GError) err = NULL;
++  g_autoptr (GVariant) body = g_dbus_connection_call_finish (G_DBUS_CONNECTION (object), result,
++                                                             &err);
++  PhoshWifiCalling *self = data;
++  gboolean flight = FALSE;
++
++  if (g_error_matches (err, G_IO_ERROR, G_IO_ERROR_CANCELLED))
++    return;
++
++  self->asking = FALSE;
++  if (self->ask_again) {
++    self->ask_again = FALSE;
++    read_flight (self);
++    return;
++  }
++  if (body)
++    g_variant_get (body, "(b)", &flight);
++  else
++    g_debug ("No state of airplane mode: %s", err->message);
++  take_flight (self, flight);
++}
++
++
++static void
++read_flight (PhoshWifiCalling *self)
++{
++  if (self->asking) {
++    self->ask_again = TRUE;
++    return;
++  }
++  self->asking = TRUE;
++  g_dbus_connection_call (self->bus, self->owner, WIFI_ROOT, WIFI_IFACE, "GetFlightMode", NULL,
++                          G_VARIANT_TYPE ("(b)"), G_DBUS_CALL_FLAGS_NO_AUTO_START,
++                          WIFI_TIMEOUT_MS, self->cancel, on_flight, self);
++}
++
++
++static void
++on_status (GDBusConnection *bus,
++           const char      *sender,
++           const char      *path,
++           const char      *iface,
++           const char      *name,
++           GVariant        *args,
++           gpointer         data)
++{
++  read_flight (data);
++}
++
++
+ static void
+ on_changed (GDBusConnection *bus,
+             const char      *sender,
+@@ -239,9 +313,15 @@ stop (PhoshWifiCalling *self)
+   if (self->signal_id)
+     g_dbus_connection_signal_unsubscribe (self->bus, self->signal_id);
+   self->signal_id = 0;
++  for (guint i = 0; i < G_N_ELEMENTS (status_signals); i++) {
++    if (self->status_ids[i])
++      g_dbus_connection_signal_unsubscribe (self->bus, self->status_ids[i]);
++    self->status_ids[i] = 0;
++  }
+   g_clear_handle_id (&self->retry_id, g_source_remove);
+   g_clear_handle_id (&self->check_id, g_source_remove);
+   self->reading = self->again = FALSE;
++  self->asking = self->ask_again = FALSE;
+   g_clear_pointer (&self->owner, g_free);
+ }
+ 
+@@ -260,7 +340,13 @@ on_owner_appeared (GDBusConnection *bus, const char *name, const char *owner, gp
+                                                         "WifiCallingChanged", WIFI_ROOT, NULL,
+                                                         G_DBUS_SIGNAL_FLAGS_NONE,
+                                                         on_changed, self, NULL);
++  for (guint i = 0; i < G_N_ELEMENTS (status_signals); i++)
++    self->status_ids[i] = g_dbus_connection_signal_subscribe (bus, owner, WIFI_IFACE,
++                                                              status_signals[i], WIFI_ROOT, NULL,
++                                                              G_DBUS_SIGNAL_FLAGS_NONE,
++                                                              on_status, self, NULL);
+   read_lines (self);
++  read_flight (self);
+ }
+ 
+ 
+@@ -270,6 +356,7 @@ on_owner_vanished (GDBusConnection *bus, const char *name, gpointer data)
+   PhoshWifiCalling *self = data;
+ 
+   stop (self);
++  self->flight = FALSE;
+   take_lines (self, parse_lines (NULL));
+ }
+ 
+@@ -371,6 +458,21 @@ phosh_wifi_calling_is_offered (PhoshWifiCalling *self)
+ }
+ 
+ 
++/**
++ * phosh_wifi_calling_get_flight:
++ * @self: The state of Wi-Fi calling
++ *
++ * Returns: Whether the service keeps the radio off because of airplane mode
++ */
++gboolean
++phosh_wifi_calling_get_flight (PhoshWifiCalling *self)
++{
++  g_return_val_if_fail (PHOSH_IS_WIFI_CALLING (self), FALSE);
++
++  return self->flight;
++}
++
++
+ /**
+  * phosh_wifi_calling_find:
+  * @self: The state of Wi-Fi calling
+diff --git a/src/wwan/phosh-wifi-calling.h b/src/wwan/phosh-wifi-calling.h
+index cccaebd..138f138 100644
+--- a/src/wwan/phosh-wifi-calling.h
++++ b/src/wwan/phosh-wifi-calling.h
+@@ -53,6 +53,7 @@ G_DECLARE_FINAL_TYPE (PhoshWifiCalling, phosh_wifi_calling, PHOSH, WIFI_CALLING,
+ PhoshWifiCalling           *phosh_wifi_calling_new         (GDBusConnection  *bus);
+ GPtrArray                  *phosh_wifi_calling_get_lines   (PhoshWifiCalling *self);
+ gboolean                    phosh_wifi_calling_is_offered  (PhoshWifiCalling *self);
++gboolean                    phosh_wifi_calling_get_flight  (PhoshWifiCalling *self);
+ const PhoshWifiCallingLine *phosh_wifi_calling_find        (PhoshWifiCalling *self,
+                                                             const char       *modem);
+ void                        phosh_wifi_calling_set_allowed (PhoshWifiCalling *self,
+diff --git a/src/wwan/phosh-wwan-lines.c b/src/wwan/phosh-wwan-lines.c
+index 1808fb9..3f68f5b 100644
+--- a/src/wwan/phosh-wwan-lines.c
++++ b/src/wwan/phosh-wwan-lines.c
+@@ -134,3 +134,25 @@ phosh_wwan_lines_get_wifi (PhoshWWanLines *self, guint index)
+     return PHOSH_WWAN_WIFI_NONE;
+   return iface->get_wifi (self, index);
+ }
++
++
++/**
++ * phosh_wwan_lines_get_flight:
++ * @self: A provider of line details
++ *
++ * Airplane mode can go on for the mobile radio after the user has turned Wi-Fi
++ * or Bluetooth on again. The desktop does not call it so any more.
++ *
++ * Returns: %TRUE if airplane mode keeps the mobile radio off. %FALSE if only
++ *   the radio is off, or if the provider does not know.
++ */
++gboolean
++phosh_wwan_lines_get_flight (PhoshWWanLines *self)
++{
++  PhoshWWanLinesInterface *iface;
++
++  g_return_val_if_fail (PHOSH_IS_WWAN_LINES (self), FALSE);
++
++  iface = PHOSH_WWAN_LINES_GET_IFACE (self);
++  return iface->get_flight && iface->get_flight (self);
++}
+diff --git a/src/wwan/phosh-wwan-lines.h b/src/wwan/phosh-wwan-lines.h
+index ce8c841..2cc0459 100644
+--- a/src/wwan/phosh-wwan-lines.h
++++ b/src/wwan/phosh-wwan-lines.h
+@@ -80,6 +80,7 @@ typedef enum {
+  * @get_line: Read the cached state of one entry
+  * @get_data_line: Optional current data association
+  * @get_wifi: Optional use of Wi-Fi for the calls of one entry
++ * @get_flight: Optional answer whether airplane mode keeps the radio off
+  *
+  * Only the first two functions are required for providers implementing
+  * this optional extension of [iface@Phosh.WWan].
+@@ -99,6 +100,7 @@ struct _PhoshWWanLinesInterface
+                                          guint          *index);
+   PhoshWWanWifi        (*get_wifi)    (PhoshWWanLines  *self,
+                                        guint            index);
++  gboolean             (*get_flight)  (PhoshWWanLines  *self);
+ };
+ 
+ guint               phosh_wwan_lines_get_n_extra (PhoshWWanLines  *self);
+@@ -113,5 +115,6 @@ PhoshWWanDataState  phosh_wwan_lines_get_data_line (PhoshWWanLines *self,
+                                                      guint          *index);
+ PhoshWWanWifi       phosh_wwan_lines_get_wifi      (PhoshWWanLines *self,
+                                                      guint           index);
++gboolean            phosh_wwan_lines_get_flight    (PhoshWWanLines *self);
+ 
+ G_END_DECLS
+diff --git a/src/wwan/phosh-wwan-mm.c b/src/wwan/phosh-wwan-mm.c
+index b74097b..596132d 100644
+--- a/src/wwan/phosh-wwan-mm.c
++++ b/src/wwan/phosh-wwan-mm.c
+@@ -1192,6 +1192,17 @@ get_wifi (PhoshWWanLines *lines, guint index)
+ }
+ 
+ 
++/* The service needs a moment for the end. The user has decided already. */
++static gboolean
++get_flight (PhoshWWanLines *lines)
++{
++  PhoshWWanMM *self = PHOSH_WWAN_MM (lines);
++
++  return self->wifi_calling && phosh_wifi_calling_get_flight (self->wifi_calling) &&
++         !phosh_wwan_manager_get_radio_allowed (PHOSH_WWAN_MANAGER (self));
++}
++
++
+ static void
+ phosh_wwan_mm_lines_init (PhoshWWanLinesInterface *iface)
+ {
+@@ -1199,6 +1210,7 @@ phosh_wwan_mm_lines_init (PhoshWWanLinesInterface *iface)
+   iface->get_line = get_line;
+   iface->get_data_line = get_data_line;
+   iface->get_wifi = get_wifi;
++  iface->get_flight = get_flight;
+ }
+ 
+ 
+diff --git a/src/wwan/wwan-manager.c b/src/wwan/wwan-manager.c
+index 1f4fd2b..49d6689 100644
+--- a/src/wwan/wwan-manager.c
++++ b/src/wwan/wwan-manager.c
+@@ -903,6 +903,23 @@ phosh_wwan_manager_new (void)
+   return PHOSH_WWAN_MANAGER (g_object_new (PHOSH_TYPE_WWAN_MANAGER, NULL));
+ }
+ 
++/**
++ * phosh_wwan_manager_get_radio_allowed:
++ * @self: A WWAN manager
++ *
++ * Returns: Whether NetworkManager lets the mobile radio be on
++ */
++gboolean
++phosh_wwan_manager_get_radio_allowed (PhoshWWanManager *self)
++{
++  PhoshWWanManagerPrivate *priv;
++
++  g_return_val_if_fail (PHOSH_IS_WWAN_MANAGER (self), FALSE);
++  priv = phosh_wwan_manager_get_instance_private (self);
++
++  return priv->nmclient && nm_client_wwan_get_enabled (priv->nmclient);
++}
++
+ void
+ phosh_wwan_manager_set_enabled (PhoshWWanManager *self, gboolean enabled)
+ {
+diff --git a/src/wwan/wwan-manager.h b/src/wwan/wwan-manager.h
+index 1481ef0..12f1942 100644
+--- a/src/wwan/wwan-manager.h
++++ b/src/wwan/wwan-manager.h
+@@ -27,4 +27,6 @@ gboolean           phosh_wwan_manager_get_active_device (PhoshWWanManager  *self
+                                                          const char       **udi,
+                                                          const char       **port);
+ 
++gboolean phosh_wwan_manager_get_radio_allowed (PhoshWWanManager *self);
++
+ G_END_DECLS
+diff --git a/tests/test-wifi-calling.c b/tests/test-wifi-calling.c
+index f2d9571..fb69567 100644
+--- a/tests/test-wifi-calling.c
++++ b/tests/test-wifi-calling.c
+@@ -9,6 +9,7 @@
+ #include "../plugins/wifi-calling-quick-setting/wifi-calling-quick-setting.h"
+ #include "plugin-shell.h"
+ #include "wwan-info.h"
++#include "wwan/phosh-wwan-lines.h"
+ #include "wwan/phosh-wwan-mm.h"
+ 
+ #include <handy.h>
+@@ -55,6 +56,8 @@ static const char xml[] =
+   "<arg type='u' direction='out'/><arg type='a{oa{sv}}' direction='out'/></method>"
+   "<method name='SetWifiCalling'><arg type='o' direction='in'/><arg type='t' direction='in'/>"
+   "<arg type='a{sv}' direction='in'/></method>"
++  "<method name='GetFlightMode'><arg type='b' direction='out'/></method>"
++  "<signal name='LineStatusChanged'/><signal name='Changed'/>"
+   "<signal name='WifiCallingChanged'/></interface></node>";
+ 
+ typedef struct {
+@@ -75,7 +78,7 @@ typedef struct {
+   GSimpleAction            *launch;
+   Line                      lines[2];
+   guint                     owner, registration, sets, launched;
+-  gboolean                  acquired, unsupported, delay;
++  gboolean                  acquired, unsupported, delay, flight;
+ } Fixture;
+ 
+ 
+@@ -115,6 +118,11 @@ on_method (GDBusConnection *bus, const char *sender, const char *path, const cha
+     return;
+   }
+ 
++  if (g_str_equal (method, "GetFlightMode") && !f->unsupported) {
++    g_dbus_method_invocation_return_value (call, g_variant_new ("(b)", f->flight));
++    return;
++  }
++
+   if (f->unsupported) {
+     g_dbus_method_invocation_return_error_literal (call, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_METHOD,
+                                                    "No extension");
+@@ -672,6 +680,58 @@ test_hang (void)
+ }
+ 
+ 
++static void
++test_flight (void)
++{
++  Fixture f = { .lines = { { 7, "off" }, { 9, "off" } } };
++  PhoshWWanLines *lines;
++  g_autofree char *name = NULL;
++
++  if (!in_child ())
++    return;
++
++  f.flight = TRUE;
++  setup (&f);
++  lines = PHOSH_WWAN_LINES (provider);
++  drain (60);
++  g_assert_true (phosh_wwan_lines_get_flight (lines));
++  /* One plane for both lines, and one badge as long as one of them can call. */
++  expect (f.info, "");
++  name = phosh_status_icon_get_icon_name (PHOSH_STATUS_ICON (f.info));
++  g_assert_cmpstr (name, ==, "airplane-mode-symbolic");
++  f.lines[1].registered = f.lines[1].allowed = f.lines[1].voice = TRUE;
++  tell (&f);
++  expect (f.info, "[Airplane Mode, Wi-Fi calling]|");
++  f.lines[0].registered = f.lines[0].allowed = f.lines[0].voice = TRUE;
++  tell (&f);
++  expect (f.info, "[Airplane Mode, Wi-Fi calling]|");
++  f.lines[1].call = TRUE;
++  tell (&f);
++  expect (f.info, "[Airplane Mode, Call over Wi-Fi]|");
++  g_assert_cmpstr (gtk_widget_get_tooltip_text (f.info), ==, "Airplane Mode · Call over Wi-Fi");
++  f.lines[1].call = FALSE;
++  tell (&f);
++  /* Either signal tells it, not the one of Wi-Fi calling. */
++  for (guint i = 0; i < 4; i++) {
++    f.flight = !f.flight;
++    g_dbus_connection_emit_signal (f.bus, NULL, MM_DBUS_PATH, AUTHORITY,
++                                   i / 2 ? "Changed" : "LineStatusChanged", NULL, NULL);
++    drain (60);
++    g_assert_cmpint (phosh_wwan_lines_get_flight (lines), ==, f.flight);
++    expect (f.info, f.flight ? "[Airplane Mode, Wi-Fi calling]|" : "4G|[Blue, Wi-Fi calling]|5G|[Green, Wi-Fi calling]|");
++  }
++  /* Nothing is left of a service which has gone. */
++  g_assert_true (f.flight);
++  g_bus_unown_name (f.owner);
++  drain (100);
++  g_assert_false (phosh_wwan_lines_get_flight (lines));
++  f.owner = g_bus_own_name_on_connection (f.bus, MM_DBUS_SERVICE, G_BUS_NAME_OWNER_FLAGS_NONE,
++                                          NULL, NULL, NULL, NULL);
++  drain (60);
++  teardown (&f);
++}
++
++
+ int
+ main (int argc, char *argv[])
+ {
+@@ -690,6 +750,7 @@ main (int argc, char *argv[])
+   g_test_add_func ("/phosh/wifi-calling/badge", test_badge);
+   g_test_add_func ("/phosh/wifi-calling/tile", test_tile);
+   g_test_add_func ("/phosh/wifi-calling/hang", test_hang);
++  g_test_add_func ("/phosh/wifi-calling/flight", test_flight);
+   ret = g_test_run ();
+   if (bus)
+     g_test_dbus_down (bus);
+diff --git a/tests/test-wwan-lines.c b/tests/test-wwan-lines.c
+index 55492e3..bc2e99b 100644
+--- a/tests/test-wwan-lines.c
++++ b/tests/test-wwan-lines.c
+@@ -20,6 +20,7 @@ typedef struct {
+   guint visiting;
+   gboolean nm_ready;
+   gboolean unnamed;
++  gboolean flight;
+ } TestRadio;
+ typedef PhoshWWanManagerClass TestRadioClass;
+ typedef struct { TestRadio parent; } TestRich;
+@@ -199,9 +200,17 @@ test_line (PhoshWWanLines *provider,
+ }
+ 
+ 
++static gboolean
++test_flight (PhoshWWanLines *provider)
++{
++  return ((TestRadio *) provider)->flight;
++}
++
++
+ static void
+ rich_iface (PhoshWWanLinesInterface *iface)
+ {
++  iface->get_flight = test_flight;
+   iface->get_n_extra = extra_count;
+   iface->get_line = test_line;
+ }
+@@ -801,6 +810,23 @@ test_data_tile (void)
+   fixture->states[0] = fixture->states[1] = PHOSH_WWAN_LINE_STATE_LOCKED;
+   assert_status (tile, "SIM locked", NULL);
+ 
++  /* Airplane mode: the modems are gone, and the tile ends it all the same. */
++  fixture->flight = TRUE;
++  fixture->count = 0;
++  assert_status (tile, "Airplane mode is on. The mobile network is off.", NULL);
++  g_assert_cmpstr (phosh_status_icon_get_info (PHOSH_STATUS_ICON (info)), ==, "Airplane Mode");
++  g_assert_false (phosh_quick_setting_get_active (tile));
++  g_assert_true (gtk_widget_is_sensitive (primary));
++  gtk_button_clicked (GTK_BUTTON (primary));
++  g_assert_cmpuint (radio_requests, ==, 3);
++  g_assert_true (radio_requested);
++  radio_requests = 2;
++  fixture->flight = FALSE;
++  assert_status (tile, "No cellular modem", NULL);
++  g_assert_cmpstr (phosh_status_icon_get_info (PHOSH_STATUS_ICON (info)), ==, "Cellular");
++  g_assert_false (gtk_widget_is_sensitive (primary));
++  fixture->count = 2;
++
+   /* A stale activation is ignored. The footer opens only general settings. */
+   fixture->states[0] = PHOSH_WWAN_LINE_STATE_REGISTERED;
+   assert_status (tile, "No mobile data connection", idle);

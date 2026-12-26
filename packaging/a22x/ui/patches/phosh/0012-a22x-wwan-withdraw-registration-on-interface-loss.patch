@@ -1,0 +1,89 @@
+--- a/src/wwan/phosh-wwan-mm.c
++++ b/src/wwan/phosh-wwan-mm.c
+@@ -146,8 +146,7 @@
+   const char *operator;
+
+   g_return_if_fail (self);
+-  g_return_if_fail (self->modem_3gpp);
+-  operator = mm_modem_3gpp_get_operator_name (self->modem_3gpp);
++  operator = self->modem_3gpp ? mm_modem_3gpp_get_operator_name (self->modem_3gpp) : NULL;
+
+   if (g_strcmp0 (operator, self->operator)) {
+     g_debug("Operator is '%s'", operator);
+@@ -368,15 +367,21 @@
+
+
+ static void
+-modem_init_3gpp (PhoshWWanMM *self, MMObject *object)
+-{
+-  self->modem_3gpp = mm_object_get_modem_3gpp (object);
+-  g_return_if_fail (self->modem_3gpp);
+-
+-  g_signal_connect (self->modem_3gpp,
+-                    "g-properties-changed",
+-                    G_CALLBACK (on_3gpp_props_changed),
+-                    self);
++modem_sync_3gpp (PhoshWWanMM *self, MMObject *object)
++{
++  MMModem3gpp *current = mm_object_peek_modem_3gpp (object);
++
++  if (self->modem_3gpp == current)
++    return;
++
++  if (self->modem_3gpp)
++    g_signal_handlers_disconnect_by_data (self->modem_3gpp, self);
++  g_set_object (&self->modem_3gpp, current);
++  if (current)
++    g_signal_connect (current,
++                      "g-properties-changed",
++                      G_CALLBACK (on_3gpp_props_changed),
++                      self);
+   phosh_wwan_mm_update_operator (self);
+ }
+
+@@ -543,10 +548,7 @@
+   if (self->object != object)
+     return;
+
+-  if (MM_IS_MODEM_3GPP (interface)) {
+-    modem_init_3gpp (self, object);
+-    return;
+-  } else if (MM_IS_MODEM_CELL_BROADCAST (interface)) {
++  if (MM_IS_MODEM_CELL_BROADCAST (interface)) {
+     modem_init_cellbroadcast (self, object);
+     return;
+   }
+@@ -603,8 +605,7 @@
+                             self);
+
+   /* Coldplug interfaces */
+-  if (mm_object_peek_modem_3gpp (object))
+-    modem_init_3gpp (self, object);
++  modem_sync_3gpp (self, object);
+   if (mm_object_peek_modem_cell_broadcast (object))
+     modem_init_cellbroadcast (self, object);
+ }
+@@ -678,10 +679,19 @@
+                                   GDBusInterface *iface,
+                                   MMManager      *manager)
+ {
+-  if (MM_IS_MODEM (iface))
++  if (MM_IS_MODEM (iface)) {
+     phosh_wwan_mm_sync_modems (self, NULL);
+-  else if (G_OBJECT (object) != G_OBJECT (self->object))
+-    g_signal_emit (self, signals[EXTRA_MODEMS_CHANGED], 0);
++    return;
++  }
++
++  if (G_OBJECT (object) == G_OBJECT (self->object)) {
++    /* The tracked modem can lose just its registration interface. */
++    if (!MM_IS_MODEM_3GPP (iface))
++      return;
++    modem_sync_3gpp (self, self->object);
++  }
++
++  g_signal_emit (self, signals[EXTRA_MODEMS_CHANGED], 0);
+ }
+
+
+--

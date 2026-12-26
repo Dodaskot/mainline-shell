@@ -1,0 +1,104 @@
+From aad7738b7f8d96edb1395c23b7f9fc2eb61c04df Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 00:29:45 +0100
+Subject: [PATCH 2/3] mm: Read a national sender number as one of the receiving
+ line's country
+
+Incoming SMS numbers were normalised with the single country setting, which the last SIM added overwrites. With two SIMs of different countries a national number could be merged with another person's chat. The line's own SIM decides; the setting is the fallback.
+---
+ src/mm/chatty-mm-account.c | 18 +++++++++++++++++-
+ tests/mm-account.c         | 35 +++++++++++++++++++++++++++++++++++
+ 2 files changed, 52 insertions(+), 1 deletion(-)
+
+diff --git a/src/mm/chatty-mm-account.c b/src/mm/chatty-mm-account.c
+index 14b8623..83e17c8 100644
+--- a/src/mm/chatty-mm-account.c
++++ b/src/mm/chatty-mm-account.c
+@@ -1470,6 +1470,22 @@ mm_mark_received_sms (ChattyMessage *message,
+     g_object_set_data (G_OBJECT (message), CHATTY_FLASH_SMS_KEY, GINT_TO_POINTER (1));
+ }
+ 
++/* A national number from a SIM means a number of that SIM's country. With
++ * two SIMs the single global setting is only the fallback. */
++static const char *
++mm_device_country (ChattyMmDevice *device)
++{
++  const char *code = NULL;
++
++  if (device->sim && mm_sim_get_imsi (device->sim))
++    code = get_country_iso_for_mcc (mm_sim_get_imsi (device->sim));
++
++  if (code && *code)
++    return code;
++
++  return chatty_settings_get_country_iso_code (chatty_settings_get_default ());
++}
++
+ static gboolean
+ mm_account_add_sms (ChattyMmAccount *self,
+                     ChattyMmDevice  *device,
+@@ -1503,7 +1519,7 @@ mm_account_add_sms (ChattyMmAccount *self,
+   label = mm_device_line_label (self, device, line_id);
+ 
+   phone = chatty_utils_check_phonenumber (mm_sms_get_number (sms),
+-                                          chatty_settings_get_country_iso_code (chatty_settings_get_default ()));
++                                          mm_device_country (device));
+   if (!phone)
+     phone = mm_sms_dup_number (sms);
+ 
+diff --git a/tests/mm-account.c b/tests/mm-account.c
+index 021c68e..ffa9ad9 100644
+--- a/tests/mm-account.c
++++ b/tests/mm-account.c
+@@ -219,6 +219,40 @@ test_sms_submission_status (void)
+   }
+ }
+ 
++/* The same national number on lines of different countries is not one
++ * address, and a line without a SIM uses the configured country. */
++static void
++test_sms_line_country (void)
++{
++  g_autoptr (ChattyMmDevice) german = chatty_mm_device_new ();
++  g_autoptr (ChattyMmDevice) ukrainian = chatty_mm_device_new ();
++  g_autoptr (ChattyMmDevice) empty = chatty_mm_device_new ();
++  const struct {
++    ChattyMmDevice *device;
++    const char *imsi;
++  } lines[] = { { german, "262010000000000" }, { ukrainian, "255010000000000" } };
++  g_autofree char *one = NULL;
++  g_autofree char *two = NULL;
++
++  for (guint i = 0; i < G_N_ELEMENTS (lines); i++) {
++    MMSim *sim = g_object_new (MM_TYPE_SIM, "g-name", MM_DBUS_SERVICE,
++                               "g-interface-name", MM_DBUS_INTERFACE_SIM,
++                               "g-object-path", MM_DBUS_PATH "/SIM/1", NULL);
++
++    g_dbus_proxy_set_cached_property (G_DBUS_PROXY (sim), "Imsi",
++                                      g_variant_new_string (lines[i].imsi));
++    lines[i].device->sim = sim;
++  }
++
++  g_assert_cmpstr (mm_device_country (german), ==, "DE");
++  g_assert_cmpstr (mm_device_country (ukrainian), ==, "UA");
++  g_assert_cmpstr (mm_device_country (empty), ==,
++                   chatty_settings_get_country_iso_code (chatty_settings_get_default ()));
++  one = chatty_utils_check_phonenumber ("050 1234567", mm_device_country (german));
++  two = chatty_utils_check_phonenumber ("050 1234567", mm_device_country (ukrainian));
++  g_assert_cmpstr (one, !=, two);
++}
++
+ static void
+ test_sms_report_status (void)
+ {
+@@ -361,6 +395,7 @@ main (int   argc,
+   g_test_add_func ("/mm/account/receipt-size", test_sms_single_part);
+ 
+   g_test_add_func ("/mm/account/submission-status", test_sms_submission_status);
++  g_test_add_func ("/mm/account/line-country", test_sms_line_country);
+   g_test_add_func ("/mm/account/report-status", test_sms_report_status);
+   g_test_add_func ("/mm/account/report-wrong-line", test_sms_report_wrong_line);
+ 
+-- 
+2.56.1
+

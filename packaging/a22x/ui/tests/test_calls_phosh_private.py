@@ -4,6 +4,7 @@
 import argparse
 import contextlib
 import json
+import re
 import select
 import shlex
 import sqlite3
@@ -17,18 +18,23 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 
 
-def compile_client(build, app, out):
+def compile_client(build, app, out, *, client_source=None):
     """Reuse the target's compile and link options without modifying its objects."""
     test = "application" if app == "calls" else "test-notification-frame"
-    source = "test-application" if app == "calls" else test
+    entries = json.loads((build / "compile_commands.json").read_text())
+    # Some releases disable the application test. The plugins test also
+    # links the application sources and resources from this exact build.
+    if app == "calls" and not any(r["file"].endswith("/tests/test-application.c") for r in entries):
+        test = "plugins"
+    source = "test-" + test if app == "calls" else test
     entry = next(
         row
-        for row in json.loads((build / "compile_commands.json").read_text())
+        for row in entries
         if row["file"].endswith("/tests/" + source + ".c")
     )
     cmd = shlex.split(entry["command"])
     obj = out / (app + "-private.o")
-    cmd[cmd.index(entry["file"])] = str(HERE / (app + "-private.c"))
+    cmd[cmd.index(entry["file"])] = str(client_source or HERE / (app + "-private.c"))
     cmd[cmd.index("-o") + 1] = str(obj)
     for flag in ("-MT", "-MF"):
         if flag in cmd:
@@ -47,7 +53,12 @@ def compile_client(build, app, out):
         at = link.index("-Wl,--start-group") + 1 if "-Wl,--start-group" in link else 1
         link[at:at] = [
             str(next(build.glob("src/libphosh-*.so.*.p/" + name + ".c.o")))
-            for name in ("wwan_phosh-wwan-iface", "wwan_phosh-wwan-mm", "wwan_wwan-manager")
+            for name in (
+                "wwan_phosh-wwan-iface",
+                "wwan_phosh-wwan-lines",
+                "wwan_phosh-wwan-mm",
+                "wwan_wwan-manager",
+            )
         ]
         link.extend(["-lmm-glib", "-lnm"])
     subprocess.run(link, cwd=build, check=True)
@@ -222,6 +233,15 @@ def main():
                 assert signals and all(sig == "iiu" for sig, _ in signals), signals
                 assert signals[-1][1][1] == 4, signals
 
+            def sim_label(slot):
+                # Two lines without a reported slot read "SIM n" in natural
+                # ModemManager object order, like a dual-SIM phone.
+                def natural(path):
+                    return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", path)]
+
+                ranked = sorted(modems.values(), key=natural)
+                return f"SIM {ranked.index(modems[slot]) + 1}"
+
             def hints(slot):
                 service = "org.gnome.Calls"
                 iface = service + ".Call"
@@ -229,10 +249,10 @@ def main():
                 paths = [path for path, info in objects.items() if iface in info]
                 assert len(paths) == 1
                 reply = phosh.ask("l " + paths[0])
-                assert reply == f"line Line {slot}", reply
+                assert reply == f"line {sim_label(slot)}", reply
                 values = [info[iface]["Hints"] for info in objects.values() if iface in info]
                 assert len(values) == 1, values
-                assert values[0].get("origin-label") == f"Line {slot}", values
+                assert values[0].get("origin-label") == sim_label(slot), values
                 assert set(values[0]) == {"ui-active", "origin-label"}
 
             def service_calls(i):
@@ -363,13 +383,15 @@ def main():
                 rows = db.execute(
                     'SELECT inbound, "line-id", "line-label" FROM calls ORDER BY id'
                 ).fetchall()
-                assert [(int(a), b) for a, _, b in rows] == [
-                    (0, "Line 2"),
-                    (1, "Line 1"),
-                    (0, "Line 1"),
-                    (1, "Line 2"),
-                    (0, "Line 2"),
+                # Labels are saved as shown at the time of the call. The last
+                # call follows a service restart that may renumber the paths.
+                assert [(int(a), b) for a, _, b in rows[:4]] == [
+                    (0, sim_label(2)),
+                    (1, sim_label(1)),
+                    (0, sim_label(1)),
+                    (1, sim_label(2)),
                 ], rows
+                assert int(rows[4][0]) == 0 and rows[4][2] in ("SIM 1", "SIM 2"), rows
                 assert all(uuid.UUID(token).version == 4 for _, token, _ in rows)
                 assert rows[0][1] == rows[3][1] and rows[1][1] == rows[2][1]
                 assert len({token for _, token, _ in rows}) == 3
@@ -427,6 +449,44 @@ def main():
                     "PASS no current modem or operator, returning service does not redial",
                     flush=True,
                 )
+
+        # Android-like SIM chooser and the "SIM for Calls" window menu.
+        with fixture(program=program) as f, tempfile.TemporaryDirectory() as home:
+            f.line(1, 8, "home")
+            f.line(2, 14, "home")
+            modems = lines(f)
+            with client(f, home) as c:
+                c.state(2, 3, 0)
+                assert c.ask("k") == "chooser 0 0"
+                assert c.ask("d") == "dial"
+                assert c.ask("k") == "chooser 1 3"
+                assert c.ask("K0") == "choose 1"
+                assert c.ask("k") == "chooser 0 0"
+                assert tuple(f.test("Stats")) == (0, 0)
+                print("PASS dial without a choice asks for one of both SIMs, cancel dials nothing",
+                      flush=True)
+                for slot in (2, 1):
+                    assert c.ask("d") == "dial"
+                    assert c.ask("k") == "chooser 1 3"
+                    f.expect(slot, {1: 8, 2: 14}[slot], "dial")
+                    assert c.ask("K" + str(slot)) == "choose 1"
+                    (call,) = until(lambda slot=slot: f.mm(modems[slot], VOICE, "ListCalls"))
+                    assert not f.mm(modems[3 - slot], VOICE, "ListCalls")
+                    c.state(2, 3, 0, 0, 0, 1)
+                    f.expect(slot, {1: 8, 2: 14}[slot], "hangup")
+                    assert c.ask("h") == "hang"
+                    until(lambda slot=slot: not f.mm(modems[slot], VOICE, "ListCalls"))
+                    c.state(2, 3, 0, 0, 0, 0)
+                    print("PASS chooser dials once on the chosen line", slot, flush=True)
+                assert c.ask("m2") == "menu 1"
+                c.state(2, 3, 2, 1, 0)
+                assert c.ask("m0") == "menu 1"
+                c.state(2, 3, 0, 0, 0)
+                assert c.ask("d") == "dial"
+                assert c.ask("k") == "chooser 1 3"
+                assert c.ask("K0") == "choose 1"
+                print("PASS window menu selects a SIM for calls and asks every time again",
+                      flush=True)
 
         for result in ("reject", "unknown", "unsupported"):
             for slot in (1, 2):
@@ -544,6 +604,20 @@ def main():
                 f.start()
                 f.line(2, 14, "roaming")
                 check(["5:0:1"])
+                before = tuple(f.test("Stats"))
+                f.line(1, 8, "roaming")
+                check(["5:0:1", "5:0:1"])
+                f.line(1, 9, "home")
+                f.line(2, 15, "home")
+                check(["5:0:0", "5:0:0"])
+                f.line(1, 10, "searching")
+                f.line(2, 16, "searching")
+                check(["2:0:0", "2:0:0"])
+                f.line(1, 11, "absent")
+                f.line(2, 17, "absent")
+                check(["0:0:0"])
+                assert tuple(f.test("Stats")) == before
+                print("PASS two roaming, two home, lost service and both absent stay read-only", flush=True)
 
     with tempfile.TemporaryDirectory() as output:
         binaries = {

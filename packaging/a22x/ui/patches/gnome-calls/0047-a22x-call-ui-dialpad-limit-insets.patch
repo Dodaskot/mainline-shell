@@ -1,0 +1,13 @@
+--- a/subprojects/libcall-ui/src/cui-dialpad.ui
++++ b/subprojects/libcall-ui/src/cui-dialpad.ui
+@@ -8,8 +8,8 @@
+         <property name="maximum-size">300</property>
+         <child>
+           <object class="GtkBox">
+-            <property name="margin-start">24</property>
+-            <property name="margin-end">24</property>
++            <property name="margin-start">8</property>
++            <property name="margin-end">8</property>
+             <property name="margin-top">16</property>
+             <property name="margin-bottom">16</property>
+             <property name="orientation">vertical</property>

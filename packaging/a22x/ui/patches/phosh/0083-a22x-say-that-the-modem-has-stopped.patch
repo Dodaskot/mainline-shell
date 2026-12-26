@@ -1,0 +1,1114 @@
+From f4afc9a2fa22042e48d0b8055cd4b3a409ca824a Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Fri, 25 Dec 2026 02:16:53 +0100
+Subject: [PATCH] a22x: say that the modem has stopped
+
+After an exception of the modem nothing on the phone starts it again. The
+service then shows both modems as failed without a reason, and the shell
+showed that like a missing card. Now a notification says it, also on the
+lock screen, with a button for the restart, which the session asks for once
+more. The panel and the tile have a sign and a text of their own.
+
+A missing or broken card has its own reason, one failed modem beside a
+working one is no failure of the phone, and a service which is still
+starting gets five seconds.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../network-cellular-stopped-symbolic.svg     |   1 +
+ po/POTFILES.in                                |   1 +
+ po/de.po                                      |  16 +
+ po/uk.po                                      |  16 +
+ src/meson.build                               |   1 +
+ src/notifications/modem-stopped-notifier.c    | 154 +++++++
+ src/notifications/modem-stopped-notifier.h    |  21 +
+ src/phosh.gresources.xml                      |   1 +
+ src/shell.c                                   |   5 +
+ src/wwan-info.c                               |  30 +-
+ src/wwan/modem-stopped.h                      |  78 ++++
+ src/wwan/phosh-wwan-lines.c                   |  22 +
+ src/wwan/phosh-wwan-lines.h                   |   3 +
+ src/wwan/phosh-wwan-mm.c                      |  22 +
+ tests/meson.build                             |  26 ++
+ tests/test-modem-stopped.c                    | 414 ++++++++++++++++++
+ 16 files changed, 808 insertions(+), 3 deletions(-)
+ create mode 100644 data/icons/network-cellular-stopped-symbolic.svg
+ create mode 100644 src/notifications/modem-stopped-notifier.c
+ create mode 100644 src/notifications/modem-stopped-notifier.h
+ create mode 100644 src/wwan/modem-stopped.h
+ create mode 100644 tests/test-modem-stopped.c
+
+diff --git a/data/icons/network-cellular-stopped-symbolic.svg b/data/icons/network-cellular-stopped-symbolic.svg
+new file mode 100644
+index 0000000..03b5881
+--- /dev/null
++++ b/data/icons/network-cellular-stopped-symbolic.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><path fill="#2e3436" opacity=".35" d="M12 1v14h3V1zM8 5v10h3V5zM4 11v4h3v-4zm-4 1v3h3v-3z"/><g fill="#2e3436"><path d="M2.300 1h2.400l-.4 6h-1.600Z"/><circle cx="3.500" cy="9" r="1.200"/></g></svg>
+diff --git a/po/POTFILES.in b/po/POTFILES.in
+index 28763a9..ee0bc44 100644
+--- a/po/POTFILES.in
++++ b/po/POTFILES.in
+@@ -65,6 +65,7 @@ src/notifications/notification.c
+ src/notifications/notify-manager.c
+ src/notifications/timestamp-label.c
+ src/notifications/mobile-data-notifier.c
++src/notifications/modem-stopped-notifier.c
+ src/notifications/voicemail.c
+ src/osk-manager.c
+ src/overview.c
+diff --git a/po/de.po b/po/de.po
+index 29e84c7..c69fdb7 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -1728,6 +1728,22 @@ msgstr "Notruf"
+ msgid "Tap again to call"
+ msgstr "Zum Anrufen noch einmal tippen"
+ 
++#: src/notifications/modem-stopped-notifier.c
++msgid "The Mobile Service Has Stopped"
++msgstr "Mobilfunk ist ausgefallen"
++
++#: src/notifications/modem-stopped-notifier.c
++msgid "Calls, messages and mobile data do not work. Restart the phone to use them again."
++msgstr "Anrufe, Nachrichten und mobile Daten funktionieren nicht. Starten Sie das Telefon neu, um sie wieder zu nutzen."
++
++#: src/wwan-info.c
++msgid "The mobile service has stopped. Restart the phone."
++msgstr "Mobilfunk ist ausgefallen. Starten Sie das Telefon neu."
++
++#: src/wwan-info.c
++msgid "Restart Needed"
++msgstr "Neustart nötig"
++
+ #: src/notifications/mobile-data-notifier.c
+ #, c-format
+ msgid "Use mobile data of SIM %u during this call?"
+diff --git a/po/uk.po b/po/uk.po
+index 805faf6..c4d9084 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -1929,6 +1929,22 @@ msgstr "Екстрений виклик"
+ msgid "Tap again to call"
+ msgstr "Торкніться ще раз, щоб подзвонити"
+ 
++#: src/notifications/modem-stopped-notifier.c
++msgid "The Mobile Service Has Stopped"
++msgstr "Мобільний зв’язок зупинився"
++
++#: src/notifications/modem-stopped-notifier.c
++msgid "Calls, messages and mobile data do not work. Restart the phone to use them again."
++msgstr "Дзвінки, SMS і мобільний інтернет не працюють. Перезапустіть телефон, щоб вони запрацювали."
++
++#: src/wwan-info.c
++msgid "The mobile service has stopped. Restart the phone."
++msgstr "Мобільний зв’язок зупинився. Перезапустіть телефон."
++
++#: src/wwan-info.c
++msgid "Restart Needed"
++msgstr "Перезапустіть"
++
+ #: src/notifications/mobile-data-notifier.c
+ #, c-format
+ msgid "Use mobile data of SIM %u during this call?"
+diff --git a/src/meson.build b/src/meson.build
+index d4b014b..964901e 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -425,6 +425,7 @@ phosh_sources = files(
+   'network-auth-manager.c',
+   'network-auth-prompt.c',
+   'notifications/mobile-data-notifier.c',
++  'notifications/modem-stopped-notifier.c',
+   'notifications/voicemail.c',
+   'osk-manager.c',
+   'polkit-auth-agent.c',
+diff --git a/src/notifications/modem-stopped-notifier.c b/src/notifications/modem-stopped-notifier.c
+new file mode 100644
+index 0000000..7cd782a
+--- /dev/null
++++ b/src/notifications/modem-stopped-notifier.c
+@@ -0,0 +1,154 @@
++/*
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#define G_LOG_DOMAIN "phosh-modem-stopped-notifier"
++
++#include "phosh-config.h"
++
++#include "modem-stopped-notifier.h"
++#include "shell-notification.h"
++#include "shell-priv.h"
++#include "wwan/phosh-wwan-lines.h"
++
++#include <glib/gi18n.h>
++
++/**
++ * PhoshModemStoppedNotifier:
++ *
++ * When the modem has failed nobody can call this phone, and nothing on the
++ * phone would say so. The notification stays until the user puts it away, and
++ * goes with its reason. Its button asks the session for a restart, which asks
++ * the user once more. On the lock screen a tap leads to the passcode first.
++ */
++
++struct _PhoshModemStoppedNotifier {
++  GObject             parent;
++
++  PhoshWWanLines     *lines;
++  PhoshNotifyManager *manager;
++  PhoshNotification  *noti;
++  gboolean            stopped;
++};
++
++G_DEFINE_TYPE (PhoshModemStoppedNotifier, phosh_modem_stopped_notifier, G_TYPE_OBJECT)
++
++
++static void
++on_restart (GSimpleAction *action, GVariant *parameter, gpointer data)
++{
++  PhoshModemStoppedNotifier *self = PHOSH_MODEM_STOPPED_NOTIFIER (data);
++  PhoshShell *shell = phosh_shell_get_default ();
++
++  if (self->stopped && !phosh_shell_get_locked (shell))
++    phosh_session_manager_reboot (phosh_shell_get_session_manager (shell));
++}
++
++
++static void
++on_closed (PhoshModemStoppedNotifier *self,
++           PhoshNotificationReason    reason,
++           PhoshNotification         *noti)
++{
++  if (self->noti == noti)
++    g_clear_object (&self->noti);
++}
++
++
++static void
++show (PhoshModemStoppedNotifier *self)
++{
++  static const char *const names[] = { "default", "modem.restart" };
++  g_autoptr (GIcon) icon = g_themed_icon_new ("network-cellular-stopped-symbolic");
++  g_autoptr (GSimpleActionGroup) group = g_simple_action_group_new ();
++  char *actions[] = { (char *) names[0], (char *) "", (char *) names[1], _("Restart"), NULL };
++
++  self->noti = g_object_new (PHOSH_TYPE_SHELL_NOTIFICATION,
++                             "summary", _("The Mobile Service Has Stopped"),
++                             "body", _("Calls, messages and mobile data do not work. "
++                                       "Restart the phone to use them again."),
++                             "image", icon,
++                             "urgency", PHOSH_NOTIFICATION_URGENCY_CRITICAL,
++                             /* The user can still say no to the restart. */
++                             "resident", TRUE,
++                             NULL);
++  for (guint i = 0; i < G_N_ELEMENTS (names); i++) {
++    g_autoptr (GSimpleAction) press = g_simple_action_new (names[i], NULL);
++
++    g_signal_connect_object (press, "activate", G_CALLBACK (on_restart), self, 0);
++    g_action_map_add_action (G_ACTION_MAP (group), G_ACTION (press));
++  }
++  phosh_shell_notification_set_actions (PHOSH_SHELL_NOTIFICATION (self->noti), actions,
++                                        G_ACTION_GROUP (group));
++  g_signal_connect_object (self->noti, "closed", G_CALLBACK (on_closed), self, G_CONNECT_SWAPPED);
++  phosh_notify_manager_add_shell_notification (self->manager, self->noti, 0, 0);
++}
++
++
++static void
++on_lines_changed (PhoshModemStoppedNotifier *self)
++{
++  gboolean stopped = phosh_wwan_lines_get_stopped (self->lines);
++
++  if (self->stopped == stopped)
++    return;
++
++  self->stopped = stopped;
++  if (stopped) {
++    show (self);
++  } else if (self->noti) {
++    g_autoptr (PhoshNotification) old = g_steal_pointer (&self->noti);
++
++    phosh_notification_close (old, PHOSH_NOTIFICATION_REASON_CLOSED);
++  }
++}
++
++
++static void
++phosh_modem_stopped_notifier_dispose (GObject *object)
++{
++  PhoshModemStoppedNotifier *self = PHOSH_MODEM_STOPPED_NOTIFIER (object);
++
++  g_clear_object (&self->noti);
++  g_clear_object (&self->lines);
++  g_clear_object (&self->manager);
++
++  G_OBJECT_CLASS (phosh_modem_stopped_notifier_parent_class)->dispose (object);
++}
++
++
++static void
++phosh_modem_stopped_notifier_class_init (PhoshModemStoppedNotifierClass *klass)
++{
++  G_OBJECT_CLASS (klass)->dispose = phosh_modem_stopped_notifier_dispose;
++}
++
++
++static void
++phosh_modem_stopped_notifier_init (PhoshModemStoppedNotifier *self)
++{
++}
++
++
++/**
++ * phosh_modem_stopped_notifier_new:
++ * @wwan: (nullable): The provider of the mobile lines
++ * @manager: Where the notification goes
++ *
++ * Returns: A notifier. It stays silent with a provider without lines.
++ */
++PhoshModemStoppedNotifier *
++phosh_modem_stopped_notifier_new (PhoshWWan *wwan, PhoshNotifyManager *manager)
++{
++  PhoshModemStoppedNotifier *self = g_object_new (PHOSH_TYPE_MODEM_STOPPED_NOTIFIER, NULL);
++
++  self->manager = g_object_ref (manager);
++  if (PHOSH_IS_WWAN_LINES (wwan)) {
++    self->lines = PHOSH_WWAN_LINES (g_object_ref (wwan));
++    g_signal_connect_object (self->lines, "lines-changed", G_CALLBACK (on_lines_changed), self,
++                             G_CONNECT_SWAPPED);
++    on_lines_changed (self);
++  }
++  return self;
++}
+diff --git a/src/notifications/modem-stopped-notifier.h b/src/notifications/modem-stopped-notifier.h
+new file mode 100644
+index 0000000..610d459
+--- /dev/null
++++ b/src/notifications/modem-stopped-notifier.h
+@@ -0,0 +1,21 @@
++/*
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#pragma once
++
++#include "notify-manager.h"
++#include "wwan/phosh-wwan-iface.h"
++
++G_BEGIN_DECLS
++
++#define PHOSH_TYPE_MODEM_STOPPED_NOTIFIER (phosh_modem_stopped_notifier_get_type ())
++
++G_DECLARE_FINAL_TYPE (PhoshModemStoppedNotifier, phosh_modem_stopped_notifier,
++                      PHOSH, MODEM_STOPPED_NOTIFIER, GObject)
++
++PhoshModemStoppedNotifier *phosh_modem_stopped_notifier_new (PhoshWWan          *wwan,
++                                                             PhoshNotifyManager *manager);
++
++G_END_DECLS
+diff --git a/src/phosh.gresources.xml b/src/phosh.gresources.xml
+index 52e7257..45039ea 100644
+--- a/src/phosh.gresources.xml
++++ b/src/phosh.gresources.xml
+@@ -77,6 +77,7 @@
+     <file alias="microphone-hardware-disabled-symbolic.svg">../data/icons/microphone-hardware-disabled-symbolic.svg</file>
+     <file alias="mobile-data-symbolic.svg">../data/icons/mobile-data-symbolic.svg</file>
+     <file alias="wifi-calling-symbolic.svg">../data/icons/wifi-calling-symbolic.svg</file>
++    <file alias="network-cellular-stopped-symbolic.svg">../data/icons/network-cellular-stopped-symbolic.svg</file>
+     <file alias="wifi-calling-weak-symbolic.svg">../data/icons/wifi-calling-weak-symbolic.svg</file>
+     <file alias="mobile-data-disabled-symbolic.svg">../data/icons/mobile-data-disabled-symbolic.svg</file>
+     <file alias="moon-filled-symbolic.svg">../data/icons/moon-filled-symbolic.svg</file>
+diff --git a/src/shell.c b/src/shell.c
+index 4a80515..2038bfe 100644
+--- a/src/shell.c
++++ b/src/shell.c
+@@ -75,6 +75,7 @@
+ #include "notifications/notify-manager.h"
+ #include "notifications/notification-banner.h"
+ #include "notifications/mobile-data-notifier.h"
++#include "notifications/modem-stopped-notifier.h"
+ #include "notifications/voicemail.h"
+ #include "osk-manager.h"
+ #include "password-entry.h"
+@@ -180,6 +181,7 @@ typedef struct {
+   PhoshNotifyManager         *notify_manager;
+   PhoshVoicemail             *voicemail;
+   PhoshMobileDataNotifier    *mobile_data;
++  PhoshModemStoppedNotifier  *modem_stopped;
+   PhoshFeedbackManager       *feedback_manager;
+   PhoshBatteryManager        *battery_manager;
+   PhoshBtManager             *bt_manager;
+@@ -633,6 +635,7 @@ phosh_shell_dispose (GObject *object)
+   g_clear_object (&priv->gnome_shell_manager);
+   g_clear_object (&priv->voicemail);
+   g_clear_object (&priv->mobile_data);
++  g_clear_object (&priv->modem_stopped);
+   g_clear_object (&priv->wwan);
+   g_clear_object (&priv->mount_manager);
+   g_clear_object (&priv->battery_manager);
+@@ -921,6 +924,8 @@ setup_idle_cb (PhoshShell *self)
+ 
+   priv->voicemail = phosh_voicemail_new (phosh_shell_get_wwan (self), priv->notify_manager);
+   priv->mobile_data = phosh_mobile_data_notifier_new (priv->notify_manager);
++  priv->modem_stopped = phosh_modem_stopped_notifier_new (phosh_shell_get_wwan (self),
++                                                          priv->notify_manager);
+   g_bus_get (G_BUS_TYPE_SYSTEM, NULL, on_mobile_data_bus, g_object_ref (priv->mobile_data));
+ 
+   phosh_shell_get_location_manager (self);
+diff --git a/src/wwan-info.c b/src/wwan-info.c
+index 3b8e77d..9a8d700 100644
+--- a/src/wwan-info.c
++++ b/src/wwan-info.c
+@@ -47,6 +47,7 @@ struct _PhoshWWanInfo {
+   gboolean        enabled;
+   gboolean        can_toggle;
+   gboolean        flight;
++  gboolean        stopped;
+   gboolean        show_detail;
+   gboolean        compact;
+ 
+@@ -433,7 +434,10 @@ update_data_status (PhoshWWanInfo      *self,
+     }
+   }
+ 
+-  if (self->flight) {
++  if (self->stopped) {
++    /* Translators: The modem has failed. Nothing but a restart helps. */
++    g_string_append (text, _("The mobile service has stopped. Restart the phone."));
++  } else if (self->flight) {
+     /* Translators: Calls can still go over Wi-Fi. */
+     g_string_append (text, _("Airplane mode is on. The mobile network is off."));
+   } else if (!self->present) {
+@@ -542,11 +546,16 @@ update_icon_data (PhoshWWanInfo *self, GParamSpec *pspec, PhoshWWan *wwan)
+   }
+   self->flight = PHOSH_IS_WWAN_LINES (self->wwan) &&
+                  phosh_wwan_lines_get_flight (PHOSH_WWAN_LINES (self->wwan));
++  self->stopped = PHOSH_IS_WWAN_LINES (self->wwan) &&
++                  phosh_wwan_lines_get_stopped (PHOSH_WWAN_LINES (self->wwan));
++  /* Airplane mode is still on, but it is not what the user has to end. */
++  if (self->stopped)
++    self->flight = FALSE;
+   extras = get_extra_modems (self, data, active, &pending);
+   present = phosh_wwan_is_present (self->wwan);
+   /* When the tracked modem has no usable SIM show the first extra one instead */
+   promote_extra = extras->len && (!present || !phosh_wwan_has_sim (self->wwan));
+-  present = present || extras->len || self->flight;
++  present = present || extras->len || self->flight || self->stopped;
+   g_debug ("Updating wwan present: %d", present);
+   if (present != self->present) {
+     self->present = present;
+@@ -638,6 +647,21 @@ update_icon_data (PhoshWWanInfo *self, GParamSpec *pspec, PhoshWWan *wwan)
+     g_array_set_size (extras, 0);
+   }
+ 
++  if (self->stopped) {
++    /* Neither a missing card nor a missing network, and no switch helps. */
++    can_toggle = enabled = FALSE;
++    access_tec = NULL;
++    icon_name = "network-cellular-stopped-symbolic";
++    /* Translators: In place of the operator, when the modem has failed. As short as possible. */
++    info = self->show_detail ? _("The mobile service has stopped. Restart the phone.") :
++                               _("Restart Needed");
++    primary.operator_name = info;
++    primary.label[0] = '\0';
++    primary.wifi = PHOSH_WWAN_WIFI_NONE;
++    promote_extra = FALSE;
++    g_array_set_size (extras, 0);
++  }
++
+   if (self->can_toggle != can_toggle) {
+     self->can_toggle = can_toggle;
+     g_object_notify_by_pspec (G_OBJECT (self), props[PROP_CAN_TOGGLE]);
+@@ -677,7 +701,7 @@ update_icon_data (PhoshWWanInfo *self, GParamSpec *pspec, PhoshWWan *wwan)
+         const char *wifi = wifi_text (line->wifi);
+ 
+         /* Without room for all labels each line is described. */
+-        if (!self->compact && !wifi)
++        if (!self->compact && !wifi && !self->stopped)
+           continue;
+         if (text->len)
+           g_string_append_c (text, '\n');
+diff --git a/src/wwan/modem-stopped.h b/src/wwan/modem-stopped.h
+new file mode 100644
+index 0000000..6995746
+--- /dev/null
++++ b/src/wwan/modem-stopped.h
+@@ -0,0 +1,78 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * The mobile modem has stopped and does not come back before the phone starts
++ * again. The same file is in Phosh, Calls and Settings.
++ */
++#pragma once
++
++#include <libmm-glib.h>
++
++/* A service which is still starting can say the same for a moment. */
++#define MODEM_STOPPED_SECONDS 5
++
++typedef struct {
++  gboolean   stopped;
++  guint      timer;
++  void     (*changed) (gpointer data);
++  gpointer   data;
++} ModemStopped;
++
++
++/* Every modem has failed, and not for want of a card, which has a reason of
++ * its own. One failed modem beside a working one is not this case. */
++static inline gboolean
++modem_stopped_look (GDBusObjectManager *manager)
++{
++  GList *objects = manager ? g_dbus_object_manager_get_objects (manager) : NULL;
++  gboolean working = FALSE, failed = FALSE;
++
++  for (GList *l = objects; l; l = l->next) {
++    MMModem *modem = MM_IS_OBJECT (l->data) ? mm_object_peek_modem (MM_OBJECT (l->data)) : NULL;
++
++    if (!modem)
++      continue;
++    if (mm_modem_get_state (modem) == MM_MODEM_STATE_FAILED &&
++        mm_modem_get_state_failed_reason (modem) == MM_MODEM_STATE_FAILED_REASON_UNKNOWN)
++      failed = TRUE;
++    else
++      working = TRUE;
++  }
++  g_list_free_full (objects, g_object_unref);
++  return failed && !working;
++}
++
++
++static inline gboolean
++modem_stopped_timeout (gpointer data)
++{
++  ModemStopped *self = data;
++
++  self->timer = 0;
++  self->stopped = TRUE;
++  self->changed (self->data);
++  return G_SOURCE_REMOVE;
++}
++
++
++/* After every change of the modems. */
++static inline void
++modem_stopped_update (ModemStopped *self, GDBusObjectManager *manager)
++{
++  if (modem_stopped_look (manager)) {
++    if (!self->stopped && !self->timer)
++      self->timer = g_timeout_add_seconds (MODEM_STOPPED_SECONDS, modem_stopped_timeout, self);
++    return;
++  }
++  g_clear_handle_id (&self->timer, g_source_remove);
++  if (self->stopped) {
++    self->stopped = FALSE;
++    self->changed (self->data);
++  }
++}
++
++
++static inline void
++modem_stopped_clear (ModemStopped *self)
++{
++  g_clear_handle_id (&self->timer, g_source_remove);
++  self->stopped = FALSE;
++}
+diff --git a/src/wwan/phosh-wwan-lines.c b/src/wwan/phosh-wwan-lines.c
+index 3f68f5b..09d6eda 100644
+--- a/src/wwan/phosh-wwan-lines.c
++++ b/src/wwan/phosh-wwan-lines.c
+@@ -156,3 +156,25 @@ phosh_wwan_lines_get_flight (PhoshWWanLines *self)
+   iface = PHOSH_WWAN_LINES_GET_IFACE (self);
+   return iface->get_flight && iface->get_flight (self);
+ }
++
++
++/**
++ * phosh_wwan_lines_get_stopped:
++ * @self: A provider of line details
++ *
++ * The modem can end with an error of its own. No line works then, and only a
++ * restart of the phone helps. That is neither a missing card nor a missing
++ * network.
++ *
++ * Returns: %TRUE if the phone has to be restarted for its mobile network
++ */
++gboolean
++phosh_wwan_lines_get_stopped (PhoshWWanLines *self)
++{
++  PhoshWWanLinesInterface *iface;
++
++  g_return_val_if_fail (PHOSH_IS_WWAN_LINES (self), FALSE);
++
++  iface = PHOSH_WWAN_LINES_GET_IFACE (self);
++  return iface->get_stopped && iface->get_stopped (self);
++}
+diff --git a/src/wwan/phosh-wwan-lines.h b/src/wwan/phosh-wwan-lines.h
+index 2cc0459..f78e9f6 100644
+--- a/src/wwan/phosh-wwan-lines.h
++++ b/src/wwan/phosh-wwan-lines.h
+@@ -81,6 +81,7 @@ typedef enum {
+  * @get_data_line: Optional current data association
+  * @get_wifi: Optional use of Wi-Fi for the calls of one entry
+  * @get_flight: Optional answer whether airplane mode keeps the radio off
++ * @get_stopped: Optional answer whether the modem needs a restart of the phone
+  *
+  * Only the first two functions are required for providers implementing
+  * this optional extension of [iface@Phosh.WWan].
+@@ -101,6 +102,7 @@ struct _PhoshWWanLinesInterface
+   PhoshWWanWifi        (*get_wifi)    (PhoshWWanLines  *self,
+                                        guint            index);
+   gboolean             (*get_flight)  (PhoshWWanLines  *self);
++  gboolean             (*get_stopped) (PhoshWWanLines  *self);
+ };
+ 
+ guint               phosh_wwan_lines_get_n_extra (PhoshWWanLines  *self);
+@@ -116,5 +118,6 @@ PhoshWWanDataState  phosh_wwan_lines_get_data_line (PhoshWWanLines *self,
+ PhoshWWanWifi       phosh_wwan_lines_get_wifi      (PhoshWWanLines *self,
+                                                      guint           index);
+ gboolean            phosh_wwan_lines_get_flight    (PhoshWWanLines *self);
++gboolean            phosh_wwan_lines_get_stopped   (PhoshWWanLines *self);
+ 
+ G_END_DECLS
+diff --git a/src/wwan/phosh-wwan-mm.c b/src/wwan/phosh-wwan-mm.c
+index 07664ac..0b408c2 100644
+--- a/src/wwan/phosh-wwan-mm.c
++++ b/src/wwan/phosh-wwan-mm.c
+@@ -11,6 +11,7 @@
+ 
+ #include "phosh-config.h"
+ 
++#include "modem-stopped.h"
+ #include "phosh-wwan-iface.h"
+ #include "phosh-wwan-lines.h"
+ #include "phosh-wwan-mm.h"
+@@ -75,6 +76,7 @@ typedef struct _PhoshWWanMM {
+   /* All other modems with a Modem interface, in display order */
+   GPtrArray            *extra_modems;
+   gboolean              data_stale;
++  ModemStopped          stopped;
+ 
+   PhoshWifiCalling     *wifi_calling;
+   /* SIM path to the name which its operator has written on it */
+@@ -94,6 +96,7 @@ G_DEFINE_TYPE_WITH_CODE (PhoshWWanMM, phosh_wwan_mm, PHOSH_TYPE_WWAN_MANAGER,
+ static void
+ emit_lines_changed (PhoshWWanMM *self)
+ {
++  modem_stopped_update (&self->stopped, (GDBusObjectManager *) self->manager);
+   /* Retain the existing MM signal for direct users of this provider. */
+   g_signal_emit (self, signals[EXTRA_MODEMS_CHANGED], 0);
+   g_signal_emit_by_name (self, "lines-changed");
+@@ -933,6 +936,7 @@ phosh_wwan_mm_dispose (GObject *object)
+ 
+   g_cancellable_cancel (self->cancel);
+   g_clear_object (&self->cancel);
++  modem_stopped_clear (&self->stopped);
+ 
+   phosh_wwan_mm_destroy_modem (self);
+ 
+@@ -1238,6 +1242,13 @@ get_flight (PhoshWWanLines *lines)
+ }
+ 
+ 
++static gboolean
++get_stopped (PhoshWWanLines *lines)
++{
++  return PHOSH_WWAN_MM (lines)->stopped.stopped;
++}
++
++
+ static void
+ phosh_wwan_mm_lines_init (PhoshWWanLinesInterface *iface)
+ {
+@@ -1246,6 +1257,7 @@ phosh_wwan_mm_lines_init (PhoshWWanLinesInterface *iface)
+   iface->get_data_line = get_data_line;
+   iface->get_wifi = get_wifi;
+   iface->get_flight = get_flight;
++  iface->get_stopped = get_stopped;
+ }
+ 
+ 
+@@ -1262,6 +1274,14 @@ phosh_wwan_mm_interface_init (PhoshWWanInterface *iface)
+ }
+ 
+ 
++static void
++on_stopped_changed (gpointer data)
++{
++  g_signal_emit (data, signals[EXTRA_MODEMS_CHANGED], 0);
++  g_signal_emit_by_name (data, "lines-changed");
++}
++
++
+ static void
+ on_bus_get_ready (GObject *source_object, GAsyncResult *res, gpointer user_data)
+ {
+@@ -1293,6 +1313,8 @@ static void
+ phosh_wwan_mm_init (PhoshWWanMM *self)
+ {
+   self->cancel = g_cancellable_new ();
++  self->stopped.changed = on_stopped_changed;
++  self->stopped.data = self;
+   self->extra_modems = g_ptr_array_new_with_free_func (g_object_unref);
+   self->sim_names = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_free);
+   g_signal_connect (self, "active-device-changed", G_CALLBACK (on_active_device_changed), NULL);
+diff --git a/tests/meson.build b/tests/meson.build
+index ec83da0..8b447ad 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -343,6 +343,32 @@ test(
+   suite: ['unit'],
+ )
+ 
++t = executable(
++  'test-modem-stopped',
++  'test-modem-stopped.c',
++  c_args: test_cflags,
++  pie: true,
++  link_args: test_link_args + [
++    '-Wl,--wrap=phosh_shell_get_default',
++    '-Wl,--wrap=phosh_shell_get_locked',
++    '-Wl,--wrap=phosh_shell_get_wwan',
++    '-Wl,--wrap=phosh_shell_get_session_manager',
++    '-Wl,--wrap=phosh_shell_get_lockscreen_manager',
++    '-Wl,--wrap=phosh_session_manager_reboot',
++    '-Wl,--wrap=phosh_lockscreen_manager_set_page',
++    '-Wl,--wrap=phosh_notify_feedback_new',
++  ],
++  dependencies: [phosh_static_lib_dep, testlib_dep],
++)
++test(
++  'modem-stopped',
++  t,
++  env: test_env_unit,
++  depends: [compiled_schemas],
++  timeout: 180,
++  suite: ['unit'],
++)
++
+ t = executable(
+   'test-voicemail',
+   'test-voicemail.c',
+diff --git a/tests/test-modem-stopped.c b/tests/test-modem-stopped.c
+new file mode 100644
+index 0000000..a2d0925
+--- /dev/null
++++ b/tests/test-modem-stopped.c
+@@ -0,0 +1,414 @@
++/*
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * The modem fails, with a mobile service on a private bus. No modem, no call
++ * and no restart is involved.
++ */
++
++#include "phosh-config.h"
++
++#include "notifications/modem-stopped-notifier.h"
++#include "notifications/notify-feedback.h"
++#include "notifications/shell-notification.h"
++#include "shell-priv.h"
++#include "wwan-info.h"
++#include "wwan/phosh-wwan-lines.h"
++#include "wwan/phosh-wwan-mm.h"
++
++#include <glib/gstdio.h>
++#include <handy.h>
++#include <libmm-glib.h>
++
++static PhoshWWan *provider;
++static GObject *shell, *session, *pages;
++static gboolean locked;
++static guint restarts, unlocks;
++
++PhoshShell *             __wrap_phosh_shell_get_default (void);
++gboolean                 __wrap_phosh_shell_get_locked (PhoshShell *self);
++PhoshWWan *              __wrap_phosh_shell_get_wwan (PhoshShell *self);
++PhoshSessionManager *    __wrap_phosh_shell_get_session_manager (PhoshShell *self);
++PhoshLockscreenManager * __wrap_phosh_shell_get_lockscreen_manager (PhoshShell *self);
++void                     __wrap_phosh_session_manager_reboot (PhoshSessionManager *self);
++void                     __wrap_phosh_lockscreen_manager_set_page (PhoshLockscreenManager *self,
++                                                                   PhoshLockscreenPage     page);
++PhoshNotifyFeedback *    __wrap_phosh_notify_feedback_new (PhoshNotificationList *list);
++
++
++PhoshShell *
++__wrap_phosh_shell_get_default (void)
++{
++  return (PhoshShell *) shell;
++}
++
++
++gboolean
++__wrap_phosh_shell_get_locked (PhoshShell *self)
++{
++  return locked;
++}
++
++
++PhoshWWan *
++__wrap_phosh_shell_get_wwan (PhoshShell *self)
++{
++  return provider;
++}
++
++
++PhoshSessionManager *
++__wrap_phosh_shell_get_session_manager (PhoshShell *self)
++{
++  return (PhoshSessionManager *) session;
++}
++
++
++PhoshLockscreenManager *
++__wrap_phosh_shell_get_lockscreen_manager (PhoshShell *self)
++{
++  return (PhoshLockscreenManager *) pages;
++}
++
++
++/* The dialog of the session, which asks once more. */
++void
++__wrap_phosh_session_manager_reboot (PhoshSessionManager *self)
++{
++  g_assert_true ((GObject *) self == session);
++  restarts++;
++}
++
++
++void
++__wrap_phosh_lockscreen_manager_set_page (PhoshLockscreenManager *self, PhoshLockscreenPage page)
++{
++  g_assert_cmpint (page, ==, PHOSH_LOCKSCREEN_PAGE_UNLOCK);
++  unlocks++;
++}
++
++
++PhoshNotifyFeedback *
++__wrap_phosh_notify_feedback_new (PhoshNotificationList *list)
++{
++  return NULL;
++}
++
++
++static const char *const paths[] = { MM_DBUS_MODEM_PREFIX "/0", MM_DBUS_MODEM_PREFIX "/1" };
++
++typedef struct {
++  GDBusConnection           *bus;
++  GDBusObjectManagerServer  *server;
++  PhoshNotifyManager        *manager;
++  PhoshModemStoppedNotifier *notifier;
++  GPtrArray                 *shown;
++  GtkWidget                 *panel, *tile;
++  guint                      owner;
++} Fixture;
++
++
++static void
++drain (guint milliseconds)
++{
++  gint64 deadline = g_get_monotonic_time () + 1000 * milliseconds;
++
++  do {
++    g_main_context_iteration (NULL, FALSE);
++    g_usleep (1000);
++  } while (g_get_monotonic_time () < deadline);
++}
++
++
++/* What comes over the bus takes its time, most of all in an emulator. */
++#define WAIT_FOR(condition) \
++  G_STMT_START { \
++    gint64 deadline_ = g_get_monotonic_time () + 20 * G_TIME_SPAN_SECOND; \
++    while (!(condition) && g_get_monotonic_time () < deadline_) \
++      drain (5); \
++    g_assert_true (condition); \
++  } G_STMT_END
++
++
++/* A line which works, or what is left of it: a modem with a reason. */
++static void
++line (Fixture *f, guint i, gboolean works, MMModemStateFailedReason why)
++{
++  g_autoptr (MmGdbusObjectSkeleton) object = mm_gdbus_object_skeleton_new (paths[i]);
++  MmGdbusModem *modem = mm_gdbus_modem_skeleton_new ();
++  g_autofree char *sim = g_strdup_printf (MM_DBUS_SIM_PREFIX "/%u", i);
++
++  g_dbus_object_manager_server_unexport (f->server, paths[i]);
++  mm_gdbus_modem_set_primary_sim_slot (modem, i + 1);
++  mm_gdbus_modem_set_sim (modem, works ? sim : "/");
++  mm_gdbus_modem_set_unlock_required (modem, works ? MM_MODEM_LOCK_NONE : MM_MODEM_LOCK_UNKNOWN);
++  mm_gdbus_modem_set_state (modem, works ? MM_MODEM_STATE_REGISTERED : MM_MODEM_STATE_FAILED);
++  mm_gdbus_modem_set_state_failed_reason (modem, why);
++  mm_gdbus_modem_set_access_technologies (modem, works ? MM_MODEM_ACCESS_TECHNOLOGY_LTE : 0);
++  mm_gdbus_modem_set_signal_quality (modem, g_variant_new ("(ub)", works ? 70 : 0, works));
++  mm_gdbus_object_skeleton_set_modem (object, modem);
++  g_object_unref (modem);
++  if (works) {
++    MmGdbusModem3gpp *network = mm_gdbus_modem3gpp_skeleton_new ();
++
++    mm_gdbus_modem3gpp_set_registration_state (network, MM_MODEM_3GPP_REGISTRATION_STATE_HOME);
++    mm_gdbus_modem3gpp_set_operator_name (network, "Test");
++    mm_gdbus_object_skeleton_set_modem3gpp (object, network);
++    g_object_unref (network);
++  }
++  g_dbus_object_manager_server_export (f->server, G_DBUS_OBJECT_SKELETON (object));
++}
++
++
++static void
++both (Fixture *f, gboolean works)
++{
++  for (guint i = 0; i < 2; i++)
++    line (f, i, works, works ? MM_MODEM_STATE_FAILED_REASON_NONE :
++                               MM_MODEM_STATE_FAILED_REASON_UNKNOWN);
++}
++
++
++static gboolean
++stopped (void)
++{
++  return phosh_wwan_lines_get_stopped (PHOSH_WWAN_LINES (provider));
++}
++
++
++static const char *
++icon (GtkWidget *info)
++{
++  static char *name;
++
++  g_free (name);
++  name = phosh_status_icon_get_icon_name (PHOSH_STATUS_ICON (info));
++  return name;
++}
++
++
++static void
++on_new (PhoshNotifyManager *manager, PhoshNotification *noti, Fixture *f)
++{
++  g_ptr_array_add (f->shown, g_object_ref (noti));
++}
++
++
++static void
++setup (Fixture *f, gconstpointer unused)
++{
++  g_autoptr (GError) err = NULL;
++
++  locked = FALSE;
++  restarts = unlocks = 0;
++  shell = g_object_new (G_TYPE_OBJECT, NULL);
++  session = g_object_new (G_TYPE_OBJECT, NULL);
++  pages = g_object_new (G_TYPE_OBJECT, NULL);
++  f->shown = g_ptr_array_new_with_free_func (g_object_unref);
++  f->bus = g_bus_get_sync (G_BUS_TYPE_SYSTEM, NULL, &err);
++  g_assert_no_error (err);
++  f->server = g_dbus_object_manager_server_new (MM_DBUS_PATH);
++  both (f, TRUE);
++  g_dbus_object_manager_server_set_connection (f->server, f->bus);
++  f->owner = g_bus_own_name_on_connection (f->bus, MM_DBUS_SERVICE, G_BUS_NAME_OWNER_FLAGS_NONE,
++                                           NULL, NULL, NULL, NULL);
++  drain (50);
++  provider = PHOSH_WWAN (phosh_wwan_mm_new ());
++  f->manager = g_object_new (PHOSH_TYPE_NOTIFY_MANAGER, NULL);
++  g_signal_connect (f->manager, "new-notification", G_CALLBACK (on_new), f);
++  f->notifier = phosh_modem_stopped_notifier_new (provider, f->manager);
++  f->panel = g_object_ref_sink (phosh_wwan_info_new ());
++  phosh_wwan_info_set_show_detail (PHOSH_WWAN_INFO (f->panel), TRUE);
++  f->tile = g_object_ref_sink (phosh_wwan_info_new ());
++  WAIT_FOR (phosh_wwan_has_sim (provider));
++  WAIT_FOR (g_str_has_prefix (icon (f->panel) ?: "", "network-cellular-"));
++}
++
++
++static void
++teardown (Fixture *f, gconstpointer unused)
++{
++  gtk_widget_destroy (f->panel);
++  gtk_widget_destroy (f->tile);
++  g_object_unref (f->panel);
++  g_object_unref (f->tile);
++  g_assert_finalize_object (f->notifier);
++  g_ptr_array_unref (f->shown);
++  g_object_unref (f->manager);
++  drain (20);
++  g_assert_finalize_object (g_steal_pointer (&provider));
++  g_bus_unown_name (f->owner);
++  g_dbus_object_manager_server_set_connection (f->server, NULL);
++  g_object_unref (f->server);
++  g_object_unref (f->bus);
++  g_clear_object (&shell);
++  g_clear_object (&session);
++  g_clear_object (&pages);
++  drain (20);
++}
++
++
++static gboolean
++listed (Fixture *f, PhoshNotification *noti)
++{
++  return phosh_notification_list_get_by_id (phosh_notify_manager_get_list (f->manager),
++                                            phosh_notification_get_id (noti)) == noti;
++}
++
++
++static void
++test_stopped (Fixture *f, gconstpointer unused)
++{
++  PhoshNotification *noti;
++  gboolean can_toggle, enabled, present;
++  g_autofree char *status = NULL;
++
++  /* Also on the lock screen, where nobody else would tell it. */
++  locked = TRUE;
++  both (f, FALSE);
++  drain (2000);
++  /* Not in the first moment, when a service is still starting. */
++  g_assert_false (stopped ());
++  g_assert_cmpuint (f->shown->len, ==, 0);
++  WAIT_FOR (stopped ());
++  WAIT_FOR (f->shown->len == 1);
++  noti = g_ptr_array_index (f->shown, 0);
++  g_assert_cmpstr (phosh_notification_get_summary (noti), ==, "The Mobile Service Has Stopped");
++  g_assert_cmpint (phosh_notification_get_urgency (noti), ==, PHOSH_NOTIFICATION_URGENCY_CRITICAL);
++
++  /* Neither a missing card nor a missing network. */
++  g_assert_cmpstr (icon (f->panel), ==, "network-cellular-stopped-symbolic");
++  g_assert_cmpstr (gtk_widget_get_tooltip_text (f->panel), ==,
++                   "The mobile service has stopped. Restart the phone.");
++  g_object_get (f->tile, "can-toggle", &can_toggle, "enabled", &enabled, "present", &present,
++                "data-status", &status, NULL);
++  g_assert_cmpstr (icon (f->tile), ==, "network-cellular-stopped-symbolic");
++  g_assert_cmpstr (phosh_status_icon_get_info (PHOSH_STATUS_ICON (f->tile)), ==, "Restart Needed");
++  g_assert_cmpstr (status, ==, "The mobile service has stopped. Restart the phone.");
++  g_assert_true (!can_toggle && !enabled && present);
++
++  /* A tap on the lock screen leads to the passcode, and then to the question. */
++  g_signal_emit_by_name (noti, "actioned", "default");
++  g_assert_cmpuint (unlocks, ==, 1);
++  g_assert_cmpuint (restarts, ==, 0);
++  g_signal_emit_by_name (noti, "actioned", "modem.restart");
++  g_assert_cmpuint (restarts, ==, 0);
++  locked = FALSE;
++  g_signal_emit_by_name (noti, "actioned", "modem.restart");
++  g_assert_cmpuint (restarts, ==, 1);
++  /* The user said no there: the reason is still true. */
++  g_assert_true (listed (f, noti));
++
++  /* Swiped away it stays away, whatever the service says again. */
++  phosh_notification_close (noti, PHOSH_NOTIFICATION_REASON_DISMISSED);
++  WAIT_FOR (!listed (f, noti));
++  both (f, FALSE);
++  drain (300);
++  g_assert_true (stopped ());
++  g_assert_cmpuint (f->shown->len, ==, 1);
++  g_assert_cmpstr (icon (f->panel), ==, "network-cellular-stopped-symbolic");
++}
++
++
++static void
++test_works_again (Fixture *f, gconstpointer unused)
++{
++  PhoshNotification *noti;
++
++  both (f, FALSE);
++  WAIT_FOR (f->shown->len == 1);
++  noti = g_ptr_array_index (f->shown, 0);
++  /* As after the phone has started again. */
++  both (f, TRUE);
++  WAIT_FOR (!stopped ());
++  WAIT_FOR (!listed (f, noti));
++  WAIT_FOR (!g_str_equal (icon (f->panel), "network-cellular-stopped-symbolic"));
++  /* The button of an old notification does nothing any more. */
++  g_signal_emit_by_name (noti, "actioned", "modem.restart");
++  g_assert_cmpuint (restarts, ==, 0);
++
++  /* The next time it is told again, and goes with the service. */
++  both (f, FALSE);
++  WAIT_FOR (f->shown->len == 2);
++  g_bus_unown_name (f->owner);
++  WAIT_FOR (!stopped ());
++  WAIT_FOR (!listed (f, g_ptr_array_index (f->shown, 1)));
++  f->owner = g_bus_own_name_on_connection (f->bus, MM_DBUS_SERVICE, G_BUS_NAME_OWNER_FLAGS_NONE,
++                                           NULL, NULL, NULL, NULL);
++}
++
++
++static void
++test_other_reasons (Fixture *f, gconstpointer unused)
++{
++  /* A short moment is none. */
++  both (f, FALSE);
++  drain (1000);
++  both (f, TRUE);
++  drain (7500);
++  g_assert_false (stopped ());
++  /* No card, a broken one, and one line which still works. */
++  for (guint i = 0; i < 3; i++) {
++    line (f, 0, i == 2, i == 2 ? MM_MODEM_STATE_FAILED_REASON_NONE :
++                        i ? MM_MODEM_STATE_FAILED_REASON_SIM_ERROR :
++                            MM_MODEM_STATE_FAILED_REASON_SIM_MISSING);
++    line (f, 1, FALSE, i ? MM_MODEM_STATE_FAILED_REASON_UNKNOWN :
++                           MM_MODEM_STATE_FAILED_REASON_SIM_MISSING);
++    drain (7500);
++    g_assert_false (stopped ());
++    g_assert_cmpstr (icon (f->panel), !=, "network-cellular-stopped-symbolic");
++  }
++  g_assert_cmpuint (f->shown->len, ==, 0);
++}
++
++
++/* A notice of the shell needs the desktop file of the installed shell */
++static char *
++install_desktop_file (void)
++{
++  g_autoptr (GError) err = NULL;
++  g_autofree char *dir = g_dir_make_tmp ("phosh-modem-XXXXXX", &err);
++  g_autofree char *apps = NULL;
++  g_autofree char *file = NULL;
++
++  g_assert_no_error (err);
++  apps = g_build_filename (dir, "applications", NULL);
++  g_assert_cmpint (g_mkdir (apps, 0700), ==, 0);
++  file = g_build_filename (apps, PHOSH_APP_ID ".desktop", NULL);
++  g_file_set_contents (file, "[Desktop Entry]\nType=Application\nName=Phosh\nExec=true\n", -1, &err);
++  g_assert_no_error (err);
++  g_setenv ("XDG_DATA_HOME", dir, TRUE);
++  return g_steal_pointer (&dir);
++}
++
++
++int
++main (int argc, char *argv[])
++{
++  g_autofree char *data_home = install_desktop_file ();
++  g_autofree char *display = g_strdup (g_getenv ("DISPLAY"));
++  g_autofree char *file = NULL;
++  g_autofree char *apps = NULL;
++  g_autoptr (GTestDBus) bus = g_test_dbus_new (G_TEST_DBUS_NONE);
++  int ret;
++
++  g_test_dbus_up (bus);
++  g_setenv ("DBUS_SYSTEM_BUS_ADDRESS", g_test_dbus_get_bus_address (bus), TRUE);
++  g_setenv ("DISPLAY", display, TRUE);
++  gtk_test_init (&argc, &argv, NULL);
++  hdy_init ();
++
++  g_test_add ("/phosh/modem-stopped/stopped", Fixture, NULL, setup, test_stopped, teardown);
++  g_test_add ("/phosh/modem-stopped/works-again", Fixture, NULL, setup, test_works_again, teardown);
++  g_test_add ("/phosh/modem-stopped/other-reasons", Fixture, NULL, setup, test_other_reasons,
++              teardown);
++
++  ret = g_test_run ();
++  g_test_dbus_down (bus);
++  file = g_build_filename (data_home, "applications", PHOSH_APP_ID ".desktop", NULL);
++  apps = g_path_get_dirname (file);
++  g_assert_cmpint (g_unlink (file), ==, 0);
++  g_assert_cmpint (g_rmdir (apps), ==, 0);
++  g_assert_cmpint (g_rmdir (data_home), ==, 0);
++  return ret;
++}

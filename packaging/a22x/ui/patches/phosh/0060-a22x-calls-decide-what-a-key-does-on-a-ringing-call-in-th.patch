@@ -1,0 +1,286 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 00:25:34 +0100
+Subject: [PATCH] calls: decide what a key does on a ringing call in the calls
+ manager
+
+phosh_calls_manager_handle_key() reads the two settings and applies the key
+to the ringing call, for the volume keys and for the power button. A test
+runs it against a stand-in org.gnome.Calls on a private bus.
+---
+ src/calls-manager.c        |  34 +++++++++
+ src/calls-manager.h        |   4 ++
+ src/shell.c                |  18 +----
+ tests/meson.build          |   1 +
+ tests/test-call-keys-bus.c | 144 +++++++++++++++++++++++++++++++++++++
+ 5 files changed, 186 insertions(+), 15 deletions(-)
+ create mode 100644 tests/test-call-keys-bus.c
+
+diff --git a/src/calls-manager.c b/src/calls-manager.c
+index 32d4734..4473bdf 100644
+--- a/src/calls-manager.c
++++ b/src/calls-manager.c
+@@ -701,3 +701,37 @@ phosh_calls_manager_headset_key (PhoshCallsManager *self, gboolean press)
+ }
+ 
+ /* }}} */
++
++
++/**
++ * phosh_calls_manager_handle_key:
++ * @combo: the key, "XF86PowerOff" for the power button
++ * @settings: the mobi.phosh.shell settings
++ * @screen_blanked: whether the screen was off when the key was pressed
++ *
++ * Applies the settings "silence-ringer-with-volume" and
++ * "power-key-on-incoming-call" to the call that rings.
++ *
++ * Returns: %TRUE if an action was sent to a call
++ */
++gboolean
++phosh_calls_manager_handle_key (PhoshCallsManager *self,
++                                const char        *combo,
++                                GSettings         *settings,
++                                gboolean           screen_blanked)
++{
++  g_autofree char *power_mode = NULL;
++
++  g_return_val_if_fail (PHOSH_IS_CALLS_MANAGER (self), FALSE);
++  g_return_val_if_fail (G_IS_SETTINGS (settings), FALSE);
++
++  if (!phosh_calls_manager_has_incoming_call (self))
++    return FALSE;
++
++  power_mode = g_settings_get_string (settings, "power-key-on-incoming-call");
++  return phosh_calls_manager_apply_key_action (
++    self,
++    phosh_call_key_action (combo,
++                           g_settings_get_boolean (settings, "silence-ringer-with-volume"),
++                           power_mode, screen_blanked));
++}
+diff --git a/src/calls-manager.h b/src/calls-manager.h
+index bda0c34..13113db 100644
+--- a/src/calls-manager.h
++++ b/src/calls-manager.h
+@@ -49,6 +49,10 @@ PhoshCallKeyAction phosh_call_key_action (const char *combo,
+                                           gboolean    volume_silences,
+                                           const char *power_mode,
+                                           gboolean    screen_blanked);
++gboolean           phosh_calls_manager_handle_key (PhoshCallsManager *self,
++                                                   const char        *combo,
++                                                   GSettings         *settings,
++                                                   gboolean           screen_blanked);
+ gboolean           phosh_calls_manager_apply_key_action (PhoshCallsManager *self,
+                                                          PhoshCallKeyAction action);
+ gboolean           phosh_calls_manager_headset_key (PhoshCallsManager *self, gboolean press);
+diff --git a/src/shell.c b/src/shell.c
+index a68c72b..690102a 100644
+--- a/src/shell.c
++++ b/src/shell.c
+@@ -1106,8 +1106,6 @@ static void
+ on_keyboard_events_pressed (PhoshShell *self, const char *combo)
+ {
+   PhoshShellPrivate *priv = phosh_shell_get_instance_private (self);
+-  g_autofree char *power_mode = NULL;
+-  PhoshCallKeyAction action;
+ 
+   if (!phosh_calls_manager_has_incoming_call (priv->calls_manager))
+     return;
+@@ -1123,14 +1121,8 @@ on_keyboard_events_pressed (PhoshShell *self, const char *combo)
+     return;
+   }
+ 
+-  power_mode = g_settings_get_string (priv->settings, "power-key-on-incoming-call");
+-  action = phosh_call_key_action (combo,
+-                                  g_settings_get_boolean (priv->settings,
+-                                                          "silence-ringer-with-volume"),
+-                                  power_mode, FALSE);
+-  if (phosh_calls_manager_apply_key_action (priv->calls_manager, action))
+-    g_debug ("Key %s: %s the incoming call", combo,
+-             action == PHOSH_CALL_KEY_ACTION_SILENCE ? "silenced" : "declined");
++  if (phosh_calls_manager_handle_key (priv->calls_manager, combo, priv->settings, FALSE))
++    g_debug ("Key %s acted on the ringing call", combo);
+ }
+ 
+ 
+@@ -1142,17 +1134,13 @@ static void
+ on_power_button_pressed (PhoshShell *self)
+ {
+   PhoshShellPrivate *priv = phosh_shell_get_instance_private (self);
+-  g_autofree char *power_mode = NULL;
+   gboolean blanked = FALSE;
+ 
+   if (!phosh_calls_manager_has_incoming_call (priv->calls_manager))
+     return;
+ 
+   g_object_get (priv->screen_saver_manager, "active", &blanked, NULL);
+-  power_mode = g_settings_get_string (priv->settings, "power-key-on-incoming-call");
+-  phosh_calls_manager_apply_key_action (priv->calls_manager,
+-                                        phosh_call_key_action ("XF86PowerOff", FALSE,
+-                                                               power_mode, blanked));
++  phosh_calls_manager_handle_key (priv->calls_manager, "XF86PowerOff", priv->settings, blanked);
+ }
+ 
+ 
+diff --git a/tests/meson.build b/tests/meson.build
+index 865366d..69773a7 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -159,6 +159,7 @@ tests_unit = [
+   'auto-brightness-bucket',
+   'call-headset-key',
+   'call-key-action',
++  'call-keys-bus',
+   'camera-manager',
+   'connectivity-info',
+   'css',
+diff --git a/tests/test-call-keys-bus.c b/tests/test-call-keys-bus.c
+new file mode 100644
+index 0000000..b22beb7
+--- /dev/null
++++ b/tests/test-call-keys-bus.c
+@@ -0,0 +1,144 @@
++/*
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * Keys on a ringing call, through the real calls manager and a stand-in
++ * org.gnome.Calls on a private session bus: the volume keys and the power
++ * button reach Silence and Hangup of the ringing call, as the settings say.
++ */
++
++#include "call.h"
++#include "calls-manager.h"
++#include "calls-dbus.h"
++
++#include <cui-call.h>
++
++#define OBJECT_PATH "/org/gnome/Calls"
++#define CALL_PATH OBJECT_PATH "/Call/1"
++
++#define WAIT_UNTIL(cond)                                                 \
++  G_STMT_START {                                                         \
++    gint64 limit_ = g_get_monotonic_time () + 10 * G_TIME_SPAN_SECOND;   \
++    while (!(cond)) {                                                    \
++      g_assert_cmpint (g_get_monotonic_time (), <, limit_);              \
++      g_main_context_iteration (NULL, FALSE);                            \
++    }                                                                    \
++  } G_STMT_END
++
++
++typedef struct {
++  guint silenced;
++  guint hung_up;
++} Seen;
++
++
++static gboolean
++on_silence (PhoshDBusCallsCall *leg, GDBusMethodInvocation *invocation, Seen *seen)
++{
++  seen->silenced++;
++  phosh_dbus_calls_call_complete_silence (leg, invocation);
++  return TRUE;
++}
++
++
++static gboolean
++on_hangup (PhoshDBusCallsCall *leg, GDBusMethodInvocation *invocation, Seen *seen)
++{
++  seen->hung_up++;
++  phosh_dbus_calls_call_complete_hangup (leg, invocation);
++  return TRUE;
++}
++
++
++static void
++pump (guint ms)
++{
++  gint64 end = g_get_monotonic_time () + (gint64) ms * 1000;
++
++  while (g_get_monotonic_time () < end)
++    g_main_context_iteration (NULL, FALSE);
++}
++
++
++static void
++test_keys_on_a_ringing_call (void)
++{
++  g_autoptr (GTestDBus) bus = g_test_dbus_new (G_TEST_DBUS_NONE);
++  g_autoptr (GDBusConnection) connection = NULL;
++  g_autoptr (GDBusObjectManagerServer) server = NULL;
++  g_autoptr (PhoshDBusObjectSkeleton) object = NULL;
++  g_autoptr (PhoshDBusCallsCall) leg = NULL;
++  g_autoptr (PhoshCallsManager) manager = NULL;
++  g_autoptr (GSettings) settings = NULL;
++  g_autoptr (GError) error = NULL;
++  g_autoptr (GVariant) owned = NULL;
++  Seen seen = { 0 };
++
++  g_test_dbus_up (bus);
++  connection = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, &error);
++  g_assert_no_error (error);
++
++  server = g_dbus_object_manager_server_new (OBJECT_PATH);
++  object = phosh_dbus_object_skeleton_new (CALL_PATH);
++  leg = phosh_dbus_calls_call_skeleton_new ();
++  phosh_dbus_calls_call_set_state (leg, PHOSH_CALL_STATE_INCOMING);
++  g_signal_connect (leg, "handle-silence", G_CALLBACK (on_silence), &seen);
++  g_signal_connect (leg, "handle-hangup", G_CALLBACK (on_hangup), &seen);
++  phosh_dbus_object_skeleton_set_calls_call (object, leg);
++  g_dbus_object_manager_server_export (server, G_DBUS_OBJECT_SKELETON (object));
++  g_dbus_object_manager_server_set_connection (server, connection);
++  owned = g_dbus_connection_call_sync (connection, "org.freedesktop.DBus", "/org/freedesktop/DBus",
++                                       "org.freedesktop.DBus", "RequestName",
++                                       g_variant_new ("(su)", "org.gnome.Calls", 4u),
++                                       G_VARIANT_TYPE ("(u)"), 0, -1, NULL, &error);
++  g_assert_no_error (error);
++
++  settings = g_settings_new ("mobi.phosh.shell");
++  g_settings_reset (settings, "silence-ringer-with-volume");
++  g_settings_reset (settings, "power-key-on-incoming-call");
++  manager = phosh_calls_manager_new ();
++  WAIT_UNTIL (phosh_calls_manager_has_incoming_call (manager));
++
++  /* defaults: volume stops the ringer, the power button does nothing */
++  g_assert_true (phosh_calls_manager_handle_key (manager, "XF86AudioRaiseVolume", settings, FALSE));
++  WAIT_UNTIL (seen.silenced == 1);
++  g_assert_false (phosh_calls_manager_handle_key (manager, "XF86PowerOff", settings, FALSE));
++
++  g_settings_set_string (settings, "power-key-on-incoming-call", "end");
++  /* a blank screen is only woken, the call stays */
++  g_assert_false (phosh_calls_manager_handle_key (manager, "XF86PowerOff", settings, TRUE));
++  g_settings_set_boolean (settings, "silence-ringer-with-volume", FALSE);
++  g_assert_false (phosh_calls_manager_handle_key (manager, "XF86AudioLowerVolume", settings, FALSE));
++  pump (300);
++  g_assert_cmpuint (seen.silenced, ==, 1);
++  g_assert_cmpuint (seen.hung_up, ==, 0);
++
++  g_settings_set_string (settings, "power-key-on-incoming-call", "silence");
++  g_assert_true (phosh_calls_manager_handle_key (manager, "XF86PowerOff", settings, FALSE));
++  WAIT_UNTIL (seen.silenced == 2);
++  g_settings_set_string (settings, "power-key-on-incoming-call", "end");
++  g_assert_true (phosh_calls_manager_handle_key (manager, "XF86PowerOff", settings, FALSE));
++  WAIT_UNTIL (seen.hung_up == 1);
++
++  /* once it is answered no key acts on it */
++  phosh_dbus_calls_call_set_state (leg, PHOSH_CALL_STATE_ACTIVE);
++  WAIT_UNTIL (!phosh_calls_manager_has_incoming_call (manager));
++  g_assert_false (phosh_calls_manager_handle_key (manager, "XF86PowerOff", settings, FALSE));
++  pump (300);
++  g_assert_cmpuint (seen.hung_up, ==, 1);
++
++  g_settings_reset (settings, "silence-ringer-with-volume");
++  g_settings_reset (settings, "power-key-on-incoming-call");
++  g_dbus_object_manager_server_set_connection (server, NULL);
++  g_clear_object (&manager);
++  /* stop, not down: the session connection is a shared singleton */
++  g_test_dbus_stop (bus);
++}
++
++
++int
++main (int argc, char **argv)
++{
++  g_test_init (&argc, &argv, NULL);
++  g_test_add_func ("/phosh/call-keys/bus", test_keys_on_a_ringing_call);
++  return g_test_run ();
++}

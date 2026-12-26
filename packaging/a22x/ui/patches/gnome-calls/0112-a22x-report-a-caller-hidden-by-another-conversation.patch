@@ -1,0 +1,287 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Tue, 22 Dec 2026 05:39:57 +0100
+Subject: [PATCH 112/112] mm-call: Report a caller hidden by another
+ conversation
+
+The service cannot present a second caller while a call on the other SIM is
+in progress. It now adds such a call after its end, with A22xMissed set. The
+provider treated every call first seen after its end as an unknown outcome,
+so the user got a history row and no notification.
+
+Accept the marker only for a terminated incoming call with the ordinary
+reason, and notify at once, because no state change follows. The marker is
+false for a number the user blocked. Older services keep the old behaviour.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ plugins/provider/mm/calls-mm-call.c |  21 +++-
+ src/calls-notifier.c                |  11 ++
+ tests/meson.build                   |  13 +++
+ tests/test-missed-call.c            | 172 ++++++++++++++++++++++++++++
+ 4 files changed, 216 insertions(+), 1 deletion(-)
+ create mode 100644 tests/test-missed-call.c
+
+diff --git a/plugins/provider/mm/calls-mm-call.c b/plugins/provider/mm/calls-mm-call.c
+index 414a859..c2d75c1 100644
+--- a/plugins/provider/mm/calls-mm-call.c
++++ b/plugins/provider/mm/calls-mm-call.c
+@@ -405,6 +405,23 @@ set_property (GObject      *object,
+ }
+ 
+ 
++/* The service could not present this caller, for example because of a
++ * conversation on the other SIM, and has confirmed that the attempt is over.
++ * Other calls that are first seen after their end keep an unknown outcome. */
++static gboolean
++ended_unseen (MMCall *mm_call)
++{
++  g_autoptr (GVariant) missed =
++    g_dbus_proxy_get_cached_property (G_DBUS_PROXY (mm_call), "A22xMissed");
++
++  return missed && g_variant_is_of_type (missed, G_VARIANT_TYPE_BOOLEAN) &&
++         g_variant_get_boolean (missed) &&
++         mm_call_get_state (mm_call) == MM_CALL_STATE_TERMINATED &&
++         mm_call_get_state_reason (mm_call) == MM_CALL_STATE_REASON_TERMINATED &&
++         mm_call_get_direction (mm_call) == MM_CALL_DIRECTION_INCOMING;
++}
++
++
+ static void
+ constructed (GObject *object)
+ {
+@@ -422,7 +439,9 @@ constructed (GObject *object)
+   self->owner = g_dbus_proxy_get_name_owner (G_DBUS_PROXY (gdbus_call));
+   self->has_decline_hint = hint != NULL;
+   /* Disappearing objects without a terminal report have no known outcome. */
+-  calls_call_set_incoming_disposition (CALLS_CALL (self), CALLS_INCOMING_DISPOSITION_UNKNOWN);
++  calls_call_set_incoming_disposition (CALLS_CALL (self), ended_unseen (self->mm_call) ?
++                                       CALLS_INCOMING_DISPOSITION_MISSED :
++                                       CALLS_INCOMING_DISPOSITION_UNKNOWN);
+   g_signal_connect_object (gdbus_call, "g-properties-changed",
+                            G_CALLBACK (on_call_properties), self, 0);
+ 
+diff --git a/src/calls-notifier.c b/src/calls-notifier.c
+index 5305be9..6933e37 100644
+--- a/src/calls-notifier.c
++++ b/src/calls-notifier.c
+@@ -178,6 +178,17 @@ state_changed_cb (CallsNotifier *self,
+ static void
+ call_added_cb (CallsNotifier *self, CuiCall *call)
+ {
++  /* There is no transition left to wait for. Notify only if the provider
++   * knows the outcome, never about a remnant of an older call. */
++  if (cui_call_get_state (call) == CUI_CALL_STATE_DISCONNECTED) {
++    g_autoptr (CallsCall) source = NULL;
++
++    g_object_get (call, "call", &source, NULL);
++    if (calls_call_get_incoming_disposition (source) == CALLS_INCOMING_DISPOSITION_MISSED)
++      notify (self, call);
++    return;
++  }
++
+   g_list_store_append (self->unanswered, call);
+ 
+   g_signal_connect_object (call, "state-changed", G_CALLBACK (state_changed_cb),
+diff --git a/tests/meson.build b/tests/meson.build
+index 5abadbc..c79d67a 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -186,6 +186,19 @@ mm_draft_test = executable(
+ )
+ test('mm-draft', mm_draft_test, env: test_env)
+ 
++missed_call_test = executable(
++  'missed-call',
++  'test-missed-call.c',
++  '../plugins/provider/mm/calls-mm-call.c',
++  include_directories: [
++    calls_includes,
++    include_directories('../plugins/provider/mm'),
++  ],
++  dependencies: calls_deps + mm_deps,
++  link_with: [calls_vala, libcalls],
++)
++test('missed-call', missed_call_test, env: test_env, depends: compiled)
++
+ foreach t : tests
+   test_name = t[0]
+   test_sources = t[1]
+diff --git a/tests/test-missed-call.c b/tests/test-missed-call.c
+new file mode 100644
+index 0000000..56dfe9b
+--- /dev/null
++++ b/tests/test-missed-call.c
+@@ -0,0 +1,172 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++/* A caller hidden by another conversation, from the ModemManager object to
++ * the notification and the history. Every object is local to a private bus. */
++
++#include "calls-call-record.h"
++#include "calls-manager.h"
++#include "calls-mm-call.h"
++#include "calls-notifier.h"
++#include "calls-record-store.h"
++#include "calls-ui-call-data.h"
++
++#define CALL_PATH "/org/gnome/Calls/Test"
++#define CALL_IFACE "org.freedesktop.ModemManager1.Call"
++
++typedef struct {
++  const char *name;
++  /* Any type can arrive from an unrelated service. NULL is an old service. */
++  const char *missed;
++  int         direction;
++  int         state;
++  int         reason;
++  guint       notifications;
++} Case;
++
++static const Case cases[] = {
++  { "hidden", "true", MM_CALL_DIRECTION_INCOMING, MM_CALL_STATE_TERMINATED,
++    MM_CALL_STATE_REASON_TERMINATED, 1 },
++  { "refused-by-rule", "false", MM_CALL_DIRECTION_INCOMING, MM_CALL_STATE_TERMINATED,
++    MM_CALL_STATE_REASON_TERMINATED, 0 },
++  { "older-service", NULL, MM_CALL_DIRECTION_INCOMING, MM_CALL_STATE_TERMINATED,
++    MM_CALL_STATE_REASON_TERMINATED, 0 },
++  { "wrong-type", "'true'", MM_CALL_DIRECTION_INCOMING, MM_CALL_STATE_TERMINATED,
++    MM_CALL_STATE_REASON_TERMINATED, 0 },
++  { "busy", "true", MM_CALL_DIRECTION_INCOMING, MM_CALL_STATE_TERMINATED,
++    MM_CALL_STATE_REASON_REFUSED_OR_BUSY, 0 },
++  { "outgoing", "true", MM_CALL_DIRECTION_OUTGOING, MM_CALL_STATE_TERMINATED,
++    MM_CALL_STATE_REASON_TERMINATED, 0 },
++};
++
++static GDBusConnection *bus;
++static guint notifications;
++
++
++/* The executable's symbol takes precedence over the one in GIO. */
++void
++g_application_send_notification (GApplication  *application,
++                                 const char    *id,
++                                 GNotification *notification)
++{
++  g_assert_true (G_IS_NOTIFICATION (notification));
++  notifications++;
++}
++
++
++static gboolean
++expired (gpointer data)
++{
++  g_error ("Timed out waiting for the record store");
++  return G_SOURCE_REMOVE;
++}
++
++
++static void
++settle (CallsRecordStore *store)
++{
++  guint guard = g_timeout_add_seconds (5, expired, NULL);
++
++  while (calls_record_store_is_busy (store))
++    g_main_context_iteration (NULL, TRUE);
++  g_source_remove (guard);
++}
++
++
++static void
++test_call (gconstpointer data)
++{
++  const Case *test = data;
++  CallsManager *manager = calls_manager_get_default ();
++  g_autoptr (CallsNotifier) notifier = calls_notifier_new ();
++  g_autoptr (CallsRecordStore) store = calls_record_store_new ();
++  g_autoptr (GError) error = NULL;
++  g_autoptr (MMCall) proxy = NULL;
++  g_autoptr (CallsMMCall) call = NULL;
++  g_autoptr (CallsUiCallData) ui = NULL;
++  g_autoptr (CallsCallRecord) record = NULL;
++  g_autoptr (GDateTime) answered = NULL;
++  g_autoptr (GDateTime) end = NULL;
++  g_autofree char *target = NULL;
++  GListModel *history;
++  gboolean inbound;
++
++  settle (store);
++  proxy = g_initable_new (MM_TYPE_CALL, NULL, &error,
++                          "g-connection", bus,
++                          "g-name", g_dbus_connection_get_unique_name (bus),
++                          "g-object-path", CALL_PATH,
++                          "g-interface-name", CALL_IFACE,
++                          "g-flags", G_DBUS_PROXY_FLAGS_DO_NOT_LOAD_PROPERTIES,
++                          NULL);
++  g_assert_no_error (error);
++  g_dbus_proxy_set_cached_property (G_DBUS_PROXY (proxy), "Number",
++                                    g_variant_new_string ("5555"));
++  g_dbus_proxy_set_cached_property (G_DBUS_PROXY (proxy), "Direction",
++                                    g_variant_new_int32 (test->direction));
++  g_dbus_proxy_set_cached_property (G_DBUS_PROXY (proxy), "State",
++                                    g_variant_new_int32 (test->state));
++  g_dbus_proxy_set_cached_property (G_DBUS_PROXY (proxy), "StateReason",
++                                    g_variant_new_int32 (test->reason));
++  if (test->missed)
++    g_dbus_proxy_set_cached_property (G_DBUS_PROXY (proxy), "A22xMissed",
++                                      g_variant_new_parsed (test->missed));
++
++  notifications = 0;
++  call = calls_mm_call_new (proxy);
++  ui = calls_ui_call_data_new (CALLS_CALL (call), "test-line");
++  g_signal_emit_by_name (manager, "ui-call-added", ui);
++  g_assert_cmpuint (notifications, ==, test->notifications);
++  g_assert_cmpint (calls_ui_call_data_get_ui_active (ui), ==,
++                   test->direction == MM_CALL_DIRECTION_OUTGOING);
++
++  /* DeleteCall follows at once. It must not repeat either result. */
++  g_signal_emit_by_name (manager, "ui-call-removed", ui);
++  settle (store);
++  g_assert_cmpuint (notifications, ==, test->notifications);
++  history = calls_record_store_get_list_model (store);
++  g_assert_cmpuint (g_list_model_get_n_items (history), ==, 1);
++  record = g_list_model_get_item (history, 0);
++  g_object_get (record,
++                "target", &target,
++                "inbound", &inbound,
++                "answered", &answered,
++                "end", &end,
++                NULL);
++  g_assert_cmpstr (target, ==, "5555");
++  g_assert_cmpint (inbound, ==, test->direction == MM_CALL_DIRECTION_INCOMING);
++  g_assert_null (answered);
++  g_assert_nonnull (end);
++}
++
++
++int
++main (int argc, char **argv)
++{
++  g_autoptr (GTestDBus) sandbox = NULL;
++  g_autoptr (GError) error = NULL;
++  int result;
++
++  g_unsetenv ("CALLS_RECORD_DIR");
++  g_content_type_get_mime_dirs ();
++  g_test_init (&argc, &argv, G_TEST_OPTION_ISOLATE_DIRS, NULL);
++  sandbox = g_test_dbus_new (G_TEST_DBUS_NONE);
++  g_test_dbus_up (sandbox);
++  bus = g_dbus_connection_new_for_address_sync (g_test_dbus_get_bus_address (sandbox),
++                                                G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT |
++                                                G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION,
++                                                NULL, NULL, &error);
++  g_assert_no_error (error);
++
++  for (guint i = 0; i < G_N_ELEMENTS (cases); i++) {
++    g_autofree char *path = g_strdup_printf ("/Calls/MM/missed/%s", cases[i].name);
++
++    g_test_add_data_func (path, &cases[i], test_call);
++  }
++
++  result = g_test_run ();
++  g_dbus_connection_close_sync (bus, NULL, &error);
++  g_assert_no_error (error);
++  g_clear_object (&bus);
++  g_test_dbus_down (sandbox);
++
++  return result;
++}

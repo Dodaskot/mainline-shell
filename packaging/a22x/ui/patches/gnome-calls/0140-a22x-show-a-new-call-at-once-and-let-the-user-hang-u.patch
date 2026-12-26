@@ -1,0 +1,394 @@
+From c67ef5c06037ba22341497b654084d4d9ede8799 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Tue, 22 Dec 2026 13:06:34 +0100
+Subject: [PATCH] a22x: show a new call at once and let the user hang up
+
+The service can hold a Start for up to 5 s, and for 15 s with an emergency
+number. Calls showed nothing in that time: no sign that the number was
+dialed, no way to cancel, and a second press was ignored without a word.
+
+Show the draft as a dialing call as soon as this client starts it. Its
+hang-up button ends it, and the service then drops the Start. An end asked
+for by the user is no error. When the time is over the call ends, and the
+message about the failed start stays as it was. The attempt is in the
+history like any other call that nobody answered.
+---
+ plugins/provider/mm/calls-mm-origin.c |  71 +++++++++------
+ tests/test-mm-draft.c                 | 120 +++++++++++++++++++++++---
+ 2 files changed, 157 insertions(+), 34 deletions(-)
+
+diff --git a/plugins/provider/mm/calls-mm-origin.c b/plugins/provider/mm/calls-mm-origin.c
+index 1fa3959..de48889 100644
+--- a/plugins/provider/mm/calls-mm-origin.c
++++ b/plugins/provider/mm/calls-mm-origin.c
+@@ -473,6 +473,12 @@ start_cb (MMCall        *call,
+   self->creating = FALSE;
+   if (mm_call_start_finish (call, res, &error) || self->retired)
+     return;
++  /* Hung up while the service still held the Start. A caller who came
++   * first ends the draft with an error instead, and that is told below. */
++  if (self->a22x_audio && g_error_matches (error, MM_CORE_ERROR, MM_CORE_ERROR_CANCELLED) &&
++      mm_call_get_state (call) == MM_CALL_STATE_TERMINATED &&
++      mm_call_get_state_reason (call) == MM_CALL_STATE_REASON_TERMINATED)
++    return;
+   if (self->a22x_audio) {
+     g_warning ("Error starting a call: %s", error->message);
+     CALLS_EMIT_MESSAGE (self, _("The call could not be started"), GTK_MESSAGE_ERROR);
+@@ -536,10 +542,10 @@ dial_cb (MMModemVoice  *voice,
+     return;
+   }
+ 
++  self->creating = TRUE;
+   if (self->can_claim_draft)
+     claim_started_draft (self, mm_call_get_path (call));
+ 
+-  self->creating = TRUE;
+   mm_call_start (call, self->cancel, (GAsyncReadyCallback) start_cb, g_object_ref (self));
+ }
+ 
+@@ -827,7 +833,13 @@ refresh_legs (CallsMMOrigin *self)
+     if (allowed)
+       g_object_set_data (G_OBJECT (leg), "calls-waiting-capability", GINT_TO_POINTER (TRUE));
+     if (current && !g_strcmp0 (self->owner, owner) &&
+-        paths && g_strv_contains (paths, mm_call_get_path (proxy))) {
++        g_object_get_data (G_OBJECT (proxy), "calls-started-here") &&
++        mm_call_get_state (proxy) == MM_CALL_STATE_UNKNOWN &&
++        calls_call_get_state (call) == CALLS_CALL_STATE_DIALING) {
++      /* Our own call, not handed over yet: it can only be hung up. */
++      state = "start";
++    } else if (current && !g_strcmp0 (self->owner, owner) &&
++               paths && g_strv_contains (paths, mm_call_get_path (proxy))) {
+       MMCallState mm = mm_call_get_state (proxy);
+       CallsCallState visible = calls_call_get_state (call);
+ 
+@@ -941,6 +953,24 @@ struct CallsMMOriginCallAddedData {
+ };
+ 
+ 
++static void draft_changed_cb (MMCall *proxy, GParamSpec *unused, CallsMMOrigin *self);
++
++
++/* The service can hold a Start for some seconds. Show the call at once, so
++ * that the user sees what was dialed and can hang up before it goes out. */
++static void
++show_started_draft (CallsMMOrigin *self,
++                    MMCall        *draft)
++{
++  g_autoptr (MMCall) call = g_object_ref (draft);
++
++  g_object_set_data (G_OBJECT (call), "calls-started-here", GINT_TO_POINTER (TRUE));
++  g_signal_handlers_disconnect_by_func (call, draft_changed_cb, self);
++  g_hash_table_remove (self->drafts, mm_call_get_path (call));
++  add_call (self, call);
++}
++
++
+ /* The CreateCall proxy can finish before the CallAdded proxy. Bind the
+  * marker to the latter object or its exact in-flight request, not the path. */
+ static void
+@@ -952,7 +982,7 @@ claim_started_draft (CallsMMOrigin *self,
+ 
+   if (draft && mm_call_get_direction (draft) == MM_CALL_DIRECTION_OUTGOING &&
+       mm_call_get_state (draft) == MM_CALL_STATE_UNKNOWN)
+-    g_object_set_data (G_OBJECT (draft), "calls-started-here", GINT_TO_POINTER (TRUE));
++    show_started_draft (self, draft);
+   else if (pending)
+     pending->started_here = TRUE;
+ }
+@@ -975,28 +1005,10 @@ draft_changed_cb (MMCall        *proxy,
+   g_hash_table_remove (self->drafts, path);
+   if (!same_subscription (self))
+     return;
+-  if (mm_call_get_state (call) != MM_CALL_STATE_TERMINATED) {
++  /* Another client's draft. Without a start it is no call for the UI or
++   * the history, and only its owner cleans it up. */
++  if (mm_call_get_state (call) != MM_CALL_STATE_TERMINATED)
+     add_call (self, call);
+-    return;
+-  }
+-
+-  /* A failed Start can skip DIALING. Do not turn a draft into a UI call
+-   * or a history row. Never clean up another client's unstarted draft. */
+-  if (g_object_get_data (G_OBJECT (call), "calls-started-here") &&
+-      mm_call_get_direction (call) == MM_CALL_DIRECTION_OUTGOING &&
+-      mm_call_get_state_reason (call) == MM_CALL_STATE_REASON_ERROR &&
+-      g_strcmp0 (self->owner, g_dbus_proxy_get_name (G_DBUS_PROXY (self->voice))) == 0 &&
+-      g_strcmp0 (self->owner, g_dbus_proxy_get_name (G_DBUS_PROXY (call))) == 0 &&
+-      line_usable (self, TRUE)) {
+-    const char * const *paths = mm_gdbus_modem_voice_get_calls (MM_GDBUS_MODEM_VOICE (self->voice));
+-    guint matches = 0;
+-
+-    for (guint i = 0; paths && paths[i]; i++)
+-      if (g_str_equal (paths[i], path))
+-        matches++;
+-    if (matches == 1)
+-      delete_call (self, path);
+-  }
+ }
+ 
+ 
+@@ -1004,6 +1016,17 @@ static void
+ observe_call (CallsMMOrigin *self,
+               MMCall        *proxy)
+ {
++  if (g_object_get_data (G_OBJECT (proxy), "calls-started-here") &&
++      mm_call_get_direction (proxy) == MM_CALL_DIRECTION_OUTGOING) {
++    /* Refused before this proxy was ready. The Start has its own answer. */
++    if (mm_call_get_state (proxy) == MM_CALL_STATE_TERMINATED &&
++        mm_call_get_state_reason (proxy) == MM_CALL_STATE_REASON_ERROR)
++      delete_call (self, mm_call_get_path (proxy));
++    else
++      add_call (self, proxy);
++    return;
++  }
++
+   /* A draft is not yet a call. Keep it out of history, UI and audio until
+    * its owner actually starts it. CallDeleted discards abandoned drafts. */
+   if (mm_call_get_state (proxy) == MM_CALL_STATE_UNKNOWN &&
+diff --git a/tests/test-mm-draft.c b/tests/test-mm-draft.c
+index 887a155..42d03c6 100644
+--- a/tests/test-mm-draft.c
++++ b/tests/test-mm-draft.c
+@@ -1,8 +1,10 @@
+ /* SPDX-License-Identifier: GPL-3.0-or-later */
+-/* A failed outgoing draft must never become a visible call. */
++/* A new call from its CreateCall to the end of its Start. Only a draft which
++ * this client starts is shown, at once, and it can be hung up. */
+ #include "calls-message-source.h"
+ #include "calls-mm-origin.h"
+ #include "calls-origin.h"
++#include "calls-ui-call-data.h"
+ 
+ #define MODEM_PATH MM_DBUS_PATH "/Modem/1"
+ #define SIM_PATH MM_DBUS_PATH "/SIM/1"
+@@ -13,6 +15,7 @@ static const char xml[] =
+   "<node>"
+   " <interface name='" MM_DBUS_INTERFACE_CALL "'>"
+   "  <method name='Start'/>"
++  "  <method name='Hangup'/>"
+   "  <property name='State' type='i' access='read'/>"
+   "  <property name='StateReason' type='i' access='read'/>"
+   "  <property name='Direction' type='i' access='read'/>"
+@@ -31,6 +34,11 @@ typedef struct {
+   gboolean   overtaken;
+   guint      created;
+   guint      errors;
++  /* The service holds the Start until the time is over or the user hangs up. */
++  gboolean   held;
++  guint      hangups;
++  CallsCall *call;
++  GDBusMethodInvocation *start;
+   GDBusMethodInvocation *lines;
+ } Fixture;
+ 
+@@ -127,6 +135,9 @@ on_property (GDBusConnection *bus,
+ }
+ 
+ 
++static void end_draft (GDBusConnection *bus, const char *path, MMCallStateReason reason);
++
++
+ static void
+ on_start (GDBusConnection       *bus,
+           const char            *sender,
+@@ -139,9 +150,23 @@ on_start (GDBusConnection       *bus,
+ {
+   Fixture *f = user_data;
+ 
+-  g_assert_cmpstr (method, ==, "Start");
+   g_assert_cmpstr (path, ==, OWN_PATH);
++  if (g_str_equal (method, "Hangup")) {
++    /* First the state, then both answers, like the service. */
++    f->hangups++;
++    end_draft (bus, path, MM_CALL_STATE_REASON_TERMINATED);
++    g_dbus_method_invocation_return_value (invocation, NULL);
++    g_dbus_method_invocation_return_dbus_error (g_steal_pointer (&f->start),
++                                                "org.freedesktop.ModemManager1.Error.Core.Cancelled",
++                                                "operation refused");
++    return;
++  }
++  g_assert_cmpstr (method, ==, "Start");
+   f->started++;
++  if (f->held) {
++    f->start = invocation;
++    return;
++  }
+   if (f->refused)
+     g_dbus_method_invocation_return_dbus_error (invocation, "org.example.Timeout", "draft over");
+   else
+@@ -203,18 +228,19 @@ static void
+ on_visible (CallsOrigin *origin, CallsCall *call, Fixture *f)
+ {
+   f->visible++;
++  g_set_object (&f->call, call);
+ }
+ 
+ 
+ static void
+-fail_draft (GDBusConnection *bus, const char *path)
++end_draft (GDBusConnection *bus, const char *path, MMCallStateReason reason)
+ {
+   GVariantBuilder values = G_VARIANT_BUILDER_INIT (G_VARIANT_TYPE_VARDICT);
+   g_autoptr (GError) error = NULL;
+ 
+   g_variant_builder_add (&values, "{sv}", "State", g_variant_new_int32 (MM_CALL_STATE_TERMINATED));
+   g_variant_builder_add (&values, "{sv}", "StateReason",
+-                         g_variant_new_int32 (MM_CALL_STATE_REASON_ERROR));
++                         g_variant_new_int32 (reason));
+   g_dbus_connection_emit_signal (bus, NULL, path, "org.freedesktop.DBus.Properties",
+                                  "PropertiesChanged",
+                                  g_variant_new ("(sa{sv}as)", MM_DBUS_INTERFACE_CALL,
+@@ -223,13 +249,73 @@ fail_draft (GDBusConnection *bus, const char *path)
+   g_assert_no_error (error);
+   g_dbus_connection_emit_signal (bus, NULL, path, MM_DBUS_INTERFACE_CALL, "StateChanged",
+                                  g_variant_new ("(iiu)", MM_CALL_STATE_UNKNOWN,
+-                                                MM_CALL_STATE_TERMINATED,
+-                                                MM_CALL_STATE_REASON_ERROR),
++                                                MM_CALL_STATE_TERMINATED, reason),
+                                  &error);
+   g_assert_no_error (error);
+ }
+ 
+ 
++static void
++fail_draft (GDBusConnection *bus, const char *path)
++{
++  end_draft (bus, path, MM_CALL_STATE_REASON_ERROR);
++}
++
++
++/* The service keeps the Start. The user must see the call meanwhile, and the
++ * ordinary button of the call screen must end it. */
++static void
++expect_waiting (Fixture *f, CallsOrigin *origin, GDBusConnection *bus, gboolean hang_up,
++                gboolean *expired)
++{
++  g_autoptr (CallsUiCallData) screen = NULL;
++
++  while (!*expired && (!f->start || !f->call || !f->other_reads))
++    g_main_context_iteration (NULL, TRUE);
++  g_assert_false (*expired);
++  g_assert_cmpuint (f->visible, ==, 1);
++  g_assert_cmpint (calls_call_get_state (f->call), ==, CALLS_CALL_STATE_DIALING);
++  screen = calls_ui_call_data_new (f->call, "fixture");
++  g_assert_cmpint (cui_call_get_state (CUI_CALL (screen)), ==, CUI_CALL_STATE_CALLING);
++  g_assert_true (calls_ui_call_data_can_release (screen));
++
++  /* An impatient second press is no second call. */
++  calls_origin_dial (origin, "fixture");
++  for (guint i = 0; i < 50; i++) {
++    g_usleep (1000);
++    while (g_main_context_iteration (NULL, FALSE))
++      ;
++  }
++  g_assert_cmpuint (f->created, ==, 1);
++  g_assert_cmpuint (f->errors, ==, 0);
++
++  if (hang_up) {
++    cui_call_hang_up (CUI_CALL (screen));
++  } else {
++    g_test_expect_message ("CallsMMOrigin", G_LOG_LEVEL_WARNING, "*Error starting a call*");
++    fail_draft (bus, OWN_PATH);
++    g_dbus_method_invocation_return_dbus_error (g_steal_pointer (&f->start),
++                                                "org.freedesktop.ModemManager1.Error.Core.Timeout",
++                                                "nothing was dialed");
++  }
++  while (!*expired && (!f->deleted || f->errors != !hang_up ||
++                       !calls_origin_is_available (origin)))
++    g_main_context_iteration (NULL, TRUE);
++  if (!hang_up)
++    g_test_assert_expected_messages ();
++  for (guint i = 0; i < 50; i++) {
++    g_usleep (1000);
++    while (g_main_context_iteration (NULL, FALSE))
++      ;
++  }
++  g_assert_cmpint (calls_call_get_state (f->call), ==, CALLS_CALL_STATE_DISCONNECTED);
++  g_assert_cmpuint (f->hangups, ==, hang_up);
++  g_assert_cmpuint (f->created, ==, 1);
++  g_assert_cmpuint (f->visible, ==, 1);
++  g_assert_cmpuint (f->errors, ==, !hang_up);
++}
++
++
+ static gboolean
+ expire (gpointer data)
+ {
+@@ -245,7 +331,9 @@ run_failed_draft (GDBusConnection *bus,
+                   guint            slot,
+                   gboolean         refreshing,
+                   gboolean         refused,
+-                  gboolean         overtaken)
++                  gboolean         overtaken,
++                  gboolean         held,
++                  gboolean         hang_up)
+ {
+   g_autoptr (GDBusObjectManagerServer) server = g_dbus_object_manager_server_new (MM_DBUS_PATH);
+   g_autoptr (MmGdbusObjectSkeleton) object = mm_gdbus_object_skeleton_new (MODEM_PATH);
+@@ -261,7 +349,7 @@ run_failed_draft (GDBusConnection *bus,
+   const GDBusInterfaceVTable map = { .method_call = on_lines };
+   g_autoptr (GDBusNodeInfo) map_node = NULL;
+   Fixture f = { .refreshing = refreshing, .refused = refused,
+-                .overtaken = overtaken };
++                .overtaken = overtaken, .held = held };
+   gpointer alive = NULL;
+   gboolean expired = FALSE;
+   guint deadline, own, other, lines;
+@@ -332,6 +420,10 @@ run_failed_draft (GDBusConnection *bus,
+     expect_overtaken (&f, CALLS_ORIGIN (origin), &expired);
+     goto retire;
+   }
++  if (held) {
++    expect_waiting (&f, CALLS_ORIGIN (origin), bus, hang_up, &expired);
++    goto retire;
++  }
+   /* CreateCall and CallAdded resolve two proxies for the local path. */
+   while (!expired && (!f.started || f.own_reads < 2 || !f.other_reads))
+     g_main_context_iteration (NULL, TRUE);
+@@ -361,6 +453,7 @@ run_failed_draft (GDBusConnection *bus,
+   }
+ 
+  retire:
++  g_clear_object (&f.call);
+   if (f.lines)
+     g_dbus_method_invocation_return_dbus_error (g_steal_pointer (&f.lines),
+                                                 "org.example.Unknown", "no map");
+@@ -376,7 +469,7 @@ run_failed_draft (GDBusConnection *bus,
+   g_source_remove (deadline);
+   g_assert_cmpuint (f.started, ==, !overtaken);
+   g_assert_cmpuint (f.deleted, ==, 1);
+-  g_assert_cmpuint (f.visible, ==, 0);
++  g_assert_cmpuint (f.visible, ==, !overtaken);
+   g_dbus_connection_unregister_object (bus, lines);
+   g_dbus_connection_unregister_object (bus, other);
+   g_dbus_connection_unregister_object (bus, own);
+@@ -392,6 +485,8 @@ typedef struct {
+   gboolean         refreshing;
+   gboolean         refused;
+   gboolean         overtaken;
++  gboolean         held;
++  gboolean         hang_up;
+   GDBusConnection *bus;
+ } Case;
+ 
+@@ -401,7 +496,8 @@ test_draft (gconstpointer data)
+ {
+   const Case *c = data;
+ 
+-  run_failed_draft (c->bus, c->slot, c->refreshing, c->refused, c->overtaken);
++  run_failed_draft (c->bus, c->slot, c->refreshing, c->refused, c->overtaken, c->held,
++                    c->hang_up);
+ }
+ 
+ 
+@@ -424,6 +520,10 @@ main (int argc, char **argv)
+     { "/mm/caller-before-the-start/sim2", 2, FALSE, FALSE, TRUE },
+     { "/mm/caller-while-the-lines-are-read/sim1", 1, TRUE, FALSE, TRUE },
+     { "/mm/caller-while-the-lines-are-read/sim2", 2, TRUE, FALSE, TRUE },
++    { "/mm/hang-up-while-the-start-waits/sim1", 1, .held = TRUE, .hang_up = TRUE },
++    { "/mm/hang-up-while-the-start-waits/sim2", 2, .held = TRUE, .hang_up = TRUE },
++    { "/mm/start-waits-until-its-time-is-over/sim1", 1, .held = TRUE },
++    { "/mm/start-waits-until-its-time-is-over/sim2", 2, .held = TRUE },
+   };
+   int result;
+ 

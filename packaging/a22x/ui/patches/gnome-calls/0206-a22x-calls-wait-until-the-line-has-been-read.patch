@@ -1,0 +1,173 @@
+From 7ff8a7c85b1f1d0347da4edbd2179369085c76f5 Mon Sep 17 00:00:00 2001
+From: Dodaskot <86083703+Dodaskot@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 19:06:18 +0100
+Subject: [PATCH] a22x: calls: let a call for help wait until its line has been
+ read
+
+A line which has just appeared, after the start of Calls or when a card came
+back, reads its card first. A call for help in this moment was refused before
+the service was asked at all, and for the lock screen that was the last word:
+"cannot call the emergency number right now, use another phone", with a good
+card in the phone.
+
+Such a line counts as one that is not there yet. The lock screen gets
+NoLineYet and asks again, the dial pad goes on waiting, and another line which
+is ready is asked at once. After a line has been asked nothing changes: nobody
+dials a second time.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ plugins/provider/mm/calls-mm-origin.c |  9 +++++++
+ src/calls-emergency-dial.c            | 28 ++++++++++++++++++++-
+ src/calls-emergency-dial.h            |  2 ++
+ tests/test-emergency-dial.c           | 35 +++++++++++++++++++++++++++
+ 4 files changed, 73 insertions(+), 1 deletion(-)
+
+diff --git a/plugins/provider/mm/calls-mm-origin.c b/plugins/provider/mm/calls-mm-origin.c
+index 73b1e79..9fe5343 100644
+--- a/plugins/provider/mm/calls-mm-origin.c
++++ b/plugins/provider/mm/calls-mm-origin.c
+@@ -472,6 +472,14 @@ is_available (CallsOrigin *origin)
+ }
+ 
+ 
++/* The same question as dial() asks before it tells the service anything */
++static gboolean
++ready_for_help (CallsOrigin *origin)
++{
++  return line_usable (CALLS_MM_ORIGIN (origin), TRUE, TRUE);
++}
++
++
+ static char *
+ dup_voice_key (CallsOrigin *origin,
+                const char  *salt)
+@@ -2250,6 +2258,7 @@ calls_mm_origin_origin_interface_init (CallsOriginInterface *iface)
+ static void
+ calls_mm_origin_init (CallsMMOrigin *self)
+ {
++  calls_emergency_set_ready (CALLS_ORIGIN (self), ready_for_help);
+   self->cancel = g_cancellable_new ();
+   self->pending_calls = g_hash_table_new (g_str_hash, g_str_equal);
+   self->drafts = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_object_unref);
+diff --git a/src/calls-emergency-dial.c b/src/calls-emergency-dial.c
+index a6ded23..07a5179 100644
+--- a/src/calls-emergency-dial.c
++++ b/src/calls-emergency-dial.c
+@@ -191,6 +191,32 @@ has_mobile_network (CallsOrigin *origin)
+ }
+ 
+ 
++/* A line which appears is read for a moment: its card, its slot. Until then it
++ * could only say no, which would be the last word for the user. */
++static gboolean
++is_ready (CallsOrigin *origin)
++{
++  gboolean (*ready) (CallsOrigin *) = g_object_get_data (G_OBJECT (origin), "calls-emergency-ready");
++
++  return !ready || ready (origin);
++}
++
++
++/**
++ * calls_emergency_set_ready:
++ * @origin: a line
++ * @ready: tells whether the line can take a call for help at this moment
++ *
++ * A line which is not ready counts as one that is not there yet.
++ */
++void
++calls_emergency_set_ready (CallsOrigin *origin,
++                           gboolean   (*ready) (CallsOrigin *origin))
++{
++  g_object_set_data (G_OBJECT (origin), "calls-emergency-ready", ready);
++}
++
++
+ /* A SIM in a mobile network comes first. Without one it could keep the call for
+  * seconds while it looks for it. Then any other that can dial. Of equal ones it
+  * is the one which the user has just @picked, then the one for calls, then one
+@@ -209,7 +235,7 @@ find_origin (GListModel  *origins,
+     g_autoptr (CallsOrigin) origin = g_list_model_get_item (origins, i);
+     guint rank;
+ 
+-    if (!calls_origin_supports_protocol (origin, "tel") ||
++    if (!calls_origin_supports_protocol (origin, "tel") || !is_ready (origin) ||
+         (except && g_ptr_array_find (except, origin, NULL)))
+       continue;
+     rank = 1 + 16 * has_mobile_network (origin) + 8 * calls_origin_is_available (origin) +
+diff --git a/src/calls-emergency-dial.h b/src/calls-emergency-dial.h
+index b766282..fca5d45 100644
+--- a/src/calls-emergency-dial.h
++++ b/src/calls-emergency-dial.h
+@@ -23,6 +23,8 @@ gboolean    calls_emergency_ask_next    (CallsOrigin *refused,
+ void        calls_emergency_settled     (void);
+ gboolean    calls_emergency_has_line    (GListModel  *origins,
+                                          const char  *number);
++void        calls_emergency_set_ready   (CallsOrigin *origin,
++                                         gboolean   (*ready) (CallsOrigin *origin));
+ void        calls_emergency_set_reason  (const char  *reason);
+ const char *calls_emergency_get_reason  (void);
+ 
+diff --git a/tests/test-emergency-dial.c b/tests/test-emergency-dial.c
+index 2ddd33d..fa57243 100644
+--- a/tests/test-emergency-dial.c
++++ b/tests/test-emergency-dial.c
+@@ -14,6 +14,7 @@ struct _FakeOrigin {
+   GObject     parent;
+   const char *numbers[2];
+   gboolean    available;
++  gboolean    unread;
+   Answer      answer;
+   guint       dials;
+ };
+@@ -229,6 +230,39 @@ test_other_number (void)
+ }
+ 
+ 
++static gboolean
++fake_ready (CallsOrigin *origin)
++{
++  return !FAKE_ORIGIN (origin)->unread;
++}
++
++
++/* A line whose card is still being read is no line yet: whoever waits goes on
++ * waiting. Another one is asked at once. */
++static void
++test_unread (void)
++{
++  for (guint others = 0; others <= 1; others++) {
++    g_autoptr (GListStore) lines = g_list_store_new (CALLS_TYPE_ORIGIN);
++    FakeOrigin *line = add_line (lines, "112", TRUE, REFUSED), *other = NULL;
++
++    calls_emergency_set_ready (CALLS_ORIGIN (line), fake_ready);
++    line->unread = TRUE;
++    if (others)
++      other = add_line (lines, NULL, FALSE, REFUSED);
++    g_assert_cmpint (calls_emergency_has_line (G_LIST_MODEL (lines), "112"), ==, others);
++    expect (lines, "112", others ? G_DBUS_ERROR_FAILED : G_DBUS_ERROR_SERVICE_UNKNOWN, TRUE);
++    g_assert_cmpuint (line->dials, ==, 0);
++    if (other)
++      g_assert_cmpuint (other->dials, ==, 1);
++    line->unread = FALSE;
++    g_assert_true (calls_emergency_has_line (G_LIST_MODEL (lines), "112"));
++    expect (lines, "112", G_DBUS_ERROR_FAILED, TRUE);
++    g_assert_cmpuint (line->dials, ==, 1);
++  }
++}
++
++
+ int
+ main (int argc, char **argv)
+ {
+@@ -238,5 +272,6 @@ main (int argc, char **argv)
+   g_test_add_data_func ("/emergency/refused-in-plain-words/sim2", GUINT_TO_POINTER (2), test_refused);
+   g_test_add_func ("/emergency/picked-line", test_picked);
+   g_test_add_func ("/emergency/other-number", test_other_number);
++  g_test_add_func ("/emergency/unread-line", test_unread);
+   return g_test_run ();
+ }
+-- 
+2.56.1
+

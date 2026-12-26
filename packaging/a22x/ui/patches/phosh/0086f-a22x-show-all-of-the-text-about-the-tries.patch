@@ -1,0 +1,267 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Dodaskot <86083703+Dodaskot@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 00:29:28 +0100
+Subject: [PATCH] a22x: show all of the text about the tries
+
+The window asked for the height which the text has in wider lines, so the last
+line of the longer languages was out of sight.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/sim-unlock-prompt.c     |  42 ++++++++++++
+ src/ui/sim-unlock-prompt.ui | 133 +++++++++++++++++++-----------------
+ 2 files changed, 113 insertions(+), 62 deletions(-)
+
+diff --git a/src/sim-unlock-prompt.c b/src/sim-unlock-prompt.c
+index c82a90b..77f2ca4 100644
+--- a/src/sim-unlock-prompt.c
++++ b/src/sim-unlock-prompt.c
+@@ -48,11 +48,13 @@ struct _PhoshSimUnlockPrompt {
+   gint64        answered; /* when it did */
+   gboolean      sure;     /* the question before one of the last PUKs is open */
+   gboolean      doubt;    /* the last PUK may have counted as a try */
++  guint         fit_id;   /* the text needs another height */
+   guint         look_id;  /* the question is too new to be answered */
+   GCancellable *cancel;
+ 
+   GtkLabel     *lead, *error, *hint;
+   GtkEntry     *code, *next, *repeat;
++  GtkWidget    *sheet, *page;
+   GtkWidget    *box_codes, *keypad, *btn_back, *spinner;
+   GtkWidget    *btn_later, *btn_unlock;
+ };
+@@ -94,6 +96,41 @@ is_ready (PhoshSimUnlockPrompt *self)
+ }
+ 
+ 
++static int
++page_height (PhoshSimUnlockPrompt *self)
++{
++  int width = gtk_widget_get_allocated_width (self->page), height;
++
++  if (width <= 1)
++    return -1;
++  gtk_widget_get_preferred_height_for_width (self->page, width, NULL, &height);
++  return height;
++}
++
++
++static gboolean
++on_fit (gpointer data)
++{
++  PhoshSimUnlockPrompt *self = PHOSH_SIM_UNLOCK_PROMPT (data);
++
++  self->fit_id = 0;
++  gtk_widget_set_size_request (self->sheet, -1, page_height (self));
++  return G_SOURCE_REMOVE;
++}
++
++
++/* A size can not be changed while the sizes are given out. */
++static void
++fit (PhoshSimUnlockPrompt *self)
++{
++  int height;
++
++  gtk_widget_get_size_request (self->sheet, NULL, &height);
++  if (!self->fit_id && height != page_height (self))
++    self->fit_id = g_idle_add_full (G_PRIORITY_HIGH_IDLE, on_fit, self, NULL);
++}
++
++
+ static void
+ update (PhoshSimUnlockPrompt *self)
+ {
+@@ -143,6 +180,7 @@ update (PhoshSimUnlockPrompt *self)
+   gtk_button_set_label (GTK_BUTTON (self->btn_unlock), self->sure ? _("Send") : _("Unlock"));
+   gtk_widget_set_visible (self->btn_unlock, !dead);
+   gtk_widget_set_sensitive (self->btn_unlock, !busy && !self->look_id && is_ready (self));
++  fit (self);
+ }
+ 
+ 
+@@ -395,6 +433,7 @@ phosh_sim_unlock_prompt_dispose (GObject *object)
+ {
+   PhoshSimUnlockPrompt *self = PHOSH_SIM_UNLOCK_PROMPT (object);
+ 
++  g_clear_handle_id (&self->fit_id, g_source_remove);
+   g_clear_handle_id (&self->look_id, g_source_remove);
+   if (self->code)
+     clear_codes (self);
+@@ -431,12 +470,15 @@ phosh_sim_unlock_prompt_class_init (PhoshSimUnlockPromptClass *klass)
+   gtk_widget_class_bind_template_child (widget_class, PhoshSimUnlockPrompt, code);
+   gtk_widget_class_bind_template_child (widget_class, PhoshSimUnlockPrompt, next);
+   gtk_widget_class_bind_template_child (widget_class, PhoshSimUnlockPrompt, repeat);
++  gtk_widget_class_bind_template_child (widget_class, PhoshSimUnlockPrompt, sheet);
++  gtk_widget_class_bind_template_child (widget_class, PhoshSimUnlockPrompt, page);
+   gtk_widget_class_bind_template_child (widget_class, PhoshSimUnlockPrompt, box_codes);
+   gtk_widget_class_bind_template_child (widget_class, PhoshSimUnlockPrompt, keypad);
+   gtk_widget_class_bind_template_child (widget_class, PhoshSimUnlockPrompt, btn_back);
+   gtk_widget_class_bind_template_child (widget_class, PhoshSimUnlockPrompt, spinner);
+   gtk_widget_class_bind_template_child (widget_class, PhoshSimUnlockPrompt, btn_later);
+   gtk_widget_class_bind_template_child (widget_class, PhoshSimUnlockPrompt, btn_unlock);
++  gtk_widget_class_bind_template_callback (widget_class, fit);
+   gtk_widget_class_bind_template_callback (widget_class, on_backspace);
+   gtk_widget_class_bind_template_callback (widget_class, on_later);
+   gtk_widget_class_bind_template_callback (widget_class, on_unlock_clicked);
+diff --git a/src/ui/sim-unlock-prompt.ui b/src/ui/sim-unlock-prompt.ui
+index ab536a3..af80096 100644
+--- a/src/ui/sim-unlock-prompt.ui
++++ b/src/ui/sim-unlock-prompt.ui
+@@ -17,82 +17,91 @@
+             <property name="propagate-natural-height">1</property>
+             <property name="min-content-height">104</property>
+             <child>
+-              <object class="GtkBox">
++              <!-- As high as the page is at its real width, which the window above does not ask for -->
++              <object class="GtkBox" id="sheet">
+                 <property name="visible">1</property>
+-                <property name="orientation">vertical</property>
+-                <property name="spacing">12</property>
+                 <child>
+-                  <object class="GtkLabel" id="lead">
+-                    <property name="halign">center</property>
+-                    <property name="justify">center</property>
+-                    <property name="wrap">1</property>
+-                    <property name="wrap-mode">word-char</property>
+-                    <property name="max-width-chars">32</property>
+-                    <property name="label" translatable="yes">Too many wrong PINs were entered. Enter the PUK from the operator, then a new PIN with 4 to 8 digits.</property>
+-                    <style>
+-                      <class name="phosh-sim-unlock-lead"/>
+-                    </style>
+-                  </object>
+-                </child>
+-                <child>
+-                  <object class="GtkBox" id="box_codes">
++                  <object class="GtkBox" id="page">
+                     <property name="visible">1</property>
++                    <property name="valign">start</property>
++                    <property name="hexpand">1</property>
++                    <signal name="size-allocate" handler="fit" swapped="yes"/>
+                     <property name="orientation">vertical</property>
+-                    <property name="spacing">6</property>
++                    <property name="spacing">12</property>
+                     <child>
+-                      <object class="PhoshPasswordEntry" id="code">
+-                        <property name="can-focus">1</property>
+-                        <property name="visible">1</property>
+-                        <property name="hexpand">1</property>
+-                        <property name="input-purpose">pin</property>
+-                        <property name="input-hints">no-emoji|inhibit-osk</property>
+-                        <property name="placeholder-text">PIN</property>
++                      <object class="GtkLabel" id="lead">
++                        <property name="halign">center</property>
++                        <property name="justify">center</property>
++                        <property name="wrap">1</property>
++                        <property name="wrap-mode">word-char</property>
++                        <property name="max-width-chars">32</property>
++                        <property name="label" translatable="yes">Too many wrong PINs were entered. Enter the PUK from the operator, then a new PIN with 4 to 8 digits.</property>
++                        <style>
++                          <class name="phosh-sim-unlock-lead"/>
++                        </style>
+                       </object>
+                     </child>
+                     <child>
+-                      <object class="PhoshPasswordEntry" id="next">
+-                        <property name="can-focus">1</property>
++                      <object class="GtkBox" id="box_codes">
+                         <property name="visible">1</property>
+-                        <property name="hexpand">1</property>
+-                        <property name="input-purpose">pin</property>
+-                        <property name="input-hints">no-emoji|inhibit-osk</property>
+-                        <property name="placeholder-text" translatable="yes">New PIN</property>
++                        <property name="orientation">vertical</property>
++                        <property name="spacing">6</property>
++                        <child>
++                          <object class="PhoshPasswordEntry" id="code">
++                            <property name="can-focus">1</property>
++                            <property name="visible">1</property>
++                            <property name="hexpand">1</property>
++                            <property name="input-purpose">pin</property>
++                            <property name="input-hints">no-emoji|inhibit-osk</property>
++                            <property name="placeholder-text">PIN</property>
++                          </object>
++                        </child>
++                        <child>
++                          <object class="PhoshPasswordEntry" id="next">
++                            <property name="can-focus">1</property>
++                            <property name="visible">1</property>
++                            <property name="hexpand">1</property>
++                            <property name="input-purpose">pin</property>
++                            <property name="input-hints">no-emoji|inhibit-osk</property>
++                            <property name="placeholder-text" translatable="yes">New PIN</property>
++                          </object>
++                        </child>
++                        <child>
++                          <object class="PhoshPasswordEntry" id="repeat">
++                            <property name="can-focus">1</property>
++                            <property name="visible">1</property>
++                            <property name="hexpand">1</property>
++                            <property name="input-purpose">pin</property>
++                            <property name="input-hints">no-emoji|inhibit-osk</property>
++                            <property name="placeholder-text" translatable="yes">Repeat the New PIN</property>
++                          </object>
++                        </child>
+                       </object>
+                     </child>
+                     <child>
+-                      <object class="PhoshPasswordEntry" id="repeat">
+-                        <property name="can-focus">1</property>
+-                        <property name="visible">1</property>
+-                        <property name="hexpand">1</property>
+-                        <property name="input-purpose">pin</property>
+-                        <property name="input-hints">no-emoji|inhibit-osk</property>
+-                        <property name="placeholder-text" translatable="yes">Repeat the New PIN</property>
++                      <object class="GtkLabel" id="error">
++                        <property name="halign">center</property>
++                        <property name="justify">center</property>
++                        <property name="wrap">1</property>
++                        <property name="wrap-mode">word-char</property>
++                        <property name="max-width-chars">32</property>
++                        <style>
++                          <class name="phosh-sim-unlock-error"/>
++                        </style>
++                      </object>
++                    </child>
++                    <child>
++                      <object class="GtkLabel" id="hint">
++                        <property name="halign">center</property>
++                        <property name="justify">center</property>
++                        <property name="wrap">1</property>
++                        <property name="wrap-mode">word-char</property>
++                        <property name="max-width-chars">32</property>
++                        <style>
++                          <class name="dim-label"/>
++                        </style>
+                       </object>
+                     </child>
+-                  </object>
+-                </child>
+-                <child>
+-                  <object class="GtkLabel" id="error">
+-                    <property name="halign">center</property>
+-                    <property name="justify">center</property>
+-                    <property name="wrap">1</property>
+-                    <property name="wrap-mode">word-char</property>
+-                    <property name="max-width-chars">32</property>
+-                    <style>
+-                      <class name="phosh-sim-unlock-error"/>
+-                    </style>
+-                  </object>
+-                </child>
+-                <child>
+-                  <object class="GtkLabel" id="hint">
+-                    <property name="halign">center</property>
+-                    <property name="justify">center</property>
+-                    <property name="wrap">1</property>
+-                    <property name="wrap-mode">word-char</property>
+-                    <property name="max-width-chars">32</property>
+-                    <style>
+-                      <class name="dim-label"/>
+-                    </style>
+                   </object>
+                 </child>
+               </object>
+-- 
+2.56.1
+

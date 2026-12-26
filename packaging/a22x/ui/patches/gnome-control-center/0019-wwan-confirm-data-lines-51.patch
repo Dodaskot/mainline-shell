@@ -1,0 +1,250 @@
+Description: Bind a data switch to the lines shown for confirmation
+ Keep the current source, target, owner and profile set through the
+ confirmation and the deferred enable. Discard a superseded choice.
+Forwarded: no
+Last-Update: 2026-12-21
+---
+diff --git a/panels/wwan/cc-wwan-panel.c b/panels/wwan/cc-wwan-panel.c
+index c2b60b449d839128276a881a8981336665db7971..744d3264a005c4940aec3fd06b67958046d61bb1 100644
+--- a/panels/wwan/cc-wwan-panel.c
++++ b/panels/wwan/cc-wwan-panel.c
+@@ -45,6 +45,14 @@ typedef enum {
+     OPERATION_SHOW_DEVICE,
+ } CmdlineOperation;
+
++/* Keep the question tied to the exact set of profiles it may change. */
++typedef struct {
++    CcWwanDevice *target;
++    GHashTable *profiles;
++    char *owner;
++    gboolean waiting;
++} DataLineChoice;
++
+ struct _CcWwanPanel {
+     CcPanel parent_instance;
+
+@@ -69,8 +77,7 @@ struct _CcWwanPanel {
+
+     /* The default device that will be used for data */
+     CcWwanDevice *data_device;
+-    /* A line the user chose for data before its profile was enabled */
+-    CcWwanDevice *pending_data_device;
++    DataLineChoice *data_choice;
+     gboolean updating_data;
+     gboolean changing_data;
+     guint next_line;
+@@ -468,6 +475,24 @@ data_policy_required (CcWwanPanel *self)
+     return FALSE;
+ }
+
++/* A modem path can be reused. Keep references until the answer and
++ * the deferred enable have both finished, even if a page disappears. */
++static void
++data_line_choice_destroy (gpointer data)
++{
++    DataLineChoice *choice = data;
++
++    g_object_unref (choice->target);
++    g_hash_table_unref (choice->profiles);
++    g_free (choice->owner);
++}
++
++static void
++data_line_choice_unref (gpointer data)
++{
++    g_rc_box_release_full (data, data_line_choice_destroy);
++}
++
+ static void
+ data_policy_ready (CcWwanDataPolicy *policy, gboolean valid, gpointer user_data)
+ {
+@@ -476,7 +501,7 @@ data_policy_ready (CcWwanDataPolicy *policy, gboolean valid, gpointer user_data)
+
+     if (self && self->devices && self->data_policy == policy) {
+         if (!valid)
+-            g_clear_weak_pointer (&self->pending_data_device);
++            g_clear_pointer (&self->data_choice, data_line_choice_unref);
+         cc_wwan_panel_update_data_connections (self);
+     }
+     g_weak_ref_clear (ref);
+@@ -504,7 +529,7 @@ data_policy_owner_changed (CcWwanPanel *self)
+     g_clear_handle_id (&self->data_policy_id, g_source_remove);
+     cc_wwan_policy_close (self->data_policy);
+     g_clear_pointer (&self->data_policy, cc_wwan_policy_unref);
+-    g_clear_weak_pointer (&self->pending_data_device);
++    g_clear_pointer (&self->data_choice, data_line_choice_unref);
+     self->data_policy = cc_wwan_policy_new (G_DBUS_OBJECT_MANAGER_CLIENT (self->mm_manager));
+     cc_wwan_panel_update_data_connections (self);
+     if (self->data_policy)
+@@ -513,6 +538,88 @@ data_policy_owner_changed (CcWwanPanel *self)
+
+ #include "cc-wwan-data-preference.inc"
+
++/* Capture all profiles the existing priority change can touch. Compare
++ * by object identity, independent of discovery order. A line with data
++ * off is not in data_devices until the page enables it. */
++static gboolean
++data_line_choice_valid (CcWwanPanel *self, DataLineChoice *choice, gboolean capture)
++{
++    guint count, seen = 0;
++    gboolean listed;
++
++    if (!self->devices || !self->nm_client || !nm_client_get_nm_running (self->nm_client) ||
++        !choice->owner || g_strcmp0 (choice->owner, nm_client_get_dbus_name_owner (self->nm_client)))
++        return FALSE;
++    count = g_list_model_get_n_items (G_LIST_MODEL (self->data_devices));
++    listed = wwan_model_get_item_index (G_LIST_MODEL (self->data_devices), choice->target) >= 0;
++    if (count + !listed < 2)
++        return FALSE;
++
++    for (guint i = 0; i < count + !listed; i++) {
++        g_autoptr(CcWwanDevice) device = i < count ? g_list_model_get_item (G_LIST_MODEL (self->data_devices), i)
++                                                   : g_object_ref (choice->target);
++        g_autoptr(GPtrArray) bound = NULL;
++        CcWwanData *data = cc_wwan_device_get_data (device);
++        NMRemoteConnection *primary;
++
++        if (!data || wwan_model_get_item_index (G_LIST_MODEL (self->devices), device) < 0 ||
++            !cc_wwan_device_subscription_ready (device) || !unique_data_line (self, device) ||
++            (i < count && current_data (self, device) != data))
++            return FALSE;
++        primary = cc_wwan_data_get_priority_profile (data);
++        bound = cc_wwan_data_dup_bound_profiles (data);
++        if (!primary || !g_ptr_array_find (bound, primary, NULL))
++            return FALSE;
++        for (guint j = 0; j < bound->len; j++) {
++            NMRemoteConnection *profile = bound->pdata[j];
++            DataEntry *entry = g_hash_table_lookup (choice->profiles, profile);
++            guint64 version = nm_remote_connection_get_version_id (profile);
++
++            if (capture) {
++                if (entry)
++                    return FALSE;
++                entry = g_new0 (DataEntry, 1);
++                entry->device = g_object_ref (device);
++                entry->data = g_object_ref (data);
++                entry->profile = g_object_ref (profile);
++                entry->version = version;
++                entry->primary = profile == primary;
++                g_hash_table_insert (choice->profiles, profile, entry);
++            } else {
++                /* Enabling the very same target profile may advance its
++                 * version. Update2 still checks its new version later. */
++                gboolean enabling = choice->waiting && listed && device == choice->target && profile == primary;
++
++                if (!entry || entry->device != device || entry->data != data ||
++                    entry->primary != (profile == primary) || (!enabling && entry->version != version))
++                    return FALSE;
++            }
++            seen++;
++        }
++    }
++    return seen == g_hash_table_size (choice->profiles);
++}
++
++static gboolean
++data_line_choice_begin (CcWwanPanel *self, CcWwanDevice *target)
++{
++    DataLineChoice *choice;
++
++    g_clear_pointer (&self->data_choice, data_line_choice_unref);
++    if (!self->nm_client)
++        return FALSE;
++    choice = g_rc_box_new0 (DataLineChoice);
++    choice->target = g_object_ref (target);
++    choice->profiles = g_hash_table_new_full (g_direct_hash, g_direct_equal, NULL, data_entry_free);
++    choice->owner = g_strdup (nm_client_get_dbus_name_owner (self->nm_client));
++    if (!data_line_choice_valid (self, choice, TRUE)) {
++        data_line_choice_unref (choice);
++        return FALSE;
++    }
++    self->data_choice = choice;
++    return TRUE;
++}
++
+ static void
+ wwan_on_airplane_off_clicked_cb (CcWwanPanel *self)
+ {
+@@ -723,8 +830,8 @@ cc_wwan_panel_update_data_connections (CcWwanPanel *self)
+         g_list_store_append (self->data_devices_name_list, row);
+     }
+     invalid = invalid_data_policy (self);
+-    if (invalid)
+-        g_clear_weak_pointer (&self->pending_data_device);
++    if (self->data_choice && (invalid || !data_line_choice_valid (self, self->data_choice, FALSE)))
++        g_clear_pointer (&self->data_choice, data_line_choice_unref);
+     if (tied || invalid)
+         self->data_device = NULL;
+     cc_wwan_panel_update_data_selection (self);
+@@ -733,11 +840,11 @@ cc_wwan_panel_update_data_connections (CcWwanPanel *self)
+     update_data_notice (self, invalid);
+     self->updating_data = FALSE;
+
+-    if (self->pending_data_device && !self->changing_data &&
+-        wwan_model_get_item_index (G_LIST_MODEL (self->data_devices), self->pending_data_device) >= 0) {
+-        CcWwanDevice *pending = self->pending_data_device;
++    if (self->data_choice && self->data_choice->waiting && !self->changing_data &&
++        wwan_model_get_item_index (G_LIST_MODEL (self->data_devices), self->data_choice->target) >= 0) {
++        g_autoptr(CcWwanDevice) pending = g_object_ref (self->data_choice->target);
+
+-        g_clear_weak_pointer (&self->pending_data_device);
++        g_clear_pointer (&self->data_choice, data_line_choice_unref);
+         cc_wwan_data_item_activate_cb (self, pending);
+     }
+ }
+@@ -772,7 +879,10 @@ data_line_finish_response (AdwAlertDialog *dialog, const char *response, CcWwanP
+     CcWwanData *data = cc_wwan_device_get_data (device);
+     NMRemoteConnection *profile = g_object_get_data (G_OBJECT (dialog), "profile");
+     guint64 *version = g_object_get_data (G_OBJECT (dialog), "profile-version");
+-    gboolean accepted = !invalid_data_policy (self) && g_strcmp0 (response, "switch") == 0 &&
++    DataLineChoice *choice = g_object_get_data (G_OBJECT (dialog), "data-choice");
++    gboolean current = choice && self->data_choice == choice && !choice->waiting;
++    gboolean accepted = current && !invalid_data_policy (self) && g_strcmp0 (response, "switch") == 0 &&
++                        data_line_choice_valid (self, choice, FALSE) &&
+                         cc_wwan_device_page_get_device (page) == device &&
+                         data && data == g_object_get_data (G_OBJECT (dialog), "data") &&
+                         profile && profile == cc_wwan_data_get_priority_profile (data) &&
+@@ -784,10 +894,12 @@ data_line_finish_response (AdwAlertDialog *dialog, const char *response, CcWwanP
+      * A line whose data was off joins the choice once its profile is
+      * enabled; promote it then. The service moves data by this preference
+      * and refuses a bare activation of the other line. */
++    if (accepted && !listed)
++        choice->waiting = TRUE;
++    else if (current)
++        g_clear_pointer (&self->data_choice, data_line_choice_unref);
+     if (accepted && listed)
+         cc_wwan_data_item_activate_cb (self, device);
+-    else if (accepted)
+-        g_set_weak_pointer (&self->pending_data_device, device);
+     cc_wwan_device_page_finish_data_line (page, accepted);
+ }
+
+@@ -865,6 +977,10 @@ wwan_panel_data_line_requested_cb (CcWwanPanel *self, CcWwanDevicePage *page)
+         !cc_wwan_data_get_priority_profile (data) || n_data + (listed ? 0 : 1) < 2)
+         return FALSE;
+
++    if (!data_line_choice_begin (self, device)) {
++        cc_wwan_device_page_finish_data_line (page, FALSE);
++        return TRUE;
++    }
+     profile = cc_wwan_data_get_priority_profile (cc_wwan_device_get_data (device));
+     version = g_new (guint64, 1);
+     *version = nm_remote_connection_get_version_id (profile);
+@@ -885,6 +1001,8 @@ wwan_panel_data_line_requested_cb (CcWwanPanel *self, CcWwanDevicePage *page)
+     adw_alert_dialog_set_response_appearance (ADW_ALERT_DIALOG (dialog), "switch", ADW_RESPONSE_SUGGESTED);
+     adw_alert_dialog_set_default_response (ADW_ALERT_DIALOG (dialog), "switch");
+     adw_alert_dialog_set_close_response (ADW_ALERT_DIALOG (dialog), "cancel");
++    g_object_set_data_full (G_OBJECT (dialog), "data-choice", g_rc_box_acquire (self->data_choice),
++                            data_line_choice_unref);
+     g_object_set_data_full (G_OBJECT (dialog), "data", g_object_ref (cc_wwan_device_get_data (device)), g_object_unref);
+     g_object_set_data_full (G_OBJECT (dialog), "profile", g_object_ref (profile), g_object_unref);
+     g_object_set_data_full (G_OBJECT (dialog), "profile-version", version, g_free);
+@@ -1120,7 +1238,7 @@ cc_wwan_panel_dispose (GObject *object)
+     g_clear_pointer (&self->data_policy, cc_wwan_policy_unref);
+     g_clear_object (&self->devices);
+     g_clear_object (&self->data_devices);
+-    g_clear_weak_pointer (&self->pending_data_device);
++    g_clear_pointer (&self->data_choice, data_line_choice_unref);
+     g_clear_object (&self->data_devices_name_list);
+     g_clear_object (&self->mm_manager);
+     g_clear_object (&self->nm_client);

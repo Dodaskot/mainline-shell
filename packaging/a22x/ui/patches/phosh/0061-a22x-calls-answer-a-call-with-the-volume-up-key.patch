@@ -1,0 +1,378 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 02:00:30 +0100
+Subject: [PATCH] calls: answer a call with the volume up key
+
+The new setting volume-up-answers-call, off by default. The key answers a
+ringing call only if it is the only call; next to another call it stops the
+ringer as before. A held key repeats and still answers once. The test runs
+all keys against a stand-in org.gnome.Calls on a private bus.
+---
+ data/mobi.phosh.shell.gschema.xml |  10 ++
+ src/calls-manager.c               |  31 ++++-
+ tests/test-call-keys-bus.c        | 215 ++++++++++++++++++++++--------
+ 3 files changed, 201 insertions(+), 55 deletions(-)
+
+diff --git a/data/mobi.phosh.shell.gschema.xml b/data/mobi.phosh.shell.gschema.xml
+index 49160c2..dde4176 100644
+--- a/data/mobi.phosh.shell.gschema.xml
++++ b/data/mobi.phosh.shell.gschema.xml
+@@ -97,6 +97,16 @@
+       </description>
+     </key>
+ 
++    <key name="volume-up-answers-call" type="b">
++      <default>false</default>
++      <summary>Answer a call with the volume up key</summary>
++      <description>
++        Pressing volume up answers the call that rings, if it is the only
++        call. Next to another call the key only stops the ringer, as set with
++        silence-ringer-with-volume.
++      </description>
++    </key>
++
+     <key name="power-key-on-incoming-call" type="s">
+       <default>'none'</default>
+       <summary>What the power key does while a call rings</summary>
+diff --git a/src/calls-manager.c b/src/calls-manager.c
+index 4473bdf..ecb0265 100644
+--- a/src/calls-manager.c
++++ b/src/calls-manager.c
+@@ -66,6 +66,8 @@ struct _PhoshCallsManager {
+   PhoshHeadsetKeyGate           hook;
+   guint                         hook_id;
+   char                         *hook_target;
++
++  char                         *answered_by_key;
+ };
+ 
+ static void phosh_calls_manager_list_model_iface_init (GListModelInterface *iface);
+@@ -370,6 +372,7 @@ phosh_calls_manager_dispose (GObject *object)
+   g_clear_object (&self->calls_store);
+   g_clear_pointer (&self->calls, g_hash_table_unref);
+   g_clear_pointer (&self->active_call, g_free);
++  g_clear_pointer (&self->answered_by_key, g_free);
+   g_clear_handle_id (&self->hook_id, g_source_remove);
+   g_clear_pointer (&self->hook_target, g_free);
+ 
+@@ -703,14 +706,34 @@ phosh_calls_manager_headset_key (PhoshCallsManager *self, gboolean press)
+ /* }}} */
+ 
+ 
++/* The ringing call, if it is the only call. The key repeats while it is held
++ * down and the state needs a moment to change: one call is answered once. */
++static gboolean
++answer_only_call (PhoshCallsManager *self)
++{
++  PhoshHeadsetQueue queue;
++  PhoshCall *call = headset_target (self, &queue);
++
++  if (!call || queue.incoming != 1 || queue.active || queue.other)
++    return FALSE;
++
++  if (g_strcmp0 (self->answered_by_key, phosh_call_get_path (call))) {
++    g_free (self->answered_by_key);
++    self->answered_by_key = g_strdup (phosh_call_get_path (call));
++    cui_call_accept (CUI_CALL (call));
++  }
++  return TRUE;
++}
++
++
+ /**
+  * phosh_calls_manager_handle_key:
+  * @combo: the key, "XF86PowerOff" for the power button
+  * @settings: the mobi.phosh.shell settings
+  * @screen_blanked: whether the screen was off when the key was pressed
+  *
+- * Applies the settings "silence-ringer-with-volume" and
+- * "power-key-on-incoming-call" to the call that rings.
++ * Applies the settings "volume-up-answers-call", "silence-ringer-with-volume"
++ * and "power-key-on-incoming-call" to the call that rings.
+  *
+  * Returns: %TRUE if an action was sent to a call
+  */
+@@ -728,6 +751,10 @@ phosh_calls_manager_handle_key (PhoshCallsManager *self,
+   if (!phosh_calls_manager_has_incoming_call (self))
+     return FALSE;
+ 
++  if (!g_strcmp0 (combo, "XF86AudioRaiseVolume") &&
++      g_settings_get_boolean (settings, "volume-up-answers-call") && answer_only_call (self))
++    return TRUE;
++
+   power_mode = g_settings_get_string (settings, "power-key-on-incoming-call");
+   return phosh_calls_manager_apply_key_action (
+     self,
+diff --git a/tests/test-call-keys-bus.c b/tests/test-call-keys-bus.c
+index b22beb7..5c41ab0 100644
+--- a/tests/test-call-keys-bus.c
++++ b/tests/test-call-keys-bus.c
+@@ -13,7 +13,6 @@
+ #include <cui-call.h>
+ 
+ #define OBJECT_PATH "/org/gnome/Calls"
+-#define CALL_PATH OBJECT_PATH "/Call/1"
+ 
+ #define WAIT_UNTIL(cond)                                                 \
+   G_STMT_START {                                                         \
+@@ -26,11 +25,21 @@
+ 
+ 
+ typedef struct {
++  guint accepted;
+   guint silenced;
+   guint hung_up;
+ } Seen;
+ 
+ 
++static gboolean
++on_accept (PhoshDBusCallsCall *leg, GDBusMethodInvocation *invocation, Seen *seen)
++{
++  seen->accepted++;
++  phosh_dbus_calls_call_complete_accept (leg, invocation);
++  return TRUE;
++}
++
++
+ static gboolean
+ on_silence (PhoshDBusCallsCall *leg, GDBusMethodInvocation *invocation, Seen *seen)
+ {
+@@ -59,86 +68,186 @@ pump (guint ms)
+ }
+ 
+ 
++typedef struct {
++  GDBusObjectManagerServer *server;
++  PhoshDBusCallsCall       *legs[2];
++  Seen                      seen[2];
++  PhoshCallsManager        *manager;
++  GSettings                *settings;
++} Fixture;
++
++static const char * const keys[] = {
++  "silence-ringer-with-volume", "volume-up-answers-call", "power-key-on-incoming-call",
++};
++
++
+ static void
+-test_keys_on_a_ringing_call (void)
++add_leg (Fixture *f, guint i, PhoshCallState state)
++{
++  g_autofree char *path = g_strdup_printf (OBJECT_PATH "/Call/%u", i + 1);
++  g_autoptr (PhoshDBusObjectSkeleton) object = phosh_dbus_object_skeleton_new (path);
++
++  f->legs[i] = phosh_dbus_calls_call_skeleton_new ();
++  phosh_dbus_calls_call_set_state (f->legs[i], state);
++  g_signal_connect (f->legs[i], "handle-accept", G_CALLBACK (on_accept), &f->seen[i]);
++  g_signal_connect (f->legs[i], "handle-silence", G_CALLBACK (on_silence), &f->seen[i]);
++  g_signal_connect (f->legs[i], "handle-hangup", G_CALLBACK (on_hangup), &f->seen[i]);
++  phosh_dbus_object_skeleton_set_calls_call (object, f->legs[i]);
++  g_dbus_object_manager_server_export (f->server, G_DBUS_OBJECT_SKELETON (object));
++}
++
++
++static void
++setup (Fixture *f, gconstpointer unused)
+ {
+-  g_autoptr (GTestDBus) bus = g_test_dbus_new (G_TEST_DBUS_NONE);
+   g_autoptr (GDBusConnection) connection = NULL;
+-  g_autoptr (GDBusObjectManagerServer) server = NULL;
+-  g_autoptr (PhoshDBusObjectSkeleton) object = NULL;
+-  g_autoptr (PhoshDBusCallsCall) leg = NULL;
+-  g_autoptr (PhoshCallsManager) manager = NULL;
+-  g_autoptr (GSettings) settings = NULL;
+-  g_autoptr (GError) error = NULL;
+   g_autoptr (GVariant) owned = NULL;
+-  Seen seen = { 0 };
++  g_autoptr (GError) error = NULL;
+ 
+-  g_test_dbus_up (bus);
+   connection = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, &error);
+   g_assert_no_error (error);
+-
+-  server = g_dbus_object_manager_server_new (OBJECT_PATH);
+-  object = phosh_dbus_object_skeleton_new (CALL_PATH);
+-  leg = phosh_dbus_calls_call_skeleton_new ();
+-  phosh_dbus_calls_call_set_state (leg, PHOSH_CALL_STATE_INCOMING);
+-  g_signal_connect (leg, "handle-silence", G_CALLBACK (on_silence), &seen);
+-  g_signal_connect (leg, "handle-hangup", G_CALLBACK (on_hangup), &seen);
+-  phosh_dbus_object_skeleton_set_calls_call (object, leg);
+-  g_dbus_object_manager_server_export (server, G_DBUS_OBJECT_SKELETON (object));
+-  g_dbus_object_manager_server_set_connection (server, connection);
++  f->server = g_dbus_object_manager_server_new (OBJECT_PATH);
++  g_dbus_object_manager_server_set_connection (f->server, connection);
+   owned = g_dbus_connection_call_sync (connection, "org.freedesktop.DBus", "/org/freedesktop/DBus",
+                                        "org.freedesktop.DBus", "RequestName",
+                                        g_variant_new ("(su)", "org.gnome.Calls", 4u),
+                                        G_VARIANT_TYPE ("(u)"), 0, -1, NULL, &error);
+   g_assert_no_error (error);
++  f->settings = g_settings_new ("mobi.phosh.shell");
++  for (guint i = 0; i < G_N_ELEMENTS (keys); i++)
++    g_settings_reset (f->settings, keys[i]);
++  f->manager = phosh_calls_manager_new ();
++}
++
++
++static void
++teardown (Fixture *f, gconstpointer unused)
++{
++  for (guint i = 0; i < G_N_ELEMENTS (keys); i++)
++    g_settings_reset (f->settings, keys[i]);
++  g_dbus_object_manager_server_set_connection (f->server, NULL);
++  g_assert_finalize_object (f->manager);
++  for (guint i = 0; i < G_N_ELEMENTS (f->legs); i++)
++    g_clear_object (&f->legs[i]);
++  g_clear_object (&f->settings);
++  g_clear_object (&f->server);
++}
++
++
++static gboolean
++press (Fixture *f, const char *combo, gboolean blanked)
++{
++  return phosh_calls_manager_handle_key (f->manager, combo, f->settings, blanked);
++}
++
++
++static void
++ring (Fixture *f)
++{
++  add_leg (f, 0, PHOSH_CALL_STATE_INCOMING);
++  WAIT_UNTIL (phosh_calls_manager_has_incoming_call (f->manager));
++}
+ 
+-  settings = g_settings_new ("mobi.phosh.shell");
+-  g_settings_reset (settings, "silence-ringer-with-volume");
+-  g_settings_reset (settings, "power-key-on-incoming-call");
+-  manager = phosh_calls_manager_new ();
+-  WAIT_UNTIL (phosh_calls_manager_has_incoming_call (manager));
+ 
++static void
++test_silence_and_decline (Fixture *f, gconstpointer unused)
++{
++  ring (f);
+   /* defaults: volume stops the ringer, the power button does nothing */
+-  g_assert_true (phosh_calls_manager_handle_key (manager, "XF86AudioRaiseVolume", settings, FALSE));
+-  WAIT_UNTIL (seen.silenced == 1);
+-  g_assert_false (phosh_calls_manager_handle_key (manager, "XF86PowerOff", settings, FALSE));
++  g_assert_true (press (f, "XF86AudioRaiseVolume", FALSE));
++  WAIT_UNTIL (f->seen[0].silenced == 1);
++  g_assert_false (press (f, "XF86PowerOff", FALSE));
+ 
+-  g_settings_set_string (settings, "power-key-on-incoming-call", "end");
++  g_settings_set_string (f->settings, "power-key-on-incoming-call", "end");
+   /* a blank screen is only woken, the call stays */
+-  g_assert_false (phosh_calls_manager_handle_key (manager, "XF86PowerOff", settings, TRUE));
+-  g_settings_set_boolean (settings, "silence-ringer-with-volume", FALSE);
+-  g_assert_false (phosh_calls_manager_handle_key (manager, "XF86AudioLowerVolume", settings, FALSE));
++  g_assert_false (press (f, "XF86PowerOff", TRUE));
++  g_settings_set_boolean (f->settings, "silence-ringer-with-volume", FALSE);
++  g_assert_false (press (f, "XF86AudioLowerVolume", FALSE));
+   pump (300);
+-  g_assert_cmpuint (seen.silenced, ==, 1);
+-  g_assert_cmpuint (seen.hung_up, ==, 0);
++  g_assert_cmpuint (f->seen[0].silenced, ==, 1);
++  g_assert_cmpuint (f->seen[0].hung_up, ==, 0);
+ 
+-  g_settings_set_string (settings, "power-key-on-incoming-call", "silence");
+-  g_assert_true (phosh_calls_manager_handle_key (manager, "XF86PowerOff", settings, FALSE));
+-  WAIT_UNTIL (seen.silenced == 2);
+-  g_settings_set_string (settings, "power-key-on-incoming-call", "end");
+-  g_assert_true (phosh_calls_manager_handle_key (manager, "XF86PowerOff", settings, FALSE));
+-  WAIT_UNTIL (seen.hung_up == 1);
++  g_settings_set_string (f->settings, "power-key-on-incoming-call", "silence");
++  g_assert_true (press (f, "XF86PowerOff", FALSE));
++  WAIT_UNTIL (f->seen[0].silenced == 2);
++  g_settings_set_string (f->settings, "power-key-on-incoming-call", "end");
++  g_assert_true (press (f, "XF86PowerOff", FALSE));
++  WAIT_UNTIL (f->seen[0].hung_up == 1);
+ 
+   /* once it is answered no key acts on it */
+-  phosh_dbus_calls_call_set_state (leg, PHOSH_CALL_STATE_ACTIVE);
+-  WAIT_UNTIL (!phosh_calls_manager_has_incoming_call (manager));
+-  g_assert_false (phosh_calls_manager_handle_key (manager, "XF86PowerOff", settings, FALSE));
++  phosh_dbus_calls_call_set_state (f->legs[0], PHOSH_CALL_STATE_ACTIVE);
++  WAIT_UNTIL (!phosh_calls_manager_has_incoming_call (f->manager));
++  g_assert_false (press (f, "XF86PowerOff", FALSE));
+   pump (300);
+-  g_assert_cmpuint (seen.hung_up, ==, 1);
++  g_assert_cmpuint (f->seen[0].hung_up, ==, 1);
++  g_assert_cmpuint (f->seen[0].accepted, ==, 0);
++}
+ 
+-  g_settings_reset (settings, "silence-ringer-with-volume");
+-  g_settings_reset (settings, "power-key-on-incoming-call");
+-  g_dbus_object_manager_server_set_connection (server, NULL);
+-  g_clear_object (&manager);
+-  /* stop, not down: the session connection is a shared singleton */
+-  g_test_dbus_stop (bus);
++
++static void
++test_volume_up_answers (Fixture *f, gconstpointer unused)
++{
++  g_settings_set_boolean (f->settings, "volume-up-answers-call", TRUE);
++  ring (f);
++  /* volume down keeps its meaning */
++  g_assert_true (press (f, "XF86AudioLowerVolume", FALSE));
++  WAIT_UNTIL (f->seen[0].silenced == 1);
++  g_assert_cmpuint (f->seen[0].accepted, ==, 0);
++  /* a held key repeats: one answer, and from a blank screen too */
++  for (guint i = 0; i < 3; i++)
++    g_assert_true (press (f, "XF86AudioRaiseVolume", TRUE));
++  WAIT_UNTIL (f->seen[0].accepted == 1);
++  phosh_dbus_calls_call_set_state (f->legs[0], PHOSH_CALL_STATE_ACTIVE);
++  WAIT_UNTIL (!phosh_calls_manager_has_incoming_call (f->manager));
++  /* the key is the volume key again */
++  g_assert_false (press (f, "XF86AudioRaiseVolume", FALSE));
++  pump (300);
++  g_assert_cmpuint (f->seen[0].accepted, ==, 1);
++  g_assert_cmpuint (f->seen[0].silenced, ==, 1);
++}
++
++
++/* Two callers, or a caller next to a conversation: a blind press must not
++ * choose. It stops the ringer of the call that is shown. */
++static void
++test_volume_up_is_unambiguous (Fixture *f, gconstpointer data)
++{
++  PhoshCallState other = GPOINTER_TO_INT (data);
++
++  g_settings_set_boolean (f->settings, "volume-up-answers-call", TRUE);
++  add_leg (f, 1, other);
++  WAIT_UNTIL (g_list_model_get_n_items (G_LIST_MODEL (f->manager)) == 1);
++  ring (f);
++  WAIT_UNTIL (g_list_model_get_n_items (G_LIST_MODEL (f->manager)) == 2);
++  g_assert_true (press (f, "XF86AudioRaiseVolume", FALSE));
++  WAIT_UNTIL (f->seen[0].silenced + f->seen[1].silenced == 1);
++  pump (300);
++  g_assert_cmpuint (f->seen[0].accepted + f->seen[1].accepted, ==, 0);
+ }
+ 
+ 
+ int
+ main (int argc, char **argv)
+ {
++  g_autoptr (GTestDBus) bus = NULL;
++  int ret;
++
+   g_test_init (&argc, &argv, NULL);
+-  g_test_add_func ("/phosh/call-keys/bus", test_keys_on_a_ringing_call);
+-  return g_test_run ();
++  bus = g_test_dbus_new (G_TEST_DBUS_NONE);
++  g_test_dbus_up (bus);
++#define add(name, data, func) \
++  g_test_add ("/phosh/call-keys/" name, Fixture, data, setup, func, teardown)
++  add ("silence-and-decline", NULL, test_silence_and_decline);
++  add ("volume-up-answers", NULL, test_volume_up_answers);
++  add ("volume-up-two-callers", GINT_TO_POINTER (PHOSH_CALL_STATE_INCOMING),
++       test_volume_up_is_unambiguous);
++  add ("volume-up-in-a-call", GINT_TO_POINTER (PHOSH_CALL_STATE_ACTIVE),
++       test_volume_up_is_unambiguous);
++  add ("volume-up-held-call", GINT_TO_POINTER (PHOSH_CALL_STATE_HELD),
++       test_volume_up_is_unambiguous);
++#undef add
++  ret = g_test_run ();
++  /* stop, not down: the session connection is a shared singleton */
++  g_test_dbus_stop (bus);
++  return ret;
+ }

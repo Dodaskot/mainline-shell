@@ -5,6 +5,7 @@ import argparse
 import contextlib
 import errno
 import os
+import re
 import resource
 import socket
 import sqlite3
@@ -160,6 +161,21 @@ def client(f, service, build, args):
                         proc.kill()
 
 
+def sim_label(f, om, slot):
+    """Two lines without a reported slot read "SIM n" in natural object order."""
+    mm = "org.freedesktop.ModemManager1"
+    objects = f.bus.call_blocking(mm, "/org/freedesktop/ModemManager1", om, "GetManagedObjects", "", ())
+    modems = {p: i[mm + ".Modem"]["Model"] for p, i in objects.items() if mm + ".Modem" in i}
+
+    def natural(path):
+        return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", str(path))]
+
+    ranked = sorted(modems, key=natural)
+    if len(ranked) < 2:
+        return f"Line {slot}"
+    return "SIM %d" % (1 + next(i for i, p in enumerate(ranked) if modems[p] == f"Line {slot}"))
+
+
 def check_calls(f, args, om, call_interface):
     with client(f, CALLS, args.calls, args) as (proc, _):
 
@@ -177,7 +193,7 @@ def check_calls(f, args, om, call_interface):
             call = f.test("IncomingCall", "ytts", slot, gen, slot, "+15555550199")
             active = wait_for(lambda: calls(timeout=45), proc, timeout=50)
             assert len(active) == 1
-            assert active[0]["Hints"]["origin-label"] == f"Line {slot}"
+            assert active[0]["Hints"]["origin-label"] == sim_label(f, om, slot)
             assert tuple(f.test("Stats")) == (slot - 1, 0)
             f.expect(slot, gen, "hangup")
             f.mm(call, call_interface, "Hangup")
@@ -208,10 +224,10 @@ def check_chatty(f, args):
             wait_for(lambda: len(rows()) == slot, proc)
         data = rows()
         assert len({key for key, _ in data}) == 2
-        for slot, (key, label) in enumerate(data, 1):
-            parts = label.split(" · ")
-            assert parts[0] == f"Line {slot}" and parts[-1] == key[:8]
-            assert "fixture-line-" not in label
+        # Two lines read "SIM 1" and "SIM 2" (no operator in the fixture),
+        # never the modem model, and need no local tag to differ.
+        assert sorted(label for _, label in data) == ["SIM 1", "SIM 2"], data
+        assert all("fixture-line-" not in label and key[:8] not in label for key, label in data)
         assert tuple(f.test("Stats")) == (0, 0)
         wait_for(lambda: tuple(f.test("SmsCounts")) == (0, 0, 2), proc)
         print(

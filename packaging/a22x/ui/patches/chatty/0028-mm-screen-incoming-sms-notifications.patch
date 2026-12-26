@@ -1,0 +1,926 @@
+Description: Screen received SMS notifications with the shared incoming decision
+ Ask the mobile-line service (org.a22x.ModemAuthority1.GetIncomingDecision)
+ whether a received SMS should notify. "filter" stores the message and
+ withholds only its notification; the conversation is never blocked and
+ nothing is deleted. A missing service or method, an error, a timeout or an
+ unknown answer behaves as before. An answer is discarded and the inbox is
+ listed again when the line changes. When the decision cannot be established
+ (no owner answer, other owner or epoch, WrongState, NotFound) the service is
+ asked once more and the SMS is then shown as usual, never left unlisted.
+ Includes the mm-alert test with 15 scenarios on a private test bus.
+ .
+ Group 3 (A22x, org.a22x.*). Matrix: SMS-14, B.9 Chatty half.
+Forwarded: no
+Last-Update: 2026-12-22
+---
+diff --git a/src/chatty-chat.c b/src/chatty-chat.c
+--- a/src/chatty-chat.c
++++ b/src/chatty-chat.c
+@@ -392,6 +392,7 @@ chatty_chat_notify_message (ChattyChat    *self,
+   g_return_if_fail (CHATTY_IS_MESSAGE (message));
+ 
+   if (chatty_item_get_state (CHATTY_ITEM (self)) == CHATTY_ITEM_BLOCKED ||
++      g_object_get_data (G_OBJECT (message), CHATTY_FILTERED_SMS_KEY) ||
+       message == priv->last_message)
+     return;
+ 
+diff --git a/src/chatty-message.h b/src/chatty-message.h
+--- a/src/chatty-message.h
++++ b/src/chatty-message.h
+@@ -23,6 +23,8 @@ G_BEGIN_DECLS
+ 
+ /* Per-message origin for notifications, never inferred from chat type or history. */
+ #define CHATTY_RECEIVED_SMS_KEY "chatty-received-sms"
++/* Suppress this message only. Never change the conversation block state. */
++#define CHATTY_FILTERED_SMS_KEY "chatty-filtered-sms"
+ 
+ G_DECLARE_FINAL_TYPE (ChattyMessage, chatty_message, CHATTY, MESSAGE, GObject)
+ 
+diff --git a/src/mm/chatty-mm-account.c b/src/mm/chatty-mm-account.c
+--- a/src/mm/chatty-mm-account.c
++++ b/src/mm/chatty-mm-account.c
+@@ -57,6 +57,9 @@ struct _ChattyMmDevice {
+   LineAuthority    *authority;
+   char *epoch;
+   GHashTable       *receiving;
++  GHashTable       *screening; /* path to borrowed SmsScreen */
++  gboolean          rescreen; /* a stale answer was dropped: list again */
++  GHashTable       *screen_retries; /* path to the number of repeated queries */
+   GHashTable       *processed;
+   GHashTable       *deleted_during_list;
+   ChattyMmAccount  *account; /* weak */
+@@ -96,6 +99,8 @@ chatty_mm_device_finalize (GObject *object)
+   g_clear_object (&self->sim);
+   g_hash_table_unref (self->pending_sms);
+   g_hash_table_unref (self->receiving);
++  g_hash_table_unref (self->screening);
++  g_hash_table_unref (self->screen_retries);
+   g_hash_table_unref (self->processed);
+   g_hash_table_unref (self->deleted_during_list);
+   g_clear_weak_pointer (&self->account);
+@@ -116,6 +121,8 @@ chatty_mm_device_init (ChattyMmDevice *self)
+ {
+   self->session_line_id = g_uuid_string_random ();
+   self->receiving = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_object_unref);
++  self->screening = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
++  self->screen_retries = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+   self->processed = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+   self->deleted_during_list = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+   self->pending_sms = g_hash_table_new_full (g_str_hash, g_str_equal,
+@@ -247,12 +254,19 @@ mm_authority_changed (GObject *object)
+   if (!auth->pending) {
+     g_autofree char *epoch = line_authority_key (auth, auth->modem, LINE_EPOCH);
+ 
++    gboolean moved = device->epoch && g_strcmp0 (epoch, device->epoch);
++
+     /* Expire conversation selections without modifying the SMS inbox. */
+-    if (device->epoch && g_strcmp0 (epoch, device->epoch)) {
++    if (moved) {
+       g_hash_table_remove_all (device->pending_sms);
+       g_free (device->session_line_id);
+       device->session_line_id = g_uuid_string_random ();
+     }
++    if (device->rescreen || (moved && g_hash_table_size (device->screening))) {
++      device->rescreen = FALSE;
++      g_hash_table_remove_all (device->screening);
++      mm_account_list_messages (device);
++    }
+     g_free (device->epoch);
+     device->epoch = g_steal_pointer (&epoch);
+   }
+@@ -273,6 +287,8 @@ mm_device_new_generation (ChattyMmDevice *device)
+   }
+   g_hash_table_remove_all (device->pending_sms);
+   g_hash_table_remove_all (device->receiving);
++  g_hash_table_remove_all (device->screening);
++  g_hash_table_remove_all (device->screen_retries);
+   g_hash_table_remove_all (device->processed);
+   g_free (device->session_line_id);
+   device->session_line_id = g_uuid_string_random ();
+@@ -1258,7 +1274,8 @@ chatty_mm_account_append_message (ChattyMmAccount *self,
+   chatty_mm_chat_append_message (CHATTY_MM_CHAT (chat), message);
+   chatty_chat_set_unread_count (chat, chatty_chat_get_unread_count (chat) + 1);
+   g_signal_emit_by_name (chat, "changed", 0);
+-  if (chatty_message_get_msg_direction (message) == CHATTY_DIRECTION_IN) {
++  if (chatty_message_get_msg_direction (message) == CHATTY_DIRECTION_IN &&
++      !g_object_get_data (G_OBJECT (message), CHATTY_FILTERED_SMS_KEY)) {
+     /* If Chatty is loading, the contact provider might not be ready yet */
+     if (chatty_mm_account_is_eds_ready (self->chatty_eds)) {
+       chatty_chat_notify_message (chat, message, chatty_item_get_name (CHATTY_ITEM (chat)));
+@@ -1408,7 +1425,8 @@ static gboolean
+ mm_account_add_sms (ChattyMmAccount *self,
+                     ChattyMmDevice  *device,
+                     MMSms           *sms,
+-                    MMSmsState       state)
++                    MMSmsState       state,
++                    gboolean         filtered)
+ {
+   g_autoptr(ChattyMessage) message = NULL;
+   g_autoptr(GDateTime) date_time = NULL;
+@@ -1468,6 +1486,9 @@ mm_account_add_sms (ChattyMmAccount *self,
+   if (!chatty_message_set_sms_line (message, line_id, label))
+     return FALSE;
+ 
++  if (filtered)
++    g_object_set_data (G_OBJECT (message), CHATTY_FILTERED_SMS_KEY, GINT_TO_POINTER (1));
++
+   /* A text-only MMS and a received SMS can share a chat and message type. */
+   if (direction == CHATTY_DIRECTION_IN && *msg &&
+       mm_sms_get_pdu_type (sms) == MM_SMS_PDU_TYPE_DELIVER) {
+@@ -1750,6 +1771,210 @@ apply_sms_report (ChattyMmAccount *self,
+                                     report_saved_cb, save);
+ }
+ 
++/* Only a live, received SMS can be queried. The object ceases to be
++ * available after a successful history commit and the usual MM Delete.
++ * A pending lookup owns the SMS, never the account or the device. */
++typedef struct {
++  GWeakRef device;
++  MMSms *sms;
++  guint64 generation;
++  guint64 revision; /* line authority revision when queried */
++  char *epoch;
++  gboolean filter;
++} SmsScreen;
++
++static void
++sms_screen_free (SmsScreen *screen)
++{
++  g_autoptr (ChattyMmDevice) device = g_weak_ref_get (&screen->device);
++  const char *path = mm_sms_get_path (screen->sms);
++
++  if (device && g_hash_table_lookup (device->screening, path) == screen)
++    g_hash_table_remove (device->screening, path);
++  g_weak_ref_clear (&screen->device);
++  g_object_unref (screen->sms);
++  g_free (screen->epoch);
++  g_free (screen);
++}
++
++G_DEFINE_AUTOPTR_CLEANUP_FUNC (SmsScreen, sms_screen_free)
++
++static gboolean
++sms_screen_current (SmsScreen *screen, ChattyMmDevice *device)
++{
++  const char *path = mm_sms_get_path (screen->sms);
++  LineAuthority *auth = device ? device->authority : NULL;
++
++  /* A line change invalidates the answer even before the new mapping is
++   * known. Ask again afterwards, never act on the old decision. */
++  if (device && auth && (auth->closed || auth->revision != screen->revision)) {
++    device->rescreen = TRUE;
++    return FALSE;
++  }
++
++  return device && device->generation == screen->generation &&
++    g_hash_table_lookup (device->screening, path) == screen &&
++    mm_sms_get_state (screen->sms) == MM_SMS_STATE_RECEIVED &&
++    mm_sms_current (device->account, device, screen->sms);
++}
++
++static void mm_account_screen_sms (ChattyMmAccount *self,
++                                   ChattyMmDevice  *device,
++                                   MMSms           *sms);
++
++#define SMS_SCREEN_RETRIES 1
++
++/* The decision could not be established: no answer, a different owner or
++ * epoch, or the service no longer knows the object. Ask once more and then
++ * show the SMS as usual. It must never stay unlisted until a restart. */
++static void
++sms_screen_unresolved (SmsScreen *screen, ChattyMmDevice *device)
++{
++  g_autoptr (ChattyMmAccount) account = g_object_ref (device->account);
++  g_autoptr (MMSms) sms = g_object_ref (screen->sms);
++  g_autofree char *path = g_strdup (mm_sms_get_path (sms));
++  guint tries = GPOINTER_TO_UINT (g_hash_table_lookup (device->screen_retries, path));
++
++  g_hash_table_remove (device->screening, path);
++  if (tries < SMS_SCREEN_RETRIES) {
++    g_hash_table_insert (device->screen_retries, g_strdup (path), GUINT_TO_POINTER (tries + 1));
++    mm_account_screen_sms (account, device, sms);
++    return;
++  }
++
++  g_hash_table_remove (device->screen_retries, path);
++  mm_account_add_sms (account, device, sms, MM_SMS_STATE_RECEIVED, FALSE);
++}
++
++static void
++sms_screen_owner (GObject *object, GAsyncResult *result, gpointer data)
++{
++  g_autoptr (SmsScreen) screen = data;
++  g_autoptr (ChattyMmDevice) device = g_weak_ref_get (&screen->device);
++  g_autoptr (ChattyMmAccount) account = NULL;
++  g_autoptr (GVariant) body = g_dbus_connection_call_finish (G_DBUS_CONNECTION (object), result, NULL);
++  g_autofree char *path = NULL;
++  const char *owner;
++
++  if (!sms_screen_current (screen, device))
++    return;
++  if (!body) {
++    sms_screen_unresolved (screen, device);
++    return;
++  }
++  g_variant_get (body, "(&s)", &owner);
++  if (g_strcmp0 (owner, device->owner) ||
++      (screen->epoch && device->epoch && g_strcmp0 (device->epoch, screen->epoch))) {
++    sms_screen_unresolved (screen, device);
++    return;
++  }
++
++  /* The existing history commit can spin a nested main loop. */
++  account = g_object_ref (device->account);
++  path = g_strdup (mm_sms_get_path (screen->sms));
++  g_hash_table_remove (device->screen_retries, path);
++  mm_account_add_sms (account, device, screen->sms, MM_SMS_STATE_RECEIVED, screen->filter);
++}
++
++static void
++sms_screen_reply (GObject *object, GAsyncResult *result, gpointer data)
++{
++  g_autoptr (SmsScreen) screen = data;
++  g_autoptr (ChattyMmDevice) device = g_weak_ref_get (&screen->device);
++  GDBusConnection *bus = G_DBUS_CONNECTION (object);
++  g_autoptr (GDBusMessage) reply =
++    g_dbus_connection_send_message_with_reply_finish (bus, result, NULL);
++  GVariant *body = NULL;
++
++  if (!sms_screen_current (screen, device))
++    return;
++  if (reply && !g_strcmp0 (g_dbus_message_get_sender (reply), device->owner)) {
++    const char *error = g_dbus_message_get_error_name (reply);
++
++    if (!g_strcmp0 (error, LINE_MM_NAME ".Error.Core.WrongState") ||
++        !g_strcmp0 (error, LINE_MM_NAME ".Error.Core.NotFound")) {
++      /* Maybe no longer this line or object: ask once more, then show. */
++      sms_screen_unresolved (screen, device);
++      return;
++    }
++    if (g_dbus_message_get_message_type (reply) == G_DBUS_MESSAGE_TYPE_METHOD_RETURN)
++      body = g_dbus_message_get_body (reply);
++  }
++
++  if (!screen->epoch && body) {
++    g_autoptr (GVariant) lines = line_snapshot (body);
++    GDBusProxy *modem = G_DBUS_PROXY (device->modem);
++    LineAuthority snapshot = { .bus = bus, .owner = device->owner, .lines = lines };
++    const char *path = g_dbus_proxy_get_object_path (modem);
++    guint64 epoch;
++
++    /* Validate the SIM object and its active slot against the modem proxy.
++     * GetMobileLines is independent of the optional defaults schema. */
++    screen->epoch = line_authority_key (&snapshot, modem, LINE_EPOCH);
++    if (screen->epoch &&
++        g_variant_lookup (lines, path, "(&outu)", NULL, NULL, &epoch, NULL)) {
++      g_autoptr (GDBusMessage) request = g_dbus_message_new_method_call (
++        device->owner, LINE_MM_ROOT, LINE_AUTH_IFACE, "GetIncomingDecision");
++
++      g_dbus_message_set_flags (request, G_DBUS_MESSAGE_FLAGS_NO_AUTO_START);
++      g_dbus_message_set_body (request, g_variant_new ("(oto)", path, epoch,
++                                                       mm_sms_get_path (screen->sms)));
++      g_dbus_connection_send_message_with_reply (bus, request, G_DBUS_SEND_MESSAGE_FLAGS_NONE,
++                                                1200, NULL, device->account->cancellable,
++                                                sms_screen_reply, g_steal_pointer (&screen));
++      return;
++    }
++  } else if (screen->epoch && body && g_variant_is_of_type (body, G_VARIANT_TYPE ("(s)"))) {
++    const char *action;
++
++    g_variant_get (body, "(&s)", &action);
++    screen->filter = g_str_equal (action, "filter");
++  }
++
++  /* An absent extension or unrecognised answer inherits Chatty's normal
++   * behaviour. A reply from the previous owner cannot authorise a notice
++   * or a Delete, even if its unique name still has a live connection. */
++  g_dbus_connection_call (bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
++                          "org.freedesktop.DBus", "GetNameOwner", g_variant_new ("(s)", LINE_MM_NAME),
++                          G_VARIANT_TYPE ("(s)"), G_DBUS_CALL_FLAGS_NO_AUTO_START,
++                          1200, device->account->cancellable, sms_screen_owner,
++                          g_steal_pointer (&screen));
++}
++
++static void
++mm_account_screen_sms (ChattyMmAccount *self, ChattyMmDevice *device, MMSms *sms)
++{
++  GDBusConnection *bus = g_dbus_proxy_get_connection (G_DBUS_PROXY (device->modem));
++  const char *path = mm_sms_get_path (sms);
++  g_autoptr (GDBusMessage) request = NULL;
++  SmsScreen *screen;
++
++  if (g_hash_table_contains (device->screening, path))
++    return;
++  if (mm_device_slot (device) <= 0 || !line_path_valid (path, LINE_MM_ROOT "/SMS/")) {
++    mm_account_add_sms (self, device, sms, MM_SMS_STATE_RECEIVED, FALSE);
++    return;
++  }
++  if (!g_dbus_is_unique_name (device->owner) ||
++      g_dbus_proxy_get_connection (G_DBUS_PROXY (sms)) != bus ||
++      g_dbus_proxy_get_connection (G_DBUS_PROXY (device->messaging)) != bus) {
++    /* No service to ask on this bus: behave as without the extension. */
++    mm_account_add_sms (self, device, sms, MM_SMS_STATE_RECEIVED, FALSE);
++    return;
++  }
++
++  screen = g_new0 (SmsScreen, 1);
++  screen->sms = g_object_ref (sms);
++  screen->generation = device->generation;
++  screen->revision = device->authority ? device->authority->revision : 0;
++  g_weak_ref_init (&screen->device, device);
++  g_hash_table_insert (device->screening, g_strdup (path), screen);
++  request = g_dbus_message_new_method_call (device->owner, LINE_MM_ROOT, LINE_AUTH_IFACE, "GetMobileLines");
++  g_dbus_message_set_flags (request, G_DBUS_MESSAGE_FLAGS_NO_AUTO_START);
++  g_dbus_connection_send_message_with_reply (bus, request, G_DBUS_SEND_MESSAGE_FLAGS_NONE,
++                                            1200, NULL, self->cancellable, sms_screen_reply, screen);
++}
++
+ static void
+ parse_sms (ChattyMmAccount *self,
+            ChattyMmDevice  *device,
+@@ -1782,7 +2007,7 @@ parse_sms (ChattyMmAccount *self,
+       if (type == MM_SMS_PDU_TYPE_STATUS_REPORT)
+         apply_sms_report (self, device, sms);
+       else
+-        mm_account_add_sms (self, device, sms, state);
++        mm_account_screen_sms (self, device, sms);
+     } else if (state == MM_SMS_STATE_RECEIVING &&
+                !g_hash_table_contains (device->receiving, path)) {
+       g_hash_table_insert (device->receiving, g_strdup (path), g_object_ref (sms));
+@@ -1869,6 +2094,8 @@ mm_account_sms_deleted_cb (ChattyMmDevice   *device,
+     return;
+   g_hash_table_remove (device->account->stuck_sms, path);
+   g_hash_table_remove (device->receiving, path);
++  g_hash_table_remove (device->screening, path);
++  g_hash_table_remove (device->screen_retries, path);
+   g_hash_table_remove (device->processed, path);
+   if (device->listing)
+     g_hash_table_add (device->deleted_during_list, g_strdup (path));
+diff --git a/tests/meson.build b/tests/meson.build
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -58,3 +58,15 @@ foreach item: test_items_shared_lib
+   )
+   test(item, t, env: env, timeout: 300)
+ endforeach
++
++# Exercise the real ModemManager client and Chatty history on an isolated
++# test bus. Capture GApplication's final output without a desktop session.
++mm_alert = executable(
++  'mm-alert',
++  'mm-alert.c',
++  include_directories: tests_inc,
++  link_with: libchatty.get_static_lib(),
++  dependencies: chatty_deps,
++  link_args: ['-Wl,--wrap=g_application_send_notification', '-Wl,--wrap=g_application_withdraw_notification'],
++)
++test('mm-alert', mm_alert, env: env, timeout: 300)
+diff --git a/tests/mm-alert.c b/tests/mm-alert.c
+new file mode 100644
+--- /dev/null
++++ b/tests/mm-alert.c
+@@ -0,0 +1,544 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++/* Test the public libmm-glib proxies against synthetic objects on GTestDBus.
++ * Only the final desktop notification boundary is intercepted. */
++#include "chatty-mm-account.c"
++#include <glib/gstdio.h>
++
++#define AMBER LINE_MM_ROOT "/Modem/amber"
++#define BLUE  LINE_MM_ROOT "/Modem/blue"
++#define CARD_A LINE_MM_ROOT "/SIM/left"
++#define CARD_B LINE_MM_ROOT "/SIM/right"
++#define SMS_A LINE_MM_ROOT "/SMS/leaf"
++#define SMS_B LINE_MM_ROOT "/SMS/reed"
++
++typedef struct {
++  const char *path, *sim, *sms, *action;
++  guint slot;
++  guint64 epoch;
++  MmGdbusModemMessaging *inbox;
++  ChattyMmDevice *device;
++  guint decisions, deletions, added;
++  gboolean hold, stall_snapshot;
++  GDBusMethodInvocation *held, *snapshot;
++} Line;
++
++static const char methods[] =
++  "<node><interface name='" LINE_AUTH_IFACE "'>"
++  "<method name='GetMobileLines'>"
++    "<arg type='u' direction='out'/><arg type='a{o(outu)}' direction='out'/>"
++  "</method><method name='GetIncomingDecision'>"
++    "<arg type='o' direction='in'/><arg type='t' direction='in'/>"
++    "<arg type='o' direction='in'/><arg type='s' direction='out'/>"
++  "</method></interface></node>";
++
++static guint notices;
++static char *last_id;
++
++void __wrap_g_application_send_notification (GApplication *, const char *, GNotification *);
++void __wrap_g_application_withdraw_notification (GApplication *, const char *);
++
++void
++__wrap_g_application_send_notification (GApplication *app, const char *id,
++                                        GNotification *notification)
++{
++  g_assert_true (G_IS_NOTIFICATION (notification));
++  g_assert_nonnull (id);
++  g_free (last_id);
++  last_id = g_strdup (id);
++  notices++;
++}
++
++void
++__wrap_g_application_withdraw_notification (GApplication *app, const char *id)
++{
++}
++
++static void
++reply_snapshot (Line *lines, GDBusMethodInvocation *invocation)
++{
++  GVariantBuilder entries;
++
++  g_variant_builder_init (&entries, G_VARIANT_TYPE ("a{o(outu)}"));
++  for (guint i = 0; i < 2; i++)
++    g_variant_builder_add (&entries, "{o(outu)}", lines[i].path, lines[i].sim,
++                           lines[i].slot, lines[i].epoch, LINE_SMS);
++  g_dbus_method_invocation_return_value (invocation,
++                                         g_variant_new ("(ua{o(outu)})", 1, &entries));
++}
++
++static void
++decision (GDBusConnection *bus, const char *sender, const char *path,
++          const char *interface, const char *method, GVariant *args,
++          GDBusMethodInvocation *invocation, gpointer data)
++{
++  GDBusMessage *call = g_dbus_method_invocation_get_message (invocation);
++  Line *lines = data;
++  const char *modem, *sms;
++  guint64 epoch;
++  Line *line;
++
++  g_assert_true (g_dbus_message_get_flags (call) & G_DBUS_MESSAGE_FLAGS_NO_AUTO_START);
++  g_assert_cmpstr (g_dbus_message_get_destination (call), ==,
++                   g_dbus_connection_get_unique_name (bus));
++  if (g_str_equal (method, "GetMobileLines")) {
++    if (lines[0].stall_snapshot) {
++      g_assert_null (lines[0].snapshot);
++      lines[0].snapshot = invocation;
++    } else {
++      reply_snapshot (lines, invocation);
++    }
++    return;
++  }
++  g_assert_cmpstr (method, ==, "GetIncomingDecision");
++  g_variant_get (args, "(&ot&o)", &modem, &epoch, &sms);
++  line = &lines[g_str_equal (modem, BLUE)];
++  g_assert_cmpstr (modem, ==, line->path);
++  g_assert_cmpstr (sms, ==, line->sms);
++  g_assert_cmpuint (epoch, ==, line->epoch);
++  line->decisions++;
++  if (line->hold) {
++    g_assert_null (line->held);
++    line->held = invocation;
++    return;
++  }
++  if (!line->action)
++    g_dbus_method_invocation_return_error_literal (invocation, G_DBUS_ERROR,
++                                                   G_DBUS_ERROR_UNKNOWN_METHOD, "Unavailable");
++  else if (g_str_equal (line->action, "wrongstate") ||
++           (g_str_equal (line->action, "wrongonce") && line->decisions == 1))
++    g_dbus_method_invocation_return_dbus_error (invocation,
++                                                LINE_MM_NAME ".Error.Core.WrongState", "Stale");
++  else if (g_str_equal (line->action, "notfound"))
++    g_dbus_method_invocation_return_dbus_error (invocation,
++                                                LINE_MM_NAME ".Error.Core.NotFound", "Gone");
++  else if (g_str_equal (line->action, "wrongonce"))
++    g_dbus_method_invocation_return_value (invocation, g_variant_new ("(s)", "filter"));
++  else
++    g_dbus_method_invocation_return_value (invocation, g_variant_new ("(s)", line->action));
++}
++
++static gboolean
++list_inbox (MmGdbusModemMessaging *inbox, GDBusMethodInvocation *invocation,
++            Line *line)
++{
++  const char *messages[] = { line->sms, NULL };
++
++  g_assert_true (line->inbox == inbox);
++  mm_gdbus_modem_messaging_complete_list (inbox, invocation, messages);
++  return TRUE;
++}
++
++static gboolean
++remove_sms (MmGdbusModemMessaging *inbox, GDBusMethodInvocation *invocation,
++            const char *path, Line *line)
++{
++  g_assert_cmpstr (path, ==, line->sms);
++  line->deletions++;
++  mm_gdbus_modem_messaging_complete_delete (inbox, invocation);
++  return TRUE;
++}
++
++static void
++export_line (GDBusObjectManagerServer *manager, GDBusConnection *bus, Line *line)
++{
++  const char *slots[] = { CARD_A, CARD_B, NULL };
++  const char *messages[] = { line->sms, NULL };
++  MmGdbusObjectSkeleton *obj = mm_gdbus_object_skeleton_new (line->path);
++  MmGdbusModem *modem = mm_gdbus_modem_skeleton_new ();
++  MmGdbusSim *sim = mm_gdbus_sim_skeleton_new ();
++  MmGdbusSms *sms = mm_gdbus_sms_skeleton_new ();
++
++  mm_gdbus_modem_set_state (modem, MM_MODEM_STATE_ENABLED);
++  mm_gdbus_modem_set_unlock_required (modem, MM_MODEM_LOCK_NONE);
++  mm_gdbus_modem_set_primary_sim_slot (modem, line->slot);
++  mm_gdbus_modem_set_sim_slots (modem, slots);
++  mm_gdbus_modem_set_sim (modem, line->sim);
++  mm_gdbus_modem_set_plugin (modem, "a22x");
++  mm_gdbus_object_skeleton_set_modem (obj, modem);
++  line->inbox = mm_gdbus_modem_messaging_skeleton_new ();
++  mm_gdbus_modem_messaging_set_messages (line->inbox, messages);
++  g_signal_connect (line->inbox, "handle-list", G_CALLBACK (list_inbox), line);
++  g_signal_connect (line->inbox, "handle-delete", G_CALLBACK (remove_sms), line);
++  mm_gdbus_object_skeleton_set_modem_messaging (obj, line->inbox);
++  g_dbus_object_manager_server_export (manager, G_DBUS_OBJECT_SKELETON (obj));
++  g_object_unref (modem);
++  g_object_unref (obj);
++
++  mm_gdbus_sim_set_active (sim, TRUE);
++  g_assert_true (g_dbus_interface_skeleton_export (G_DBUS_INTERFACE_SKELETON (sim),
++                                                  bus, line->sim, NULL));
++  /* Validity is a (uv). The skeleton default contains a unit value,
++   * which cannot be encoded on a D-Bus connection. */
++  mm_gdbus_sms_set_validity (sms, g_variant_new ("(uv)", MM_SMS_VALIDITY_TYPE_UNKNOWN,
++                                                 g_variant_new_uint32 (0)));
++  mm_gdbus_sms_set_state (sms, MM_SMS_STATE_RECEIVED);
++  mm_gdbus_sms_set_pdu_type (sms, MM_SMS_PDU_TYPE_DELIVER);
++  mm_gdbus_sms_set_class (sms, 1);
++  mm_gdbus_sms_set_number (sms, "Orchid");
++  mm_gdbus_sms_set_text (sms, line->slot == 1 ? "leaf" : "reed");
++  g_assert_true (g_dbus_interface_skeleton_export (G_DBUS_INTERFACE_SKELETON (sms),
++                                                  bus, line->sms, NULL));
++  g_object_set_data_full (G_OBJECT (line->inbox), "sim", sim, g_object_unref);
++  g_object_set_data_full (G_OBJECT (line->inbox), "sms", sms, g_object_unref);
++}
++
++static GDBusConnection *
++connect_bus (GTestDBus *bus)
++{
++  GDBusConnectionFlags flags = G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION |
++                               G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT;
++  GDBusConnection *connection = g_dbus_connection_new_for_address_sync (
++    g_test_dbus_get_bus_address (bus), flags, NULL, NULL, NULL);
++
++  g_assert_nonnull (connection);
++  return connection;
++}
++
++static void
++bus_name (GDBusConnection *bus, gboolean claim)
++{
++  g_autoptr (GVariant) result = NULL;
++  guint code;
++
++  result = g_dbus_connection_call_sync (bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
++                                        "org.freedesktop.DBus", claim ? "RequestName" : "ReleaseName",
++                                        claim ? g_variant_new ("(su)", LINE_MM_NAME, 4) :
++                                                g_variant_new ("(s)", LINE_MM_NAME),
++                                        G_VARIANT_TYPE ("(u)"), G_DBUS_CALL_FLAGS_NO_AUTO_START,
++                                        1000, NULL, NULL);
++  g_assert_nonnull (result);
++  g_variant_get (result, "(u)", &code);
++  g_assert_cmpuint (code, ==, 1);
++}
++
++static void
++manager_ready (GObject *object, GAsyncResult *result, gpointer data)
++{
++  MMManager **out = data;
++  g_autoptr (GError) error = NULL;
++
++  *out = mm_manager_new_finish (result, &error);
++  g_assert_no_error (error);
++}
++
++static void
++sim_ready (GObject *object, GAsyncResult *result, gpointer data)
++{
++  ChattyMmDevice *device = data;
++  g_autoptr (MMSim) sim = mm_modem_get_sim_finish (MM_MODEM (object), result, NULL);
++
++  g_assert_nonnull (sim);
++  mm_device_bind_sim (device, sim);
++}
++
++static void
++count_added (MMModemMessaging *messaging, const char *path, gboolean received, Line *line)
++{
++  g_assert_true (received);
++  g_assert_cmpstr (path, ==, line->sms);
++  line->added++;
++}
++
++static void
++attach_line (ChattyMmAccount *account, MMManager *manager, Line *line)
++{
++  ChattyMmDevice *device = line->device = chatty_mm_device_new ();
++
++  device->mm_object = MM_OBJECT (g_dbus_object_manager_get_object (
++    G_DBUS_OBJECT_MANAGER (manager), line->path));
++  g_assert_nonnull (device->mm_object);
++  device->modem = mm_object_get_modem (device->mm_object);
++  device->messaging = mm_object_get_modem_messaging (device->mm_object);
++  device->owner = g_dbus_proxy_get_name_owner (G_DBUS_PROXY (device->modem));
++  g_set_weak_pointer (&device->account, account);
++  g_list_store_append (account->device_list, device);
++  mm_modem_get_sim (device->modem, NULL, sim_ready, device);
++  while (!device->sim)
++    g_main_context_iteration (NULL, TRUE);
++
++  g_assert_true (mm_inbox_current (account, device));
++  g_signal_connect (device->messaging, "added", G_CALLBACK (count_added), line);
++  g_signal_connect_object (device->messaging, "added",
++                           G_CALLBACK (mm_account_sms_received_cb), device, G_CONNECT_SWAPPED);
++  g_signal_connect_object (device->messaging, "deleted",
++                           G_CALLBACK (mm_account_sms_deleted_cb), device, G_CONNECT_SWAPPED);
++}
++
++static gboolean
++deadline (gpointer data)
++{
++  *(gboolean *) data = TRUE;
++  return G_SOURCE_REMOVE;
++}
++
++static void
++settle (guint milliseconds)
++{
++  gboolean done = FALSE;
++
++  g_timeout_add (milliseconds, deadline, &done);
++  while (!done)
++    g_main_context_iteration (NULL, TRUE);
++}
++
++static void
++read_history (GObject *object, GAsyncResult *result, gpointer data)
++{
++  GPtrArray **out = data;
++  g_autoptr (GError) error = NULL;
++
++  *out = chatty_history_get_messages_finish (CHATTY_HISTORY (object), result, &error);
++  g_assert_no_error (error);
++  g_assert_nonnull (*out);
++}
++
++static void
++receive (Line *line)
++{
++  mm_gdbus_modem_messaging_emit_added (line->inbox, line->sms, TRUE);
++  mm_gdbus_modem_messaging_emit_added (line->inbox, line->sms, TRUE);
++}
++
++static void
++test_alerts (gconstpointer data)
++{
++  const char *scenario = data;
++  gboolean absent = g_str_equal (scenario, "absent");
++  gboolean old = g_str_equal (scenario, "legacy");
++  gboolean blocked = g_str_equal (scenario, "blocked");
++  gboolean replaced = g_str_equal (scenario, "replaced");
++  gboolean lost = g_str_equal (scenario, "lost");
++  gboolean recycled = g_str_equal (scenario, "recycled");
++  gboolean swapped = g_str_equal (scenario, "swapped");
++  gboolean timeout = g_str_equal (scenario, "timeout");
++  gboolean stale = g_str_equal (scenario, "stale");
++  gboolean invalid = g_str_equal (scenario, "invalid");
++  /* The decision cannot be established: ask once more, then show as usual. */
++  gboolean wrongstate = g_str_equal (scenario, "wrongstate");
++  gboolean notfound = g_str_equal (scenario, "notfound");
++  gboolean wrongonce = g_str_equal (scenario, "wrongonce");
++  gboolean drift = g_str_equal (scenario, "drift");
++  gboolean retry = wrongstate || notfound || wrongonce || drift;
++  gboolean both = g_str_equal (scenario, "lines");
++  Line lines[] = {
++    { AMBER, CARD_A, SMS_A, "filter", 1, 21 },
++    { BLUE, CARD_B, SMS_B, "notify", 2, 45 },
++  };
++  g_autoptr (GDBusConnection) service = NULL, client = NULL, other = NULL;
++  g_autoptr (GDBusObjectManagerServer) server = NULL, replacement = NULL;
++  g_autoptr (GDBusNodeInfo) node = NULL;
++  g_autoptr (ChattyMmAccount) account = NULL;
++  g_autoptr (ChattyHistory) history = NULL;
++  g_autoptr (GApplication) app = NULL;
++  g_autoptr (MMManager) manager = NULL;
++  g_autoptr (ChattyChat) thread = NULL;
++  g_autoptr (GPtrArray) stored = NULL;
++  g_autofree char *dir = g_dir_make_tmp ("chatty-alert-XXXXXX", NULL);
++  g_autofree char *db = g_build_filename (dir, "history", NULL);
++  g_autofree char *key = NULL, *expected = NULL;
++  static const GDBusInterfaceVTable vtable = { .method_call = decision };
++  GTestDBus *bus = g_test_dbus_new (G_TEST_DBUS_NONE);
++  guint registration = 0, expected_messages = both ? 2 : 1;
++
++  notices = 0;
++  g_test_dbus_up (bus);
++  service = connect_bus (bus);
++  client = connect_bus (bus);
++  bus_name (service, TRUE);
++  server = g_dbus_object_manager_server_new (LINE_MM_ROOT);
++  for (guint i = 0; i < 2; i++)
++    export_line (server, service, &lines[i]);
++  g_dbus_object_manager_server_set_connection (server, service);
++  if (!absent) {
++    node = g_dbus_node_info_new_for_xml (methods, NULL);
++    registration = g_dbus_connection_register_object (service, LINE_MM_ROOT,
++      node->interfaces[0], &vtable, lines, NULL, NULL);
++    g_assert_cmpuint (registration, >, 0);
++  }
++  mm_manager_new (client, G_DBUS_OBJECT_MANAGER_CLIENT_FLAGS_DO_NOT_AUTO_START,
++                  NULL, manager_ready, &manager);
++  while (!manager)
++    g_main_context_iteration (NULL, TRUE);
++  account = chatty_mm_account_new ();
++  history = chatty_history_new ();
++  chatty_history_open (history, dir, "history");
++  chatty_mm_account_set_history_db (account, history);
++  for (guint i = 0; i < 2; i++)
++    attach_line (account, manager, &lines[i]);
++
++  /* No active window, no address book. Drive the normal delayed EDS path. */
++  app = g_application_new ("org.example.ChattyTest", G_APPLICATION_NON_UNIQUE);
++  g_application_set_default (app);
++  if (blocked) {
++    ChattyChat *chat = chatty_mm_account_start_chat (account, "Orchid");
++
++    chatty_item_set_state (CHATTY_ITEM (chat), CHATTY_ITEM_BLOCKED);
++    lines[0].action = "notify";
++  }
++  if (old)
++    lines[0].action = NULL;
++  if (swapped) {
++    ChattyMmDevice *device = lines[0].device;
++
++    device->authority = line_authority_new (G_OBJECT (device), G_DBUS_PROXY (device->modem),
++                                            mm_authority_changed);
++    while (device->authority->pending)
++      g_main_context_iteration (NULL, TRUE);
++    g_assert_nonnull (device->epoch);
++  }
++  if (invalid)
++    lines[0].action = "invalid";
++  if (wrongstate || notfound || wrongonce)
++    lines[0].action = scenario;
++  if (drift) {
++    lines[0].action = "notify";
++    lines[0].hold = TRUE;
++  }
++  if (replaced || lost || recycled || swapped || timeout || stale)
++    lines[0].hold = TRUE;
++  receive (&lines[0]);
++  if (both)
++    receive (&lines[1]);
++  settle (500);
++  g_assert_cmpuint (lines[0].added, ==, 2);
++  g_assert_false (lines[0].device->listing);
++  if (replaced || lost) {
++    g_assert_nonnull (lines[0].held);
++    bus_name (service, FALSE);
++    if (replaced) {
++      other = connect_bus (bus);
++      replacement = g_dbus_object_manager_server_new (LINE_MM_ROOT);
++      g_dbus_object_manager_server_set_connection (replacement, other);
++      bus_name (other, TRUE);
++    }
++    g_dbus_method_invocation_return_value (lines[0].held, g_variant_new ("(s)", "notify"));
++    settle (500);
++    g_assert_cmpuint (notices, ==, 0);
++    g_assert_cmpuint (lines[0].deletions, ==, 0);
++    g_assert_cmpuint (g_list_model_get_n_items (G_LIST_MODEL (account->chat_list)), ==, 0);
++  } else {
++    if (timeout) {
++      g_assert_nonnull (lines[0].held);
++      settle (1300);
++      g_dbus_method_invocation_return_value (lines[0].held, g_variant_new ("(s)", "filter"));
++    }
++    if (drift) {
++      g_assert_nonnull (lines[0].held);
++      lines[0].hold = FALSE;
++      /* The epoch recorded for the line differs from the one asked about. */
++      g_free (lines[0].device->epoch);
++      lines[0].device->epoch = g_strdup ("moved");
++      g_dbus_method_invocation_return_value (lines[0].held, g_variant_new ("(s)", "filter"));
++      settle (3000);
++      g_assert_cmpuint (lines[0].decisions, ==, 2);
++    }
++    if (wrongstate || notfound || wrongonce)
++      settle (3000);
++    if (recycled || swapped || stale) {
++      g_autofree char *session = g_strdup (lines[0].device->session_line_id);
++
++      g_assert_nonnull (lines[0].held);
++      lines[0].hold = FALSE;
++      lines[0].action = "notify";
++      if (recycled) {
++        mm_gdbus_modem_messaging_emit_deleted (lines[0].inbox, SMS_A);
++        receive (&lines[0]);
++      } else if (stale) {
++        /* No second Added signal: the service is asked once more and the
++         * SMS appears without help from the inbox. */
++        g_dbus_method_invocation_return_dbus_error (lines[0].held,
++          LINE_MM_NAME ".Error.Core.WrongState", "Stale");
++      } else {
++        lines[0].epoch++;
++        lines[0].stall_snapshot = TRUE;
++        g_assert_true (g_dbus_connection_emit_signal (service, NULL, LINE_MM_ROOT,
++                                                      LINE_AUTH_IFACE, "Changed", NULL, NULL));
++        while (!lines[0].snapshot)
++          g_main_context_iteration (NULL, TRUE);
++        /* The stale decision arrives during the refresh, before the new
++         * mapping is known. It must not consume the new card's object. */
++        g_dbus_method_invocation_return_value (lines[0].held, g_variant_new ("(s)", "filter"));
++        settle (150);
++        g_assert_cmpuint (lines[0].deletions, ==, 0);
++        lines[0].stall_snapshot = FALSE;
++        reply_snapshot (lines, lines[0].snapshot);
++      }
++      settle (250);
++      g_assert_cmpuint (lines[0].decisions, ==, 2);
++      g_assert_cmpuint (lines[0].deletions, ==, 1);
++      if (swapped)
++        g_assert_cmpstr (session, !=, lines[0].device->session_line_id);
++      if (recycled)
++        g_dbus_method_invocation_return_value (lines[0].held, g_variant_new ("(s)", "filter"));
++    }
++    g_assert_cmpuint (g_list_model_get_n_items (G_LIST_MODEL (account->chat_list)), ==, 1);
++    thread = g_list_model_get_item (G_LIST_MODEL (account->chat_list), 0);
++    chatty_history_get_messages_async (history, thread, NULL, 10, read_history, &stored);
++    while (!stored)
++      g_main_context_iteration (NULL, TRUE);
++    g_assert_cmpuint (stored->len, ==, expected_messages);
++    g_assert_cmpuint (g_list_model_get_n_items (chatty_chat_get_messages (thread)), ==,
++                      expected_messages);
++    /* A delayed Added with the original object still listed is a duplicate. */
++    receive (&lines[0]);
++    settle (6200);
++    g_assert_cmpuint (lines[0].deletions, ==, 1);
++    g_assert_cmpuint (lines[0].added, ==, recycled ? 6 : 4);
++    g_assert_cmpuint (lines[1].deletions, ==, both);
++    g_assert_cmpuint (notices, ==, blocked || wrongonce ? 0 : 1);
++    g_assert_cmpuint (lines[0].decisions, ==, recycled || swapped || stale || retry ? 2 : !absent);
++    g_assert_cmpuint (lines[1].decisions, ==, both);
++    if (!blocked && notices) {
++      key = g_strconcat (lines[both].device->session_line_id, ":",
++                         chatty_chat_get_chat_name (thread), NULL);
++      expected = g_compute_checksum_for_string (G_CHECKSUM_SHA256, key, -1);
++      g_assert_true (g_str_equal (last_id, expected));
++    }
++  }
++
++  if (registration)
++    g_dbus_connection_unregister_object (service, registration);
++  g_application_set_default (NULL);
++  g_clear_pointer (&last_id, g_free);
++  chatty_history_close (history);
++  g_clear_object (&thread);
++  g_clear_object (&account);
++  for (guint i = 0; i < 2; i++) {
++    g_clear_object (&lines[i].inbox);
++    g_clear_object (&lines[i].device);
++  }
++  g_dbus_object_manager_server_set_connection (server, NULL);
++  if (replacement)
++    g_dbus_object_manager_server_set_connection (replacement, NULL);
++  g_clear_object (&manager);
++  g_assert_true (g_dbus_connection_close_sync (client, NULL, NULL));
++  g_assert_true (g_dbus_connection_close_sync (service, NULL, NULL));
++  if (other)
++    g_assert_true (g_dbus_connection_close_sync (other, NULL, NULL));
++  g_test_dbus_down (bus);
++  g_object_unref (bus);
++  g_assert_cmpint (g_remove (db), ==, 0);
++  g_assert_cmpint (g_rmdir (dir), ==, 0);
++}
++
++int
++main (int argc, char **argv)
++{
++  g_test_init (&argc, &argv, NULL);
++  g_test_add_data_func ("/mm-alert/lines", "lines", test_alerts);
++  g_test_add_data_func ("/mm-alert/absent", "absent", test_alerts);
++  g_test_add_data_func ("/mm-alert/legacy", "legacy", test_alerts);
++  g_test_add_data_func ("/mm-alert/blocked", "blocked", test_alerts);
++  g_test_add_data_func ("/mm-alert/replaced", "replaced", test_alerts);
++  g_test_add_data_func ("/mm-alert/lost", "lost", test_alerts);
++  g_test_add_data_func ("/mm-alert/recycled", "recycled", test_alerts);
++  g_test_add_data_func ("/mm-alert/swapped", "swapped", test_alerts);
++  g_test_add_data_func ("/mm-alert/timeout", "timeout", test_alerts);
++  g_test_add_data_func ("/mm-alert/stale", "stale", test_alerts);
++  g_test_add_data_func ("/mm-alert/invalid", "invalid", test_alerts);
++  g_test_add_data_func ("/mm-alert/wrongstate", "wrongstate", test_alerts);
++  g_test_add_data_func ("/mm-alert/notfound", "notfound", test_alerts);
++  g_test_add_data_func ("/mm-alert/wrongonce", "wrongonce", test_alerts);
++  g_test_add_data_func ("/mm-alert/drift", "drift", test_alerts);
++  return g_test_run ();
++}

@@ -1,0 +1,189 @@
+Description: po: Translate SIM preferences into Ukrainian and German
+ Localize the optional SIM preferences quick setting, its accessible row
+ labels and the WWAN Settings link. Keep slot names together and break
+ the full settings label at a natural boundary on narrow screens.
+Forwarded: no
+Last-Update: 2026-12-21
+---
+diff --git a/po/de.po b/po/de.po
+index 114ee90bdd0d7b5499400892984de9d772940da5..1fe4fffa5e02bfd87503634d1178dcc33b1ea099 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -94,6 +94,86 @@ msgstr ""
+ "Starter zum Sperrbildschirm hinzufügen. <b>Diese Erweiterung ist "
+ "experimentell.</b>"
+
++#. Translators: No current SIM can be confirmed for this service.
++#: plugins/line-choice-quick-setting/line-choice-quick-setting.c:98
++msgid "No verified SIM"
++msgstr "Keine geprüfte SIM"
++
++#. Translators: Accessible name with the service and its SIM option.
++#: plugins/line-choice-quick-setting/line-choice-quick-setting.c:112
++#, c-format
++msgid "%1$s, %2$s"
++msgstr "%1$s, %2$s"
++
++#: plugins/line-choice-quick-setting/line-choice-quick-setting.c:257
++msgid "Checking SIM…"
++msgstr "SIM wird geprüft…"
++
++#: plugins/line-choice-quick-setting/line-choice-quick-setting.c:259
++msgid "Could not save SIM preferences"
++msgstr "SIM-Einstellungen konnten nicht gespeichert werden"
++
++#: plugins/line-choice-quick-setting/line-choice-quick-setting.c:261
++msgid "A saved SIM is unavailable. Choose again."
++msgstr "Die gespeicherte SIM ist nicht verfügbar. Bitte erneut auswählen."
++
++#: plugins/line-choice-quick-setting/line-choice-quick-setting.c:318
++msgid "SIM preferences are unavailable"
++msgstr "SIM-Einstellungen sind nicht verfügbar"
++
++#. Translators: %u is the verified physical SIM slot.
++#: plugins/line-choice-quick-setting/line-choices.c:113
++#, c-format
++msgid "SIM %u"
++msgstr "SIM %u"
++
++#. Translators: %s is the SIM carrying mobile data while roaming.
++#: plugins/line-choice-quick-setting/line-choices.c:173
++#, c-format
++msgid "Mobile data connected on %s (roaming)"
++msgstr "Mobile Datenverbindung über %s (Roaming)"
++
++#. Translators: %s is the SIM carrying mobile data, including its optional nickname.
++#: plugins/line-choice-quick-setting/line-choices.c:177
++#, c-format
++msgid "Mobile data connected on %s"
++msgstr "Mobile Datenverbindung über %s"
++
++#. Translators: Ask which SIM to use for each call or text message.
++#: plugins/line-choice-quick-setting/line-choices.c:238
++msgid "Always ask"
++msgstr "Immer fragen"
++
++#. Quick setting for separate call and text message defaults
++#: plugins/line-choice-quick-setting/qs.ui:12
++#: plugins/line-choice-quick-setting/line-choice-quick-setting.desktop.in.in:4
++msgid "SIM Preferences"
++msgstr "SIM-Wahl"
++
++#. Title for the two groups of SIM choices
++#: plugins/line-choice-quick-setting/qs.ui:16
++msgid "Default SIM"
++msgstr "Standard-SIM"
++
++#. Open the mobile network panel in Settings to configure mobile data
++#: plugins/line-choice-quick-setting/qs.ui:46
++msgid "Mobile Data Settings"
++msgstr "Einstellungen\nfür mobile Daten"
++
++#. Heading for the default outgoing calling line
++#: plugins/line-choice-quick-setting/qs.ui:55
++msgid "Calls"
++msgstr "Anrufe"
++
++#. Heading for the default outgoing text message line
++#: plugins/line-choice-quick-setting/qs.ui:76
++msgid "SMS"
++msgstr "SMS"
++
++#: plugins/line-choice-quick-setting/line-choice-quick-setting.desktop.in.in:6
++msgid "Choose a default SIM for calls and SMS separately"
++msgstr "Die Standard-SIM für Anrufe und SMS getrennt festlegen"
++
+ #: plugins/location-quick-setting/location-quick-setting.desktop.in.in:4
+ msgid "Location Quick Setting"
+ msgstr "Standort-Schnelleinstellung"
+diff --git a/po/uk.po b/po/uk.po
+index 1e0042a36b3e6238e7e2b7f5bf8924d371ad2fb8..a5edc9036233471d559a953772b2664454d73883 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -87,6 +87,86 @@ msgid "Add launchers to the lock screen. <b>This plugin is experimental.</b>"
+ msgstr ""
+ "Додає кнопки запуску на екран блокування. <b>Цей додаток є тестовим.</b>"
+
++#. Translators: No current SIM can be confirmed for this service.
++#: plugins/line-choice-quick-setting/line-choice-quick-setting.c:98
++msgid "No verified SIM"
++msgstr "SIM не підтверджено"
++
++#. Translators: Accessible name with the service and its SIM option.
++#: plugins/line-choice-quick-setting/line-choice-quick-setting.c:112
++#, c-format
++msgid "%1$s, %2$s"
++msgstr "%1$s, %2$s"
++
++#: plugins/line-choice-quick-setting/line-choice-quick-setting.c:257
++msgid "Checking SIM…"
++msgstr "Перевірка SIM…"
++
++#: plugins/line-choice-quick-setting/line-choice-quick-setting.c:259
++msgid "Could not save SIM preferences"
++msgstr "Не вдалося зберегти налаштування SIM"
++
++#: plugins/line-choice-quick-setting/line-choice-quick-setting.c:261
++msgid "A saved SIM is unavailable. Choose again."
++msgstr "Збережена SIM недоступна. Виберіть знову."
++
++#: plugins/line-choice-quick-setting/line-choice-quick-setting.c:318
++msgid "SIM preferences are unavailable"
++msgstr "Налаштування SIM недоступні"
++
++#. Translators: %u is the verified physical SIM slot.
++#: plugins/line-choice-quick-setting/line-choices.c:113
++#, c-format
++msgid "SIM %u"
++msgstr "SIM %u"
++
++#. Translators: %s is the SIM carrying mobile data while roaming.
++#: plugins/line-choice-quick-setting/line-choices.c:173
++#, c-format
++msgid "Mobile data connected on %s (roaming)"
++msgstr "Мобільні дані підключено через %s (роумінг)"
++
++#. Translators: %s is the SIM carrying mobile data, including its optional nickname.
++#: plugins/line-choice-quick-setting/line-choices.c:177
++#, c-format
++msgid "Mobile data connected on %s"
++msgstr "Мобільні дані підключено через %s"
++
++#. Translators: Ask which SIM to use for each call or text message.
++#: plugins/line-choice-quick-setting/line-choices.c:238
++msgid "Always ask"
++msgstr "Завжди питати"
++
++#. Quick setting for separate call and text message defaults
++#: plugins/line-choice-quick-setting/qs.ui:12
++#: plugins/line-choice-quick-setting/line-choice-quick-setting.desktop.in.in:4
++msgid "SIM Preferences"
++msgstr "Опції SIM"
++
++#. Title for the two groups of SIM choices
++#: plugins/line-choice-quick-setting/qs.ui:16
++msgid "Default SIM"
++msgstr "Типова SIM"
++
++#. Open the mobile network panel in Settings to configure mobile data
++#: plugins/line-choice-quick-setting/qs.ui:46
++msgid "Mobile Data Settings"
++msgstr "Параметри\nмобільних даних"
++
++#. Heading for the default outgoing calling line
++#: plugins/line-choice-quick-setting/qs.ui:55
++msgid "Calls"
++msgstr "Виклики"
++
++#. Heading for the default outgoing text message line
++#: plugins/line-choice-quick-setting/qs.ui:76
++msgid "SMS"
++msgstr "SMS"
++
++#: plugins/line-choice-quick-setting/line-choice-quick-setting.desktop.in.in:6
++msgid "Choose a default SIM for calls and SMS separately"
++msgstr "Вибрати типові SIM-картки окремо для викликів і SMS"
++
+ #: plugins/load-meter-status-icon/load-meter-status-icon.desktop.in.in:4
+ msgid "Load Meter Status Icon"
+ msgstr "Завантажити піктограму стану вимірювання"

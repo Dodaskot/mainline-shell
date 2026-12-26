@@ -1,0 +1,456 @@
+From ddf0bf116386e8fa493b18b1c4bc84b4be07a35d Mon Sep 17 00:00:00 2001
+From: Dodaskot <86083703+Dodaskot@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 06:24:01 +0100
+Subject: [PATCH] call-ui: long press on the keypad for pause, wait and digit
+ shortcuts
+
+CuiKeypad:pause-keys makes a long press on * enter a pause (,) and on #
+a wait (;). CuiKeypad:long-press-digits emits digit-long-pressed for the
+digits 1 to 9. Both are off by default and forwarded by CuiDialpad.
+---
+ subprojects/libcall-ui/src/cui-dialpad.c   |  49 +++++++++
+ subprojects/libcall-ui/src/cui-keypad.c    | 112 +++++++++++++++++++-
+ subprojects/libcall-ui/tests/test-keypad.c | 116 +++++++++++++++++++++
+ 3 files changed, 276 insertions(+), 1 deletion(-)
+
+diff --git a/subprojects/libcall-ui/src/cui-dialpad.c b/subprojects/libcall-ui/src/cui-dialpad.c
+index e7eb143..2a93da4 100644
+--- a/subprojects/libcall-ui/src/cui-dialpad.c
++++ b/subprojects/libcall-ui/src/cui-dialpad.c
+@@ -31,12 +31,15 @@
+ enum {
+   PROP_0,
+   PROP_NUMBER,
++  PROP_PAUSE_KEYS,
++  PROP_LONG_PRESS_DIGITS,
+   PROP_LAST_PROP,
+ };
+ static GParamSpec *props[PROP_LAST_PROP];
+ 
+ enum {
+   DIALED = 0,
++  DIGIT_LONG_PRESSED,
+   LAST_SIGNAL,
+ };
+ static guint signals[LAST_SIGNAL];
+@@ -66,6 +69,12 @@ cui_dialpad_get_property (GObject    *object,
+   case PROP_NUMBER:
+     g_value_set_string (value, cui_dialpad_get_number (self));
+     break;
++  case PROP_PAUSE_KEYS:
++  case PROP_LONG_PRESS_DIGITS:
++    g_object_get_property (G_OBJECT (self->keypad),
++                           property_id == PROP_PAUSE_KEYS ? "pause-keys" : "long-press-digits",
++                           value);
++    break;
+   default:
+     G_OBJECT_WARN_INVALID_PROPERTY_ID (object, property_id, pspec);
+     break;
+@@ -84,6 +93,12 @@ cui_dialpad_set_property (GObject      *object,
+   case PROP_NUMBER:
+     cui_dialpad_set_number (self, g_value_get_string (value));
+     break;
++  case PROP_PAUSE_KEYS:
++  case PROP_LONG_PRESS_DIGITS:
++    g_object_set_property (G_OBJECT (self->keypad),
++                           property_id == PROP_PAUSE_KEYS ? "pause-keys" : "long-press-digits",
++                           value);
++    break;
+   default:
+     G_OBJECT_WARN_INVALID_PROPERTY_ID (object, property_id, pspec);
+     break;
+@@ -166,8 +181,33 @@ cui_dialpad_class_init (CuiDialpadClass *klass)
+                                             G_PARAM_READWRITE);
+ 
+ 
++  /**
++   * CuiDialpad:pause-keys:
++   *
++   * Long press on `*` enters a pause (`,`) and on `#` a wait (`;`).
++   */
++  props[PROP_PAUSE_KEYS] = g_param_spec_boolean ("pause-keys", "", "", FALSE,
++                                                 G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
++  /**
++   * CuiDialpad:long-press-digits:
++   *
++   * Long press on digits 1 to 9 emits #CuiDialpad::digit-long-pressed.
++   */
++  props[PROP_LONG_PRESS_DIGITS] = g_param_spec_boolean ("long-press-digits", "", "", FALSE,
++                                                        G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
++
+   g_object_class_install_properties (object_class, PROP_LAST_PROP, props);
+ 
++  /**
++   * CuiDialpad::digit-long-pressed:
++   * @self: the dialpad
++   * @digit: the digit character '1' to '9'
++   */
++  signals[DIGIT_LONG_PRESSED] =
++    g_signal_new ("digit-long-pressed", G_TYPE_FROM_CLASS (klass),
++                  G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
++                  G_TYPE_NONE, 1, G_TYPE_UINT);
++
+   gtk_widget_class_set_template_from_resource (widget_class, "/org/gnome/CallUI/ui/cui-dialpad.ui");
+ 
+   gtk_widget_class_bind_template_child (widget_class, CuiDialpad, clamp);
+@@ -183,6 +223,13 @@ cui_dialpad_class_init (CuiDialpadClass *klass)
+ }
+ 
+ 
++static void
++forward_digit_long_pressed (CuiDialpad *self, guint digit)
++{
++  g_signal_emit (self, signals[DIGIT_LONG_PRESSED], 0, digit);
++}
++
++
+ static void
+ cui_dialpad_init (CuiDialpad *self)
+ {
+@@ -190,6 +237,8 @@ cui_dialpad_init (CuiDialpad *self)
+   g_signal_connect_swapped (gesture, "pressed", G_CALLBACK (long_press_backspace_cb), self);
+ 
+   gtk_widget_init_template (GTK_WIDGET (self));
++  g_signal_connect_swapped (self->keypad, "digit-long-pressed",
++                            G_CALLBACK (forward_digit_long_pressed), self);
+ 
+   gtk_widget_add_controller (GTK_WIDGET (self->backspace), GTK_EVENT_CONTROLLER (gesture));
+ }
+diff --git a/subprojects/libcall-ui/src/cui-keypad.c b/subprojects/libcall-ui/src/cui-keypad.c
+index 0771b95..8242c5d 100644
+--- a/subprojects/libcall-ui/src/cui-keypad.c
++++ b/subprojects/libcall-ui/src/cui-keypad.c
+@@ -34,10 +34,18 @@ enum {
+   PROP_ENTRY,
+   PROP_END_ACTION,
+   PROP_START_ACTION,
++  PROP_PAUSE_KEYS,
++  PROP_LONG_PRESS_DIGITS,
+   PROP_LAST_PROP,
+ };
+ static GParamSpec *props[PROP_LAST_PROP];
+ 
++enum {
++  SIGNAL_DIGIT_LONG_PRESSED,
++  N_SIGNALS
++};
++static guint signals[N_SIGNALS];
++
+ struct _CuiKeypad {
+   AdwBin      parent_instance;
+ 
+@@ -45,16 +53,21 @@ struct _CuiKeypad {
+   GtkGrid    *grid;
+   GtkLabel   *label_asterisk;
+   GtkLabel   *label_hash;
++  GtkWidget  *btn_asterisk;
++  GtkWidget  *btn_hash;
+   CuiKeypadButton *btn_0;
+ 
+   guint16     row_spacing;
+   guint16     column_spacing;
+   gboolean    symbols_visible;
+   gboolean    letters_visible;
++  gboolean    pause_keys;
++  gboolean    long_press_digits;
+ 
+   GRegex     *re_separators;
+   GRegex     *re_no_digits;
+   GRegex     *re_no_digits_or_symbols;
++  GRegex     *re_no_digits_or_pause_symbols;
+ };
+ 
+ G_DEFINE_TYPE (CuiKeypad, cui_keypad, ADW_TYPE_BIN)
+@@ -131,7 +144,8 @@ insert_text_cb (CuiKeypad   *self,
+ 
+   /* Validate input */
+   if ((self->symbols_visible &&
+-       g_regex_match (self->re_no_digits_or_symbols, text, 0, NULL)) ||
++       g_regex_match (self->pause_keys ? self->re_no_digits_or_pause_symbols :
++                      self->re_no_digits_or_symbols, text, 0, NULL)) ||
+       (!self->symbols_visible &&
+        g_regex_match (self->re_no_digits, text, 0, NULL))) {
+     gtk_widget_error_bell (GTK_WIDGET (editable));
+@@ -164,6 +178,40 @@ long_press_zero_cb (CuiKeypad  *self,
+ }
+ 
+ 
++static void
++long_press_key_cb (GtkGestureLongPress *gesture,
++                   gdouble              x,
++                   gdouble              y,
++                   CuiKeypad           *self)
++{
++  char key = (char) GPOINTER_TO_INT (g_object_get_data (G_OBJECT (gesture), "cui-key"));
++
++  if (key == '*' || key == '#') {
++    /* Like phone dialers: long '*' is a pause, long '#' waits for the user. */
++    if (!self->pause_keys || !self->symbols_visible)
++      return;
++    symbol_clicked (self, key == '*' ? ',' : ';');
++  } else {
++    if (!self->long_press_digits)
++      return;
++    g_signal_emit (self, signals[SIGNAL_DIGIT_LONG_PRESSED], 0, (guint) key);
++  }
++
++  gtk_gesture_set_state (GTK_GESTURE (gesture), GTK_EVENT_SEQUENCE_CLAIMED);
++}
++
++
++static void
++add_long_press (CuiKeypad *self, GtkWidget *button, char key)
++{
++  GtkGesture *gesture = gtk_gesture_long_press_new ();
++
++  g_object_set_data (G_OBJECT (gesture), "cui-key", GINT_TO_POINTER ((int) key));
++  g_signal_connect (gesture, "pressed", G_CALLBACK (long_press_key_cb), self);
++  gtk_widget_add_controller (button, GTK_EVENT_CONTROLLER (gesture));
++}
++
++
+ static void
+ cui_keypad_set_property (GObject      *object,
+                          guint         property_id,
+@@ -194,6 +242,12 @@ cui_keypad_set_property (GObject      *object,
+   case PROP_START_ACTION:
+     cui_keypad_set_start_action (self, g_value_get_object (value));
+     break;
++  case PROP_PAUSE_KEYS:
++    self->pause_keys = g_value_get_boolean (value);
++    break;
++  case PROP_LONG_PRESS_DIGITS:
++    self->long_press_digits = g_value_get_boolean (value);
++    break;
+   default:
+     G_OBJECT_WARN_INVALID_PROPERTY_ID (object, property_id, pspec);
+     break;
+@@ -231,6 +285,12 @@ cui_keypad_get_property (GObject    *object,
+   case PROP_END_ACTION:
+     g_value_set_object (value, cui_keypad_get_end_action (self));
+     break;
++  case PROP_PAUSE_KEYS:
++    g_value_set_boolean (value, self->pause_keys);
++    break;
++  case PROP_LONG_PRESS_DIGITS:
++    g_value_set_boolean (value, self->long_press_digits);
++    break;
+   default:
+     G_OBJECT_WARN_INVALID_PROPERTY_ID (object, property_id, pspec);
+     break;
+@@ -282,6 +342,7 @@ cui_keypad_finalize (GObject *object)
+   g_clear_pointer (&self->re_separators, g_regex_unref);
+   g_clear_pointer (&self->re_no_digits, g_regex_unref);
+   g_clear_pointer (&self->re_no_digits_or_symbols, g_regex_unref);
++  g_clear_pointer (&self->re_no_digits_or_pause_symbols, g_regex_unref);
+ 
+   G_OBJECT_CLASS (cui_keypad_parent_class)->finalize (object);
+ }
+@@ -388,14 +449,45 @@ cui_keypad_class_init (CuiKeypadClass *klass)
+                          GTK_TYPE_WIDGET,
+                          G_PARAM_READWRITE | G_PARAM_EXPLICIT_NOTIFY);
+ 
++  /**
++   * CuiKeypad:pause-keys:
++   *
++   * Whether a long press on `*` enters a pause (`,`) and on `#` a wait (`;`).
++   */
++  props[PROP_PAUSE_KEYS] =
++    g_param_spec_boolean ("pause-keys", "", "", FALSE,
++                          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
++
++  /**
++   * CuiKeypad:long-press-digits:
++   *
++   * Whether a long press on digits 1 to 9 emits #CuiKeypad::digit-long-pressed
++   * instead of entering the digit.
++   */
++  props[PROP_LONG_PRESS_DIGITS] =
++    g_param_spec_boolean ("long-press-digits", "", "", FALSE,
++                          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
++
+   g_object_class_install_properties (object_class, PROP_LAST_PROP, props);
+ 
++  /**
++   * CuiKeypad::digit-long-pressed:
++   * @self: the keypad
++   * @digit: the digit character, '1' to '9'
++   */
++  signals[SIGNAL_DIGIT_LONG_PRESSED] =
++    g_signal_new ("digit-long-pressed", G_TYPE_FROM_CLASS (klass),
++                  G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
++                  G_TYPE_NONE, 1, G_TYPE_UINT);
++
+   gtk_widget_class_set_template_from_resource (widget_class,
+                                                "/org/gnome/CallUI/ui/cui-keypad.ui");
+   gtk_widget_class_bind_template_child (widget_class, CuiKeypad, grid);
+   gtk_widget_class_bind_template_child (widget_class, CuiKeypad, label_asterisk);
+   gtk_widget_class_bind_template_child (widget_class, CuiKeypad, label_hash);
+   gtk_widget_class_bind_template_child (widget_class, CuiKeypad, btn_0);
++  gtk_widget_class_bind_template_child (widget_class, CuiKeypad, btn_asterisk);
++  gtk_widget_class_bind_template_child (widget_class, CuiKeypad, btn_hash);
+ 
+   gtk_widget_class_bind_template_callback (widget_class, button_clicked_cb);
+   gtk_widget_class_bind_template_callback (widget_class, asterisk_button_clicked_cb);
+@@ -439,9 +531,27 @@ cui_keypad_init (CuiKeypad *self)
+     g_warning ("Could not compile regex for non-digits or non-symbols: %s",
+                error->message);
+ 
++  g_clear_error (&error);
++  self->re_no_digits_or_pause_symbols = g_regex_new ("[^0-9#*+,;]", 0, 0, &error);
++  if (!self->re_no_digits_or_pause_symbols)
++    g_warning ("Could not compile regex for pause symbols: %s",
++               error->message);
++
+   g_type_ensure (CUI_TYPE_KEYPAD_BUTTON);
+   gtk_widget_init_template (GTK_WIDGET (self));
+ 
++  for (GtkWidget *child = gtk_widget_get_first_child (GTK_WIDGET (self->grid));
++       child; child = gtk_widget_get_next_sibling (child)) {
++    if (CUI_IS_KEYPAD_BUTTON (child) && child != GTK_WIDGET (self->btn_0)) {
++      gchar digit = cui_keypad_button_get_digit (CUI_KEYPAD_BUTTON (child));
++
++      if (digit >= '1' && digit <= '9')
++        add_long_press (self, child, digit);
++    }
++  }
++  add_long_press (self, self->btn_asterisk, '*');
++  add_long_press (self, self->btn_hash, '#');
++
+   gtk_widget_add_controller (GTK_WIDGET (self->btn_0), GTK_EVENT_CONTROLLER (gesture));
+ 
+   gtk_widget_set_direction (GTK_WIDGET (self->grid), GTK_TEXT_DIR_LTR);
+diff --git a/subprojects/libcall-ui/tests/test-keypad.c b/subprojects/libcall-ui/tests/test-keypad.c
+index 1d6c270..88dd7fb 100644
+--- a/subprojects/libcall-ui/tests/test-keypad.c
++++ b/subprojects/libcall-ui/tests/test-keypad.c
+@@ -284,6 +284,120 @@ test_cui_keypad_invalid_input (void)
+ }
+ 
+ 
++static guint last_long_digit;
++
++static void
++digit_long_pressed_cb (CuiKeypad *keypad, guint digit, gpointer data)
++{
++  last_long_digit = digit;
++}
++
++
++static GtkWidget *
++find_button_with_gesture (GtkWidget *root, char key)
++{
++  /* The grid is the only child of the keypad; buttons carry the gesture. */
++  for (GtkWidget *c = gtk_widget_get_first_child (root); c; c = gtk_widget_get_next_sibling (c)) {
++    GListModel *ctrls = gtk_widget_observe_controllers (c);
++    guint n = g_list_model_get_n_items (ctrls);
++
++    for (guint i = 0; i < n; i++) {
++      g_autoptr (GObject) ctrl = g_list_model_get_item (ctrls, i);
++
++      if (GTK_IS_GESTURE_LONG_PRESS (ctrl) &&
++          GPOINTER_TO_INT (g_object_get_data (ctrl, "cui-key")) == key) {
++        g_object_unref (ctrls);
++        return c;
++      }
++    }
++    g_object_unref (ctrls);
++    {
++      GtkWidget *deeper = find_button_with_gesture (c, key);
++
++      if (deeper)
++        return deeper;
++    }
++  }
++  return NULL;
++}
++
++
++static void
++long_press (GtkWidget *keypad, char key)
++{
++  GtkWidget *button = find_button_with_gesture (keypad, key);
++  GListModel *ctrls;
++
++  g_assert_nonnull (button);
++  ctrls = gtk_widget_observe_controllers (button);
++  for (guint i = 0; i < g_list_model_get_n_items (ctrls); i++) {
++    g_autoptr (GObject) ctrl = g_list_model_get_item (ctrls, i);
++
++    if (GTK_IS_GESTURE_LONG_PRESS (ctrl) &&
++        GPOINTER_TO_INT (g_object_get_data (ctrl, "cui-key")) == key)
++      g_signal_emit_by_name (ctrl, "pressed", 1.0, 1.0);
++  }
++  g_object_unref (ctrls);
++}
++
++
++static void
++test_cui_keypad_pause_keys (void)
++{
++  g_autoptr (CuiKeypad) keypad = g_object_ref_sink (CUI_KEYPAD (cui_keypad_new (TRUE, TRUE)));
++  GtkWidget *entry = gtk_entry_new ();
++  GtkWidget *window = gtk_window_new ();
++  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
++  int pos = 0;
++
++  /* The keypad focuses the entry, which needs a root. */
++  gtk_box_append (GTK_BOX (box), entry);
++  gtk_box_append (GTK_BOX (box), GTK_WIDGET (keypad));
++  gtk_window_set_child (GTK_WINDOW (window), box);
++  cui_keypad_set_entry (keypad, GTK_ENTRY (entry));
++
++  /* Off by default: ',' and ';' are rejected, long '*' does nothing. */
++  gtk_editable_insert_text (GTK_EDITABLE (entry), ",", -1, &pos);
++  g_assert_cmpstr (gtk_editable_get_text (GTK_EDITABLE (entry)), ==, "");
++  long_press (GTK_WIDGET (keypad), '*');
++  g_assert_cmpstr (gtk_editable_get_text (GTK_EDITABLE (entry)), ==, "");
++
++  g_object_set (keypad, "pause-keys", TRUE, NULL);
++  long_press (GTK_WIDGET (keypad), '*');
++  long_press (GTK_WIDGET (keypad), '#');
++  g_assert_cmpstr (gtk_editable_get_text (GTK_EDITABLE (entry)), ==, ",;");
++
++  pos = 0;
++  gtk_editable_insert_text (GTK_EDITABLE (entry), "x", -1, &pos);
++  g_assert_cmpstr (gtk_editable_get_text (GTK_EDITABLE (entry)), ==, ",;");
++
++  gtk_window_destroy (GTK_WINDOW (window));
++}
++
++
++static void
++test_cui_keypad_long_press_digits (void)
++{
++  g_autoptr (CuiKeypad) keypad = g_object_ref_sink (CUI_KEYPAD (cui_keypad_new (TRUE, TRUE)));
++  gboolean enabled = TRUE;
++
++  g_signal_connect (keypad, "digit-long-pressed", G_CALLBACK (digit_long_pressed_cb), NULL);
++
++  g_object_get (keypad, "long-press-digits", &enabled, NULL);
++  g_assert_false (enabled);
++
++  last_long_digit = 0;
++  long_press (GTK_WIDGET (keypad), '5');
++  g_assert_cmpuint (last_long_digit, ==, 0);
++
++  g_object_set (keypad, "long-press-digits", TRUE, NULL);
++  long_press (GTK_WIDGET (keypad), '5');
++  g_assert_cmpuint (last_long_digit, ==, '5');
++  long_press (GTK_WIDGET (keypad), '9');
++  g_assert_cmpuint (last_long_digit, ==, '9');
++}
++
++
+ gint
+ main (gint argc,
+       gchar *argv[])
+@@ -291,6 +405,8 @@ main (gint argc,
+   gtk_test_init (&argc, &argv, NULL);
+   cui_init (FALSE);
+ 
++  g_test_add_func ("/CallUI/Keypad/pause-keys", test_cui_keypad_pause_keys);
++  g_test_add_func ("/CallUI/Keypad/long-press-digits", test_cui_keypad_long_press_digits);
+   g_test_add_func ("/CallUI/Keypad/row_spacing", test_cui_keypad_row_spacing);
+   g_test_add_func ("/CallUI/Keypad/column_spacing", test_cui_keypad_column_spacing);
+   g_test_add_func ("/CallUI/Keypad/letters_visible", test_cui_keypad_letters_visible);

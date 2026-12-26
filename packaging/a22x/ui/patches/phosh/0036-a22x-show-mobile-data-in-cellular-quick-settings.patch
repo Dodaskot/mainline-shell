@@ -1,0 +1,1240 @@
+diff --git a/po/POTFILES.in b/po/POTFILES.in
+index 37f9659008c20a359b823ca479452989457f98f4..76c41b403284aaba1f0cec41e2476c07111ec4f5 100644
+--- a/po/POTFILES.in
++++ b/po/POTFILES.in
+@@ -67,6 +67,7 @@ src/polkit-auth-agent.c
+ src/polkit-auth-prompt.c
+ src/proximity.c
+ src/quick-setting.c
++src/quick-settings.c
+ src/rotateinfo.c
+ src/run-command-dialog.c
+ src/run-command-manager.c
+diff --git a/po/de.po b/po/de.po
+index b11ea27347c2ebbc1457f7a5d58b7a5937219356..a3a3558c70b2be5086909ad13c4899b7a4e83d06 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -1447,3 +1447,60 @@ msgstr "Hotspot aus"
+
+ #~ msgid "Unknown Song"
+ #~ msgstr "Unbekannter Titel"
++
++#: src/quick-settings.c
++msgid "Cellular Settings"
++msgstr "Mobilfunkeinstellungen"
++
++#: src/quick-settings.c
++msgid "Toggle Cellular Radio"
++msgstr "Mobilfunk ein- oder ausschalten"
++
++#: src/quick-settings.c
++msgid "Mobile Data Details"
++msgstr "Details zu mobilen Daten"
++
++#: src/quick-settings.c
++msgid "Mobile Data"
++msgstr "Mobile Daten"
++
++#: src/wwan-info.c
++msgid "No cellular modem"
++msgstr "Kein Mobilfunkmodem"
++
++#: src/wwan-info.c
++msgid "No SIM card"
++msgstr "Keine SIM-Karte"
++
++#: src/wwan-info.c
++msgid "SIM locked"
++msgstr "SIM-Karte gesperrt"
++
++#: src/wwan-info.c
++msgid "Cellular radio off"
++msgstr "Mobilfunk ausgeschaltet"
++
++#: src/wwan-info.c
++#, c-format
++msgid "Mobile data connected on line %u"
++msgstr "Mobile Daten über Leitung %u verbunden"
++
++#: src/wwan-info.c
++msgid "Mobile data connected"
++msgstr "Mobile Daten verbunden"
++
++#: src/wwan-info.c
++msgid "Roaming"
++msgstr "Roaming"
++
++#: src/wwan-info.c
++msgid "Cellular radio changing state…"
++msgstr "Mobilfunk wird umgeschaltet…"
++
++#: src/wwan-info.c
++msgid "No mobile data connection"
++msgstr "Keine mobile Datenverbindung"
++
++#: src/wwan-info.c
++msgid "Mobile data status unknown"
++msgstr "Status der mobilen Daten unbekannt"
+diff --git a/po/uk.po b/po/uk.po
+index fb75b7a110fe1e7c857a92fd7ba9e96dc16d09a5..ba860f900b2285dca68a4aabf8139fa35c2e1fd9 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -895,7 +895,7 @@ msgstr "Немає точок доступу Wi-Fi"
+ #. Translators: Refers to the cellular wireless network
+ #: src/wwan-info.c:210
+ msgid "Cellular"
+-msgstr "Стільниковий"
++msgstr "Зв’язок"
+
+ #. Translators: Phosh prevents the session from going idle because the caffeine quick setting is toggled
+ #: plugins/caffeine-quick-setting/caffeine-quick-setting.c:79
+@@ -1647,3 +1647,60 @@ msgstr "Відповісти"
+ #: src/call-notification.c
+ msgid "Decline"
+ msgstr "Відхилити"
++
++#: src/quick-settings.c
++msgid "Cellular Settings"
++msgstr "Параметри зв’язку"
++
++#: src/quick-settings.c
++msgid "Toggle Cellular Radio"
++msgstr "Увімкнути або вимкнути стільниковий зв’язок"
++
++#: src/quick-settings.c
++msgid "Mobile Data Details"
++msgstr "Подробиці мобільного з’єднання"
++
++#: src/quick-settings.c
++msgid "Mobile Data"
++msgstr "Мобільні дані"
++
++#: src/wwan-info.c
++msgid "No cellular modem"
++msgstr "Стільникового модема немає"
++
++#: src/wwan-info.c
++msgid "No SIM card"
++msgstr "Немає SIM-картки"
++
++#: src/wwan-info.c
++msgid "SIM locked"
++msgstr "SIM-картку заблоковано"
++
++#: src/wwan-info.c
++msgid "Cellular radio off"
++msgstr "Стільниковий зв’язок вимкнено"
++
++#: src/wwan-info.c
++#, c-format
++msgid "Mobile data connected on line %u"
++msgstr "Мобільні дані підключено на лінії %u"
++
++#: src/wwan-info.c
++msgid "Mobile data connected"
++msgstr "Мобільні дані підключено"
++
++#: src/wwan-info.c
++msgid "Roaming"
++msgstr "Роумінг"
++
++#: src/wwan-info.c
++msgid "Cellular radio changing state…"
++msgstr "Змінюється стан стільникового зв’язку…"
++
++#: src/wwan-info.c
++msgid "No mobile data connection"
++msgstr "Немає з’єднання для мобільних даних"
++
++#: src/wwan-info.c
++msgid "Mobile data status unknown"
++msgstr "Стан мобільних даних невідомий"
+diff --git a/src/quick-setting-priv.h b/src/quick-setting-priv.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..5aa9d557153c2377077e1d89ef7922995b18cffa
+--- /dev/null
++++ b/src/quick-setting-priv.h
+@@ -0,0 +1,16 @@
++/*
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#pragma once
++
++#include "quick-setting.h"
++
++G_BEGIN_DECLS
++
++GtkWidget *phosh_quick_setting_get_primary_button (PhoshQuickSetting *self);
++GtkWidget *phosh_quick_setting_get_arrow_button   (PhoshQuickSetting *self);
++void       phosh_quick_settings_setup_wwan        (PhoshQuickSetting *setting);
++
++G_END_DECLS
+diff --git a/src/quick-setting.c b/src/quick-setting.c
+index b11fc2b98023cba47d01775432d9bd28f4e79502..3e609ba5011d7f2d4b5b1ee4f5380672cf0263cb 100644
+--- a/src/quick-setting.c
++++ b/src/quick-setting.c
+@@ -12,7 +12,7 @@
+
+ #include "phosh-config.h"
+
+-#include "quick-setting.h"
++#include "quick-setting-priv.h"
+ #include "quick-setting-selection-row.h"
+
+ /**
+@@ -79,6 +79,7 @@ enum {
+ static guint signals[N_SIGNALS];
+
+ typedef struct {
++  GtkWidget       *primary;
+   GtkBox          *box;
+   GtkLabel        *label;
+   GtkButton       *arrow_btn;
+@@ -91,8 +92,8 @@ typedef struct {
+   gboolean         can_show_status;
+   PhoshStatusPage *status_page;
+   PhoshStatusIcon *status_icon;
+-  char            *long_press_action_name;
+-  char            *long_press_action_target;
++  char *long_press_action_name;
++  char *long_press_action_target;
+
+   GBinding        *active_binding;
+   GBinding        *label_binding;
+@@ -390,6 +391,7 @@ phosh_quick_setting_class_init (PhoshQuickSettingClass *klass)
+   gtk_widget_class_bind_template_callback (widget_class, on_button_clicked);
+   gtk_widget_class_bind_template_callback (widget_class, on_long_pressed);
+   gtk_widget_class_bind_template_callback (widget_class, on_right_pressed);
++  gtk_widget_class_bind_template_child_private (widget_class, PhoshQuickSetting, primary);
+   gtk_widget_class_bind_template_child_private (widget_class, PhoshQuickSetting, box);
+   gtk_widget_class_bind_template_child_private (widget_class, PhoshQuickSetting, label);
+   gtk_widget_class_bind_template_child_private (widget_class, PhoshQuickSetting, arrow);
+@@ -711,3 +713,21 @@ phosh_quick_setting_get_long_press_action_target (PhoshQuickSetting *self)
+
+   return priv->long_press_action_target;
+ }
++
++
++GtkWidget *
++phosh_quick_setting_get_primary_button (PhoshQuickSetting *self)
++{
++  PhoshQuickSettingPrivate *priv = phosh_quick_setting_get_instance_private (self);
++
++  return priv->primary;
++}
++
++
++GtkWidget *
++phosh_quick_setting_get_arrow_button (PhoshQuickSetting *self)
++{
++  PhoshQuickSettingPrivate *priv = phosh_quick_setting_get_instance_private (self);
++
++  return GTK_WIDGET (priv->arrow_btn);
++}
+diff --git a/src/quick-settings.c b/src/quick-settings.c
+index c36d42e98d224999d0ce4b8b07132efe5bbe2577..267ec878aff941e2acca5e076cec8d8da6f85ad7 100644
+--- a/src/quick-settings.c
++++ b/src/quick-settings.c
+@@ -12,13 +12,16 @@
+
+ #include "quick-settings.h"
+
++#include <glib/gi18n.h>
++
+ #include "bt-status-page.h"
+ #include "feedback-status-page.h"
+ #include "plugin-loader.h"
+-#include "quick-setting.h"
++#include "quick-setting-priv.h"
+ #include "quick-settings-box.h"
+ #include "shell-priv.h"
+ #include "wifi-status-page.h"
++#include "wwan-info.h"
+
+ #define CUSTOM_QUICK_SETTINGS_SCHEMA "mobi.phosh.shell.plugins"
+ #define CUSTOM_QUICK_SETTINGS_KEY "quick-settings"
+@@ -39,9 +42,10 @@ struct _PhoshQuickSettings {
+   GtkBin parent;
+
+   PhoshQuickSettingsBox *box;
++  PhoshQuickSetting     *wwan_setting;
+
+   GSettings *plugin_settings;
+-  PhoshPluginLoader *plugin_loader;
++  PhoshPluginLoader     *plugin_loader;
+   GPtrArray *custom_quick_settings;
+ };
+
+@@ -49,17 +53,81 @@ G_DEFINE_TYPE (PhoshQuickSettings, phosh_quick_settings, GTK_TYPE_BIN);
+
+
+ static void
+-on_wwan_clicked (PhoshQuickSettings *self, PhoshQuickSetting *child)
++sync_wwan_description (PhoshQuickSetting *setting)
+ {
+-  PhoshShell *shell = phosh_shell_get_default ();
+-  PhoshWWan *wwan;
+-  gboolean enabled;
++  PhoshStatusIcon *icon = phosh_quick_setting_get_status_icon (setting);
++  GtkWidget *primary = phosh_quick_setting_get_primary_button (setting);
++  AtkObject *accessible = gtk_widget_get_accessible (primary);
++  g_autofree char *status = NULL;
++
++  /* Do not expose the data line through assistive technology or a tooltip
++   * after the lock screen has closed the status page. */
++  if (icon && phosh_quick_setting_get_can_show_status (setting))
++    g_object_get (icon, "data-status", &status, NULL);
++  gtk_widget_set_tooltip_text (primary, status);
++  if (g_strcmp0 (atk_object_get_description (accessible), status ?: ""))
++    atk_object_set_description (accessible, status ?: "");
++}
+
+-  wwan = phosh_shell_get_wwan (shell);
+-  g_return_if_fail (PHOSH_IS_WWAN (wwan));
+
+-  enabled = phosh_wwan_is_enabled (wwan);
+-  phosh_wwan_set_enabled (wwan, !enabled);
++/* Keep the details available while the radio button is insensitive.
++ * Use the same settings destination as the long press, including downstream
++ * builds which open GNOME Settings directly. Never pass a cached line. */
++void
++phosh_quick_settings_setup_wwan (PhoshQuickSetting *setting)
++{
++  PhoshStatusIcon *icon = phosh_quick_setting_get_status_icon (setting);
++  GtkWidget *primary = phosh_quick_setting_get_primary_button (setting);
++  GtkWidget *arrow = phosh_quick_setting_get_arrow_button (setting);
++  PhoshStatusPage *page = phosh_status_page_new ();
++  GtkWidget *status = gtk_label_new (NULL);
++  GtkWidget *button = gtk_button_new ();
++  /* Translators: Opens the cellular network panel in Settings. */
++  GtkWidget *label = gtk_label_new (_("Cellular Settings"));
++  const char *target = phosh_quick_setting_get_long_press_action_target (setting);
++
++  /* Translators: The main button switches the cellular radio, not just data. */
++  atk_object_set_name (gtk_widget_get_accessible (primary), _("Toggle Cellular Radio"));
++  /* Translators: The arrow on the cellular quick setting expands a status page. */
++  atk_object_set_name (gtk_widget_get_accessible (arrow), _("Mobile Data Details"));
++  g_object_bind_property (icon, "can-toggle", primary, "sensitive", G_BINDING_SYNC_CREATE);
++  g_signal_connect_object (icon, "notify::data-status", G_CALLBACK (sync_wwan_description),
++                           setting, G_CONNECT_SWAPPED);
++  g_signal_connect_swapped (setting, "notify::can-show-status", G_CALLBACK (sync_wwan_description),
++                            setting);
++  sync_wwan_description (setting);
++  g_signal_connect_object (setting, "clicked", G_CALLBACK (phosh_wwan_info_toggle_radio),
++                           icon, G_CONNECT_SWAPPED);
++
++  gtk_label_set_line_wrap (GTK_LABEL (status), TRUE);
++  gtk_label_set_max_width_chars (GTK_LABEL (status), 32);
++  gtk_label_set_line_wrap_mode (GTK_LABEL (status), PANGO_WRAP_WORD_CHAR);
++  gtk_label_set_justify (GTK_LABEL (status), GTK_JUSTIFY_CENTER);
++  gtk_widget_set_hexpand (status, TRUE);
++  g_object_bind_property (icon, "data-status", status, "label", G_BINDING_SYNC_CREATE);
++
++  gtk_label_set_line_wrap (GTK_LABEL (label), TRUE);
++  gtk_label_set_line_wrap_mode (GTK_LABEL (label), PANGO_WRAP_WORD_CHAR);
++  gtk_label_set_justify (GTK_LABEL (label), GTK_JUSTIFY_CENTER);
++  gtk_container_add (GTK_CONTAINER (button), label);
++  gtk_widget_set_hexpand (button, TRUE);
++  gtk_widget_set_focus_on_click (button, FALSE);
++  if (target && phosh_quick_setting_get_long_press_action_name (setting)) {
++    gtk_actionable_set_action_target_value (GTK_ACTIONABLE (button), g_variant_new_parsed (target));
++    gtk_actionable_set_action_name (GTK_ACTIONABLE (button),
++                                    phosh_quick_setting_get_long_press_action_name (setting));
++  } else {
++    gtk_widget_set_sensitive (button, FALSE);
++  }
++
++  /* Translators: Heading of the cellular connection status page. */
++  phosh_status_page_set_title (page, _("Mobile Data"));
++  phosh_status_page_set_content (page, status);
++  phosh_status_page_set_footer (page, button);
++  g_object_bind_property (setting, "can-show-status", status, "visible", G_BINDING_SYNC_CREATE);
++  gtk_widget_show_all (button);
++  gtk_widget_show (GTK_WIDGET (page));
++  phosh_quick_setting_set_status_page (setting, page);
+ }
+
+
+@@ -285,7 +353,8 @@ phosh_quick_settings_class_init (PhoshQuickSettingsClass *klass)
+
+   gtk_widget_class_bind_template_child (widget_class, PhoshQuickSettings, box);
+
+-  gtk_widget_class_bind_template_callback (widget_class, on_wwan_clicked);
++  gtk_widget_class_bind_template_child (widget_class, PhoshQuickSettings, wwan_setting);
++
+   gtk_widget_class_bind_template_callback (widget_class, on_wifi_clicked);
+   gtk_widget_class_bind_template_callback (widget_class, on_bt_clicked);
+   gtk_widget_class_bind_template_callback (widget_class, on_battery_clicked);
+@@ -304,6 +373,7 @@ phosh_quick_settings_init (PhoshQuickSettings *self)
+   const char *plugin_dirs[] = { PHOSH_PLUGINS_DIR, NULL};
+
+   gtk_widget_init_template (GTK_WIDGET (self));
++  phosh_quick_settings_setup_wwan (self->wwan_setting);
+
+   g_object_bind_property (phosh_shell_get_default (), "locked",
+                           self->box, "can-show-status",
+@@ -312,7 +382,8 @@ phosh_quick_settings_init (PhoshQuickSettings *self)
+   self->plugin_settings = g_settings_new (CUSTOM_QUICK_SETTINGS_SCHEMA);
+   self->plugin_loader = phosh_plugin_loader_new ((GStrv) plugin_dirs,
+                                                  PHOSH_EXTENSION_POINT_QUICK_SETTING_WIDGET);
+-  self->custom_quick_settings = g_ptr_array_new_with_free_func ((GDestroyNotify) unload_custom_quick_setting);
++  self->custom_quick_settings =
++    g_ptr_array_new_with_free_func ((GDestroyNotify) unload_custom_quick_setting);
+
+   g_signal_connect_object (self->plugin_settings, "changed::" CUSTOM_QUICK_SETTINGS_KEY,
+                            G_CALLBACK (load_custom_quick_settings), self, G_CONNECT_SWAPPED);
+diff --git a/src/ui/quick-settings.ui b/src/ui/quick-settings.ui
+index 709eda5f72d094b5e26738faa2e5d33860afff2b..ff7e765fcd4f268fb22a812f115e953d8bb3507d 100644
+--- a/src/ui/quick-settings.ui
++++ b/src/ui/quick-settings.ui
+@@ -10,5 +10,4 @@
+         <child>
+-          <object class="PhoshQuickSetting">
++          <object class="PhoshQuickSetting" id="wwan_setting">
+             <property name="visible">1</property>
+-            <property name="sensitive" bind-source="wwaninfo" bind-property="can-toggle" bind-flags="sync-create"/>
+             <property name="status-icon">wwaninfo</property>
+@@ -16,3 +15,2 @@
+             <property name="long-press-action-target">(&quot;wwan&quot;, [&lt;&quot;&quot;&gt;])</property>
+-            <signal name="clicked" handler="on_wwan_clicked" object="PhoshQuickSettings" swapped="yes"/>
+           </object>
+diff --git a/src/wwan-info.c b/src/wwan-info.c
+index d25b18109276390a9541b98091cff0c95cd72bca..c80f13db37df2396ce45c713fd667f81971964ce 100644
+--- a/src/wwan-info.c
++++ b/src/wwan-info.c
+@@ -32,6 +32,7 @@ enum {
+   PROP_PRESENT,
+   PROP_ENABLED,
+   PROP_CAN_TOGGLE,
++  PROP_DATA_STATUS,
+   PROP_LAST_PROP,
+ };
+ static GParamSpec *props[PROP_LAST_PROP];
+@@ -47,6 +48,8 @@ struct _PhoshWWanInfo {
+   gboolean        show_detail;
+   gboolean        compact;
+
++  char *data_status;
++  GtkWidget      *data_icon;
+   GtkWidget      *details;
+   GtkWidget      *access_tec;
+   /* One box with an icon and a label per shown extra modem */
+@@ -95,6 +98,9 @@ phosh_wwan_info_get_property (GObject    *object,
+   case PROP_CAN_TOGGLE:
+     g_value_set_boolean (value, self->can_toggle);
+     break;
++  case PROP_DATA_STATUS:
++    g_value_set_string (value, self->data_status);
++    break;
+   default:
+     G_OBJECT_WARN_INVALID_PROPERTY_ID (object, property_id, pspec);
+     break;
+@@ -151,6 +157,9 @@ typedef struct {
+   char               label[36];
+   const char        *operator_name;
+   PhoshWWanLineState state;
++  guint              index;
++  const char        *technology;
++  gboolean           roaming;
+ } PhoshWWanInfoExtra;
+
+
+@@ -167,6 +176,7 @@ line_status (PhoshWWanLines     *lines,
+
+   state = phosh_wwan_lines_get_line (lines, index, &quality, &tech, &line->operator_name, &roaming);
+   line->state = state;
++  line->index = index;
+   switch (state) {
+   case PHOSH_WWAN_LINE_STATE_DISABLED:
+     line->icon_name = "network-cellular-disabled-symbolic";
+@@ -191,6 +201,8 @@ line_status (PhoshWWanLines     *lines,
+     break;
+   case PHOSH_WWAN_LINE_STATE_REGISTERED:
+   case PHOSH_WWAN_LINE_STATE_MEASURED:
++    line->technology = tech;
++    line->roaming = roaming;
+     line->icon_name = state == PHOSH_WWAN_LINE_STATE_MEASURED
+                         ? signal_quality_icon_name (quality, data_enabled)
+                         : "network-cellular-symbolic";
+@@ -240,15 +252,15 @@ get_extra_modems (PhoshWWanInfo     *self,
+   for (guint i = 0; i < n; i++) {
+     PhoshWWanInfoExtra extra = { 0 };
+
+-    gboolean enabled = data != PHOSH_WWAN_DATA_IDLE &&
+-                       (data != PHOSH_WWAN_DATA_ACTIVE || active == i + 1);
++    gboolean enabled = !self->show_detail ||
++                       (data != PHOSH_WWAN_DATA_IDLE &&
++                        (data != PHOSH_WWAN_DATA_ACTIVE || active == i + 1));
+
+     if (!line_status (lines, i + 1, enabled, &extra))
+       continue;
+     if (radio_unsettled (extra.state))
+       *pending = TRUE;
+-    if (self->show_detail)
+-      g_array_append_val (extras, extra);
++    g_array_append_val (extras, extra);
+   }
+
+   return extras;
+@@ -329,6 +341,110 @@ update_extra_widgets (PhoshWWanInfo *self, GArray *extras, guint first)
+ }
+
+
++/* The line index is a cache position, not a physical SIM slot. Use its
++ * current display order, skipping absent cards just like the panel. */
++static const char *
++update_data_status (PhoshWWanInfo      *self,
++                    PhoshWWanDataState  data,
++                    guint               active,
++                    PhoshWWanInfoExtra *primary,
++                    GArray             *extras)
++{
++  PhoshWWanInfoExtra *owner = NULL;
++  gboolean changing = FALSE, disabled = TRUE, locked = TRUE, registered = FALSE;
++  guint count = 0, position = 0;
++  g_autoptr (GString) text = g_string_new (NULL);
++  const char *icon = NULL, *hint = NULL;
++
++  for (guint i = 0; i <= extras->len; i++) {
++    PhoshWWanInfoExtra *line = i ? &g_array_index (extras, PhoshWWanInfoExtra, i - 1) : primary;
++
++    if (line->state == PHOSH_WWAN_LINE_STATE_ABSENT)
++      continue;
++    count++;
++    registered |= line->state == PHOSH_WWAN_LINE_STATE_REGISTERED ||
++                  line->state == PHOSH_WWAN_LINE_STATE_MEASURED;
++    changing |= line->state == PHOSH_WWAN_LINE_STATE_ENABLING ||
++                line->state == PHOSH_WWAN_LINE_STATE_DISABLING;
++    disabled &= line->state == PHOSH_WWAN_LINE_STATE_DISABLED;
++    locked &= line->state == PHOSH_WWAN_LINE_STATE_LOCKED;
++    if (active == line->index && (line->state == PHOSH_WWAN_LINE_STATE_REGISTERED ||
++                                  line->state == PHOSH_WWAN_LINE_STATE_MEASURED)) {
++      owner = line;
++      position = count;
++    }
++  }
++
++  if (!self->present) {
++    /* Translators: No modem is visible to the cellular service. */
++    g_string_append (text, _("No cellular modem"));
++  } else if (!phosh_wwan_has_sim (self->wwan) && !count) {
++    /* Translators: No cellular line has a SIM card. */
++    g_string_append (text, _("No SIM card"));
++  } else if ((count && locked) || (!count && !phosh_wwan_is_unlocked (self->wwan))) {
++    /* Translators: All available SIM cards are locked. */
++    g_string_append (text, _("SIM locked"));
++  } else if ((count && disabled) || (!count && !phosh_wwan_is_enabled (self->wwan))) {
++    /* Translators: This describes the cellular radio, not global airplane mode. */
++    g_string_append (text, _("Cellular radio off"));
++  } else if (data == PHOSH_WWAN_DATA_ACTIVE &&
++             (owner || (active == G_MAXUINT && (registered || !count)))) {
++    icon = "mobile-data-symbolic";
++    if (owner && count > 1) {
++      /* Translators: %u is the line's position among the displayed cellular lines. */
++      g_string_append_printf (text, _("Mobile data connected on line %u"), position);
++    } else {
++      /* Translators: An active connection does not imply Internet access. */
++      g_string_append (text, _("Mobile data connected"));
++    }
++    if (owner) {
++      /* Translators: Registration status of the line carrying mobile data. */
++      const char *roaming = owner->roaming ? _("Roaming") : NULL;
++      const char *details[] = { owner->operator_name, owner->technology, roaming };
++      const char *separator = "\n";
++
++      for (guint i = 0; i < G_N_ELEMENTS (details); i++) {
++        if (!details[i] || !*details[i])
++          continue;
++        g_string_append (text, separator);
++        g_string_append (text, details[i]);
++        separator = " · ";
++      }
++    }
++  } else if (changing) {
++    hint = "…";
++    /* Translators: A modem is powering up or shutting down. */
++    g_string_append (text, _("Cellular radio changing state…"));
++  } else if (data == PHOSH_WWAN_DATA_IDLE) {
++    icon = "mobile-data-disabled-symbolic";
++    /* Translators: No active connection. The cellular radio may still be on. */
++    g_string_append (text, _("No mobile data connection"));
++  } else {
++    hint = "?";
++    /* Translators: The data service is unavailable or its reports disagree. */
++    g_string_append (text, _("Mobile data status unknown"));
++  }
++
++  if (g_set_str (&self->data_status, text->str))
++    g_object_notify_by_pspec (G_OBJECT (self), props[PROP_DATA_STATUS]);
++
++  if (!self->data_icon && icon) {
++    self->data_icon = gtk_image_new ();
++    gtk_widget_set_margin_start (self->data_icon, 4);
++    gtk_box_pack_start (GTK_BOX (self->details), self->data_icon, FALSE, FALSE, 0);
++  }
++  if (self->data_icon) {
++    if (icon)
++      gtk_image_set_from_icon_name (GTK_IMAGE (self->data_icon), icon, GTK_ICON_SIZE_MENU);
++    else
++      gtk_image_clear (GTK_IMAGE (self->data_icon));
++    gtk_widget_set_visible (self->data_icon, icon != NULL);
++  }
++
++  return hint;
++}
++
++
+ static void
+ update_icon_data (PhoshWWanInfo *self, GParamSpec *pspec, PhoshWWan *wwan)
+ {
+@@ -337,15 +453,31 @@ update_icon_data (PhoshWWanInfo *self, GParamSpec *pspec, PhoshWWan *wwan)
+   const char *access_tec = NULL;
+   const char *info;
+   gboolean present, enabled, data_enabled, promote_extra;
+-  gboolean pending, can_toggle;
++  gboolean pending, can_toggle, ready = FALSE;
+   g_autoptr (GArray) extras = NULL;
+   PhoshWWanInfoExtra primary = { 0 };
+   PhoshWWanDataState data = PHOSH_WWAN_DATA_DEFAULT;
+   guint active = G_MAXUINT;
+
+   g_return_if_fail (PHOSH_IS_WWAN_INFO (self));
+-  if (self->show_detail && PHOSH_IS_WWAN_LINES (self->wwan))
++  g_object_freeze_notify (G_OBJECT (self));
++  if (PHOSH_IS_WWAN_LINES (self->wwan))
+     data = phosh_wwan_lines_get_data_line (PHOSH_WWAN_LINES (self->wwan), &active);
++
++  /* With a single modem or no line extension NM can confirm the connection
++   * but not its display position. Never attach a cached operator to it. */
++  if (!self->show_detail) {
++    const char *udi, *port;
++
++    g_object_get (self->wwan, "nm-ready", &ready, NULL);
++    if (!ready ||
++        !phosh_wwan_manager_get_active_device (PHOSH_WWAN_MANAGER (self->wwan), &udi, &port) ||
++        (data == PHOSH_WWAN_DATA_ACTIVE && !udi) ||
++        (data == PHOSH_WWAN_DATA_IDLE && udi))
++      data = PHOSH_WWAN_DATA_UNKNOWN;
++    else if (data == PHOSH_WWAN_DATA_DEFAULT)
++      data = udi ? PHOSH_WWAN_DATA_ACTIVE : PHOSH_WWAN_DATA_IDLE;
++  }
+   extras = get_extra_modems (self, data, active, &pending);
+   present = phosh_wwan_is_present (self->wwan);
+   /* When the tracked modem has no usable SIM show the first extra one instead */
+@@ -364,7 +496,15 @@ update_icon_data (PhoshWWanInfo *self, GParamSpec *pspec, PhoshWWan *wwan)
+
+     icon_name = extra->icon_name;
+     info = extra->operator_name;
+-    access_tec = extra->label;
++    if (self->show_detail) {
++      access_tec = extra->label;
++    } else {
++      enabled = extra->state == PHOSH_WWAN_LINE_STATE_DISABLING ||
++                extra->state == PHOSH_WWAN_LINE_STATE_REGISTERED ||
++                extra->state == PHOSH_WWAN_LINE_STATE_MEASURED ||
++                extra->state == PHOSH_WWAN_LINE_STATE_OFFLINE ||
++                extra->state == PHOSH_WWAN_LINE_STATE_UNKNOWN;
++    }
+   } else if (!present) {
+     icon_name = "network-cellular-disabled-symbolic";
+   } else if (!phosh_wwan_has_sim (self->wwan)) {
+@@ -376,6 +516,8 @@ update_icon_data (PhoshWWanInfo *self, GParamSpec *pspec, PhoshWWan *wwan)
+     else
+       data_enabled = data == PHOSH_WWAN_DATA_UNKNOWN ||
+                      (data == PHOSH_WWAN_DATA_ACTIVE && active == 0);
++    if (!self->show_detail)
++      data_enabled = TRUE; /* The tile has a separate data indicator. */
+     if (PHOSH_IS_WWAN_LINES (self->wwan) &&
+         line_status (PHOSH_WWAN_LINES (self->wwan), 0, data_enabled, &primary)) {
+       icon_name = primary.icon_name;
+@@ -403,6 +545,17 @@ update_icon_data (PhoshWWanInfo *self, GParamSpec *pspec, PhoshWWan *wwan)
+            primary.state == PHOSH_WWAN_LINE_STATE_DISABLED)
+     enabled = FALSE;
+
++  if (!self->show_detail) {
++    can_toggle &= ready && (phosh_wwan_has_sim (self->wwan) || extras->len);
++    access_tec = update_data_status (self, data, active, &primary, extras);
++    /* The main action controls every radio. Keep a second line's data
++     * indicator separate from the primary operator and signal level. */
++    info = NULL;
++    g_array_set_size (extras, 0);
++  } else if (self->data_icon) {
++    gtk_widget_hide (self->data_icon);
++  }
++
+   if (self->can_toggle != can_toggle) {
+     self->can_toggle = can_toggle;
+     g_object_notify_by_pspec (G_OBJECT (self), props[PROP_CAN_TOGGLE]);
+@@ -446,7 +599,9 @@ update_icon_data (PhoshWWanInfo *self, GParamSpec *pspec, PhoshWWan *wwan)
+     if (g_strcmp0 (atk_object_get_description (accessible), text->str))
+       atk_object_set_description (accessible, text->str);
+   }
+-  gtk_widget_set_visible (self->details, access_tec || extras->len > (promote_extra ? 1 : 0));
++  gtk_widget_set_visible (self->details, access_tec || extras->len > (promote_extra ? 1 : 0) ||
++                          (self->data_icon && gtk_widget_get_visible (self->data_icon)));
++  g_object_thaw_notify (G_OBJECT (self));
+ }
+
+
+@@ -490,6 +645,14 @@ on_extra_modems_changed (PhoshWWanInfo *self)
+   update_icon_data (self, NULL, NULL);
+ }
+
++static void
++on_active_device_changed (PhoshWWanManager *manager, gboolean replaced, PhoshWWanInfo *self)
++{
++  if (!self->show_detail)
++    update_icon_data (self, NULL, NULL);
++}
++
++
+ static void
+ phosh_wwan_info_idle_init (PhoshStatusIcon *icon)
+ {
+@@ -512,6 +675,7 @@ phosh_wwan_info_constructed (GObject *object)
+     "notify::present",
+     "notify::enabled",
+     "notify::data-enabled",
++    "notify::nm-ready",
+   };
+
+   G_OBJECT_CLASS (phosh_wwan_info_parent_class)->constructed (object);
+@@ -523,6 +687,9 @@ phosh_wwan_info_constructed (GObject *object)
+                               G_CALLBACK (on_extra_modems_changed), self);
+   }
+
++  g_signal_connect (self->wwan, "active-device-changed",
++                    G_CALLBACK (on_active_device_changed), self);
++
+   for (guint i = 0; i < G_N_ELEMENTS (signals); i++) {
+     g_signal_connect_swapped (self->wwan, signals[i],
+                               G_CALLBACK (update_icon_data),
+@@ -534,12 +701,13 @@ phosh_wwan_info_constructed (GObject *object)
+ static void
+ phosh_wwan_info_dispose (GObject *object)
+ {
+-  PhoshWWanInfo *self = PHOSH_WWAN_INFO(object);
++  PhoshWWanInfo *self = PHOSH_WWAN_INFO (object);
+
+   if (self->wwan) {
+     g_signal_handlers_disconnect_by_data (self->wwan, self);
+     g_clear_object (&self->wwan);
+   }
++  g_clear_pointer (&self->data_status, g_free);
+   /* The widgets are owned by the details box */
+   g_clear_pointer (&self->extra_boxes, g_ptr_array_unref);
+
+@@ -596,13 +764,22 @@ phosh_wwan_info_class_init (PhoshWWanInfoClass *klass)
+   /**
+    * PhoshWWanInfo:can-toggle:
+    *
+-   * Whether every displayed cellular radio has a stable power state.
++   * Whether the radio state is stable. The quick setting also requires
++   * an available network service and a SIM.
+    */
+   props[PROP_CAN_TOGGLE] =
+     g_param_spec_boolean ("can-toggle", "", "",
+                           FALSE,
+                           G_PARAM_READABLE | G_PARAM_STATIC_STRINGS);
+
++  /**
++   * PhoshWWanInfo:data-status:
++   *
++   * Localized data status for the cellular quick setting.
++   */
++  props[PROP_DATA_STATUS] =
++    g_param_spec_string ("data-status", "", "", NULL, G_PARAM_READABLE | G_PARAM_STATIC_STRINGS);
++
+   g_object_class_install_properties (object_class, PROP_LAST_PROP, props);
+ }
+
+@@ -650,3 +827,22 @@ phosh_wwan_info_get_show_detail (PhoshWWanInfo *self)
+
+   return self->show_detail;
+ }
++
++
++/* Recheck the cached services at activation, including programmatic clicks.
++ * Never turn a gesture into a profile activation or a SIM preference. */
++void
++phosh_wwan_info_toggle_radio (PhoshWWanInfo *self)
++{
++  gboolean enabled;
++
++  g_return_if_fail (PHOSH_IS_WWAN_INFO (self));
++
++  if (!self->wwan || !self->can_toggle || self->show_detail)
++    return;
++
++  enabled = self->enabled;
++  update_icon_data (self, NULL, NULL);
++  if (self->wwan && self->can_toggle && self->enabled == enabled)
++    phosh_wwan_set_enabled (self->wwan, !enabled);
++}
+diff --git a/src/wwan-info.h b/src/wwan-info.h
+index e1248188c07012b9a1a259720876a115f72bdff4..5aed7f2ad81bdf63b62aac7fcc21033b0c0d0240 100644
+--- a/src/wwan-info.h
++++ b/src/wwan-info.h
+@@ -19,6 +19,7 @@ GtkWidget * phosh_wwan_info_new (void);
+ void        phosh_wwan_info_set_show_detail (PhoshWWanInfo *self, gboolean show);
+ gboolean    phosh_wwan_info_get_show_detail (PhoshWWanInfo *self);
+
++void phosh_wwan_info_toggle_radio (PhoshWWanInfo *self);
+ void phosh_wwan_info_set_available_width (PhoshWWanInfo *self, int width);
+
+ G_END_DECLS
+diff --git a/src/wwan/wwan-manager.c b/src/wwan/wwan-manager.c
+index 758a0a3a6ebf53087cbf979575dfaab814a6e693..a9e9d030442f653351cd82df2033b7d513f4a21a 100644
+--- a/src/wwan/wwan-manager.c
++++ b/src/wwan/wwan-manager.c
+@@ -33,6 +33,7 @@ enum {
+   PROP_DATA_ENABLED,
+   PROP_HAS_DATA,
+   PROP_LAST_CONNECTION,
++  PROP_NM_READY,
+   PROP_LAST_PROP
+ };
+ static GParamSpec *props[PROP_LAST_PROP];
+@@ -50,11 +51,12 @@ typedef struct _PhoshWWanManagerPrivate {
+   NMActiveConnection *active;
+   GCancellable       *cancel;
+
+-  gboolean            has_data;
+-  char               *last_uuid;
++  gboolean   has_data;
++  char      *last_uuid;
+
+   GPtrArray *watched;
+   NMActiveConnection *data_connection;
++  gboolean   nm_ready;
+   gboolean   device_known;
+   char      *active_udi;
+   char      *active_port;
+@@ -212,6 +214,9 @@ phosh_wwan_manager_get_property (GObject    *object,
+   case PROP_LAST_CONNECTION:
+     g_value_set_string (value, priv->last_uuid);
+     break;
++  case PROP_NM_READY:
++    g_value_set_boolean (value, priv->nm_ready);
++    break;
+   default:
+     G_OBJECT_WARN_INVALID_PROPERTY_ID (object, property_id, pspec);
+     break;
+@@ -587,6 +592,7 @@ static void
+ watch_devices (PhoshWWanManager *self, GParamSpec *pspec, NMClient *client)
+ {
+   PhoshWWanManagerPrivate *priv = phosh_wwan_manager_get_instance_private (self);
++  gboolean was_ready = priv->nm_ready;
+   const GPtrArray *members[] = { nm_client_get_devices (client),
+                                  nm_client_get_active_connections (client) };
+
+@@ -599,9 +605,12 @@ watch_devices (PhoshWWanManager *self, GParamSpec *pspec, NMClient *client)
+       g_signal_connect_object (obj, "notify", G_CALLBACK (on_device_changed), self, 0);
+     }
+   }
+-  if (!nm_client_get_nm_running (client))
++  priv->nm_ready = nm_client_get_nm_running (client);
++  if (!priv->nm_ready)
+     g_object_set_data (G_OBJECT (client), WITHDRAWN_DATA_FIELDS, NULL);
+   update_active_device (self);
++  if (was_ready != priv->nm_ready)
++    g_object_notify_by_pspec (G_OBJECT (self), props[PROP_NM_READY]);
+ }
+
+
+@@ -701,6 +710,7 @@ phosh_wwan_manager_dispose (GObject *object)
+   g_clear_pointer (&priv->active_udi, g_free);
+   g_clear_pointer (&priv->active_port, g_free);
+   priv->device_known = FALSE;
++  priv->nm_ready = FALSE;
+
+   if (priv->nmclient) {
+     g_signal_handlers_disconnect_by_data (priv->nmclient, self);
+@@ -748,6 +758,16 @@ phosh_wwan_manager_class_init (PhoshWWanManagerClass *klass)
+                          NULL,
+                          G_PARAM_READABLE | G_PARAM_STATIC_STRINGS | G_PARAM_EXPLICIT_NOTIFY);
+
++  /**
++   * PhoshWWanManager:nm-ready:
++   *
++   * Whether the NetworkManager client has a running service. This remains
++   * true while a data connection is being established or reassigned.
++   */
++  props[PROP_NM_READY] =
++    g_param_spec_boolean ("nm-ready", "", "", FALSE,
++                          G_PARAM_READABLE | G_PARAM_STATIC_STRINGS | G_PARAM_EXPLICIT_NOTIFY);
++
+   g_object_class_install_properties (object_class, PROP_LAST_PROP, props);
+
+   /**
+diff --git a/tests/meson.build b/tests/meson.build
+index dea27d7f97ea41c2908ce83076989971ba29dcbc..33c514d43ac63cbfa05834685830499c7e44563b 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -239,7 +239,12 @@ t = executable(
+   'test-wwan-lines.c',
+   c_args: test_cflags,
+   pie: true,
+-  link_args: test_link_args,
++  link_args: test_link_args + [
++    '-Wl,--wrap=phosh_shell_get_default',
++    '-Wl,--wrap=phosh_shell_get_wwan',
++    '-Wl,--wrap=phosh_wwan_manager_get_active_device',
++    '-Wl,--wrap=phosh_wwan_set_enabled',
++  ],
+   dependencies: [phosh_static_lib_dep, testlib_dep],
+ )
+ test(
+diff --git a/tests/test-wwan-lines.c b/tests/test-wwan-lines.c
+index e545f66f9b38039980c31afa0bba74478ac298be..be4ecd8dd54517535eb171670b0c1f4e8cb8195d 100644
+--- a/tests/test-wwan-lines.c
++++ b/tests/test-wwan-lines.c
+@@ -5,6 +5,10 @@
+  * No MM types. Test the mandatory provider and its optional extension.
+  */
+
++#include "quick-setting-priv.h"
++#include "quick-settings-box.h"
++#include "shell.h"
++#include "wwan-info.h"
+ #include "wwan/phosh-wwan-iface.h"
+ #include "wwan/phosh-wwan-lines.h"
+ #include "wwan/wwan-manager.h"
+@@ -14,6 +18,8 @@ typedef struct {
+   guint count;
+   PhoshWWanLineState states[2];
+   guint visiting;
++  gboolean nm_ready;
++  gboolean unnamed;
+ } TestRadio;
+ typedef PhoshWWanManagerClass TestRadioClass;
+ typedef struct { TestRadio parent; } TestRich;
+@@ -88,7 +94,7 @@ basic_iface (PhoshWWanInterface *iface)
+
+
+ static const char *names[] = { NULL, "signal-quality", "access-tec", "unlocked",
+-                               "sim", "present", "enabled", "operator" };
++                               "sim", "present", "enabled", "operator", "nm-ready" };
+
+ static void
+ read_value (GObject *object, guint prop, GValue *value, GParamSpec *spec)
+@@ -115,6 +121,9 @@ read_value (GObject *object, guint prop, GValue *value, GParamSpec *spec)
+   case 7:
+     g_value_set_string (value, test_operator (radio));
+     break;
++  case 8:
++    g_value_set_boolean (value, ((TestRadio *) radio)->nm_ready);
++    break;
+   default:
+     G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop, spec);
+   }
+@@ -174,8 +183,10 @@ test_line (PhoshWWanLines *provider,
+   state = radio->states[index];
+   if (state == PHOSH_WWAN_LINE_STATE_MEASURED ||
+       state == PHOSH_WWAN_LINE_STATE_REGISTERED) {
+-    *access = index ? "5G" : "4G";
+-    *operator_name = index ? "Green" : "Blue";
++    if (!radio->unnamed) {
++      *access = index ? "5G" : "4G";
++      *operator_name = index ? "Green" : "Blue";
++    }
+     *roaming = !!(radio->visiting & (1u << index));
+     if (state == PHOSH_WWAN_LINE_STATE_MEASURED)
+       *quality = index ? 49 : 62;
+@@ -437,6 +448,285 @@ test_stale_index (void)
+ }
+
+
++/* Replace only the shell entry points and the NM cache and setter boundaries.
++ * No daemon is started. Distinguish an unavailable NM from an idle connection. */
++static TestData *provider;
++static gboolean device_known, device_active, radio_requested;
++static guint radio_requests, settings_requests;
++
++PhoshShell *__wrap_phosh_shell_get_default (void);
++PhoshWWan * __wrap_phosh_shell_get_wwan (PhoshShell *shell);
++gboolean    __wrap_phosh_wwan_manager_get_active_device (PhoshWWanManager *manager,
++                                                         const char      **udi,
++                                                         const char      **port);
++void        __wrap_phosh_wwan_set_enabled (PhoshWWan *wwan, gboolean enabled);
++
++
++PhoshShell *
++__wrap_phosh_shell_get_default (void)
++{
++  return NULL;
++}
++
++
++PhoshWWan *
++__wrap_phosh_shell_get_wwan (PhoshShell *shell)
++{
++  return PHOSH_WWAN (provider);
++}
++
++
++gboolean
++__wrap_phosh_wwan_manager_get_active_device (PhoshWWanManager *manager,
++                                             const char      **udi,
++                                             const char      **port)
++{
++  g_assert_true (manager == PHOSH_WWAN_MANAGER (provider));
++
++  *udi = device_known && device_active ? "/modem" : NULL;
++  *port = *udi ? "radio" : NULL;
++  return device_known;
++}
++
++
++void
++__wrap_phosh_wwan_set_enabled (PhoshWWan *wwan, gboolean enabled)
++{
++  g_assert_true (wwan == PHOSH_WWAN (provider));
++  radio_requested = enabled;
++  radio_requests++;
++}
++
++
++static void
++test_no_data_service (void)
++{
++  g_autoptr (PhoshWWan) radio = g_object_new (test_data_get_type (), NULL);
++  g_autoptr (GtkWidget) info = NULL;
++  gboolean can_toggle;
++
++  gtk_init (NULL, NULL);
++  provider = (TestData *) radio;
++  provider->parent.parent.count = 1;
++  provider->parent.parent.states[0] = PHOSH_WWAN_LINE_STATE_MEASURED;
++  device_known = FALSE;
++  info = g_object_ref_sink (phosh_wwan_info_new ());
++  g_signal_emit_by_name (radio, "lines-changed");
++  g_object_get (info, "can-toggle", &can_toggle, NULL);
++  g_assert_false (can_toggle);
++  gtk_widget_destroy (info);
++  provider = NULL;
++}
++
++
++static void
++on_launch_settings (GSimpleAction *action, GVariant *parameter, gpointer user_data)
++{
++  g_autoptr (GVariant) target = g_variant_ref_sink (g_variant_new_parsed ("('wwan', [<''>])"));
++
++  g_assert_true (g_variant_equal (parameter, target));
++  settings_requests++;
++}
++
++
++static void
++assert_status (PhoshQuickSetting *tile, const char *expected, const char *icon)
++{
++  PhoshStatusPage *page = phosh_quick_setting_get_status_page (tile);
++  GtkLabel *status = GTK_LABEL (phosh_status_page_get_content (page));
++  GtkWidget *primary = phosh_quick_setting_get_primary_button (tile);
++  GtkWidget *arrow = phosh_quick_setting_get_arrow_button (tile);
++  PhoshStatusIcon *info = phosh_quick_setting_get_status_icon (tile);
++  GtkWidget *details = phosh_status_icon_get_extra_widget (info);
++  AtkObject *accessible = gtk_widget_get_accessible (primary);
++  g_autoptr (GList) children = NULL;
++  const char *name = NULL;
++
++  g_signal_emit_by_name (provider, "lines-changed");
++  children = gtk_container_get_children (GTK_CONTAINER (details));
++  g_assert_cmpstr (gtk_label_get_text (status), ==, expected);
++  g_assert_cmpstr (atk_object_get_description (accessible), ==, expected);
++  g_assert_true (gtk_widget_is_sensitive (arrow));
++  if (icon) {
++    GtkWidget *image = g_list_last (children)->data;
++
++    g_assert_true (GTK_IS_IMAGE (image));
++    g_assert_true (gtk_widget_get_visible (image));
++    gtk_image_get_icon_name (GTK_IMAGE (image), &name, NULL);
++    g_assert_cmpstr (name, ==, icon);
++  } else {
++    for (GList *l = children; l; l = l->next) {
++      if (GTK_IS_IMAGE (l->data))
++        g_assert_false (gtk_widget_get_visible (l->data));
++    }
++  }
++}
++
++
++static void
++count_notify (GObject *object, GParamSpec *pspec, guint *counter)
++{
++  (*counter)++;
++}
++
++
++static void
++test_data_tile (void)
++{
++  g_autoptr (PhoshWWan) radio = g_object_new (test_data_get_type (), NULL);
++  TestRadio *fixture = (TestRadio *) radio;
++  g_autoptr (GSimpleActionGroup) actions = g_simple_action_group_new ();
++  g_autoptr (GSimpleAction) launch = g_simple_action_new ("launch-panel", G_VARIANT_TYPE ("(sav)"));
++  GtkWidget *window, *primary, *arrow, *box, *info, *footer;
++  PhoshQuickSetting *tile;
++  PhoshStatusPage *page;
++  const char *connected = "mobile-data-symbolic";
++  const char *idle = "mobile-data-disabled-symbolic";
++  guint notifications = 0;
++
++  gtk_init (NULL, NULL);
++  g_object_set (gtk_settings_get_default (), "gtk-enable-animations", FALSE, NULL);
++  provider = (TestData *) radio;
++  device_known = device_active = FALSE;
++  radio_requests = settings_requests = 0;
++  window = gtk_window_new (GTK_WINDOW_TOPLEVEL);
++  gtk_window_set_default_size (GTK_WINDOW (window), 280, 360);
++  box = phosh_quick_settings_box_new (2, 6);
++  gtk_container_add (GTK_CONTAINER (window), box);
++  g_signal_connect (launch, "activate", G_CALLBACK (on_launch_settings), NULL);
++  g_action_map_add_action (G_ACTION_MAP (actions), G_ACTION (launch));
++  gtk_widget_insert_action_group (window, "panel", G_ACTION_GROUP (actions));
++
++  info = phosh_wwan_info_new ();
++  tile = g_object_new (PHOSH_TYPE_QUICK_SETTING, "status-icon", info,
++                       "long-press-action-name", "panel.launch-panel",
++                       "long-press-action-target", "('wwan', [<''>])", NULL);
++  phosh_quick_settings_setup_wwan (tile);
++  phosh_quick_settings_box_add (PHOSH_QUICK_SETTINGS_BOX (box), tile);
++  primary = phosh_quick_setting_get_primary_button (tile);
++  arrow = phosh_quick_setting_get_arrow_button (tile);
++  page = phosh_quick_setting_get_status_page (tile);
++  footer = phosh_status_page_get_footer (page);
++  gtk_widget_show (info);
++  gtk_widget_show (box);
++  gtk_widget_show (window);
++  while (g_main_context_iteration (NULL, FALSE))
++    ;
++  g_assert_true (gtk_widget_get_mapped (arrow));
++  gtk_button_clicked (GTK_BUTTON (arrow));
++  g_assert_true (phosh_quick_setting_get_showing_status (tile));
++  g_assert_true (gtk_widget_get_mapped (GTK_WIDGET (page)));
++  g_assert_cmpstr (atk_object_get_name (gtk_widget_get_accessible (arrow)), ==,
++                   "Mobile Data Details");
++  assert_status (tile, "No cellular modem", NULL);
++  g_assert_false (gtk_widget_is_sensitive (primary));
++
++  fixture->count = 1;
++  assert_status (tile, "No SIM card", NULL);
++  fixture->states[0] = PHOSH_WWAN_LINE_STATE_MEASURED;
++  assert_status (tile, "Mobile data status unknown", NULL);
++  g_assert_false (gtk_widget_is_sensitive (primary));
++  gtk_button_clicked (GTK_BUTTON (primary));
++  g_assert_cmpuint (radio_requests, ==, 0);
++
++  /* NM can switch on a single radio even before a data device is known. */
++  fixture->states[0] = PHOSH_WWAN_LINE_STATE_DISABLED;
++  fixture->nm_ready = TRUE;
++  g_object_notify (G_OBJECT (radio), "nm-ready");
++  g_assert_true (gtk_widget_is_sensitive (primary));
++  g_assert_false (phosh_quick_setting_get_active (tile));
++  gtk_button_clicked (GTK_BUTTON (primary));
++  g_assert_cmpuint (radio_requests, ==, 1);
++  g_assert_true (radio_requested);
++  radio_requests = 0;
++  fixture->states[0] = PHOSH_WWAN_LINE_STATE_REGISTERED;
++  assert_status (tile, "Mobile data status unknown", NULL);
++  g_assert_true (gtk_widget_is_sensitive (primary));
++
++  /* The single-line provider reports DEFAULT. No operator can be inferred. */
++  device_known = TRUE;
++  g_signal_emit_by_name (radio, "active-device-changed", FALSE);
++  g_assert_true (gtk_widget_is_sensitive (primary));
++  assert_status (tile, "No mobile data connection", idle);
++  g_assert_true (phosh_quick_setting_get_active (tile));
++  gtk_button_clicked (GTK_BUTTON (primary));
++  g_assert_cmpuint (radio_requests, ==, 1);
++  g_assert_false (radio_requested);
++  device_active = TRUE;
++  g_signal_emit_by_name (radio, "active-device-changed", TRUE);
++  assert_status (tile, "Mobile data connected", connected);
++  fixture->states[0] = PHOSH_WWAN_LINE_STATE_OFFLINE;
++  assert_status (tile, "Mobile data status unknown", NULL);
++
++  /* Only the second SIM, then both with data on the roaming line. */
++  fixture->count = 2;
++  fixture->states[0] = PHOSH_WWAN_LINE_STATE_ABSENT;
++  fixture->states[1] = PHOSH_WWAN_LINE_STATE_REGISTERED;
++  fixture->visiting = 2;
++  provider->data = PHOSH_WWAN_DATA_ACTIVE;
++  provider->index = 1;
++  assert_status (tile, "Mobile data connected\nGreen · 5G · Roaming", connected);
++  fixture->states[0] = PHOSH_WWAN_LINE_STATE_MEASURED;
++  assert_status (tile, "Mobile data connected on line 2\nGreen · 5G · Roaming", connected);
++  g_signal_connect (info, "notify::data-status", G_CALLBACK (count_notify), &notifications);
++  provider->index = 0;
++  assert_status (tile, "Mobile data connected on line 1\nBlue · 4G", connected);
++  g_signal_emit_by_name (provider, "lines-changed");
++  g_assert_cmpuint (notifications, ==, 1);
++  fixture->unnamed = TRUE;
++  assert_status (tile, "Mobile data connected on line 1", connected);
++  fixture->unnamed = FALSE;
++
++  provider->index = 1;
++  fixture->states[1] = PHOSH_WWAN_LINE_STATE_OFFLINE;
++  assert_status (tile, "Mobile data status unknown", NULL);
++  fixture->count = 1;
++  assert_status (tile, "Mobile data status unknown", NULL);
++  provider->data = PHOSH_WWAN_DATA_UNKNOWN;
++  fixture->count = 2;
++  fixture->states[1] = PHOSH_WWAN_LINE_STATE_DISABLING;
++  assert_status (tile, "Cellular radio changing state…", NULL);
++  g_assert_false (gtk_widget_is_sensitive (primary));
++  g_assert_true (phosh_quick_setting_get_active (tile));
++  device_active = FALSE;
++  provider->data = PHOSH_WWAN_DATA_IDLE;
++  fixture->states[0] = fixture->states[1] = PHOSH_WWAN_LINE_STATE_DISABLED;
++  assert_status (tile, "Cellular radio off", NULL);
++  g_assert_false (phosh_quick_setting_get_active (tile));
++  gtk_button_clicked (GTK_BUTTON (primary));
++  g_assert_cmpuint (radio_requests, ==, 2);
++  g_assert_true (radio_requested);
++  fixture->states[0] = fixture->states[1] = PHOSH_WWAN_LINE_STATE_LOCKED;
++  assert_status (tile, "SIM locked", NULL);
++
++  /* A stale activation is ignored. The footer opens only general settings. */
++  fixture->states[0] = PHOSH_WWAN_LINE_STATE_REGISTERED;
++  assert_status (tile, "No mobile data connection", idle);
++  fixture->nm_ready = FALSE;
++  gtk_button_clicked (GTK_BUTTON (primary));
++  g_assert_cmpuint (radio_requests, ==, 2);
++  assert_status (tile, "Mobile data status unknown", NULL);
++  g_assert_true (phosh_quick_setting_get_showing_status (tile));
++  gtk_button_clicked (GTK_BUTTON (footer));
++  g_assert_cmpuint (settings_requests, ==, 1);
++  g_assert_cmpuint (radio_requests, ==, 2);
++  phosh_quick_settings_box_set_can_show_status (PHOSH_QUICK_SETTINGS_BOX (box), FALSE);
++  g_assert_false (gtk_widget_get_visible (arrow));
++  g_assert_cmpstr (atk_object_get_description (gtk_widget_get_accessible (primary)), ==, "");
++  g_assert_false (gtk_widget_get_visible (phosh_status_page_get_content (page)));
++  g_assert_false (phosh_quick_setting_get_showing_status (tile));
++  phosh_quick_settings_box_set_can_show_status (PHOSH_QUICK_SETTINGS_BOX (box), TRUE);
++  fixture->nm_ready = TRUE;
++  g_object_notify (G_OBJECT (radio), "nm-ready");
++  g_assert_true (gtk_widget_is_sensitive (primary));
++  g_assert_true (gtk_widget_get_visible (arrow));
++  gtk_widget_destroy (window);
++  g_signal_emit_by_name (radio, "lines-changed");
++  g_signal_emit_by_name (radio, "active-device-changed", FALSE);
++  provider = NULL;
++}
++
++
+ int
+ main (int argc, char **argv)
+ {
+@@ -451,5 +741,8 @@ main (int argc, char **argv)
+   g_test_add_func ("/phosh/wwan-lines/data/state", test_data_state);
+   g_test_add_func ("/phosh/wwan-lines/data/stale-index", test_stale_index);
+
++  g_test_add_func ("/phosh/wwan-lines/tile/service", test_no_data_service);
++  g_test_add_func ("/phosh/wwan-lines/tile/status", test_data_tile);
++
+   return g_test_run ();
+ }

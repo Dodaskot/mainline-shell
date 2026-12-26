@@ -1,0 +1,689 @@
+From 7b71f1c9e49033644c6a8aee862e0eb01c833dad Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Tue, 22 Dec 2026 11:19:35 +0100
+Subject: [PATCH] a22x: ring: Play a sound and vibration chosen per SIM card
+
+The ring sound can be set for each SIM card (salted voice line key, as the
+voice default). A silence rule or a silenced call plays nothing.
+---
+ data/org.gnome.Calls.gschema.xml |   6 +
+ src/calls-line-ring.c            |  86 +++++++++++++
+ src/calls-line-ring.h            |  37 ++++++
+ src/calls-ringer.c               |  86 +++++++++++++
+ src/calls-ringer.h               |   7 +
+ src/meson.build                  |   1 +
+ tests/meson.build                |   2 +-
+ tests/mock/lfb/lfb-event.c       |  27 ++++
+ tests/mock/lfb/lfb-event.h       |   6 +
+ tests/test-ringer.c              | 213 +++++++++++++++++++++++++++++++
+ 10 files changed, 470 insertions(+), 1 deletion(-)
+ create mode 100644 src/calls-line-ring.c
+ create mode 100644 src/calls-line-ring.h
+
+diff --git a/data/org.gnome.Calls.gschema.xml b/data/org.gnome.Calls.gschema.xml
+index be17e05..61f9e37 100644
+--- a/data/org.gnome.Calls.gschema.xml
++++ b/data/org.gnome.Calls.gschema.xml
+@@ -79,6 +79,12 @@
+       <default>0</default>
+       <summary>Colour of the first SIM slot</summary>
+     </key>
++    <key name="line-rings" type="a{s(sb)}">
++      <default>{}</default>
++      <summary>Incoming call sound and vibration per SIM card</summary>
++      <description>Maps the salted voice line key of a SIM card (the one used for the voice default) to a sound and a vibration flag. The sound is empty for the ordinary sound, "none" for no sound, or an absolute path to a sound file. The vibration flag applies when the sound is "none". A card without an entry, a missing file or an unusable key uses the ordinary sound.</description>
++    </key>
++
+     <key name="sim2-color" type="u">
+       <range min="0" max="6"/>
+       <default>0</default>
+diff --git a/src/calls-line-ring.c b/src/calls-line-ring.c
+new file mode 100644
+index 0000000..5dede6b
+--- /dev/null
++++ b/src/calls-line-ring.c
+@@ -0,0 +1,86 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#include "calls-line-ring.h"
++
++#include <glib/gstdio.h>
++#include <string.h>
++
++/* The sound is kept per SIM card, under the same salted line key that the
++ * voice default uses (calls_origin_dup_voice_key), in the shared
++ * org.gnome.Calls.MobileLines settings. A card without an entry, an unusable
++ * key, a missing file or a missing schema gives the ordinary incoming call
++ * sound, never silence by accident. */
++
++#define MAX_PATH_LEN 4096
++
++GSettings *
++calls_line_ring_settings (void)
++{
++  GSettingsSchemaSource *source = g_settings_schema_source_get_default ();
++  g_autoptr (GSettingsSchema) schema = NULL;
++
++  if (!source)
++    return NULL;
++  schema = g_settings_schema_source_lookup (source, "org.gnome.Calls.MobileLines", TRUE);
++  if (!schema || !g_settings_schema_has_key (schema, CALLS_LINE_RING_KEY))
++    return NULL;
++  return g_settings_new_full (schema, NULL, NULL);
++}
++
++void
++calls_line_ring_clear (CallsLineRing *ring)
++{
++  g_clear_pointer (&ring->file, g_free);
++  ring->kind = CALLS_LINE_RING_DEFAULT;
++  ring->vibrate = TRUE;
++}
++
++static gboolean
++usable_file (const char *path)
++{
++  if (!path || !*path || strlen (path) > MAX_PATH_LEN || !g_path_is_absolute (path) ||
++      !g_utf8_validate (path, -1, NULL))
++    return FALSE;
++  return g_file_test (path, G_FILE_TEST_IS_REGULAR) && g_access (path, R_OK) == 0;
++}
++
++void
++calls_line_ring_resolve (GSettings *settings, const char *line_key, CallsLineRing *out)
++{
++  g_autoptr (GVariant) all = NULL;
++  g_autofree char *sound = NULL;
++  const char *text = NULL;
++  gboolean vibrate = TRUE;
++
++  out->kind = CALLS_LINE_RING_DEFAULT;
++  out->file = NULL;
++  out->vibrate = TRUE;
++  if (!settings || !line_key || !*line_key)
++    return;
++
++  all = g_settings_get_value (settings, CALLS_LINE_RING_KEY);
++  if (!g_variant_is_of_type (all, G_VARIANT_TYPE ("a{s(sb)}")) ||
++      !g_variant_lookup (all, line_key, "(&sb)", &text, &vibrate))
++    return;
++
++  sound = g_strdup (text);
++  out->vibrate = vibrate;
++  if (!sound || !*sound)
++    return;
++  if (g_str_equal (sound, CALLS_LINE_RING_NO_SOUND)) {
++    out->kind = CALLS_LINE_RING_NONE;
++    return;
++  }
++  if (usable_file (sound)) {
++    out->kind = CALLS_LINE_RING_FILE;
++    out->file = g_steal_pointer (&sound);
++  }
++}
++
++/* NULL: keep the event's own profile (full). */
++const char *
++calls_line_ring_profile (const CallsLineRing *ring)
++{
++  if (ring->kind != CALLS_LINE_RING_NONE)
++    return NULL;
++  return ring->vibrate ? "quiet" : "silent";
++}
+diff --git a/src/calls-line-ring.h b/src/calls-line-ring.h
+new file mode 100644
+index 0000000..ac74870
+--- /dev/null
++++ b/src/calls-line-ring.h
+@@ -0,0 +1,37 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#pragma once
++
++#include <gio/gio.h>
++
++G_BEGIN_DECLS
++
++/**
++ * CallsLineRingKind:
++ * @CALLS_LINE_RING_DEFAULT: Use the ordinary incoming call sound.
++ * @CALLS_LINE_RING_FILE: Play the chosen sound file.
++ * @CALLS_LINE_RING_NONE: No sound; vibration and the visual alert stay.
++ */
++typedef enum {
++  CALLS_LINE_RING_DEFAULT,
++  CALLS_LINE_RING_FILE,
++  CALLS_LINE_RING_NONE
++} CallsLineRingKind;
++
++typedef struct {
++  CallsLineRingKind kind;
++  char             *file;     /* only for CALLS_LINE_RING_FILE */
++  gboolean          vibrate;  /* matters only with CALLS_LINE_RING_NONE */
++} CallsLineRing;
++
++#define CALLS_LINE_RING_NO_SOUND "none"
++#define CALLS_LINE_RING_KEY "line-rings"
++#define CALLS_LINE_RING_MAX 16
++
++GSettings * calls_line_ring_settings (void);
++void        calls_line_ring_resolve  (GSettings     *settings,
++                                      const char    *line_key,
++                                      CallsLineRing *out);
++const char *calls_line_ring_profile  (const CallsLineRing *ring);
++void        calls_line_ring_clear    (CallsLineRing *ring);
++
++G_END_DECLS
+diff --git a/src/calls-ringer.c b/src/calls-ringer.c
+index 12ba93e..ca7a9ae 100644
+--- a/src/calls-ringer.c
++++ b/src/calls-ringer.c
+@@ -25,6 +25,7 @@
+ 
+ #include "calls-config.h"
+ 
++#include "calls-line-ring.h"
+ #include "calls-manager.h"
+ #include "calls-ringer.h"
+ #include "calls-ui-call-data.h"
+@@ -52,6 +53,10 @@ struct _CallsRinger {
+   GList         *calls;
+   LfbEvent      *ringing_event;
+   LfbEvent      *ringing_soft_event;
++  GSettings     *line_ring;
++  GSettings     *preferences;
++  CallsRingerLineKeyFunc key_func;
++  gpointer       key_data;
+ 
+   GCancellable  *cancel;
+ 
+@@ -202,6 +207,80 @@ on_feedback_ended (LfbEvent    *event,
+ }
+ 
+ 
++static inline gboolean is_ring_state (CuiCallState state);
++
++/* The first incoming call that is allowed to ring decides the sound, once per
++ * ring: a call that arrives later never changes a ring that is playing. */
++static CallsUiCallData *
++ringing_call (CallsRinger *self)
++{
++  for (GList *node = self->calls; node != NULL; node = node->next) {
++    CallsUiCallData *call = node->data;
++
++    if (is_ring_state (cui_call_get_state (CUI_CALL (call))) &&
++        !calls_ui_call_data_get_silenced (call) &&
++        calls_ui_call_data_get_ui_active (call))
++      return call;
++  }
++  return NULL;
++}
++
++
++static char *
++default_line_key (CallsRinger *self, CallsUiCallData *call)
++{
++  CallsOrigin *origin = NULL;
++  const char *origin_id = call ? calls_ui_call_data_get_origin_id (call) : NULL;
++  g_autofree char *salt = NULL;
++
++  if (origin_id && g_uuid_string_is_valid (origin_id))
++    origin = calls_manager_get_origin_by_id (calls_manager_get_default (), origin_id);
++  /* Only a live origin with a persistent card identity has its own sound. */
++  if (!origin || !self->preferences || !calls_origin_is_available (origin))
++    return NULL;
++  salt = g_settings_get_string (self->preferences, "voice-line-salt");
++  return *salt ? calls_origin_dup_voice_key (origin, salt) : NULL;
++}
++
++
++static void
++apply_line_ring (CallsRinger *self)
++{
++  CallsLineRing ring;
++  CallsUiCallData *call = ringing_call (self);
++  g_autofree char *key = NULL;
++
++  if (call)
++    key = self->key_func ? self->key_func (call, self->key_data) : default_line_key (self, call);
++
++  calls_line_ring_resolve (self->line_ring, key, &ring);
++  lfb_event_set_sound_file (self->ringing_event, ring.file);
++  lfb_event_set_feedback_profile (self->ringing_event, calls_line_ring_profile (&ring));
++  calls_line_ring_clear (&ring);
++}
++
++
++/**
++ * calls_ringer_set_line_key_func:
++ * @self: the ringer
++ * @func: (nullable): returns the line key of the call that rings, or %NULL
++ * @data: user data for @func
++ *
++ * Replaces the lookup of the card key. Used by tests; the default asks the
++ * call's live origin.
++ */
++void
++calls_ringer_set_line_key_func (CallsRinger          *self,
++                                CallsRingerLineKeyFunc func,
++                                gpointer               data)
++{
++  g_return_if_fail (CALLS_IS_RINGER (self));
++
++  self->key_func = func;
++  self->key_data = data;
++}
++
++
+ static LfbEvent *
+ get_event_for_state (CallsRinger   *self,
+                      CallsRingState state)
+@@ -233,6 +312,8 @@ target_state_step (CallsRinger *self)
+ 
+   if (self->state == CALLS_RING_STATE_INACTIVE) {
+     event = get_event_for_state (self, self->target_state);
++    if (event == self->ringing_event)
++      apply_line_ring (self);
+ 
+     lfb_event_trigger_feedback_async (event,
+                                       self->cancel,
+@@ -384,6 +465,9 @@ calls_ringer_init (CallsRinger *self)
+ {
+   g_autoptr (GError) err = NULL;
+ 
++  self->line_ring = calls_line_ring_settings ();
++  if (self->line_ring)
++    self->preferences = g_settings_new ("org.gnome.Calls");
+   if (lfb_init (APP_ID, &err)) {
+     self->ringing_event = lfb_event_new ("phone-incoming-call");
+     /* Let feedbackd do the loop */
+@@ -478,6 +562,8 @@ finalize (GObject *object)
+ 
+   g_clear_object (&self->ringing_event);
+   g_clear_object (&self->ringing_soft_event);
++  g_clear_object (&self->line_ring);
++  g_clear_object (&self->preferences);
+ 
+   G_OBJECT_CLASS (calls_ringer_parent_class)->finalize (object);
+ }
+diff --git a/src/calls-ringer.h b/src/calls-ringer.h
+index 9f3b2f4..74d042c 100644
+--- a/src/calls-ringer.h
++++ b/src/calls-ringer.h
+@@ -24,6 +24,8 @@
+ 
+ #pragma once
+ 
++#include "calls-ui-call-data.h"
++
+ #include <glib-object.h>
+ 
+ G_BEGIN_DECLS
+@@ -45,4 +47,9 @@ G_DECLARE_FINAL_TYPE (CallsRinger, calls_ringer, CALLS, RINGER, GObject)
+ CallsRinger   *calls_ringer_new               (void);
+ CallsRingState calls_ringer_get_state         (CallsRinger *self);
+ 
++typedef char *(*CallsRingerLineKeyFunc) (CallsUiCallData *call, gpointer data);
++void           calls_ringer_set_line_key_func (CallsRinger            *self,
++                                               CallsRingerLineKeyFunc  func,
++                                               gpointer                data);
++
+ G_END_DECLS
+diff --git a/src/meson.build b/src/meson.build
+index 50c648c..59d122e 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -120,6 +120,7 @@ calls_sources = files(
+   'calls-plugin.c',
+   'calls-provider.c',
+   'calls-record-store.c',
++  'calls-line-ring.c',
+   'calls-ring-rule.c',
+   'calls-ringer.c',
+   'calls-secret-store.c',
+diff --git a/tests/meson.build b/tests/meson.build
+index 36b4234..f622e60 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -117,7 +117,7 @@ tests = [
+   ['call-duration', ['test-call-duration.c']],
+   ['callback-reminder', ['test-callback-reminder.c']],
+   ['post-dial', ['test-post-dial.c']],
+-  ['ringer', ['mock-call.c', 'test-ringer.c'], {'extra_link_with': libfeedback}],
++  ['ringer', ['mock-call.c', 'test-ringer.c'], {'extra_link_with': libfeedback, 'extra_test_deps': [compiled]}],
+   ['speed-dial', ['test-speed-dial.c']],
+   ['service-providers', ['test-service-providers.c']],
+   ['settings', ['test-settings.c']],
+diff --git a/tests/mock/lfb/lfb-event.c b/tests/mock/lfb/lfb-event.c
+index 0e3b279..24147ea 100644
+--- a/tests/mock/lfb/lfb-event.c
++++ b/tests/mock/lfb/lfb-event.c
+@@ -11,6 +11,9 @@
+ 
+ gboolean success = TRUE;
+ guint interval_timeout_ms = 50;
++guint mock_trigger_count;
++char *mock_trigger_sound;
++char *mock_trigger_profile;
+ 
+ 
+ enum {
+@@ -36,6 +39,7 @@ typedef struct _LfbEvent {
+   char         *event;
+   gint          timeout;
+   gchar        *profile;
++  gchar        *sound_file;
+ 
+   guint         id;
+   LfbEventState state;
+@@ -123,6 +127,7 @@ lfb_event_finalize (GObject *object)
+ 
+   g_clear_pointer (&self->event, g_free);
+   g_clear_pointer (&self->profile, g_free);
++  g_clear_pointer (&self->sound_file, g_free);
+ 
+   G_OBJECT_CLASS (lfb_event_parent_class)->finalize (object);
+ }
+@@ -276,6 +281,11 @@ lfb_event_trigger_feedback_async (LfbEvent           *self,
+ 
+   task = g_task_new (self, cancellable, callback, user_data);
+   g_task_set_task_data (task, GINT_TO_POINTER (LFB_EVENT_STATE_RUNNING), NULL);
++  mock_trigger_count++;
++  g_free (mock_trigger_sound);
++  g_free (mock_trigger_profile);
++  mock_trigger_sound = g_strdup (self->sound_file);
++  mock_trigger_profile = g_strdup (self->profile);
+ 
+   g_timeout_add (interval_timeout_ms, on_mock_timeout, task);
+   g_idle_add (G_SOURCE_FUNC (on_check_task_cancelled), task);
+@@ -366,3 +376,20 @@ lfb_event_get_feedback_profile (LfbEvent *self)
+ 
+   return g_strdup (self->profile);
+ }
++
++void
++lfb_event_set_sound_file (LfbEvent *self, const char *sound_file)
++{
++  g_return_if_fail (LFB_IS_EVENT (self));
++
++  g_free (self->sound_file);
++  self->sound_file = g_strdup (sound_file);
++}
++
++const char *
++lfb_event_get_sound_file (LfbEvent *self)
++{
++  g_return_val_if_fail (LFB_IS_EVENT (self), NULL);
++
++  return self->sound_file;
++}
+diff --git a/tests/mock/lfb/lfb-event.h b/tests/mock/lfb/lfb-event.h
+index f1c778d..61f4dcb 100644
+--- a/tests/mock/lfb/lfb-event.h
++++ b/tests/mock/lfb/lfb-event.h
+@@ -13,6 +13,10 @@ G_BEGIN_DECLS
+ /* values used for mocking */
+ extern gboolean success;
+ extern guint interval_timeout_ms;
++/* The last trigger, as the daemon would have seen it. */
++extern guint  mock_trigger_count;
++extern char  *mock_trigger_sound;
++extern char  *mock_trigger_profile;
+ 
+ 
+ typedef enum _LfbEventState {
+@@ -52,6 +56,8 @@ void        lfb_event_set_timeout (LfbEvent *self, gint timeout);
+ gint        lfb_event_get_timeout (LfbEvent *self);
+ void        lfb_event_set_feedback_profile (LfbEvent *self, const char *profile);
+ char       *lfb_event_get_feedback_profile (LfbEvent *self);
++void        lfb_event_set_sound_file (LfbEvent *self, const char *sound_file);
++const char *lfb_event_get_sound_file (LfbEvent *self);
+ LfbEventState     lfb_event_get_state (LfbEvent *self);
+ 
+ G_END_DECLS
+diff --git a/tests/test-ringer.c b/tests/test-ringer.c
+index e82dcfa..b610f60 100644
+--- a/tests/test-ringer.c
++++ b/tests/test-ringer.c
+@@ -7,11 +7,14 @@
+  *
+  */
+ 
++#include "calls-line-ring.h"
+ #include "calls-manager.h"
+ #include "calls-ringer.h"
+ #include "calls-ui-call-data.h"
+ #include "mock-call.h"
+ 
++#include <unistd.h>
++
+ 
+ /* add or remove calls */
+ 
+@@ -334,12 +337,210 @@ test_ringing_multiple_calls_with_restart (RingerFixture *fixture,
+   g_assert_cmpint (calls_ringer_get_state (fixture->ringer), ==, CALLS_RING_STATE_INACTIVE);
+ }
+ 
++/* Per-card sounds. The key function stands in for the live origin's
++ * calls_origin_dup_voice_key(); a card is whatever string it returns. */
++extern guint  mock_trigger_count;
++extern char  *mock_trigger_sound;
++extern char  *mock_trigger_profile;
++
++static const char *line_keys[] = {
++  "card-a", "card-b", "card-c", "card-gone", "card-empty", "card-unknown", "(null)"
++};
++static char *the_sound_file;
++static const char *current_key; /* NULL: line unknown or service gone */
++
++static char *
++test_line_key (CallsUiCallData *call, gpointer data)
++{
++  return g_strdup (current_key);
++}
++
++static void
++set_line_rings (const char *card_a_file)
++{
++  g_autoptr (GSettings) settings = calls_line_ring_settings ();
++  GVariantBuilder b;
++
++  g_assert_nonnull (settings);
++  g_variant_builder_init (&b, G_VARIANT_TYPE ("a{s(sb)}"));
++  g_variant_builder_add (&b, "{s(sb)}", "card-a", card_a_file, TRUE);
++  g_variant_builder_add (&b, "{s(sb)}", "card-b", CALLS_LINE_RING_NO_SOUND, TRUE);
++  g_variant_builder_add (&b, "{s(sb)}", "card-c", CALLS_LINE_RING_NO_SOUND, FALSE);
++  g_variant_builder_add (&b, "{s(sb)}", "card-gone", "/nonexistent/ring.oga", TRUE);
++  g_variant_builder_add (&b, "{s(sb)}", "card-empty", "", FALSE);
++  g_settings_set_value (settings, CALLS_LINE_RING_KEY, g_variant_builder_end (&b));
++  g_settings_sync ();
++}
++
++static gboolean
++quit_loop (gpointer loop)
++{
++  g_main_loop_quit (loop);
++  return G_SOURCE_REMOVE;
++}
++
++static void
++settle_ms (RingerFixture *fixture, guint ms)
++{
++  g_timeout_add (ms, quit_loop, fixture->loop);
++  g_main_loop_run (fixture->loop);
++}
++
++static void
++settle (RingerFixture *fixture)
++{
++  settle_ms (fixture, 300);
++}
++
++/* After the last call is gone: the mock completes feedback on a timer, and
++ * the fixture must not finalize the ringer before that, also on a busy host. */
++static void
++settle_end (RingerFixture *fixture)
++{
++  settle_ms (fixture, 1500);
++  g_assert_cmpint (calls_ringer_get_state (fixture->ringer), ==, CALLS_RING_STATE_INACTIVE);
++}
++
++static void
++start_ring (RingerFixture *fixture, const char *key)
++{
++  current_key = key;
++  mock_trigger_count = 0;
++  g_clear_pointer (&mock_trigger_sound, g_free);
++  g_clear_pointer (&mock_trigger_profile, g_free);
++  calls_ringer_set_line_key_func (fixture->ringer, test_line_key, NULL);
++  calls_call_set_state (CALLS_CALL (fixture->call_one), CALLS_CALL_STATE_INCOMING);
++  add_call (fixture->manager, fixture->ui_call_one);
++  settle (fixture);
++}
++
++static void
++test_line_sound (RingerFixture *fixture, gconstpointer user_data)
++{
++  const char *key = user_data;
++  const char *sound = NULL, *profile = NULL;
++
++  if (!g_strcmp0 (key, "card-a"))
++    sound = the_sound_file;
++  else if (!g_strcmp0 (key, "card-b"))
++    profile = "quiet";
++  else if (!g_strcmp0 (key, "card-c"))
++    profile = "silent";
++  /* card-gone, card-empty, the unknown card and a vanished service
++   * all keep the ordinary sound and the ordinary profile. */
++
++  start_ring (fixture, !g_strcmp0 (key, "(null)") ? NULL : key);
++  g_assert_cmpint (calls_ringer_get_state (fixture->ringer), ==, CALLS_RING_STATE_RINGING);
++  g_assert_cmpuint (mock_trigger_count, ==, 1);
++  g_assert_cmpstr (mock_trigger_sound, ==, sound);
++  g_assert_cmpstr (mock_trigger_profile, ==, profile);
++  remove_call (fixture->manager, fixture->ui_call_one);
++  settle_end (fixture);
++}
++
++/* The card, not the tray position, decides: the same card keeps its sound when
++ * it is moved, and a replaced card has none until the user sets one. */
++static void
++test_line_sound_follows_the_card (RingerFixture *fixture, gconstpointer user_data)
++{
++  start_ring (fixture, "card-a");
++  g_assert_cmpstr (mock_trigger_sound, ==, the_sound_file);
++  remove_call (fixture->manager, fixture->ui_call_one);
++  settle_end (fixture);
++
++  start_ring (fixture, "card-a");  /* same card, other slot: same key */
++  g_assert_cmpstr (mock_trigger_sound, ==, the_sound_file);
++  remove_call (fixture->manager, fixture->ui_call_one);
++  settle_end (fixture);
++
++  start_ring (fixture, "card-new"); /* replaced card */
++  g_assert_null (mock_trigger_sound);
++  g_assert_null (mock_trigger_profile);
++  remove_call (fixture->manager, fixture->ui_call_one);
++  settle_end (fixture);
++}
++
++/* One ring is one sound: a second call, or the lookup failing meanwhile,
++ * changes nothing while it plays. */
++static void
++test_line_sound_one_ring_one_sound (RingerFixture *fixture, gconstpointer user_data)
++{
++  start_ring (fixture, "card-a");
++  g_assert_cmpuint (mock_trigger_count, ==, 1);
++
++  current_key = NULL;  /* service disappears mid-ring */
++  calls_call_set_state (CALLS_CALL (fixture->call_two), CALLS_CALL_STATE_INCOMING);
++  add_call (fixture->manager, fixture->ui_call_two);
++  settle (fixture);
++
++  g_assert_cmpint (calls_ringer_get_state (fixture->ringer), ==, CALLS_RING_STATE_RINGING);
++  g_assert_cmpuint (mock_trigger_count, ==, 1);
++  g_assert_cmpstr (mock_trigger_sound, ==, the_sound_file);
++  remove_call (fixture->manager, fixture->ui_call_one);
++  remove_call (fixture->manager, fixture->ui_call_two);
++  settle_end (fixture);
++}
++
++/* A silence rule beats the line's sound: nothing is triggered at all. */
++static void
++test_line_sound_silence_rule_wins (RingerFixture *fixture, gconstpointer user_data)
++{
++  calls_ui_call_data_silence_ring (fixture->ui_call_one);
++  start_ring (fixture, "card-a");
++  g_assert_cmpint (calls_ringer_get_state (fixture->ringer), ==, CALLS_RING_STATE_INACTIVE);
++  g_assert_cmpuint (mock_trigger_count, ==, 0);
++  remove_call (fixture->manager, fixture->ui_call_one);
++  settle_end (fixture);
++}
++
++static void
++test_line_ring_resolve_rules (void)
++{
++  g_autoptr (GSettings) settings = calls_line_ring_settings ();
++  CallsLineRing ring;
++
++  calls_line_ring_resolve (settings, "card-a", &ring);
++  g_assert_cmpint (ring.kind, ==, CALLS_LINE_RING_FILE);
++  g_assert_cmpstr (ring.file, ==, the_sound_file);
++  calls_line_ring_clear (&ring);
++
++  calls_line_ring_resolve (settings, "card-b", &ring);
++  g_assert_cmpint (ring.kind, ==, CALLS_LINE_RING_NONE);
++  g_assert_true (ring.vibrate);
++  g_assert_cmpstr (calls_line_ring_profile (&ring), ==, "quiet");
++  calls_line_ring_resolve (settings, "card-c", &ring);
++  g_assert_false (ring.vibrate);
++  g_assert_cmpstr (calls_line_ring_profile (&ring), ==, "silent");
++
++  for (const char *key = "card-gone"; key; key = !g_strcmp0 (key, "card-gone") ? "card-empty" :
++       !g_strcmp0 (key, "card-empty") ? "" : NULL) {
++    calls_line_ring_resolve (settings, key, &ring);
++    g_assert_cmpint (ring.kind, ==, CALLS_LINE_RING_DEFAULT);
++    g_assert_null (ring.file);
++    g_assert_null (calls_line_ring_profile (&ring));
++  }
++  calls_line_ring_resolve (settings, NULL, &ring);
++  g_assert_cmpint (ring.kind, ==, CALLS_LINE_RING_DEFAULT);
++  calls_line_ring_resolve (NULL, "card-a", &ring);
++  g_assert_cmpint (ring.kind, ==, CALLS_LINE_RING_DEFAULT);
++}
++
++
+ int
+ main (int   argc,
+       char *argv[])
+ {
+   g_test_init (&argc, &argv, NULL);
+ 
++  {
++    g_autoptr (GError) error = NULL;
++    int fd = g_file_open_tmp ("ringXXXXXX.oga", &the_sound_file, &error);
++
++    g_assert_no_error (error);
++    close (fd);
++    set_line_rings (the_sound_file);
++  }
++
+   g_test_add ("/Calls/Ringer/accept_call", RingerFixture, NULL,
+               setup_ringer, test_ringing_accept_call, tear_down_ringer);
+   g_test_add ("/Calls/Ringer/hang_up_call", RingerFixture, NULL,
+@@ -351,5 +552,17 @@ main (int   argc,
+   g_test_add ("/Calls/Ringer/multiple_call_restart", RingerFixture, NULL,
+               setup_ringer, test_ringing_multiple_calls_with_restart, tear_down_ringer);
+ 
++  g_test_add_func ("/Calls/Ringer/line/resolve", test_line_ring_resolve_rules);
++  for (guint i = 0; i < G_N_ELEMENTS (line_keys); i++) {
++    g_autofree char *path = g_strdup_printf ("/Calls/Ringer/line/sound/%s", line_keys[i]);
++
++    g_test_add (path, RingerFixture, line_keys[i], setup_ringer, test_line_sound, tear_down_ringer);
++  }
++  g_test_add ("/Calls/Ringer/line/follows-the-card", RingerFixture, NULL,
++              setup_ringer, test_line_sound_follows_the_card, tear_down_ringer);
++  g_test_add ("/Calls/Ringer/line/one-ring-one-sound", RingerFixture, NULL,
++              setup_ringer, test_line_sound_one_ring_one_sound, tear_down_ringer);
++  g_test_add ("/Calls/Ringer/line/silence-rule-wins", RingerFixture, NULL,
++              setup_ringer, test_line_sound_silence_rule_wins, tear_down_ringer);
+   return g_test_run ();
+ }

@@ -1,0 +1,95 @@
+From 1efa2ae58fc3cf65aa8ac25e7c677edee64c1f18 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Tue, 22 Dec 2026 11:06:33 +0100
+Subject: [PATCH] tests: check that the origin colour reaches the call data
+
+An origin that publishes calls-line-accent gives its calls that accent;
+without it the accent is 0.
+---
+ tests/meson.build   | 11 +++++++++
+ tests/test-accent.c | 54 +++++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 65 insertions(+)
+ create mode 100644 tests/test-accent.c
+
+diff --git a/tests/meson.build b/tests/meson.build
+index ec30a01..36b4234 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -212,6 +212,17 @@ reminder_menu = executable(
+   include_directories: [calls_includes],
+ )
+ test('reminder-menu', reminder_menu, env: test_env, depends: [compiled])
++
++accent_test = executable(
++  'accent',
++  'test-accent.c',
++  ring_fixture,
++  include_directories: ring_includes,
++  dependencies: calls_deps,
++  link_with: [calls_vala, libcalls],
++)
++test('accent', accent_test, env: test_env, depends: [compiled])
++
+ mm_call_test = executable(
+   'mm-call',
+   'test-mm-call.c',
+diff --git a/tests/test-accent.c b/tests/test-accent.c
+new file mode 100644
+index 0000000..3df5c65
+--- /dev/null
++++ b/tests/test-accent.c
+@@ -0,0 +1,54 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++
++#include "calls-dummy-origin.h"
++#include <gtk/gtk.h>
++#include "calls-manager.h"
++#include "calls-ui-call-data.h"
++
++static CallsUiCallData *seen;
++
++static void
++on_ui_call_added (CallsManager *manager, CallsUiCallData *call, gpointer user_data)
++{
++  g_set_object (&seen, call);
++}
++
++
++/* An origin that publishes a colour gives the call screen its accent. */
++static void
++test_accent (void)
++{
++  CallsManager *manager = calls_manager_get_default ();
++  GtkFlattenListModel *origins = GTK_FLATTEN_LIST_MODEL (calls_manager_get_origins (manager));
++  GListStore *models = G_LIST_STORE (gtk_flatten_list_model_get_model (origins));
++  g_autoptr (CallsDummyOrigin) origin = calls_dummy_origin_new ("SIM test");
++  g_autoptr (GListStore) one = g_list_store_new (CALLS_TYPE_ORIGIN);
++
++  g_signal_connect (manager, "ui-call-added", G_CALLBACK (on_ui_call_added), NULL);
++  g_list_store_append (one, origin);
++  g_list_store_append (models, one);
++
++  calls_dummy_origin_create_inbound (origin, "0301234567");
++  g_assert_nonnull (seen);
++
++  /* no colour published: no accent */
++  g_assert_cmpuint (calls_ui_call_data_get_accent (seen), ==, 0);
++
++  g_object_set_data (G_OBJECT (origin), "calls-line-accent", GUINT_TO_POINTER (3));
++  g_assert_cmpuint (calls_ui_call_data_get_accent (seen), ==, 3);
++  g_object_set_data (G_OBJECT (origin), "calls-line-accent", GUINT_TO_POINTER (0));
++  g_assert_cmpuint (calls_ui_call_data_get_accent (seen), ==, 0);
++
++  g_signal_handlers_disconnect_by_func (manager, on_ui_call_added, NULL);
++  g_clear_object (&seen);
++  g_list_store_remove_all (models);
++}
++
++
++int
++main (int argc, char **argv)
++{
++  g_test_init (&argc, &argv, NULL);
++  g_test_add_func ("/Calls/Accent/origin-colour", test_accent);
++  return g_test_run ();
++}

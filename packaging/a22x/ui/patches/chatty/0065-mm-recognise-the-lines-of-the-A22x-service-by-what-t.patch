@@ -1,0 +1,88 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 08:07:58 +0100
+Subject: [PATCH] mm: recognise the lines of the A22x service by what they can
+ do
+
+The service gives its two modems different plugin names, "a22x" and
+"a22x-ipc1", and the name was compared with the first one only. The slot of
+the SIM card hid this for the shared default. Every line of the service has
+the property A22xCallManagement: look for it instead of a name.
+---
+ src/mm/chatty-mm-account.c | 15 ++++++++++++++-
+ tests/mm-alert.c           | 16 +++++++++++++++-
+ 2 files changed, 29 insertions(+), 2 deletions(-)
+
+diff --git a/src/mm/chatty-mm-account.c b/src/mm/chatty-mm-account.c
+index 35cc5fd..597a8d9 100644
+--- a/src/mm/chatty-mm-account.c
++++ b/src/mm/chatty-mm-account.c
+@@ -462,6 +462,19 @@ mm_device_slot (ChattyMmDevice *device)
+                            mm_modem_get_sim_path (device->modem));
+ }
+ 
++/* The A22x service says on every line whether it manages the calls. Other
++ * services do not know the property. The name of a modem or its plugin says
++ * nothing: it is different on each line. */
++static gboolean
++mm_device_is_a22x (ChattyMmDevice *device)
++{
++  MMModemVoice *voice = mm_object_peek_modem_voice (device->mm_object);
++  g_autoptr (GVariant) management =
++    voice ? g_dbus_proxy_get_cached_property (G_DBUS_PROXY (voice), "A22xCallManagement") : NULL;
++
++  return management && g_variant_is_of_type (management, G_VARIANT_TYPE_BOOLEAN);
++}
++
+ /* Without a stable subscriber identifier use a per-generation token.
+  * An object path may be recycled, including by the same service owner. */
+ static char *
+@@ -2305,7 +2318,7 @@ mm_object_added_cb (ChattyMmAccount *self,
+   if (line_defaults_supported (self->line_styles)) {
+     g_autoptr (GVariant) saved = g_settings_get_user_value (self->line_styles, LINE_DEFAULT_SMS);
+ 
+-    if (mm_device_slot (device) || saved || !g_strcmp0 (mm_modem_get_plugin (device->modem), "a22x")) {
++    if (mm_device_slot (device) || saved || mm_device_is_a22x (device)) {
+       self->shared_defaults = TRUE;
+       device->authority = line_authority_new (G_OBJECT (device), G_DBUS_PROXY (device->modem),
+                                               mm_authority_changed);
+diff --git a/tests/mm-alert.c b/tests/mm-alert.c
+index dfdced1..2a4d7ce 100644
+--- a/tests/mm-alert.c
++++ b/tests/mm-alert.c
+@@ -163,13 +163,20 @@ export_line (GDBusObjectManagerServer *manager, GDBusConnection *bus, Line *line
+   mm_gdbus_modem_set_primary_sim_slot (modem, line->slot);
+   mm_gdbus_modem_set_sim_slots (modem, slots);
+   mm_gdbus_modem_set_sim (modem, line->sim);
+-  mm_gdbus_modem_set_plugin (modem, "a22x");
++  /* the names that the service gives to the two lines */
++  mm_gdbus_modem_set_plugin (modem, line->slot == 1 ? "a22x" : "a22x-ipc1");
+   mm_gdbus_object_skeleton_set_modem (obj, modem);
+   line->inbox = mm_gdbus_modem_messaging_skeleton_new ();
+   mm_gdbus_modem_messaging_set_messages (line->inbox, messages);
+   g_signal_connect (line->inbox, "handle-list", G_CALLBACK (list_inbox), line);
+   g_signal_connect (line->inbox, "handle-delete", G_CALLBACK (remove_sms), line);
+   mm_gdbus_object_skeleton_set_modem_messaging (obj, line->inbox);
++  {
++    MmGdbusModemVoice *voice = mm_gdbus_modem_voice_skeleton_new ();
++
++    mm_gdbus_object_skeleton_set_modem_voice (obj, voice);
++    g_object_unref (voice);
++  }
+   g_dbus_object_manager_server_export (manager, G_DBUS_OBJECT_SKELETON (obj));
+   g_object_unref (modem);
+   g_object_unref (obj);
+@@ -266,6 +273,13 @@ attach_line (ChattyMmAccount *account, MMManager *manager, Line *line)
+   while (!device->sim)
+     g_main_context_iteration (NULL, TRUE);
+ 
++  /* Each line is recognised by the property of the service, not by a name. */
++  g_assert_false (mm_device_is_a22x (device));
++  g_dbus_proxy_set_cached_property (
++    G_DBUS_PROXY (mm_object_peek_modem_voice (device->mm_object)),
++    "A22xCallManagement", g_variant_new_boolean (FALSE));
++  g_assert_true (mm_device_is_a22x (device));
++
+   g_assert_true (mm_inbox_current (account, device));
+   g_signal_connect (device->messaging, "added", G_CALLBACK (count_added), line);
+   g_signal_connect_object (device->messaging, "added",

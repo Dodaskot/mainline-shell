@@ -1,0 +1,350 @@
+From 54436a8ba16d08b4a093a8769d70155b39fb6eed Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 00:44:35 +0100
+Subject: [PATCH 2/2] ui: Tell a reader of older messages that new ones arrived
+
+---
+ po/de.po                   |   7 ++
+ po/uk.po                   |   8 ++
+ src/chatty-chat-page.c     |  59 +++++++++++++++
+ src/ui/chatty-chat-page.ui |  20 +++++
+ tests/chat-page.c          | 149 +++++++++++++++++++++++++++++++++++++
+ tests/meson.build          |   1 +
+ 6 files changed, 244 insertions(+)
+ create mode 100644 tests/chat-page.c
+
+diff --git a/po/de.po b/po/de.po
+index 887de26..cf5b681 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -2270,3 +2270,10 @@ msgstr "Unterhaltung _stummschalten"
+ #: src/ui/chatty-main-view.ui
+ msgid "_Unmute Conversation"
+ msgstr "Stummschaltung _aufheben"
++
++#: src/chatty-chat-page.c
++#, c-format
++msgid "%u new message"
++msgid_plural "%u new messages"
++msgstr[0] "%u neue Nachricht"
++msgstr[1] "%u neue Nachrichten"
+diff --git a/po/uk.po b/po/uk.po
+index 8bb6798..6c190f5 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -2298,3 +2298,11 @@ msgstr "Вимкнути _сповіщення розмови"
+ #: src/ui/chatty-main-view.ui
+ msgid "_Unmute Conversation"
+ msgstr "Увімкнути с_повіщення розмови"
++
++#: src/chatty-chat-page.c
++#, c-format
++msgid "%u new message"
++msgid_plural "%u new messages"
++msgstr[0] "%u нове повідомлення"
++msgstr[1] "%u нові повідомлення"
++msgstr[2] "%u нових повідомлень"
+diff --git a/src/chatty-chat-page.c b/src/chatty-chat-page.c
+index 9989543..9c5c81c 100644
+--- a/src/chatty-chat-page.c
++++ b/src/chatty-chat-page.c
+@@ -49,6 +49,11 @@ struct _ChattyChatPage
+   double      value_adjust;
+   gboolean    is_bottom;
+   gboolean    first_load;
++
++  /* Incoming messages added below a reader who is looking at history. */
++  GtkRevealer *new_message_revealer;
++  GtkButton  *new_message_button;
++  guint       new_below;
+ };
+ 
+ /* how close to the bottom is considered "at the bottom" */
+@@ -330,6 +335,47 @@ chat_page_chat_changed_cb (ChattyChatPage *self)
+     chatty_chat_set_unread_count (self->chat, 0);
+ }
+ 
++static void
++chat_page_forget_new_messages (ChattyChatPage *self)
++{
++  self->new_below = 0;
++  gtk_revealer_set_reveal_child (self->new_message_revealer, FALSE);
++}
++
++static void
++chat_page_new_messages_cb (GListModel     *messages,
++                           guint           position,
++                           guint           removed,
++                           guint           added,
++                           ChattyChatPage *self)
++{
++  g_autofree char *text = NULL;
++  guint count = 0;
++
++  /* Only what is appended to a thread the reader has scrolled away from the
++   * end of. Older history arrives at the start and is never announced. */
++  if (!position || position + added != g_list_model_get_n_items (messages) ||
++      chatty_chat_page_scroll_is_bottom (self))
++    return;
++
++  for (guint i = removed; i < added; i++) {
++    g_autoptr(ChattyMessage) message = g_list_model_get_item (messages, position + i);
++
++    if (chatty_message_get_msg_direction (message) == CHATTY_DIRECTION_IN)
++      count++;
++  }
++
++  if (!count)
++    return;
++
++  self->new_below += count;
++  text = g_strdup_printf (g_dngettext (GETTEXT_PACKAGE, "%u new message",
++                                       "%u new messages", self->new_below),
++                          self->new_below);
++  gtk_button_set_label (self->new_message_button, text);
++  gtk_revealer_set_reveal_child (self->new_message_revealer, TRUE);
++}
++
+ static void
+ scroll_to_bottom_cb (gpointer user_data)
+ {
+@@ -359,6 +405,8 @@ chat_page_adjustment_value_changed_cb (ChattyChatPage *self)
+ 
+   is_bottom = chatty_chat_page_scroll_is_bottom (self);
+   gtk_revealer_set_reveal_child (self->scroll_down_revealer, !is_bottom);
++  if (is_bottom)
++    chat_page_forget_new_messages (self);
+ 
+   g_debug ("is bottom %d, has changed %d, user is scrolling %d",
+            is_bottom, is_bottom != self->is_bottom, is_scroll);
+@@ -532,6 +580,8 @@ chatty_chat_page_class_init (ChattyChatPageClass *klass)
+ 
+   gtk_widget_class_bind_template_child (widget_class, ChattyChatPage, scrolled_window);
+   gtk_widget_class_bind_template_child (widget_class, ChattyChatPage, scroll_down_revealer);
++  gtk_widget_class_bind_template_child (widget_class, ChattyChatPage, new_message_revealer);
++  gtk_widget_class_bind_template_child (widget_class, ChattyChatPage, new_message_button);
+   gtk_widget_class_bind_template_child (widget_class, ChattyChatPage, message_list);
+   gtk_widget_class_bind_template_child (widget_class, ChattyChatPage, loading_spinner);
+   gtk_widget_class_bind_template_child (widget_class, ChattyChatPage, typing_revealer);
+@@ -616,7 +666,11 @@ chatty_chat_page_set_chat (ChattyChatPage *self,
+                                           chat_page_chat_changed_cb,
+                                           self);
+ 
++    g_signal_handlers_disconnect_by_func (chatty_chat_get_messages (self->chat),
++                                          chat_page_new_messages_cb,
++                                          self);
+     gtk_revealer_set_reveal_child (self->scroll_down_revealer, FALSE);
++    chat_page_forget_new_messages (self);
+     g_clear_handle_id (&self->history_load_id, g_source_remove);
+   }
+ 
+@@ -636,6 +690,11 @@ chatty_chat_page_set_chat (ChattyChatPage *self,
+   g_signal_connect_object (messages, "items-changed",
+                            G_CALLBACK (chat_page_message_items_changed),
+                            self, G_CONNECT_SWAPPED);
++  /* Connected before the list box binds, so the reader's position is judged
++   * before the new row changes the size of the list. */
++  g_signal_connect_object (messages, "items-changed",
++                           G_CALLBACK (chat_page_new_messages_cb),
++                           self, G_CONNECT_DEFAULT);
+   g_signal_connect_object (chat, "changed",
+                            G_CALLBACK (chat_page_chat_changed_cb),
+                            self, G_CONNECT_SWAPPED);
+diff --git a/src/ui/chatty-chat-page.ui b/src/ui/chatty-chat-page.ui
+index 144703e..45ee77c 100644
+--- a/src/ui/chatty-chat-page.ui
++++ b/src/ui/chatty-chat-page.ui
+@@ -14,6 +14,26 @@
+ 
+             <child>
+               <object class="GtkOverlay">
++                <child type="overlay">
++                  <object class="GtkRevealer" id="new_message_revealer">
++                    <property name="reveal-child">0</property>
++                    <property name="halign">center</property>
++                    <property name="valign">start</property>
++                    <property name="transition-type">slide-down</property>
++                    <property name="child">
++                      <object class="GtkButton" id="new_message_button">
++                        <property name="margin-top">12</property>
++                        <property name="can-focus">0</property>
++                        <signal name="clicked" handler="chat_page_scroll_down_clicked_cb" swapped="yes"/>
++                        <style>
++                          <class name="osd"/>
++                          <class name="pill"/>
++                          <class name="suggested-action"/>
++                        </style>
++                      </object>
++                    </property>
++                  </object>
++                </child>
+                 <child type="overlay">
+                   <object class="GtkRevealer" id="scroll_down_revealer">
+                     <property name="reveal-child">0</property>
+diff --git a/tests/chat-page.c b/tests/chat-page.c
+new file mode 100644
+index 0000000..37124c0
+--- /dev/null
++++ b/tests/chat-page.c
+@@ -0,0 +1,149 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++/* A reader scrolled into history is told about new messages and keeps the
++ * position until asking to go down. Real page, list and adjustment. */
++#undef NDEBUG
++#undef G_DISABLE_ASSERT
++#undef G_DISABLE_CHECKS
++#undef G_LOG_DOMAIN
++
++#include "chatty-chat-page.c"
++#include "chatty-attachments-bar.h"
++#include "chatty-mm-account.h"
++#include "chatty-mm-chat.h"
++#include "chatty-history.h"
++#include <glib/gstdio.h>
++#include <gtksourceview/gtksource.h>
++
++static void
++settle (guint ms)
++{
++  gint64 until = g_get_monotonic_time () + ms * G_TIME_SPAN_MILLISECOND;
++
++  while (g_get_monotonic_time () < until)
++    g_main_context_iteration (NULL, FALSE);
++}
++
++static void
++append (ChattyChat *chat, ChattyMsgDirection direction)
++{
++  g_autoptr (ChattyMessage) message =
++    chatty_message_new (NULL, "Orchid\nOrchid\nOrchid", NULL, time (NULL),
++                        CHATTY_MESSAGE_TEXT, direction, 0);
++
++  chatty_mm_chat_append_message (CHATTY_MM_CHAT (chat), message);
++}
++
++/* With CHATTY_SHOTS set, write what the 360 px window shows. */
++static void
++shot (GtkWidget *window, const char *name)
++{
++  const char *dir = g_getenv ("CHATTY_SHOTS");
++  g_autoptr (GdkPaintable) paintable = NULL;
++  g_autoptr (GtkSnapshot) snapshot = NULL;
++  g_autoptr (GskRenderNode) node = NULL;
++  g_autoptr (GdkTexture) texture = NULL;
++  g_autofree char *path = NULL;
++  int width, height;
++
++  if (!dir)
++    return;
++
++  width = gtk_widget_get_width (window);
++  height = gtk_widget_get_height (window);
++  paintable = gtk_widget_paintable_new (window);
++  snapshot = gtk_snapshot_new ();
++  gdk_paintable_snapshot (paintable, snapshot, width, height);
++  node = gtk_snapshot_free_to_node (g_steal_pointer (&snapshot));
++  texture = gsk_renderer_render_texture (gtk_native_get_renderer (GTK_NATIVE (window)),
++                                         node, &GRAPHENE_RECT_INIT (0, 0, width, height));
++  path = g_strdup_printf ("%s/%s.png", dir, name);
++  g_assert_true (gdk_texture_save_to_png (texture, path));
++}
++
++static void
++test_new_messages_below (void)
++{
++  g_autoptr (ChattyChat) chat =
++    CHATTY_CHAT (chatty_mm_chat_new ("Orchid", NULL, CHATTY_PROTOCOL_MMS_SMS,
++                                     TRUE, CHATTY_ITEM_VISIBLE));
++  GtkWidget *window = gtk_window_new ();
++  ChattyChatPage *page = CHATTY_CHAT_PAGE (chatty_chat_page_new ());
++  g_autoptr (ChattyHistory) history = chatty_history_new ();
++  g_autofree char *dir = g_dir_make_tmp ("chatty-page-XXXXXX", NULL);
++  g_autofree char *db = g_build_filename (dir, "history", NULL);
++  g_autoptr (ChattyMmAccount) account = chatty_mm_account_new ();
++  double value;
++
++  gtk_window_set_default_size (GTK_WINDOW (window), 360, 500);
++  gtk_window_set_child (GTK_WINDOW (window), GTK_WIDGET (page));
++  for (int i = 0; i < 40; i++)
++    append (chat, CHATTY_DIRECTION_IN);
++  chatty_history_open (history, dir, "history");
++  chatty_chat_page_set_db (page, history);
++  chatty_chat_set_data (chat, account, history);
++  chatty_chat_page_set_chat (page, chat);
++  gtk_window_present (GTK_WINDOW (window));
++  settle (800);
++
++  /* At the end a new message is followed and nothing is announced. */
++  g_assert_true (chatty_chat_page_scroll_is_bottom (page));
++  append (chat, CHATTY_DIRECTION_IN);
++  settle (400);
++  g_assert_false (gtk_revealer_get_reveal_child (page->new_message_revealer));
++
++  gtk_adjustment_set_value (page->vadjustment, 0);
++  settle (300);
++  value = gtk_adjustment_get_value (page->vadjustment);
++  g_assert_false (chatty_chat_page_scroll_is_bottom (page));
++
++  /* The reader's own message is not news. */
++  append (chat, CHATTY_DIRECTION_OUT);
++  settle (200);
++  g_assert_false (gtk_revealer_get_reveal_child (page->new_message_revealer));
++
++  append (chat, CHATTY_DIRECTION_IN);
++  settle (200);
++  g_assert_true (gtk_revealer_get_reveal_child (page->new_message_revealer));
++  g_assert_cmpstr (gtk_button_get_label (page->new_message_button), ==, "1 new message");
++  append (chat, CHATTY_DIRECTION_IN);
++  settle (400);
++  g_assert_cmpstr (gtk_button_get_label (page->new_message_button), ==, "2 new messages");
++  g_assert_cmpfloat_with_epsilon (gtk_adjustment_get_value (page->vadjustment), value, 0.5);
++  shot (window, "light");
++  adw_style_manager_set_color_scheme (adw_style_manager_get_default (),
++                                      ADW_COLOR_SCHEME_FORCE_DARK);
++  settle (600);
++  shot (window, "dark");
++  g_object_set (gtk_settings_get_default (), "gtk-xft-dpi", 96 * 1024 * 2, NULL);
++  settle (600);
++  g_assert_cmpint (gtk_widget_get_width (window), <=, 360);
++  shot (window, "dark-large-text");
++  g_object_set (gtk_settings_get_default (), "gtk-xft-dpi", 96 * 1024, NULL);
++  settle (400);
++  value = gtk_adjustment_get_value (page->vadjustment);
++
++  g_signal_emit_by_name (page->new_message_button, "clicked");
++  settle (400);
++  g_assert_true (chatty_chat_page_scroll_is_bottom (page));
++  g_assert_false (gtk_revealer_get_reveal_child (page->new_message_revealer));
++  g_assert_cmpuint (page->new_below, ==, 0);
++
++  gtk_window_destroy (GTK_WINDOW (window));
++  settle (500);
++  chatty_history_close (history);
++  g_remove (db);
++  g_rmdir (dir);
++}
++
++int
++main (int   argc,
++      char *argv[])
++{
++  gtk_test_init (&argc, &argv, NULL);
++  adw_init ();
++  gtk_source_init ();
++  g_type_ensure (CHATTY_TYPE_ATTACHMENTS_BAR);
++  g_test_add_func ("/chat-page/new-messages-below", test_new_messages_below);
++
++  return g_test_run ();
++}
+diff --git a/tests/meson.build b/tests/meson.build
+index bfac58e..a633de7 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -43,6 +43,7 @@ foreach item: test_items
+ endforeach
+ 
+ test_items_shared_lib = [
++  'chat-page',
+   'message-bar',
+   'message-row',
+   'utils',

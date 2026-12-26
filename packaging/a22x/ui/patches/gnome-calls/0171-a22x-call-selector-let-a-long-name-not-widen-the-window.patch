@@ -1,0 +1,85 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 07:22:20 +0100
+Subject: [PATCH] call-selector: let a long name not widen the window
+
+Two current calls are shown next to each other. A long name, or large text,
+made the call window wider than a phone, although another page was shown.
+The name now ends with dots like the line next to it.
+---
+ src/ui/call-selector-item.ui |  1 +
+ tests/meson.build            |  1 +
+ tests/test-call-selector.c   | 40 ++++++++++++++++++++++++++++++++++++
+ 3 files changed, 42 insertions(+)
+ create mode 100644 tests/test-call-selector.c
+
+diff --git a/src/ui/call-selector-item.ui b/src/ui/call-selector-item.ui
+index b01b782..b59db63 100644
+--- a/src/ui/call-selector-item.ui
++++ b/src/ui/call-selector-item.ui
+@@ -11,6 +11,7 @@
+                 <child>
+                   <object class="GtkLabel" id="name">
+                     <property name="hexpand">True</property>
++                    <property name="ellipsize">end</property>
+                     <property name="margin-start">3</property>
+                     <property name="label">+441234567890</property>
+                   </object>
+diff --git a/tests/meson.build b/tests/meson.build
+index 2faef30..e601d62 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -146,6 +146,7 @@ tests = [
+     {'extra_test_deps': [calls_plugins, plugins_test_depends]},
+   ],
+   ['call-duration', ['test-call-duration.c']],
++  ['call-selector', ['test-call-selector.c', 'mock-call.c', calls_resources]],
+   ['callback-reminder', ['test-callback-reminder.c']],
+   ['frequent', ['test-frequent.c']],
+   ['post-dial', ['test-post-dial.c']],
+diff --git a/tests/test-call-selector.c b/tests/test-call-selector.c
+new file mode 100644
+index 0000000..00bb768
+--- /dev/null
++++ b/tests/test-call-selector.c
+@@ -0,0 +1,40 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++
++#include "calls-call-selector-item.h"
++#include "calls-ui-call-data.h"
++#include "mock-call.h"
++
++#include <adwaita.h>
++#include <call-ui.h>
++
++/* The list of current calls has a column for each of two calls. A name does
++ * not make a column wider than half of a phone, with large text too. */
++static void
++test_long_name (void)
++{
++  g_autoptr (CallsMockCall) mock = calls_mock_call_new ();
++  g_autoptr (CallsUiCallData) call = NULL;
++  g_autoptr (CallsCallSelectorItem) item = NULL;
++  int dpi, minimum;
++
++  calls_call_set_name (CALLS_CALL (mock), "Maximiliane Oberhauser-Schwarzenberger");
++  call = calls_ui_call_data_new (CALLS_CALL (mock), NULL);
++  item = g_object_ref_sink (calls_call_selector_item_new (cui_call_display_new (CUI_CALL (call))));
++
++  g_object_get (gtk_settings_get_default (), "gtk-xft-dpi", &dpi, NULL);
++  g_object_set (gtk_settings_get_default (), "gtk-xft-dpi", dpi * 3 / 2, NULL);
++  gtk_widget_measure (GTK_WIDGET (item), GTK_ORIENTATION_HORIZONTAL, -1, &minimum, NULL, NULL, NULL);
++  g_assert_cmpint (minimum, <=, 170);
++  g_object_set (gtk_settings_get_default (), "gtk-xft-dpi", dpi, NULL);
++}
++
++
++int
++main (int argc, char **argv)
++{
++  g_test_init (&argc, &argv, NULL);
++  adw_init ();
++  cui_init (TRUE);
++  g_test_add_func ("/Calls/call-selector/long-name", test_long_name);
++  return g_test_run ();
++}

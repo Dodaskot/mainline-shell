@@ -1,0 +1,1333 @@
+From ead18b7b15656b9bed7368e83bbffae5cdde9cfb Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 07:56:57 +0100
+Subject: [PATCH 64/64] mm: Wake a sleeping phone for a scheduled SMS
+
+An ordinary program may not set a wake-up alarm, so the SMS went out only when the phone woke up for another reason. Ask the service that decides about sleep on this phone, t2-powerd, over its socket: it keeps the alarm, and from the due time until the result is stored it does not let the phone sleep. Chatty gets no additional rights, and neither does the session.
+
+Without this service the editor says that the message goes out when the phone wakes up, and then it does, however long the phone slept. Where the session has CAP_WAKE_ALARM it is used as before, together with an inhibitor from logind.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ po/de.po                             |   4 +
+ po/uk.po                             |   4 +
+ src/chatty-alarm.c                   | 358 ++++++++++++++++++++++++++-
+ src/chatty-alarm.h                   |  17 +-
+ src/dialogs/chatty-schedule-dialog.c |  17 +-
+ src/mm/chatty-mm-reminder.c          |   8 +-
+ src/mm/chatty-mm-schedule.c          |  91 ++++++-
+ src/mm/chatty-mm-schedule.h          |   1 +
+ tests/alarm.c                        | 139 +++++++++++
+ tests/meson.build                    |   1 +
+ tests/mm-send.c                      | 140 ++++++++++-
+ tests/power-broker.h                 |  90 +++++++
+ tests/schedule-page.c                |  17 +-
+ tests/sms-modem.h                    |   3 +
+ 14 files changed, 852 insertions(+), 38 deletions(-)
+ create mode 100644 tests/alarm.c
+ create mode 100644 tests/power-broker.h
+
+diff --git a/po/de.po b/po/de.po
+index 696ca64..597c766 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -2558,3 +2558,7 @@ msgstr "Kopieren"
+ 
+ msgid "Zoom and Select Text"
+ msgstr "Text vergrößern und auswählen"
++
++#, c-format
++msgid "Will be sent on %s from %s. If the phone is asleep then, the message is sent when it wakes up."
++msgstr "Wird gesendet: %s, von %s. Schläft das Telefon dann, wird die Nachricht gesendet, sobald es aufwacht."
+diff --git a/po/uk.po b/po/uk.po
+index 4b9f77b..a96fcce 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -2590,3 +2590,7 @@ msgstr "Копіювати"
+ 
+ msgid "Zoom and Select Text"
+ msgstr "Збільшити й вибрати текст"
++
++#, c-format
++msgid "Will be sent on %s from %s. If the phone is asleep then, the message is sent when it wakes up."
++msgstr "Буде надіслано: %s, з %s. Якщо телефон тоді спатиме, повідомлення буде надіслано, коли він прокинеться."
+diff --git a/src/chatty-alarm.c b/src/chatty-alarm.c
+index 25180d3..ae365ff 100644
+--- a/src/chatty-alarm.c
++++ b/src/chatty-alarm.c
+@@ -3,6 +3,18 @@
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  */
+ 
++/* An ordinary program may not wake a sleeping phone: that takes the capability
++ * CAP_WAKE_ALARM. Chatty does not ask for it. Where the t2-powerd service
++ * decides about sleep, it also keeps the alarms of everybody and sets the one
++ * clock that can wake the phone, over a socket that every user may use:
++ *
++ *   alarm set NAME EPOCH quiet    alarm clear NAME
++ *   block NAME SECONDS REASON     unblock NAME
++ *
++ * Its alarms are lost when it restarts, so the connection stays open as a
++ * sign of life. Without this service the capability is used if the session
++ * has it, and logind keeps the phone awake. */
++
+ #define G_LOG_DOMAIN "chatty-alarm"
+ 
+ #ifdef HAVE_CONFIG_H
+@@ -10,19 +22,51 @@
+ #endif
+ 
+ #include <errno.h>
++#include <gio/gio.h>
++#include <gio/gunixfdlist.h>
++#include <gio/gunixsocketaddress.h>
+ #include <glib-unix.h>
++#include <string.h>
+ #include <sys/timerfd.h>
+ #include <unistd.h>
+ 
+ #include "chatty-alarm.h"
+ 
++#define BROKER_SOCKET "/run/t2-powerd.sock"
++#define RETRY_SECONDS 2
++#define RETRIES       10
++#define HOLD_AGAIN    60 /* seconds, after the service came back */
++
+ struct _ChattyAlarm {
+-  ChattyAlarmFunc func;
+-  gpointer        data;
+-  int             fd;
+-  guint           source_id;
++  char              *name;
++  ChattyAlarmFunc    func;
++  gpointer           data;
++  gint64             when;
++  int                fd;
++  guint              source_id;
++  gboolean           fd_wakes;
++
++  GCancellable      *cancellable;
++  GFileMonitor      *monitor;
++  GSocketConnection *broker;
++  GDataInputStream  *replies;
++  GQueue             questions;  /* what the next answers are about */
++  gboolean           connecting;
++  gboolean           known;      /* the service has alarms */
++  gboolean           accepted;   /* and took this one */
++  guint              retry_id;
++  guint              retries;
++
++  gboolean           held;
++  guint              hold_id;
++  GCancellable      *inhibiting;
++  int                inhibitor;  /* from logind */
+ };
+ 
++enum { ANSWER_ANY, ANSWER_SET, ANSWER_LIST };
++
++static void broker_connect (ChattyAlarm *alarm);
++
+ static gboolean
+ alarm_ready_cb (int fd, GIOCondition condition, gpointer user_data)
+ {
+@@ -37,24 +81,304 @@ alarm_ready_cb (int fd, GIOCondition condition, gpointer user_data)
+   return G_SOURCE_CONTINUE;
+ }
+ 
++/* ---- The power service ---- */
++
++static void
++broker_set_wakes (ChattyAlarm *alarm, gboolean known, gboolean accepted)
++{
++  gboolean before = chatty_alarm_can_wake (alarm);
++
++  alarm->known = known;
++  alarm->accepted = accepted;
++  if (before != chatty_alarm_can_wake (alarm))
++    alarm->func (alarm->data);
++}
++
++static gboolean
++broker_retry_cb (gpointer user_data)
++{
++  ChattyAlarm *alarm = user_data;
++
++  alarm->retry_id = 0;
++  broker_connect (alarm);
++
++  return G_SOURCE_REMOVE;
++}
++
++static void
++broker_lost (ChattyAlarm *alarm)
++{
++  g_clear_object (&alarm->replies);
++  g_clear_object (&alarm->broker);
++  g_queue_clear (&alarm->questions);
++  /* The socket appears before it can be used. Its absence is not polled:
++   * the monitor tells when the service is back. */
++  if (alarm->retries < RETRIES && !alarm->retry_id) {
++    alarm->retries++;
++    alarm->retry_id = g_timeout_add_seconds (RETRY_SECONDS, broker_retry_cb, alarm);
++  }
++  broker_set_wakes (alarm, FALSE, FALSE);
++}
++
++static void G_GNUC_PRINTF (3, 4)
++broker_tell (ChattyAlarm *alarm, int question, const char *format, ...)
++{
++  g_autofree char *line = NULL;
++  va_list args;
++  gsize length;
++
++  if (!alarm->broker)
++    return;
++  va_start (args, format);
++  line = g_strdup_vprintf (format, args);
++  va_end (args);
++  length = strlen (line);
++  g_queue_push_tail (&alarm->questions, GINT_TO_POINTER (question));
++  /* A few short lines always fit. If not, nobody reads them any more, and the
++   * reader notices when the connection is closed. */
++  if (g_socket_send_with_blocking (g_socket_connection_get_socket (alarm->broker), line, length,
++                                   FALSE, NULL, NULL) != (gssize)length)
++    g_socket_shutdown (g_socket_connection_get_socket (alarm->broker), TRUE, TRUE, NULL);
++}
++
++static void
++broker_tell_alarm (ChattyAlarm *alarm)
++{
++  if (alarm->when == G_MAXINT64) {
++    alarm->accepted = TRUE;
++    broker_tell (alarm, ANSWER_ANY, "alarm clear %s\n", alarm->name);
++  } else
++    broker_tell (alarm, ANSWER_SET, "alarm set %s %" G_GINT64_FORMAT " quiet\n",
++                 alarm->name, alarm->when);
++}
++
++static void
++broker_line_cb (GObject *object, GAsyncResult *result, gpointer user_data)
++{
++  ChattyAlarm *alarm;
++  g_autofree char *line = NULL;
++  g_autoptr(GError) error = NULL;
++  gboolean ok;
++  int question;
++
++  line = g_data_input_stream_read_line_finish (G_DATA_INPUT_STREAM (object), result, NULL, &error);
++  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
++    return;
++  alarm = user_data;
++  if (!line) {
++    broker_lost (alarm);
++    return;
++  }
++
++  ok = g_str_equal (line, "ok") || g_str_has_prefix (line, "ok ");
++  if ((ok || g_str_has_prefix (line, "error")) && alarm->questions.length) {
++    question = GPOINTER_TO_INT (g_queue_pop_head (&alarm->questions));
++    if (ok)
++      alarm->retries = 0;
++    if (question == ANSWER_LIST)
++      broker_set_wakes (alarm, ok, alarm->accepted);
++    else if (question == ANSWER_SET)
++      broker_set_wakes (alarm, alarm->known, ok);
++  }
++  g_data_input_stream_read_line_async (G_DATA_INPUT_STREAM (object), G_PRIORITY_DEFAULT,
++                                       alarm->cancellable, broker_line_cb, alarm);
++}
++
++static void
++broker_connected_cb (GObject *object, GAsyncResult *result, gpointer user_data)
++{
++  ChattyAlarm *alarm;
++  g_autoptr(GSocketConnection) connection = NULL;
++  g_autoptr(GError) error = NULL;
++
++  connection = g_socket_client_connect_finish (G_SOCKET_CLIENT (object), result, &error);
++  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
++    return;
++  alarm = user_data;
++  alarm->connecting = FALSE;
++  if (!connection) {
++    if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND))
++      alarm->retries = RETRIES;
++    broker_lost (alarm);
++    return;
++  }
++
++  alarm->broker = g_steal_pointer (&connection);
++  alarm->replies =
++    g_data_input_stream_new (g_io_stream_get_input_stream (G_IO_STREAM (alarm->broker)));
++  g_data_input_stream_read_line_async (alarm->replies, G_PRIORITY_DEFAULT, alarm->cancellable,
++                                       broker_line_cb, alarm);
++  broker_tell_alarm (alarm);
++  /* Does this version know alarms at all? */
++  broker_tell (alarm, ANSWER_LIST, "alarm list\n");
++  if (alarm->held)
++    broker_tell (alarm, ANSWER_ANY, "block %s %u SMS\n", alarm->name, HOLD_AGAIN);
++}
++
++static const char *
++broker_path (void)
++{
++  /* The variable of t2-powerd itself. */
++  const char *path = g_getenv ("T2_POWERD_SOCK");
++
++  return path ? path : BROKER_SOCKET;
++}
++
++static void
++broker_connect (ChattyAlarm *alarm)
++{
++  g_autoptr(GSocketClient) client = NULL;
++  g_autoptr(GSocketAddress) address = NULL;
++
++  if (alarm->broker || alarm->connecting)
++    return;
++  alarm->connecting = TRUE;
++  client = g_socket_client_new ();
++  address = g_unix_socket_address_new (broker_path ());
++  g_socket_client_connect_async (client, G_SOCKET_CONNECTABLE (address), alarm->cancellable,
++                                 broker_connected_cb, alarm);
++}
++
++static void
++broker_changed_cb (GFileMonitor      *monitor,
++                   GFile             *file,
++                   GFile             *other,
++                   GFileMonitorEvent  event,
++                   ChattyAlarm       *alarm)
++{
++  if (event != G_FILE_MONITOR_EVENT_CREATED && event != G_FILE_MONITOR_EVENT_ATTRIBUTE_CHANGED)
++    return;
++  alarm->retries = 0;
++  broker_connect (alarm);
++}
++
++/* ---- logind ---- */
++
++static void
++inhibitor_close (ChattyAlarm *alarm)
++{
++  if (alarm->inhibiting)
++    g_cancellable_cancel (alarm->inhibiting);
++  g_clear_object (&alarm->inhibiting);
++  if (alarm->inhibitor >= 0)
++    close (alarm->inhibitor);
++  alarm->inhibitor = -1;
++}
++
++static void
++inhibitor_cb (GObject *object, GAsyncResult *result, gpointer user_data)
++{
++  ChattyAlarm *alarm;
++  g_autoptr(GVariant) reply = NULL;
++  g_autoptr(GUnixFDList) fds = NULL;
++  g_autoptr(GError) error = NULL;
++  int handle;
++
++  reply = g_dbus_connection_call_with_unix_fd_list_finish (G_DBUS_CONNECTION (object), &fds,
++                                                           result, &error);
++  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
++    return;
++  if (!reply) {
++    g_debug ("logind does not keep the phone awake: %s", error->message);
++    return;
++  }
++  alarm = user_data;
++  g_variant_get (reply, "(h)", &handle);
++  if (fds)
++    alarm->inhibitor = g_unix_fd_list_get (fds, handle, NULL);
++}
++
++static void
++inhibitor_bus_cb (GObject *object, GAsyncResult *result, gpointer user_data)
++{
++  ChattyAlarm *alarm;
++  g_autoptr(GDBusConnection) bus = NULL;
++  g_autoptr(GError) error = NULL;
++
++  bus = g_bus_get_finish (result, &error);
++  if (!bus)
++    return;
++  alarm = user_data;
++  g_dbus_connection_call_with_unix_fd_list (bus, "org.freedesktop.login1",
++                                            "/org/freedesktop/login1",
++                                            "org.freedesktop.login1.Manager", "Inhibit",
++                                            g_variant_new ("(ssss)", "sleep", "Chatty",
++                                                           "Sending an SMS", "block"),
++                                            G_VARIANT_TYPE ("(h)"),
++                                            G_DBUS_CALL_FLAGS_NO_AUTO_START, -1, NULL,
++                                            alarm->inhibiting, inhibitor_cb, alarm);
++}
++
++/* ---- */
++
++static gboolean
++hold_end_cb (gpointer user_data)
++{
++  ChattyAlarm *alarm = user_data;
++
++  alarm->hold_id = 0;
++  chatty_alarm_hold (alarm, 0);
++
++  return G_SOURCE_REMOVE;
++}
++
++void
++chatty_alarm_hold (ChattyAlarm *alarm, guint seconds)
++{
++  g_clear_handle_id (&alarm->hold_id, g_source_remove);
++  if (!seconds) {
++    if (alarm->held)
++      broker_tell (alarm, ANSWER_ANY, "unblock %s\n", alarm->name);
++    alarm->held = FALSE;
++    inhibitor_close (alarm);
++    return;
++  }
++
++  alarm->held = TRUE;
++  alarm->hold_id = g_timeout_add_seconds (seconds, hold_end_cb, alarm);
++  if (alarm->broker) {
++    /* It ends there by itself as well, should Chatty not come to it. */
++    broker_tell (alarm, ANSWER_ANY, "block %s %u SMS\n", alarm->name, seconds);
++  } else if (!alarm->inhibiting) {
++    alarm->inhibiting = g_cancellable_new ();
++    g_bus_get (G_BUS_TYPE_SYSTEM, alarm->inhibiting, inhibitor_bus_cb, alarm);
++  }
++}
++
++gboolean
++chatty_alarm_can_wake (ChattyAlarm *alarm)
++{
++  return (alarm->known && alarm->accepted) || alarm->fd_wakes;
++}
++
+ ChattyAlarm *
+-chatty_alarm_new (ChattyAlarmFunc func, gpointer data)
++chatty_alarm_new (const char *name, ChattyAlarmFunc func, gpointer data)
+ {
+   ChattyAlarm *alarm = g_new0 (ChattyAlarm, 1);
++  g_autoptr(GFile) socket = g_file_new_for_path (broker_path ());
+ 
++  alarm->name = g_strdup (name);
+   alarm->func = func;
+   alarm->data = data;
++  alarm->when = G_MAXINT64;
++  alarm->inhibitor = -1;
++  alarm->cancellable = g_cancellable_new ();
++  g_queue_init (&alarm->questions);
+   /* This one wakes a sleeping phone, if the session may do so. */
+   alarm->fd = timerfd_create (CLOCK_REALTIME_ALARM, TFD_CLOEXEC | TFD_NONBLOCK);
+-  if (alarm->fd < 0) {
+-    g_debug ("No wake-up alarm: %s", g_strerror (errno));
++  alarm->fd_wakes = alarm->fd >= 0;
++  if (alarm->fd < 0)
+     alarm->fd = timerfd_create (CLOCK_REALTIME, TFD_CLOEXEC | TFD_NONBLOCK);
+-  }
+   if (alarm->fd < 0)
+     g_warning ("No timer: %s", g_strerror (errno));
+   else
+     alarm->source_id = g_unix_fd_add (alarm->fd, G_IO_IN, alarm_ready_cb, alarm);
+ 
++  alarm->monitor = g_file_monitor_file (socket, G_FILE_MONITOR_NONE, NULL, NULL);
++  if (alarm->monitor)
++    g_signal_connect (alarm->monitor, "changed", G_CALLBACK (broker_changed_cb), alarm);
++  broker_connect (alarm);
++
+   return alarm;
+ }
+ 
+@@ -63,6 +387,11 @@ chatty_alarm_set (ChattyAlarm *alarm, gint64 when)
+ {
+   struct itimerspec spec = { 0 };
+ 
++  if (when != alarm->when) {
++    alarm->when = when;
++    broker_tell_alarm (alarm);
++  }
++
+   if (alarm->fd < 0)
+     return;
+   if (when != G_MAXINT64)
+@@ -74,8 +403,21 @@ chatty_alarm_set (ChattyAlarm *alarm, gint64 when)
+ void
+ chatty_alarm_free (ChattyAlarm *alarm)
+ {
++  if (alarm->when != G_MAXINT64)
++    broker_tell (alarm, ANSWER_ANY, "alarm clear %s\n", alarm->name);
++  chatty_alarm_hold (alarm, 0);
++  g_cancellable_cancel (alarm->cancellable);
++  g_clear_object (&alarm->cancellable);
++  g_clear_handle_id (&alarm->retry_id, g_source_remove);
++  if (alarm->monitor)
++    g_signal_handlers_disconnect_by_data (alarm->monitor, alarm);
++  g_clear_object (&alarm->monitor);
++  g_clear_object (&alarm->replies);
++  g_clear_object (&alarm->broker);
++  g_queue_clear (&alarm->questions);
+   g_clear_handle_id (&alarm->source_id, g_source_remove);
+   if (alarm->fd >= 0)
+     close (alarm->fd);
++  g_free (alarm->name);
+   g_free (alarm);
+ }
+diff --git a/src/chatty-alarm.h b/src/chatty-alarm.h
+index 3a4112d..7bc0928 100644
+--- a/src/chatty-alarm.h
++++ b/src/chatty-alarm.h
+@@ -14,11 +14,18 @@ G_BEGIN_DECLS
+ typedef struct _ChattyAlarm ChattyAlarm;
+ typedef void (*ChattyAlarmFunc) (gpointer data);
+ 
+-ChattyAlarm *chatty_alarm_new  (ChattyAlarmFunc  func,
+-                                gpointer         data);
++/* @name tells the alarms of one phone apart. No spaces. */
++ChattyAlarm *chatty_alarm_new      (const char      *name,
++                                    ChattyAlarmFunc  func,
++                                    gpointer         data);
+ /* Seconds since the epoch, or G_MAXINT64 for never. */
+-void         chatty_alarm_set  (ChattyAlarm     *alarm,
+-                                gint64           when);
+-void         chatty_alarm_free (ChattyAlarm     *alarm);
++void         chatty_alarm_set      (ChattyAlarm     *alarm,
++                                    gint64           when);
++/* Will a sleeping phone wake up for it? @func is called when this changes. */
++gboolean     chatty_alarm_can_wake (ChattyAlarm     *alarm);
++/* Keep the phone from sleeping for at most that long, or 0 to let it. */
++void         chatty_alarm_hold     (ChattyAlarm     *alarm,
++                                    guint            seconds);
++void         chatty_alarm_free     (ChattyAlarm     *alarm);
+ 
+ G_END_DECLS
+diff --git a/src/dialogs/chatty-schedule-dialog.c b/src/dialogs/chatty-schedule-dialog.c
+index 9c4cc1f..8cdf9dc 100644
+--- a/src/dialogs/chatty-schedule-dialog.c
++++ b/src/dialogs/chatty-schedule-dialog.c
+@@ -68,10 +68,16 @@ editor_update (ChattyScheduleEditor *self)
+   } else {
+     g_autofree char *when = chatty_time_chooser_format (time);
+ 
+-    /* Translators: the first %s is the date and time, the second is the SIM. */
+-    summary = g_strdup_printf (_("Will be sent on %s from %s. "
+-                                 "The phone must be on and connected."),
+-                               when, self->card->label);
++    if (chatty_mm_schedule_can_wake (self->schedule))
++      /* Translators: the first %s is the date and time, the second is the SIM. */
++      summary = g_strdup_printf (_("Will be sent on %s from %s. "
++                                   "The phone must be on and connected."),
++                                 when, self->card->label);
++    else
++      /* Translators: the first %s is the date and time, the second is the SIM. */
++      summary = g_strdup_printf (_("Will be sent on %s from %s. If the phone is asleep "
++                                   "then, the message is sent when it wakes up."),
++                                 when, self->card->label);
+   }
+   gtk_label_set_text (self->summary, summary);
+   gtk_widget_set_sensitive (self->save, self->card && future && *stripped);
+@@ -299,6 +305,9 @@ chatty_schedule_editor_new (ChattyMmSchedule  *schedule,
+                            G_CONNECT_SWAPPED);
+   gtk_box_append (GTK_BOX (box), GTK_WIDGET (self->time));
+ 
++  g_signal_connect_object (schedule, "changed", G_CALLBACK (editor_update), self,
++                           G_CONNECT_SWAPPED);
++
+   editor_add_cards (self, GTK_BOX (box), card_id);
+ 
+   self->summary = GTK_LABEL (wrapping_label (NULL));
+diff --git a/src/mm/chatty-mm-reminder.c b/src/mm/chatty-mm-reminder.c
+index a96e522..c0c5be1 100644
+--- a/src/mm/chatty-mm-reminder.c
++++ b/src/mm/chatty-mm-reminder.c
+@@ -247,7 +247,7 @@ reminder_chats_changed_cb (GListModel       *chats,
+ }
+ 
+ static void
+-chatty_mm_reminder_finalize (GObject *object)
++chatty_mm_reminder_dispose (GObject *object)
+ {
+   ChattyMmReminder *self = CHATTY_MM_REMINDER (object);
+ 
+@@ -256,13 +256,13 @@ chatty_mm_reminder_finalize (GObject *object)
+   g_clear_object (&self->history);
+   g_clear_pointer (&self->items, g_ptr_array_unref);
+ 
+-  G_OBJECT_CLASS (chatty_mm_reminder_parent_class)->finalize (object);
++  G_OBJECT_CLASS (chatty_mm_reminder_parent_class)->dispose (object);
+ }
+ 
+ static void
+ chatty_mm_reminder_class_init (ChattyMmReminderClass *klass)
+ {
+-  G_OBJECT_CLASS (klass)->finalize = chatty_mm_reminder_finalize;
++  G_OBJECT_CLASS (klass)->dispose = chatty_mm_reminder_dispose;
+ 
+   changed_signal = g_signal_new ("changed", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST,
+                                  0, NULL, NULL, NULL, G_TYPE_NONE, 0);
+@@ -292,7 +292,7 @@ chatty_mm_reminder_start (ChattyMmReminder *self)
+   g_return_if_fail (self->account && !self->alarm);
+ 
+   reminder_reload (self);
+-  self->alarm = chatty_alarm_new (reminder_tick, self);
++  self->alarm = chatty_alarm_new ("chatty-reminder", reminder_tick, self);
+   g_signal_connect_object (chatty_mm_account_get_chat_list (self->account), "items-changed",
+                            G_CALLBACK (reminder_chats_changed_cb), self, 0);
+   reminder_tick (self);
+diff --git a/src/mm/chatty-mm-schedule.c b/src/mm/chatty-mm-schedule.c
+index 01e9eb9..0c41440 100644
+--- a/src/mm/chatty-mm-schedule.c
++++ b/src/mm/chatty-mm-schedule.c
+@@ -22,6 +22,7 @@
+ 
+ #include <glib/gi18n.h>
+ #include <sqlite3.h>
++#include <time.h>
+ 
+ #include "chatty-alarm.h"
+ #include "chatty-message.h"
+@@ -34,6 +35,9 @@
+ /* A modem that registers again within this time still sends on its own. */
+ #define LATE_SECONDS  (5 * 60)
+ #define RETRY_SECONDS 10
++/* While a message is due the phone stays awake: longer than the modem may
++ * take to answer, renewed while it is tried again. */
++#define HOLD_SECONDS  120
+ 
+ struct _ChattyMmSchedule {
+   GObject          parent_instance;
+@@ -43,6 +47,9 @@ struct _ChattyMmSchedule {
+   GPtrArray       *items;
+   gboolean         sending;
+   ChattyAlarm     *alarm;
++  gboolean         can_wake;
++  gint64           expected;  /* the uptime of the next alarm */
++  gint64           woke_at;
+ };
+ 
+ G_DEFINE_TYPE (ChattyMmSchedule, chatty_mm_schedule, G_TYPE_OBJECT)
+@@ -63,6 +70,19 @@ schedule_real_now (void)
+ /* Replaced by the tests. */
+ static gint64 (*schedule_now) (void) = schedule_real_now;
+ 
++/* Runs on in sleep, and nobody can set it. */
++static gint64
++schedule_real_uptime (void)
++{
++  struct timespec now;
++
++  clock_gettime (CLOCK_BOOTTIME, &now);
++
++  return now.tv_sec;
++}
++
++static gint64 (*schedule_uptime) (void) = schedule_real_uptime;
++
+ static void schedule_tick (ChattyMmSchedule *self);
+ 
+ /* ---- Storage. Everything below runs on the history thread. ---- */
+@@ -380,6 +400,15 @@ schedule_notify_overdue (ChattyMmSchedule *self, ChattyMmScheduled *item)
+                      "Open the conversation to send or change it."));
+ }
+ 
++static void
++schedule_arm (ChattyMmSchedule *self, gint64 when)
++{
++  chatty_alarm_set (self->alarm, when);
++  self->expected = G_MAXINT64 - 2;
++  if (when != G_MAXINT64)
++    self->expected = schedule_uptime () + MAX (when - schedule_now (), 0);
++}
++
+ typedef struct {
+   ChattyMmSchedule  *self;
+   ChattyMmScheduled *item;
+@@ -398,8 +427,8 @@ sending_end (Sending *sending, gboolean settled)
+   schedule_reload (self);
+   if (settled)
+     schedule_tick (self);
+-  else
+-    chatty_alarm_set (self->alarm, schedule_now () + RETRY_SECONDS);
++  else if (self->alarm)
++    schedule_arm (self, schedule_now () + RETRY_SECONDS);
+ 
+   scheduled_unref (sending->item);
+   g_ptr_array_unref (sending->routes);
+@@ -506,13 +535,14 @@ schedule_send (ChattyMmSchedule *self, ChattyMmScheduled *item)
+   ChattyMmRoute *route;
+   Sending *sending;
+ 
+-  if (self->sending || !chat)
++  if (self->sending || !chat || !self->alarm)
+     return FALSE;
+   route = schedule_find_route (self, item->card_id, &routes);
+   if (!route)
+     return FALSE;
+ 
+   self->sending = TRUE;
++  chatty_alarm_hold (self->alarm, HOLD_SECONDS);
+   sending = g_new0 (Sending, 1);
+   sending->self = g_object_ref (self);
+   sending->item = g_rc_box_acquire (item);
+@@ -572,15 +602,25 @@ schedule_tick (ChattyMmSchedule *self)
+ {
+   g_autoptr(GPtrArray) items = NULL;
+   gint64 now = schedule_now (), next = G_MAXINT64;
+-  gboolean changed = FALSE;
++  gboolean changed = FALSE, due = FALSE;
+ 
++  if (self->alarm && self->can_wake != chatty_alarm_can_wake (self->alarm)) {
++    self->can_wake = !self->can_wake;
++    g_signal_emit (self, signals[CHANGED], 0);
++  }
+   /* Without an alarm it has not started. */
+   if (self->sending || !self->items || !self->alarm)
+     return;
+ 
++  /* An alarm that is served long after its time was slept over. If somebody
++   * set the clock instead, the uptime has not come that far. */
++  if (schedule_uptime () > self->expected + 2)
++    self->woke_at = now;
++
+   items = g_ptr_array_ref (self->items);
+   for (guint i = 0; i < items->len; i++) {
+     ChattyMmScheduled *item = g_ptr_array_index (items, i);
++    gint64 late;
+ 
+     if (item->state != CHATTY_SCHEDULED_WAITING || !chatty_mm_schedule_find_chat (self, item))
+       continue;
+@@ -588,18 +628,26 @@ schedule_tick (ChattyMmSchedule *self)
+       next = MIN (next, item->due);
+       continue;
+     }
+-    if (now - item->due > LATE_SECONDS && schedule_set_overdue (self, item)) {
++    /* Where nothing can wake the phone, the user was told that the message
++     * goes out when it wakes up. So it is late only from then on. */
++    late = now - (self->can_wake ? item->due : MAX (item->due, self->woke_at));
++    if (late > LATE_SECONDS && schedule_set_overdue (self, item)) {
+       changed = TRUE;
+       continue;
+     }
+     next = MIN (next, now + RETRY_SECONDS);
++    due = TRUE;
+     /* The next one follows when this one is settled. */
+-    if (now - item->due <= LATE_SECONDS && schedule_send (self, item))
++    if (late <= LATE_SECONDS && schedule_send (self, item))
+       break;
+   }
+   if (changed)
+     schedule_reload (self);
+-  chatty_alarm_set (self->alarm, next);
++  /* The phone can fall asleep as soon as it is let go. By then it has to know
++   * the next alarm. */
++  schedule_arm (self, next);
++  if (!self->sending)
++    chatty_alarm_hold (self->alarm, due ? HOLD_SECONDS : 0);
+ }
+ 
+ static void
+@@ -644,7 +692,9 @@ chatty_mm_schedule_start (ChattyMmSchedule *self)
+   }
+   schedule_reload (self);
+ 
+-  self->alarm = chatty_alarm_new ((ChattyAlarmFunc)schedule_tick, self);
++  self->alarm = chatty_alarm_new ("chatty-sms", (ChattyAlarmFunc)schedule_tick, self);
++  self->can_wake = chatty_alarm_can_wake (self->alarm);
++  self->expected = G_MAXINT64 - 2;
+ 
+   g_signal_connect_object (chatty_mm_account_get_chat_list (self->account), "items-changed",
+                            G_CALLBACK (schedule_chats_changed_cb), self, 0);
+@@ -653,22 +703,33 @@ chatty_mm_schedule_start (ChattyMmSchedule *self)
+   schedule_tick (self);
+ }
+ 
++/* Stops everything, also with an SMS still on its way. */
+ static void
+-chatty_mm_schedule_finalize (GObject *object)
++chatty_mm_schedule_dispose (GObject *object)
+ {
+   ChattyMmSchedule *self = CHATTY_MM_SCHEDULE (object);
+ 
+   g_clear_pointer (&self->alarm, chatty_alarm_free);
+   g_clear_weak_pointer (&self->account);
+-  g_clear_object (&self->history);
+   g_clear_pointer (&self->items, g_ptr_array_unref);
+ 
++  G_OBJECT_CLASS (chatty_mm_schedule_parent_class)->dispose (object);
++}
++
++static void
++chatty_mm_schedule_finalize (GObject *object)
++{
++  ChattyMmSchedule *self = CHATTY_MM_SCHEDULE (object);
++
++  g_clear_object (&self->history);
++
+   G_OBJECT_CLASS (chatty_mm_schedule_parent_class)->finalize (object);
+ }
+ 
+ static void
+ chatty_mm_schedule_class_init (ChattyMmScheduleClass *klass)
+ {
++  G_OBJECT_CLASS (klass)->dispose = chatty_mm_schedule_dispose;
+   G_OBJECT_CLASS (klass)->finalize = chatty_mm_schedule_finalize;
+ 
+   signals[CHANGED] = g_signal_new ("changed", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST,
+@@ -847,3 +908,13 @@ chatty_mm_schedule_send_now (ChattyMmSchedule *self, gint64 id)
+ 
+   return schedule_send (self, item);
+ }
++
++/* Does the phone wake up for a message? If not, it goes out when the phone
++ * wakes up for another reason. Emits ::changed when this changes. */
++gboolean
++chatty_mm_schedule_can_wake (ChattyMmSchedule *self)
++{
++  g_return_val_if_fail (CHATTY_IS_MM_SCHEDULE (self), FALSE);
++
++  return self->can_wake;
++}
+diff --git a/src/mm/chatty-mm-schedule.h b/src/mm/chatty-mm-schedule.h
+index e1bbaed..b2baa3a 100644
+--- a/src/mm/chatty-mm-schedule.h
++++ b/src/mm/chatty-mm-schedule.h
+@@ -65,6 +65,7 @@ gboolean           chatty_mm_schedule_cancel    (ChattyMmSchedule  *self,
+                                                  gint64             id);
+ gboolean           chatty_mm_schedule_send_now  (ChattyMmSchedule  *self,
+                                                  gint64             id);
++gboolean           chatty_mm_schedule_can_wake (ChattyMmSchedule  *self);
+ gboolean           chatty_mm_schedule_allowed   (ChattyChat        *chat);
+ 
+ ChattyMmSchedule  *chatty_mm_account_get_schedule (ChattyMmAccount *account);
+diff --git a/tests/alarm.c b/tests/alarm.c
+new file mode 100644
+index 0000000..a561a76
+--- /dev/null
++++ b/tests/alarm.c
+@@ -0,0 +1,139 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++/* What Chatty asks of the service that decides about sleep, and what it
++ * believes about it. */
++#undef NDEBUG
++#undef G_DISABLE_ASSERT
++
++#include <string.h>
++
++#include "chatty-alarm.c"
++#include "power-broker.h"
++
++static guint calls;
++
++static void count_cb (gpointer data) { calls++; }
++
++static void
++wait_ms (guint ms)
++{
++  gint64 until = g_get_monotonic_time () + ms * G_TIME_SPAN_MILLISECOND;
++
++  while (g_get_monotonic_time () < until)
++    if (!g_main_context_iteration (NULL, FALSE))
++      g_usleep (1000);
++}
++
++#define WAIT_FOR(condition) G_STMT_START { \
++    for (int turn = 0; turn < 3000 && !(condition); turn++) wait_ms (10); \
++    g_assert_true (condition); } G_STMT_END
++
++static void
++test_absent (void)
++{
++  ChattyAlarm *alarm = chatty_alarm_new ("chatty-test", count_cb, NULL);
++
++  /* The test may run with more rights than the phone gives. */
++  alarm->fd_wakes = FALSE;
++  wait_ms (200);
++  g_assert_false (chatty_alarm_can_wake (alarm));
++  /* Awake it still goes off. */
++  calls = 0;
++  chatty_alarm_set (alarm, g_get_real_time () / G_USEC_PER_SEC + 2);
++  WAIT_FOR (calls > 0);
++
++  /* Also for a time that passed in sleep or before it was set, each time. */
++  for (int i = 0; i < 2; i++) {
++    calls = 0;
++    chatty_alarm_set (alarm, g_get_real_time () / G_USEC_PER_SEC - 100);
++    WAIT_FOR (calls > 0);
++  }
++
++  /* And never for nothing. */
++  chatty_alarm_set (alarm, G_MAXINT64);
++  wait_ms (50);
++  calls = 0;
++  wait_ms (1500);
++  g_assert_cmpuint (calls, ==, 0);
++  chatty_alarm_free (alarm);
++}
++
++static void
++test_service (void)
++{
++  ChattyAlarm *alarm;
++
++  broker_up ();
++  alarm = chatty_alarm_new ("chatty-test", count_cb, NULL);
++  alarm->fd_wakes = FALSE;
++  g_assert_false (chatty_alarm_can_wake (alarm));
++  calls = 0;
++  WAIT_FOR (chatty_alarm_can_wake (alarm));
++  /* Whoever told the user something else hears about it. */
++  g_assert_cmpuint (calls, >=, 1);
++
++  g_string_truncate (broker.log, 0);
++  chatty_alarm_set (alarm, 5000000000);
++  chatty_alarm_set (alarm, 5000000000);
++  chatty_alarm_hold (alarm, 120);
++  chatty_alarm_hold (alarm, 0);
++  chatty_alarm_hold (alarm, 0);
++  chatty_alarm_set (alarm, G_MAXINT64);
++  WAIT_FOR (strstr (broker.log->str, "clear"));
++  g_assert_cmpstr (broker.log->str, ==,
++                   "alarm set chatty-test 5000000000 quiet;block chatty-test 120 SMS;"
++                   "unblock chatty-test;alarm clear chatty-test;");
++
++  /* It ends by itself. */
++  chatty_alarm_hold (alarm, 1);
++  WAIT_FOR (g_str_has_suffix (broker.log->str, "unblock chatty-test;"));
++
++  /* The service forgets everything when it restarts. */
++  chatty_alarm_set (alarm, 5000000001);
++  chatty_alarm_hold (alarm, 120);
++  wait_ms (100);
++  broker_down ();
++  WAIT_FOR (!chatty_alarm_can_wake (alarm));
++  broker_up ();
++  WAIT_FOR (chatty_alarm_can_wake (alarm));
++  WAIT_FOR (g_str_has_suffix (broker.log->str, "block chatty-test 60 SMS;"));
++  g_assert_cmpstr (broker.log->str, ==,
++                   "alarm set chatty-test 5000000001 quiet;alarm list;block chatty-test 60 SMS;");
++
++  g_string_truncate (broker.log, 0);
++  chatty_alarm_free (alarm);
++  WAIT_FOR (g_str_equal (broker.log->str, "alarm clear chatty-test;unblock chatty-test;"));
++  broker_down ();
++}
++
++/* No promise on a service that cannot keep it. */
++static void
++test_old (void)
++{
++  ChattyAlarm *alarm;
++
++  broker.old = TRUE;
++  broker_up ();
++  alarm = chatty_alarm_new ("chatty-test", count_cb, NULL);
++  alarm->fd_wakes = FALSE;
++  WAIT_FOR (strstr (broker.log->str, "alarm list"));
++  WAIT_FOR (!alarm->questions.length);
++  g_assert_false (chatty_alarm_can_wake (alarm));
++  chatty_alarm_set (alarm, 5000000000);
++  WAIT_FOR (strstr (broker.log->str, "alarm set"));
++  WAIT_FOR (!alarm->questions.length);
++  g_assert_false (chatty_alarm_can_wake (alarm));
++  chatty_alarm_free (alarm);
++  broker_down ();
++}
++
++int
++main (int argc, char **argv)
++{
++  g_test_init (&argc, &argv, NULL);
++  broker_prepare ();
++  g_test_add_func ("/alarm/absent", test_absent);
++  g_test_add_func ("/alarm/service", test_service);
++  g_test_add_func ("/alarm/old-service", test_old);
++
++  return g_test_run ();
++}
+diff --git a/tests/meson.build b/tests/meson.build
+index 9a0069d..d2f8165 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -21,6 +21,7 @@ if purple_dep.found()
+ endif
+ 
+ test_items = [
++  'alarm',
+   'contact-action',
+   'clock',
+   'history',
+diff --git a/tests/mm-send.c b/tests/mm-send.c
+index fb034d0..b7c37f5 100644
+--- a/tests/mm-send.c
++++ b/tests/mm-send.c
+@@ -6,10 +6,11 @@
+ 
+ #include "chatty-mm-schedule.c"
+ #include "sms-modem.h"
++#include "power-broker.h"
+ 
+ #define MINUTE 60
+ 
+-static gint64 test_time;
++static gint64 test_time, test_uptime;
+ static guint notices;
+ 
+ void __wrap_g_application_send_notification (GApplication *, const char *, GNotification *);
+@@ -26,6 +27,12 @@ fake_now (void)
+   return test_time;
+ }
+ 
++static gint64
++fake_uptime (void)
++{
++  return test_uptime;
++}
++
+ static ChattyMmRoute *
+ phone_route (Phone *phone, const char *label, GPtrArray **routes)
+ {
+@@ -580,10 +587,109 @@ test_database (void)
+   remove_dir (dir);
+ }
+ 
+-/* The real clock and the real timer. */
++/* The phone slept over the time, with nothing to wake it, and the user was told
++ * so: the message goes out as soon as it is awake. If something had promised
++ * to wake it, the user decides about the late message. */
++static void
++test_sleep (gconstpointer data)
++{
++  gboolean promised = GPOINTER_TO_INT (data);
++  g_autofree char *dir = g_dir_make_tmp ("chatty-send-XXXXXX", NULL);
++  g_autoptr (GPtrArray) list = NULL;
++  guint creates = modem_count (&modem.creates);
++  Phone phone;
++
++  test_time = 1900000000;
++  phone = phone_start (dir);
++  schedule_one (&phone, "leaf", "Maple");
++  if (promised) {
++    /* What the service would have told the alarm. */
++    broker_up ();
++    WAIT_FOR (chatty_mm_schedule_can_wake (phone.schedule) &&
++              strstr (broker.log->str, "alarm set chatty-sms 1900000600 quiet;"));
++  } else {
++    g_assert_false (chatty_mm_schedule_can_wake (phone.schedule));
++  }
++  test_time += 5 * 60 * MINUTE;
++  test_uptime += 5 * 60 * MINUTE;
++  schedule_tick (phone.schedule);
++  if (promised) {
++    assert_untouched (&phone, creates);
++    g_assert_cmpint (the_item (&phone, &list)->state, ==, CHATTY_SCHEDULED_OVERDUE);
++    broker_down ();
++    WAIT_FOR (!chatty_mm_schedule_can_wake (phone.schedule));
++  } else {
++    WAIT_FOR (modem_count (&modem.creates) == creates + 1 && !phone.schedule->sending);
++    g_assert_cmpuint (listed (&phone), ==, 0);
++  }
++  phone_stop (&phone);
++  remove_dir (dir);
++}
++
++/* From the due time to the stored result the phone may not sleep, not even
++ * while the card is still searching for its network. */
++static void
++test_awake (void)
++{
++  g_autofree char *dir = g_dir_make_tmp ("chatty-send-XXXXXX", NULL);
++  guint sends = modem_count (&modem.sends);
++  Phone phone;
++
++  broker_up ();
++  test_time = 1900000000;
++  phone = phone_start (dir);
++  schedule_one (&phone, "leaf", "Maple");
++  WAIT_FOR (strstr (broker.log->str, "alarm set chatty-sms 1900000600 quiet;"));
++  g_assert_null (strstr (broker.log->str, "block"));
++
++  modem_insert (0, BIRCH);
++  spin (200);
++  test_time += 10 * MINUTE;
++  schedule_tick (phone.schedule);
++  WAIT_FOR (strstr (broker.log->str, ";block chatty-sms 120 SMS;"));
++  g_assert_null (strstr (broker.log->str, "unblock"));
++
++  modem_set_mode (HOLD_SEND);
++  modem_insert (0, MAPLE);
++  WAIT_FOR (modem_count (&modem.sends) == sends + 1);
++  spin (300);
++  g_assert_null (strstr (broker.log->str, "unblock"));
++
++  /* Another one waits for later. The service has to know before the phone may
++   * sleep: it does so at once. */
++  schedule_one (&phone, "reed", "Cedar");
++  spin (100);
++  g_string_truncate (broker.log, 0);
++  modem_answer ();
++  WAIT_FOR (strstr (broker.log->str, "unblock chatty-sms;"));
++  g_assert_cmpstr (broker.log->str, ==,
++                   "alarm set chatty-sms 1900001200 quiet;unblock chatty-sms;");
++  g_assert_cmpint (sql_int (dir, "SELECT count(*) FROM chatty_scheduled_v1"), ==, 1);
++  g_assert_cmpint (sql_int (dir, "SELECT count(*) FROM messages WHERE status=3"), ==, 1);
++  modem_set_mode (REPLY_OK);
++  phone_stop (&phone);
++  broker_down ();
++  spin (100);
++  remove_dir (dir);
++}
++
++static int
++seconds_from (const char *name, int otherwise)
++{
++  const char *value = g_getenv (name);
++
++  return value ? atoi (value) : otherwise;
++}
++
++/* The real clock and the real timer. With a longer delay and answer, this can
++ * also run on a machine that really sleeps in between. */
+ static void
+ test_timer (void)
+ {
++  int delay = seconds_from ("CHATTY_TEST_DELAY", 2);
++  int answer = seconds_from ("CHATTY_TEST_ANSWER", 0);
++  gint64 due, begun;
++  guint sends = modem_count (&modem.sends);
+   g_autofree char *dir = g_dir_make_tmp ("chatty-send-XXXXXX", NULL);
+   g_autofree char *card = NULL, *label = NULL;
+   guint creates = modem_count (&modem.creates);
+@@ -591,16 +697,35 @@ test_timer (void)
+   Phone phone;
+ 
+   schedule_now = schedule_real_now;
++  schedule_uptime = schedule_real_uptime;
++  if (answer)
++    modem_set_mode (HOLD_SEND);
+   phone = phone_start (dir);
+   chat = chatty_mm_account_start_chat (phone.account, "Orchid");
+   card = phone_card (&phone, "Maple", &label);
++  due = schedule_real_now () + delay;
+   g_assert_true (chatty_mm_schedule_save (phone.schedule, 0, chat, "leaf",
+-                                          schedule_real_now () + 2, card, label));
+-  spin (500);
+-  g_assert_cmpuint (modem_count (&modem.creates), ==, creates);
++                                          due, card, label));
++  /* Never early. Look at the modem first: the clock moves on meanwhile. */
++  for (guint seen = creates; schedule_real_now () < due; seen = modem_count (&modem.creates)) {
++    g_assert_cmpuint (seen, ==, creates);
++    spin (20);
++  }
++  g_test_message ("the phone wakes up for it: %d", chatty_mm_schedule_can_wake (phone.schedule));
++  WAIT_FOR (modem_count (&modem.sends) == sends + 1);
++  g_test_message ("sent %d s after the time", (int)(schedule_real_now () - due));
++  if (answer) {
++    /* Whoever slept while the answer was missing is back too late. */
++    begun = schedule_real_now ();
++    WAIT_FOR (schedule_real_now () - begun >= answer);
++    g_assert_cmpint (schedule_real_now () - begun, <=, answer + 2);
++    modem_answer ();
++    modem_set_mode (REPLY_OK);
++  }
+   WAIT_FOR (modem_count (&modem.creates) == creates + 1 && !phone.schedule->sending);
+   phone_stop (&phone);
+   schedule_now = fake_now;
++  schedule_uptime = fake_uptime;
+   remove_dir (dir);
+ }
+ 
+@@ -611,10 +736,12 @@ main (int argc, char **argv)
+   int status;
+ 
+   g_test_init (&argc, &argv, NULL);
++  broker_prepare ();
+   modem_up ();
+   app = g_application_new ("org.example.ChattyTest", G_APPLICATION_NON_UNIQUE);
+   g_application_set_default (app);
+   schedule_now = fake_now;
++  schedule_uptime = fake_uptime;
+ 
+   g_test_add_func ("/mm-send/unconfirmed", test_unconfirmed);
+   g_test_add_func ("/mm-send/closed", test_closed);
+@@ -629,6 +756,9 @@ main (int argc, char **argv)
+   g_test_add_func ("/schedule/failures", test_failures);
+   g_test_add_func ("/schedule/change", test_change);
+   g_test_add_func ("/schedule/database", test_database);
++  g_test_add_data_func ("/schedule/sleep/unpromised", GINT_TO_POINTER (0), test_sleep);
++  g_test_add_data_func ("/schedule/sleep/promised", GINT_TO_POINTER (1), test_sleep);
++  g_test_add_func ("/schedule/awake", test_awake);
+   g_test_add_func ("/schedule/timer", test_timer);
+   status = g_test_run ();
+   modem_down ();
+diff --git a/tests/power-broker.h b/tests/power-broker.h
+new file mode 100644
+index 0000000..31f47f3
+--- /dev/null
++++ b/tests/power-broker.h
+@@ -0,0 +1,90 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++/* A stand-in for the socket of t2-powerd: writes down what it is told and
++ * answers like the real one. */
++#pragma once
++
++#include <gio/gio.h>
++#include <gio/gunixsocketaddress.h>
++#include <glib/gstdio.h>
++
++static struct {
++  GSocketService *service;
++  GPtrArray *connections;
++  char *dir, *path;
++  GString *log;
++  gboolean old;      /* a version without alarms */
++} broker;
++
++static void
++broker_read_cb (GObject *object, GAsyncResult *result, gpointer connection)
++{
++  g_autofree char *line = NULL;
++  const char *answer = "ok\n";
++
++  line = g_data_input_stream_read_line_finish (G_DATA_INPUT_STREAM (object), result, NULL, NULL);
++  if (!line) {
++    g_object_unref (object);
++    return;
++  }
++  g_string_append_printf (broker.log, "%s;", line);
++  if (broker.old && g_str_has_prefix (line, "alarm"))
++    answer = "error: unknown command alarm\n";
++  else if (g_str_has_prefix (line, "alarm set"))
++    answer = "ok 1\n";
++  else if (g_str_has_prefix (line, "alarm list"))
++    answer = "alarm other 5 ui\nok\n";
++  else if (g_str_has_prefix (line, "alarm clear"))
++    answer = "error: no such alarm\n";
++  g_output_stream_write_all (g_io_stream_get_output_stream (connection), answer, strlen (answer),
++                             NULL, NULL, NULL);
++  g_data_input_stream_read_line_async (G_DATA_INPUT_STREAM (object), 0, NULL, broker_read_cb,
++                                       connection);
++}
++
++static gboolean
++broker_incoming_cb (GSocketService *service, GSocketConnection *connection, GObject *source)
++{
++  g_ptr_array_add (broker.connections, g_object_ref (connection));
++  g_data_input_stream_read_line_async (
++    g_data_input_stream_new (g_io_stream_get_input_stream (G_IO_STREAM (connection))), 0, NULL,
++    broker_read_cb, connection);
++  return TRUE;
++}
++
++/* Before the first alarm is created. A real service can be named instead. */
++static void
++broker_prepare (void)
++{
++  if (g_getenv ("T2_POWERD_SOCK"))
++    return;
++  broker.dir = g_dir_make_tmp ("chatty-power-XXXXXX", NULL);
++  broker.path = g_build_filename (broker.dir, "sock", NULL);
++  broker.log = g_string_new (NULL);
++  g_setenv ("T2_POWERD_SOCK", broker.path, TRUE);
++}
++
++static void
++broker_up (void)
++{
++  g_autoptr (GSocketAddress) address = g_unix_socket_address_new (broker.path);
++
++  g_string_truncate (broker.log, 0);
++  broker.connections = g_ptr_array_new_with_free_func (g_object_unref);
++  broker.service = g_socket_service_new ();
++  g_assert_true (g_socket_listener_add_address (G_SOCKET_LISTENER (broker.service), address,
++                                                G_SOCKET_TYPE_STREAM, G_SOCKET_PROTOCOL_DEFAULT,
++                                                NULL, NULL, NULL));
++  g_signal_connect (broker.service, "incoming", G_CALLBACK (broker_incoming_cb), NULL);
++}
++
++static void
++broker_down (void)
++{
++  g_socket_service_stop (broker.service);
++  g_socket_listener_close (G_SOCKET_LISTENER (broker.service));
++  g_clear_object (&broker.service);
++  for (guint i = 0; i < broker.connections->len; i++)
++    g_io_stream_close (G_IO_STREAM (broker.connections->pdata[i]), NULL, NULL);
++  g_clear_pointer (&broker.connections, g_ptr_array_unref);
++  g_remove (broker.path);
++}
+diff --git a/tests/schedule-page.c b/tests/schedule-page.c
+index 0276e45..2462c21 100644
+--- a/tests/schedule-page.c
++++ b/tests/schedule-page.c
+@@ -6,6 +6,7 @@
+ #include "chatty-chat-page.c"
+ #include "chatty-attachments-bar.h"
+ #include "page-shots.h"
++#include "power-broker.h"
+ 
+ static void
+ test_schedule (void)
+@@ -16,10 +17,10 @@ test_schedule (void)
+   GtkWidget *window = adw_window_new ();
+   ChattyChatPage *page = CHATTY_CHAT_PAGE (chatty_chat_page_new ());
+   g_autoptr (GPtrArray) list = NULL;
+-  g_autofree char *left = NULL;
++  g_autofree char *left = NULL, *asleep = NULL;
+   AdwDialog *dialog;
+   GtkTextBuffer *draft;
+-  GtkWidget *save, *card, *text, *rows;
++  GtkWidget *save, *card, *text, *rows, *summary;
+   ChattyMmScheduled *item;
+ 
+   gtk_window_set_default_size (GTK_WINDOW (window), 360, 660);
+@@ -45,7 +46,18 @@ test_schedule (void)
+   gtk_check_button_set_active (GTK_CHECK_BUTTON (card), TRUE);
+   spin (100);
+   g_assert_true (gtk_widget_get_sensitive (save));
++
++  /* What it promises for a phone that sleeps then depends on the service. */
++  summary = gtk_widget_get_prev_sibling (save);
++  asleep = g_strdup (gtk_label_get_text (GTK_LABEL (summary)));
++  g_assert_false (chatty_mm_schedule_can_wake (phone.schedule));
++  shots (window, "editor-asleep");
++  broker_up ();
++  WAIT_FOR (!g_str_equal (gtk_label_get_text (GTK_LABEL (summary)), asleep));
++  g_assert_true (chatty_mm_schedule_can_wake (phone.schedule));
+   shots (window, "editor");
++  broker_down ();
++  WAIT_FOR (g_str_equal (gtk_label_get_text (GTK_LABEL (summary)), asleep));
+   g_signal_emit_by_name (save, "clicked");
+   spin (800);
+   WAIT_FOR (!current_dialog (window));
+@@ -90,6 +102,7 @@ main (int argc, char **argv)
+ {
+   int status;
+ 
++  broker_prepare ();
+   modem_up ();
+   page_init (&argc, &argv);
+   g_type_ensure (CHATTY_TYPE_ATTACHMENTS_BAR);
+diff --git a/tests/sms-modem.h b/tests/sms-modem.h
+index 27ba7f1..ed1f30c 100644
+--- a/tests/sms-modem.h
++++ b/tests/sms-modem.h
+@@ -15,6 +15,7 @@
+ #include "chatty-mm-account.h"
+ #include "chatty-mm-account-private.h"
+ #include "chatty-mm-chat.h"
++#include "chatty-mm-reminder.h"
+ #include "chatty-mm-schedule.h"
+ 
+ #define MODEM_ROOT "/org/freedesktop/ModemManager1"
+@@ -327,6 +328,8 @@ phone_start (const char *dir)
+ static void
+ phone_stop (Phone *phone)
+ {
++  g_object_run_dispose (G_OBJECT (phone->schedule));
++  g_object_run_dispose (G_OBJECT (chatty_mm_account_get_reminder (phone->account)));
+   chatty_history_close (phone->history);
+   g_clear_object (&phone->account);
+   g_clear_object (&phone->history);
+-- 
+2.56.1
+

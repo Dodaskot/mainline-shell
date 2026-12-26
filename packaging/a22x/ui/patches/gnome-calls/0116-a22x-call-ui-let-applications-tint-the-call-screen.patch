@@ -1,0 +1,156 @@
+From 1f9f50f0c5ae95698830148c890d91e9ccbbb322 Mon Sep 17 00:00:00 2001
+From: Dodaskot <86083703+Dodaskot@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 06:24:01 +0100
+Subject: [PATCH] call-ui: let applications tint the call screen
+
+Add CuiCallDisplay:accent (0 to 6) and matching style classes so that
+calls on different SIMs or of different contacts can look different.
+---
+ subprojects/libcall-ui/src/cui-call-display.c | 37 +++++++++++++++++++
+ subprojects/libcall-ui/src/style.css          |  9 +++++
+ subprojects/libcall-ui/tests/test-display.c   | 28 ++++++++++++++
+ 3 files changed, 74 insertions(+)
+
+diff --git a/subprojects/libcall-ui/src/cui-call-display.c b/subprojects/libcall-ui/src/cui-call-display.c
+index 9877951..4b44089 100644
+--- a/subprojects/libcall-ui/src/cui-call-display.c
++++ b/subprojects/libcall-ui/src/cui-call-display.c
+@@ -40,10 +40,13 @@ enum {
+   PROP_0,
+   PROP_CALL,
+   PROP_COMPACT_LAYOUT,
++  PROP_ACCENT,
+   PROP_LAST_PROP,
+ };
+ static GParamSpec *props[PROP_LAST_PROP];
+ 
++#define CUI_CALL_DISPLAY_MAX_ACCENT 6
++
+ struct _CuiCallDisplay {
+   AdwBin                  parent_instance;
+ 
+@@ -92,6 +95,7 @@ struct _CuiCallDisplay {
+   GtkBox                 *call_info;
+   GtkBox                 *display_box;
+   gboolean                compact_layout;
++  guint                   accent;
+   GAction                *context;
+   gboolean                offer_single;
+   gboolean                offer_waiting;
+@@ -708,6 +712,9 @@ cui_call_display_get_property (GObject    *object,
+   case PROP_COMPACT_LAYOUT:
+     g_value_set_boolean (value, self->compact_layout);
+     break;
++  case PROP_ACCENT:
++    g_value_set_uint (value, self->accent);
++    break;
+   default:
+     G_OBJECT_WARN_INVALID_PROPERTY_ID (object, property_id, pspec);
+     break;
+@@ -726,6 +733,25 @@ cui_call_display_set_property (GObject      *object,
+   case PROP_CALL:
+     cui_call_display_set_call (self, g_value_get_object (value));
+     break;
++  case PROP_ACCENT:
++    {
++      guint accent = g_value_get_uint (value);
++      g_autofree char *old_class = g_strdup_printf ("accent-%u", self->accent);
++
++      if (accent > CUI_CALL_DISPLAY_MAX_ACCENT)
++        accent = 0;
++      if (accent != self->accent) {
++        gtk_widget_remove_css_class (GTK_WIDGET (self), old_class);
++        self->accent = accent;
++        if (accent) {
++          g_autofree char *new_class = g_strdup_printf ("accent-%u", accent);
++
++          gtk_widget_add_css_class (GTK_WIDGET (self), new_class);
++        }
++        g_object_notify_by_pspec (object, props[PROP_ACCENT]);
++      }
++    }
++    break;
+   case PROP_COMPACT_LAYOUT:
+     if (self->compact_layout != g_value_get_boolean (value)) {
+       self->compact_layout = g_value_get_boolean (value);
+@@ -838,6 +864,17 @@ cui_call_display_class_init (CuiCallDisplayClass *klass)
+     g_param_spec_boolean ("compact-layout", "", "", FALSE,
+                           G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS | G_PARAM_EXPLICIT_NOTIFY);
+ 
++  /**
++   * CuiCallDisplay:accent:
++   *
++   * Tints the call screen, 0 for none and 1 to 6 for the accent colours of
++   * the stylesheet. Applications use it to tell calls on different SIMs or
++   * of different contacts apart. Never the only cue: the name stays visible.
++   */
++  props[PROP_ACCENT] =
++    g_param_spec_uint ("accent", "", "", 0, CUI_CALL_DISPLAY_MAX_ACCENT, 0,
++                       G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS | G_PARAM_EXPLICIT_NOTIFY);
++
+   g_object_class_install_properties (object_class, PROP_LAST_PROP, props);
+ 
+   gtk_widget_class_set_template_from_resource (widget_class, "/org/gnome/CallUI/ui/cui-call-display.ui");
+diff --git a/subprojects/libcall-ui/src/style.css b/subprojects/libcall-ui/src/style.css
+index ba1fe10..9d960a3 100644
+--- a/subprojects/libcall-ui/src/style.css
++++ b/subprojects/libcall-ui/src/style.css
+@@ -40,3 +40,12 @@ cui-dialpad      .phone-number-entry {
+ #cui_call_buttons {
+   font-size: 10pt;
+ }
++
++/* Accent of a call: the GNOME palette colours of the six slot colours, kept
++ * light so the text stays readable in both styles. */
++cui-call-display.accent-1 { background-color: rgba(53, 132, 228, 0.18); }
++cui-call-display.accent-2 { background-color: rgba(51, 209, 122, 0.18); }
++cui-call-display.accent-3 { background-color: rgba(255, 120, 0, 0.18); }
++cui-call-display.accent-4 { background-color: rgba(224, 27, 36, 0.18); }
++cui-call-display.accent-5 { background-color: rgba(145, 65, 172, 0.18); }
++cui-call-display.accent-6 { background-color: rgba(152, 106, 68, 0.18); }
+diff --git a/subprojects/libcall-ui/tests/test-display.c b/subprojects/libcall-ui/tests/test-display.c
+index d9a5240..35d3aa8 100644
+--- a/subprojects/libcall-ui/tests/test-display.c
++++ b/subprojects/libcall-ui/tests/test-display.c
+@@ -74,6 +74,33 @@ test_display (void)
+   g_clear_pointer (&display_w, gtk_widget_unrealize);
+ }
+ 
++static void
++test_display_accent (void)
++{
++  CuiCallDisplay *display;
++  guint accent = 99;
++
++  g_test_expect_message ("Cui", G_LOG_LEVEL_WARNING, "libcallaudio not initialized");
++  display = g_object_ref_sink (cui_call_display_new (NULL));
++
++  g_object_get (display, "accent", &accent, NULL);
++  g_assert_cmpuint (accent, ==, 0);
++  g_assert_false (gtk_widget_has_css_class (GTK_WIDGET (display), "accent-1"));
++
++  g_object_set (display, "accent", 2, NULL);
++  g_assert_true (gtk_widget_has_css_class (GTK_WIDGET (display), "accent-2"));
++
++  /* changing it replaces the class, 0 removes it */
++  g_object_set (display, "accent", 5, NULL);
++  g_assert_false (gtk_widget_has_css_class (GTK_WIDGET (display), "accent-2"));
++  g_assert_true (gtk_widget_has_css_class (GTK_WIDGET (display), "accent-5"));
++  g_object_set (display, "accent", 0, NULL);
++  g_assert_false (gtk_widget_has_css_class (GTK_WIDGET (display), "accent-5"));
++
++  g_object_unref (display);
++}
++
++
+ int
+ main (int   argc,
+       char *argv[])
+@@ -85,6 +112,7 @@ main (int   argc,
+   cui_init (FALSE);
+ 
+   g_test_add_func ("/CallUI/display", test_display);
++  g_test_add_func ("/CallUI/display-accent", test_display_accent);
+ 
+   retval = g_test_run ();
+ 

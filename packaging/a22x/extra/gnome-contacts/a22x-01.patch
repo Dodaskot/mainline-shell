@@ -1,0 +1,250 @@
+diff --git a/src/contacts-app.vala b/src/contacts-app.vala
+--- a/src/contacts-app.vala
++++ b/src/contacts-app.vala
+@@ -27,6 +27,7 @@
+     { "about",            show_about          },
+     { "show-preferences", show_preferences },
+     { "show-contact", on_show_contact, "s" },
++    { "new-contact-data", on_new_contact_data, "a(ss)" },
+     { "import", on_import },
+     { "export-all", on_export_all }
+   };
+@@ -186,6 +187,8 @@
+       return false;
+     });
+     this.window = win;
++    win.notify["state"].connect (update_draft_action);
++    update_draft_action ();
+     win.present ();
+ 
+     show_contact_list ();
+@@ -254,6 +257,7 @@
+ 
+   private void create_actions () {
+     this.add_action_entries (action_entries, this);
++    update_draft_action ();
+ 
+     this.set_accels_for_action ("app.help", {"F1"});
+     this.set_accels_for_action ("app.show-preferences", {"<Control>comma"});
+@@ -289,6 +293,26 @@
+       create_window ();
+     });
+     setup_window.show ();
++  }
++
++  private void update_draft_action () {
++    var draft = (SimpleAction) lookup_action ("new-contact-data");
++    draft.set_enabled (this.settings.did_initial_setup &&
++                       (this.window == null || this.window.state == UiState.NORMAL ||
++                        this.window.state == UiState.SHOWING));
++  }
++
++  private void on_new_contact_data (SimpleAction action, Variant? param) {
++    if (!action.enabled || param == null)
++      return;
++
++    var draft = Contact.from_draft (param);
++    if (draft == null)
++      return;
++
++    activate ();
++    if (this.window != null && action.enabled)
++      this.window.start_new_contact (draft);
+   }
+ 
+   private void on_show_contact (SimpleAction action, Variant? param) {
+diff --git a/src/contacts-main-window.vala b/src/contacts-main-window.vala
+--- a/src/contacts-main-window.vala
++++ b/src/contacts-main-window.vala
+@@ -393,6 +393,10 @@
+   }
+ 
+   public void new_contact (GLib.SimpleAction action, GLib.Variant? parameter) {
++    start_new_contact (null);
++  }
++
++  public void start_new_contact (Contact? draft) {
+     if (this.state == UiState.UPDATING || this.state == UiState.CREATING)
+       return;
+ 
+@@ -402,7 +406,7 @@
+     this.contact_pane_page.title = _("New Contact");
+     this.right_header.show_title = true;
+ 
+-    this.contact_pane.new_contact ();
++    this.contact_pane.new_contact (draft);
+     this.content_box.show_content = true;
+   }
+ 
+diff --git a/src/contacts-contact-pane.vala b/src/contacts-contact-pane.vala
+--- a/src/contacts-contact-pane.vala
++++ b/src/contacts-contact-pane.vala
+@@ -138,6 +138,10 @@
+     remove_contact_editor ();
+ 
+     if (cancel) {
++      // Do not retain an unsaved draft in the hidden pane.
++      if (this.contact != null && this.contact.individual == null)
++        this.contact = null;
++
+       if (this.contact != null) {
+         this.stack.set_visible_child_name ("contact-sheet-page");
+       } else {
+@@ -175,12 +179,14 @@
+ 
+       if (individual != null) {
+         var pos = yield this.store.find_individual_for_id (individual.id);
+-        if (pos != Gtk.INVALID_LIST_POSITION)
++        // An earlier save must not replace a newly opened draft.
++        if (pos != Gtk.INVALID_LIST_POSITION && this.contact == contact && !this.on_edit_mode)
+           this.selection_model.selected.selected = pos;
+       }
+     } catch (Error err) {
+       warning ("Couldn't save changes: %s", err.message);
+-      show_contact (null);
++      if (this.contact == contact && !this.on_edit_mode)
++        show_contact (null);
+       // XXX do something better here
+     }
+   }
+@@ -196,11 +202,11 @@
+     this.stack.set_visible_child_name ("contact-editor-page");
+   }
+ 
+-  public void new_contact () {
+-    this.contact = new Contact.empty ();
++  public void new_contact (Contact? draft = null) {
+     if (this.on_edit_mode)
+       return;
+ 
++    this.contact = draft ?? new Contact.empty ();
+     this.on_edit_mode = true;
+ 
+     create_contact_editor ();
+diff --git a/src/core/contacts-contact.vala b/src/core/contacts-contact.vala
+--- a/src/core/contacts-contact.vala
++++ b/src/core/contacts-contact.vala
+@@ -58,6 +58,56 @@
+       chunk.apply_gvariant (val, false);
+     }
+     items_changed (0, 0, this.chunks.length);
++  }
++
++  // Calls and Chatty hand off an unsaved draft. Only the editor may save it.
++  public static Contact? from_draft (Variant data) {
++    if (!data.is_of_type (new VariantType ("a(ss)")) || data.get_size () > 512 ||
++        data.n_children () > 2)
++      return null;
++
++    string? name = null;
++    string? number = null;
++    var fields = data.iterator ();
++    string key, value;
++    while (fields.next ("(ss)", out key, out value)) {
++      if (key == "phone-numbers" && number == null && value.length <= 96)
++        number = value;
++      else if (key == "full-name" && name == null && value.length <= 256)
++        name = value;
++      else
++        return null;
++
++      int pos = 0;
++      unichar c;
++      bool digit = false;
++      while (value.get_next_char (ref pos, out c)) {
++        if (c.iscntrl () || c.type () == UnicodeType.FORMAT ||
++            c.type () == UnicodeType.LINE_SEPARATOR || c.type () == UnicodeType.PARAGRAPH_SEPARATOR)
++          return null;
++        if (key == "phone-numbers") {
++          if (c.isdigit ())
++            digit = true;
++          else if (!c.isspace () && "+()-./".index_of_char (c) < 0)
++            return null;
++        }
++      }
++      if (key == "phone-numbers" && !digit)
++        return null;
++    }
++
++    if (number == null)
++      return null;
++
++    var draft = new Contact.empty ();
++    if (name != null) {
++      unowned var full_name = (FullNameChunk) draft.get_most_relevant_chunk ("full-name", true);
++      full_name.full_name = name;
++    }
++    unowned var phones = (PhonesChunk) draft.create_chunk ("phone-numbers", null);
++    var phone = (Phone) phones.get_item (0);
++    phone.raw_number = number;
++    return draft;
+   }
+ 
+   /** Creates a new empty contact */
+diff --git a/tests/core/meson.build b/tests/core/meson.build
+--- a/tests/core/meson.build
++++ b/tests/core/meson.build
+@@ -1,6 +1,7 @@
+ test_names = [
+   'test-addresses-chunk',
+   'test-birthday-chunk',
++  'test-contact-draft',
+   'test-email-addresses-chunk',
+   'test-full-name-chunk',
+   'test-nickname-chunk',
+diff --git a/tests/core/test-contact-draft.vala b/tests/core/test-contact-draft.vala
+new file mode 100644
+--- /dev/null
++++ b/tests/core/test-contact-draft.vala
+@@ -0,0 +1,51 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++using Contacts;
++
++private Variant fields (string number, string? name = null, string key = "full-name") {
++  var builder = new VariantBuilder (new VariantType ("a(ss)"));
++  if (name != null)
++    builder.add ("(ss)", key, name);
++  builder.add ("(ss)", "phone-numbers", number);
++  return builder.end ();
++}
++
++private void check_draft (string? name) {
++  string number = string.nfill (8, '5');
++  var contact = Contact.from_draft (fields (number, name));
++  assert_nonnull (contact);
++  assert_null (contact.individual);
++  unowned var chunk = (FullNameChunk) contact.get_most_relevant_chunk ("full-name", true);
++  assert_true (chunk.full_name == (name ?? ""));
++  unowned var phones = (PhonesChunk) contact.get_most_relevant_chunk ("phone-numbers");
++  var phone = (Phone) phones.get_item (0);
++  assert_true (phone.raw_number == number);
++}
++
++private void valid_drafts () {
++  check_draft (null);
++  check_draft ("");
++  check_draft ("Тест");
++}
++
++private void invalid_drafts () {
++  string number = string.nfill (8, '5');
++  assert_null (Contact.from_draft (new Variant.string ("")));
++  assert_null (Contact.from_draft (new VariantBuilder (new VariantType ("a(ss)")).end ()));
++  assert_null (Contact.from_draft (fields ("")));
++  assert_null (Contact.from_draft (fields ("+-()")));
++  assert_null (Contact.from_draft (fields ("sip:" + number)));
++  assert_null (Contact.from_draft (fields (number + "\n")));
++  assert_null (Contact.from_draft (fields (number, "A\u202eB")));
++  assert_null (Contact.from_draft (fields (number, number, "phone-numbers")));
++  assert_null (Contact.from_draft (fields (number, "", "notes")));
++  assert_null (Contact.from_draft (fields (string.nfill (97, '5'))));
++  assert_null (Contact.from_draft (fields (number, string.nfill (257, 'a'))));
++}
++
++void main (string[] args) {
++  Test.init (ref args);
++  Test.add_func ("/draft/valid", valid_drafts);
++  Test.add_func ("/draft/invalid", invalid_drafts);
++  Test.run ();
++}

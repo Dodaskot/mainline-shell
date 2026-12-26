@@ -1,0 +1,59 @@
+--- a/subprojects/libcall-ui/src/cui-call-display.c
++++ b/subprojects/libcall-ui/src/cui-call-display.c
+@@ -251,5 +251,5 @@
+   g_autoptr (GVariant) value = NULL;
+   const char *mode, *hint;
+-  gboolean incoming, held;
++  gboolean incoming, held, ready;
+
+   if (!self->context || !self->call)
+@@ -260,4 +260,5 @@
+   incoming = cui_call_get_state (self->call) == CUI_CALL_STATE_INCOMING;
+   held = cui_call_get_state (self->call) == CUI_CALL_STATE_HELD;
++  ready = !incoming || g_action_get_enabled (self->context);
+   self->offer_waiting = incoming && g_str_equal (mode, "wait");
+   self->offer_single = incoming && g_str_equal (mode, "ring");
+@@ -269,9 +270,11 @@
+   gtk_widget_set_visible (GTK_WIDGET (self->answer), self->offer_single);
+   gtk_widget_set_visible (GTK_WIDGET (self->answer_waiting), self->offer_waiting);
++  if (incoming)
++    gtk_widget_set_sensitive (GTK_WIDGET (self->answer), ready && !self->restore_controls_id);
+   gtk_widget_set_sensitive (GTK_WIDGET (self->answer_waiting),
+-                            self->offer_waiting && !self->restore_controls_id);
+-  if (!self->restore_controls_id)
++                            ready && self->offer_waiting && !self->restore_controls_id);
++  if (!ready || !self->restore_controls_id)
+     gtk_widget_set_sensitive (GTK_WIDGET (self->hang_up),
+-                              !g_str_equal (mode, "checking") && !g_str_equal (mode, "gone"));
++                              ready && !g_str_equal (mode, "checking") && !g_str_equal (mode, "gone"));
+
+   gtk_label_set_text (self->hold_label,
+@@ -289,4 +292,21 @@
+ G_GNUC_END_IGNORE_DEPRECATIONS
+     self->needs_cam_reset = TRUE;
++  }
++}
++
++
++static void
++on_response_enabled (CuiCallDisplay *self)
++{
++  if (!self->context || !self->call || cui_call_get_state (self->call) != CUI_CALL_STATE_INCOMING)
++    return;
++
++  /* A failed request can restore the offer before the local timer.
++   * Neither this signal nor the timer may dispatch another operation. */
++  if (g_action_get_enabled (self->context) && self->restore_controls_id) {
++    g_clear_handle_id (&self->restore_controls_id, g_source_remove);
++    restore_controls (self);
++  } else {
++    update_context (self);
+   }
+ }
+@@ -875,4 +895,6 @@
+     g_signal_connect_object (self->context, "notify::state", G_CALLBACK (update_context),
+                              self, G_CONNECT_SWAPPED);
++    g_signal_connect_object (self->context, "notify::enabled", G_CALLBACK (on_response_enabled),
++                             self, G_CONNECT_SWAPPED);
+   }
+   watch_audio_route (self, call);

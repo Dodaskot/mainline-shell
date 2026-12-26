@@ -1,0 +1,18 @@
+--- a/plugins/provider/mm/calls-mm-call.c
++++ b/plugins/provider/mm/calls-mm-call.c
+@@ -198,10 +198,13 @@
+
+   if (new_state == MM_CALL_STATE_TERMINATED) {
+     set_disconnect_reason (self, reason);
++    /* Older A22x versions have no local-decline hint. Busy or failure
++     * is still not evidence of an unanswered incoming call. */
+     if ((old_state == MM_CALL_STATE_RINGING_IN || old_state == MM_CALL_STATE_WAITING) &&
+         calls_call_get_state (CALLS_CALL (self)) == CALLS_CALL_STATE_INCOMING &&
+         mm_call_get_direction (self->mm_call) == MM_CALL_DIRECTION_INCOMING &&
+-        (!self->has_decline_hint || reason == MM_CALL_STATE_REASON_TERMINATED))
++        (reason == MM_CALL_STATE_REASON_TERMINATED ||
++         (!self->has_decline_hint && !g_object_get_data (G_OBJECT (self), "calls-a22x-leg"))))
+       calls_call_set_incoming_disposition (CALLS_CALL (self), incoming_result (self));
+   }
+
+--

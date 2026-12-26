@@ -1,0 +1,184 @@
+From 7552dff40d2682fba0d5b61de947666274f8607b Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Fri, 25 Dec 2026 04:01:54 +0100
+Subject: [PATCH 203/203] a22x: calls: ask the SIM with a network first in an
+ emergency
+
+The line for calls was asked first whenever it could dial. A SIM which is
+registered over Wi-Fi alone can dial, but no call for help goes that way, and
+its refusal cost time. A SIM in a mobile network comes first now, and the line
+for calls decides only between equal ones. A line without any network could
+keep the call for ten seconds and stays behind one which has a network.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/calls-emergency-dial.c | 29 ++++++++++++----
+ tests/test-e2e-emergency.c | 71 +++++++++++++++++++++++++++++++++-----
+ 2 files changed, 86 insertions(+), 14 deletions(-)
+
+diff --git a/src/calls-emergency-dial.c b/src/calls-emergency-dial.c
+index a8c255d..d4cfcf8 100644
+--- a/src/calls-emergency-dial.c
++++ b/src/calls-emergency-dial.c
+@@ -171,10 +171,27 @@ is_default (CallsOrigin *origin)
+ }
+ 
+ 
+-/* A line that has a network comes first. Of equal ones it is the one which the
+- * user has just @picked, then the one for calls, then one which names the
+- * number itself. A line that is not available at this moment may just be read
+- * again. It is asked last, and answers for itself. */
++/* The SIM is in a mobile network at this moment. One which is registered over
++ * Wi-Fi alone can dial, but no call for help goes that way. */
++static gboolean
++has_mobile_network (CallsOrigin *origin)
++{
++  LineAuthority *auth = g_object_get_data (G_OBJECT (origin), "mobile-line-authority");
++  g_autoptr (GVariant) access = NULL;
++
++  if (!auth || !auth->modem || !calls_origin_is_available (origin))
++    return FALSE;
++  access = g_dbus_proxy_get_cached_property (G_DBUS_PROXY (auth->modem), "AccessTechnologies");
++  return access && g_variant_is_of_type (access, G_VARIANT_TYPE_UINT32) &&
++         g_variant_get_uint32 (access) != 0;
++}
++
++
++/* A SIM in a mobile network comes first. Without one it could keep the call for
++ * seconds while it looks for it. Then any other that can dial. Of equal ones it
++ * is the one which the user has just @picked, then the one for calls, then one
++ * which names the number itself. A line that is not available at this moment
++ * may just be read again. It is asked last, and answers for itself. */
+ static CallsOrigin *
+ find_origin (GListModel  *origins,
+              CallsOrigin *picked,
+@@ -191,8 +208,8 @@ find_origin (GListModel  *origins,
+     if (!calls_origin_supports_protocol (origin, "tel") ||
+         (except && g_ptr_array_find (except, origin, NULL)))
+       continue;
+-    rank = 1 + 8 * calls_origin_is_available (origin) + 4 * (origin == picked) +
+-           2 * is_default (origin) + has_number (origin, number);
++    rank = 1 + 16 * has_mobile_network (origin) + 8 * calls_origin_is_available (origin) +
++           4 * (origin == picked) + 2 * is_default (origin) + has_number (origin, number);
+     if (rank > best_rank) {
+       best_rank = rank;
+       g_set_object (&best, origin);
+diff --git a/tests/test-e2e-emergency.c b/tests/test-e2e-emergency.c
+index 9577765..6fb2bea 100644
+--- a/tests/test-e2e-emergency.c
++++ b/tests/test-e2e-emergency.c
+@@ -38,6 +38,7 @@ typedef struct {
+   gboolean present; /* there is a card */
+   gboolean wifi;    /* registered over Wi-Fi alone */
+   Manner   manner;
++  gboolean away;    /* no mobile network, while the other card may have one */
+ } Line;
+ 
+ typedef struct {
+@@ -111,12 +112,17 @@ refresh_lines (void)
+ {
+   for (guint i = 0; i < 2; i++) {
+     const Line *line = &service.world.lines[i];
+-    gboolean mobile = !service.world.flight && service.world.network && line->manner != NO_NETWORK;
++    gboolean mobile = !service.world.flight && service.world.network &&
++                      line->manner != NO_NETWORK && !line->away;
++    MmGdbusModem *modem;
+ 
+-    if (service.objects[i])
+-      mm_gdbus_modem_set_state (mm_gdbus_object_peek_modem (MM_GDBUS_OBJECT (service.objects[i])),
+-                                mobile || line->wifi ? MM_MODEM_STATE_REGISTERED :
+-                                MM_MODEM_STATE_SEARCHING);
++    if (!service.objects[i])
++      continue;
++    modem = mm_gdbus_object_peek_modem (MM_GDBUS_OBJECT (service.objects[i]));
++    mm_gdbus_modem_set_access_technologies (modem, mobile ? MM_MODEM_ACCESS_TECHNOLOGY_LTE :
++                                            MM_MODEM_ACCESS_TECHNOLOGY_UNKNOWN);
++    mm_gdbus_modem_set_state (modem, mobile || line->wifi ? MM_MODEM_STATE_REGISTERED :
++                              MM_MODEM_STATE_SEARCHING);
+   }
+   emit (LINE_MM_ROOT, LINE_AUTH_IFACE, "Changed", NULL);
+ }
+@@ -286,7 +292,7 @@ on_create (MmGdbusModemVoice *voice, GDBusMethodInvocation *inv, GVariant *prope
+   g_assert_true (g_variant_lookup (properties, "number", "&s", &number));
+   note ("sim%u create %s", slot + 1, number);
+   /* The service keeps one right in flight mode, and it has one radio. */
+-  if (line->manner == NO_CREATE || (service.world.flight && !is_help (number) && !line->wifi) ||
++  if (line->manner == NO_CREATE || (line->away && !line->wifi) || (service.world.flight && !is_help (number) && !line->wifi) ||
+       (!service.world.flight && !service.world.network && !line->wifi)) {
+     refuse (inv, "WrongState");
+     return TRUE;
+@@ -573,9 +579,10 @@ set_world (World world)
+   e2e_pump (0.3);
+   for (guint i = 0; i < lines; i++) {
+     g_autoptr (CallsOrigin) origin = g_list_model_get_item (origins, i);
+-    gboolean wifi = world.lines[0].present && i == 0 ? world.lines[0].wifi : world.lines[1].wifi;
++    const Line *line = &world.lines[world.lines[0].present && i == 0 ? 0 : 1];
+ 
+-    WAIT_UNTIL (calls_origin_is_available (origin) == (wifi || (!world.flight && world.network)), 10);
++    WAIT_UNTIL (calls_origin_is_available (origin) ==
++                (line->wifi || (!world.flight && world.network && !line->away)), 10);
+   }
+   g_mutex_lock (&log_lock);
+   g_string_truncate (log_text, 0);
+@@ -1038,6 +1045,24 @@ check_picked_line (void)
+   press_dial ("112");
+   expect_log ("sim2 create 112, sim2 start");
+   g_test_assert_expected_messages ();
++
++  /* Picked, but over Wi-Fi alone. No call for help goes that way, so the other
++   * one is asked at once. */
++  for (int slot = 0; slot < 2; slot++) {
++    World world = { { { TRUE }, { TRUE } }, .network = TRUE };
++    guint other = 2 - slot;
++    g_autofree char *log = g_strdup_printf ("sim%u create 112, sim%u start, sim%u dials",
++                                            other, other, other);
++
++    world.lines[slot].away = TRUE;
++    world.lines[slot].wifi = TRUE;
++    set_world (world);
++    set_default_line (-1);
++    pick_line (slot);
++    press_dial ("112");
++    expect_log (log);
++    hang_up ();
++  }
+ }
+ 
+ 
+@@ -1086,6 +1111,36 @@ check_no_question (GApplication *app)
+     hang_up ();
+   }
+ 
++  /* The line for calls has lost its network, or has Wi-Fi alone. It is not
++   * even asked while the other one has a network. */
++  for (guint wifi = 0; wifi < 2; wifi++) {
++    for (int slot = 0; slot < 2; slot++) {
++      World world = { { { TRUE }, { TRUE } }, .network = TRUE };
++      guint other = 2 - slot;
++      g_autofree char *log = g_strdup_printf ("sim%u create 112, sim%u start, sim%u dials",
++                                              other, other, other);
++
++      world.lines[slot].away = TRUE;
++      world.lines[slot].wifi = wifi;
++      set_world ((World) { { { TRUE }, { TRUE } }, .network = TRUE });
++      set_default_line (slot);
++      set_world (world);
++      press_dial ("112");
++      expect_log (log);
++      hang_up ();
++    }
++  }
++  /* Neither has one: the line for calls is asked first. */
++  for (int slot = 0; slot < 2; slot++) {
++    g_autofree char *log = g_strdup_printf ("sim%d create 112, sim%d create 112", slot + 1, 2 - slot);
++
++    set_world ((World) { { { TRUE }, { TRUE } }, .network = TRUE });
++    set_default_line (slot);
++    set_world ((World) { { { TRUE }, { TRUE } } });
++    press_dial ("112");
++    expect_log (log);
++  }
++
+   /* It certainly has not dialed, so the other one is asked. */
+   set_world ((World) { { { TRUE }, { TRUE, FALSE, NO_CREATE } }, .network = TRUE });
+   set_default_line (1);

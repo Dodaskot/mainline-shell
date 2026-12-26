@@ -1,0 +1,1059 @@
+From 2bc0e72300c4b963f9fa15c99f9d9e63d5ff758d Mon Sep 17 00:00:00 2001
+From: Dodaskot <86083703+Dodaskot@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 06:24:01 +0100
+Subject: [PATCH] calls: send the part after a pause or wait character as DTMF
+
+"number,,123;45" dials the number, pauses, sends 123, asks the user and
+then sends 45. The sequence is announced by the dial box and attached to
+the matching outgoing call.
+---
+ po/de.po                 |  12 +
+ po/uk.po                 |  12 +
+ src/calls-application.c  |  11 +
+ src/calls-manager.c      |  74 ++++++
+ src/calls-manager.h      |   2 +
+ src/calls-new-call-box.c |  10 +
+ src/calls-post-dial.c    | 500 +++++++++++++++++++++++++++++++++++++++
+ src/calls-post-dial.h    |  52 ++++
+ src/meson.build          |   1 +
+ src/ui/new-call-box.ui   |   1 +
+ tests/meson.build        |   1 +
+ tests/test-post-dial.c   | 214 +++++++++++++++++
+ 12 files changed, 890 insertions(+)
+ create mode 100644 src/calls-post-dial.c
+ create mode 100644 src/calls-post-dial.h
+ create mode 100644 tests/test-post-dial.c
+
+diff --git a/po/de.po b/po/de.po
+index 647e319..548786a 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -782,3 +782,15 @@ msgstr "Automatisch verbinden"
+ 
+ #~ msgid "A text string describing the status for display to the user"
+ #~ msgstr "Ein Text der den Status, der für den User bestimmt ist, anzeigt"
++
++#: src/calls-manager.c
++msgid "Waiting to send tones"
++msgstr "Warten auf das Senden der Töne"
++
++#: src/calls-manager.c
++msgid "Send “%s” now?"
++msgstr "„%s“ jetzt senden?"
++
++#: src/calls-manager.c
++msgid "Send"
++msgstr "Senden"
+diff --git a/po/uk.po b/po/uk.po
+index b1b814f..d55d7c4 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -922,3 +922,15 @@ msgstr "Наступні виклики й далі відображатимут
+ #: src/calls-call-record-row.c
+ msgid "Save"
+ msgstr "Зберегти"
++
++#: src/calls-manager.c
++msgid "Waiting to send tones"
++msgstr "Очікування для надсилання тонів"
++
++#: src/calls-manager.c
++msgid "Send “%s” now?"
++msgstr "Надіслати «%s» зараз?"
++
++#: src/calls-manager.c
++msgid "Send"
++msgstr "Надіслати"
+diff --git a/src/calls-application.c b/src/calls-application.c
+index 513d0ce..e12f43a 100644
+--- a/src/calls-application.c
++++ b/src/calls-application.c
+@@ -436,6 +436,16 @@ show_accounts (GSimpleAction *action,
+   calls_main_window_show_accounts_overview (app->main_window);
+ }
+ 
++static void
++post_dial_confirm_action (GSimpleAction *action,
++                          GVariant      *parameter,
++                          gpointer       user_data)
++{
++  calls_manager_confirm_post_dial (calls_manager_get_default (),
++                                   g_variant_get_string (parameter, NULL));
++}
++
++
+ static void
+ manager_state_changed_cb (GApplication *application)
+ {
+@@ -454,6 +464,7 @@ static const GActionEntry actions[] =
+   { "dial", dial_action, "s" },
+   { "dial-choose", dial_choose_action, "s" },
+   { "copy-number", copy_number, "s" },
++  { "post-dial-confirm", post_dial_confirm_action, "s" },
+   /* TODO About dialog { "about", show_about, NULL}, */
+   { "accounts", show_accounts, NULL },
+ };
+diff --git a/src/calls-manager.c b/src/calls-manager.c
+index 5bedeb9..4a11f57 100644
+--- a/src/calls-manager.c
++++ b/src/calls-manager.c
+@@ -34,6 +34,7 @@
+ #include "calls-provider.h"
+ #include "calls-ui-call-data.h"
+ #include "calls-ussd.h"
++#include "calls-post-dial.h"
+ #include "calls-util.h"
+ 
+ #include "enum-types.h"
+@@ -271,6 +272,73 @@ static void on_call_state (CallsCall     *call,
+                            CallsManager  *self);
+ 
+ 
++/* A ';' in a post-dial sequence waits for the user: say so with a
++ * notification that has the button to go on. */
++static void
++on_post_dial_state (CallsPostDial *pd, GParamSpec *pspec, CallsManager *self)
++{
++  GApplication *app = g_application_get_default ();
++  CallsCall *call = calls_post_dial_get_call (pd);
++  g_autofree char *nid = NULL;
++
++  /* A notification needs a registered application */
++  if (!app || !g_application_get_is_registered (app) || !call)
++    return;
++
++  nid = g_strdup_printf ("post-dial-%s", calls_call_get_id (call) ?: "");
++  if (calls_post_dial_get_state (pd) == CALLS_POST_DIAL_STATE_WAITING) {
++    g_autoptr (GNotification) n = g_notification_new (_("Waiting to send tones"));
++    const char *rest = calls_post_dial_get_remaining (pd);
++    g_autofree char *body = NULL;
++
++    /* %s are the keys still to be sent, e.g. 1234 */
++    body = g_strdup_printf (_("Send “%s” now?"), rest && *rest == ';' ? rest + 1 : rest);
++    g_notification_set_body (n, body);
++    g_notification_set_priority (n, G_NOTIFICATION_PRIORITY_URGENT);
++    g_notification_add_button_with_target (n, _("Send"), "app.post-dial-confirm",
++                                           "s", calls_call_get_id (call) ?: "");
++    g_application_send_notification (app, nid, n);
++  } else {
++    g_application_withdraw_notification (app, nid);
++  }
++}
++
++
++/**
++ * calls_manager_confirm_post_dial:
++ * @self: the manager
++ * @call_id: the id (number) of the call that waits
++ *
++ * Sends the rest of a post-dial sequence that stopped at a ';'.
++ *
++ * Returns: %TRUE if a waiting sequence was released
++ */
++gboolean
++calls_manager_confirm_post_dial (CallsManager *self, const char *call_id)
++{
++  g_autoptr (GList) calls = NULL;
++
++  g_return_val_if_fail (CALLS_IS_MANAGER (self), FALSE);
++  if (!call_id)
++    return FALSE;
++
++  calls = calls_manager_get_calls (self);
++  for (GList *it = calls; it; it = it->next) {
++    g_autoptr (CallsCall) call = NULL;
++    CallsPostDial *pd;
++
++    g_object_get (it->data, "call", &call, NULL);
++    pd = g_object_get_data (G_OBJECT (call), "calls-post-dial");
++    if (pd && !g_strcmp0 (calls_call_get_id (call), call_id) &&
++        calls_post_dial_get_state (pd) == CALLS_POST_DIAL_STATE_WAITING) {
++      calls_post_dial_confirm (pd);
++      return TRUE;
++    }
++  }
++  return FALSE;
++}
++
++
+ static void
+ add_call (CallsManager *self, CallsCall *call, CallsOrigin *origin)
+ {
+@@ -286,6 +354,12 @@ add_call (CallsManager *self, CallsCall *call, CallsOrigin *origin)
+   g_hash_table_insert (self->calls, call, call_data);
+ 
+   g_object_set_data (G_OBJECT (call), "call-origin", origin);
++  {
++    CallsPostDial *pd = calls_post_dial_attach_pending (call);
++
++    if (pd)
++      g_signal_connect_object (pd, "notify::state", G_CALLBACK (on_post_dial_state), self, 0);
++  }
+   g_signal_connect_object (call, "state-changed", G_CALLBACK (on_call_state), self, 0);
+   g_signal_connect_object (call_data, "notify::state", G_CALLBACK (refresh_call_contexts),
+                            self, G_CONNECT_SWAPPED);
+diff --git a/src/calls-manager.h b/src/calls-manager.h
+index 61f544d..b6fe5e2 100644
+--- a/src/calls-manager.h
++++ b/src/calls-manager.h
+@@ -54,6 +54,8 @@ CallsSettings         *calls_manager_get_settings             (CallsManager *sel
+ CallsManagerFlags      calls_manager_get_state_flags          (CallsManager *self);
+ GListModel            *calls_manager_get_origins              (CallsManager *self);
+ GList                 *calls_manager_get_calls                (CallsManager *self);
++gboolean               calls_manager_confirm_post_dial        (CallsManager *self,
++                                                               const char   *call_id);
+ GListModel            *calls_manager_get_suitable_origins     (CallsManager *self,
+                                                                const char   *target);
+ CallsOrigin           *calls_manager_get_origin_by_id         (CallsManager *self,
+diff --git a/src/calls-new-call-box.c b/src/calls-new-call-box.c
+index 08f45d6..c23529c 100644
+--- a/src/calls-new-call-box.c
++++ b/src/calls-new-call-box.c
+@@ -30,6 +30,7 @@
+ #include "calls-manager.h"
+ #include "calls-message-source.h"
+ #include "calls-new-call-box-private.h"
++#include "calls-post-dial.h"
+ #include "calls-settings.h"
+ #include "calls-ussd.h"
+ #include "calls-util.h"
+@@ -1062,10 +1063,19 @@ calls_new_call_box_dial (CallsNewCallBox *self,
+                          const gchar     *target)
+ {
+   g_autoptr (CallsOrigin) origin = NULL;
++  g_autofree char *number = NULL;
++  g_autofree char *sequence = NULL;
+ 
+   g_return_if_fail (CALLS_IS_NEW_CALL_BOX (self));
+   g_return_if_fail (target != NULL);
+ 
++  /* "number,,123;45": dial the number, send the rest as DTMF once the
++   * call is active. */
++  if (calls_post_dial_split (target, &number, &sequence)) {
++    calls_post_dial_expect (number, sequence);
++    target = number;
++  }
++
+   origin = get_origin (self, target);
+   if (!origin) {
+     choose_line (self, target, NULL);
+diff --git a/src/calls-post-dial.c b/src/calls-post-dial.c
+new file mode 100644
+index 0000000..ac206f2
+--- /dev/null
++++ b/src/calls-post-dial.c
+@@ -0,0 +1,500 @@
++/*
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#include "calls-post-dial.h"
++
++#include "calls-util.h"
++
++#include <glib/gi18n.h>
++#include <string.h>
++
++#define EXPECT_TTL_US (G_USEC_PER_SEC * 120)
++#define MAX_EXPECTED 4
++
++enum {
++  PROP_0,
++  PROP_STATE,
++  PROP_REMAINING,
++  PROP_LAST_PROP
++};
++static GParamSpec *props[PROP_LAST_PROP];
++
++struct _CallsPostDial {
++  GObject             parent_instance;
++
++  CallsCall          *call;
++  char               *remaining;
++  CallsPostDialState  state;
++  guint               pause_ms;
++  guint               gap_ms;
++  guint               timer;
++};
++
++G_DEFINE_TYPE (CallsPostDial, calls_post_dial, G_TYPE_OBJECT)
++
++
++/**
++ * calls_post_dial_sequence_valid:
++ * @sequence: text after the number
++ *
++ * Returns: %TRUE for a non-empty sequence of digits, '*', '#', ',' and
++ * ';' that is not longer than %CALLS_POST_DIAL_MAX_LEN.
++ */
++gboolean
++calls_post_dial_sequence_valid (const char *sequence)
++{
++  gsize len;
++
++  if (!sequence || !*sequence)
++    return FALSE;
++
++  len = strlen (sequence);
++  if (len > CALLS_POST_DIAL_MAX_LEN)
++    return FALSE;
++
++  for (const char *p = sequence; *p; p++) {
++    if (!g_ascii_isdigit (*p) && !strchr ("*#,;", *p))
++      return FALSE;
++  }
++  return TRUE;
++}
++
++
++/**
++ * calls_post_dial_split:
++ * @input: what the user typed
++ * @number: (out) (optional): the part to dial
++ * @sequence: (out) (optional): the part to send after the connection
++ *
++ * Splits at the first ',' or ';'. The number must be a plain telephone
++ * number (digits, '+', '*', '#' and the usual separators) and non-empty; URIs, USSD codes and
++ * invalid tails are never split.
++ *
++ * Returns: %TRUE if @input contained a valid post-dial sequence.
++ */
++gboolean
++calls_post_dial_split (const char  *input,
++                       char       **number,
++                       char       **sequence)
++{
++  const char *cut;
++  g_autofree char *base = NULL;
++
++  if (number)
++    *number = NULL;
++  if (sequence)
++    *sequence = NULL;
++
++  if (!input)
++    return FALSE;
++
++  cut = strpbrk (input, ",;");
++  if (!cut || cut == input)
++    return FALSE;
++
++  base = g_strndup (input, cut - input);
++  g_strstrip (base);
++  if (!*base || calls_number_is_ussd (base))
++    return FALSE;
++  for (const char *p = base; *p; p++) {
++    /* digits, symbols and the visual separators a user types */
++    if (!g_ascii_isdigit (*p) && !strchr ("+*# -.()", *p))
++      return FALSE;
++  }
++  if (!g_ascii_isdigit (*base) && *base != '+')
++    return FALSE;
++  if (!calls_post_dial_sequence_valid (cut))
++    return FALSE;
++
++  if (number)
++    *number = g_steal_pointer (&base);
++  if (sequence)
++    *sequence = g_strdup (cut);
++  return TRUE;
++}
++
++
++static void
++set_state (CallsPostDial *self, CallsPostDialState state)
++{
++  if (self->state == state)
++    return;
++  self->state = state;
++  g_object_notify_by_pspec (G_OBJECT (self), props[PROP_STATE]);
++}
++
++
++static void
++set_remaining (CallsPostDial *self, const char *remaining)
++{
++  if (!g_strcmp0 (self->remaining, remaining))
++    return;
++  g_free (self->remaining);
++  self->remaining = g_strdup (remaining);
++  g_object_notify_by_pspec (G_OBJECT (self), props[PROP_REMAINING]);
++}
++
++
++static void schedule (CallsPostDial *self, guint ms);
++
++
++static gboolean
++step (gpointer data)
++{
++  CallsPostDial *self = data;
++  CallsCallState cs;
++  char c;
++
++  self->timer = 0;
++  if (self->state == CALLS_POST_DIAL_STATE_DONE ||
++      self->state == CALLS_POST_DIAL_STATE_CANCELLED)
++    return G_SOURCE_REMOVE;
++
++  cs = calls_call_get_state (self->call);
++  if (cs == CALLS_CALL_STATE_DISCONNECTED || cs == CALLS_CALL_STATE_UNKNOWN) {
++    calls_post_dial_cancel (self);
++    return G_SOURCE_REMOVE;
++  }
++  /* Tones only go into an active call; wait out dialing, alerting, hold. */
++  if (cs != CALLS_CALL_STATE_ACTIVE) {
++    schedule (self, self->gap_ms);
++    return G_SOURCE_REMOVE;
++  }
++
++  if (!self->remaining || !*self->remaining) {
++    set_state (self, CALLS_POST_DIAL_STATE_DONE);
++    return G_SOURCE_REMOVE;
++  }
++
++  c = *self->remaining;
++  if (c == ';') {
++    /* Keep the wait character in "remaining" until confirmed. */
++    set_state (self, CALLS_POST_DIAL_STATE_WAITING);
++    return G_SOURCE_REMOVE;
++  }
++
++  if (c == ',') {
++    g_autofree char *rest = g_strdup (self->remaining + 1);
++
++    set_state (self, CALLS_POST_DIAL_STATE_PAUSED);
++    set_remaining (self, rest);
++    schedule (self, self->pause_ms);
++    return G_SOURCE_REMOVE;
++  }
++
++  if (!calls_call_can_dtmf (self->call)) {
++    g_warning ("Call cannot send DTMF tones, dropping post-dial sequence");
++    calls_post_dial_cancel (self);
++    return G_SOURCE_REMOVE;
++  }
++
++  {
++    g_autofree char *rest = g_strdup (self->remaining + 1);
++
++    set_state (self, CALLS_POST_DIAL_STATE_SENDING);
++    set_remaining (self, rest);
++    calls_call_send_dtmf_tone (self->call, c);
++  }
++  schedule (self, self->gap_ms);
++  return G_SOURCE_REMOVE;
++}
++
++
++static void
++schedule (CallsPostDial *self, guint ms)
++{
++  g_clear_handle_id (&self->timer, g_source_remove);
++  self->timer = g_timeout_add (ms, step, self);
++}
++
++
++static void
++on_call_state (CallsPostDial *self)
++{
++  CallsCallState cs = calls_call_get_state (self->call);
++
++  if (cs == CALLS_CALL_STATE_DISCONNECTED)
++    calls_post_dial_cancel (self);
++}
++
++
++static void
++calls_post_dial_dispose (GObject *object)
++{
++  CallsPostDial *self = CALLS_POST_DIAL (object);
++
++  g_clear_handle_id (&self->timer, g_source_remove);
++  if (self->call)
++    g_signal_handlers_disconnect_by_data (self->call, self);
++  g_clear_object (&self->call);
++
++  G_OBJECT_CLASS (calls_post_dial_parent_class)->dispose (object);
++}
++
++
++static void
++calls_post_dial_finalize (GObject *object)
++{
++  CallsPostDial *self = CALLS_POST_DIAL (object);
++
++  g_free (self->remaining);
++  G_OBJECT_CLASS (calls_post_dial_parent_class)->finalize (object);
++}
++
++
++static void
++calls_post_dial_get_property (GObject *object, guint id, GValue *value, GParamSpec *pspec)
++{
++  CallsPostDial *self = CALLS_POST_DIAL (object);
++
++  switch (id) {
++  case PROP_STATE:
++    g_value_set_int (value, self->state);
++    break;
++  case PROP_REMAINING:
++    g_value_set_string (value, self->remaining);
++    break;
++  default:
++    G_OBJECT_WARN_INVALID_PROPERTY_ID (object, id, pspec);
++  }
++}
++
++
++static void
++calls_post_dial_class_init (CallsPostDialClass *klass)
++{
++  GObjectClass *object_class = G_OBJECT_CLASS (klass);
++
++  object_class->dispose = calls_post_dial_dispose;
++  object_class->finalize = calls_post_dial_finalize;
++  object_class->get_property = calls_post_dial_get_property;
++
++  props[PROP_STATE] =
++    g_param_spec_int ("state", "", "", 0, CALLS_POST_DIAL_STATE_CANCELLED,
++                      CALLS_POST_DIAL_STATE_PENDING,
++                      G_PARAM_READABLE | G_PARAM_STATIC_STRINGS);
++  props[PROP_REMAINING] =
++    g_param_spec_string ("remaining", "", "", NULL,
++                         G_PARAM_READABLE | G_PARAM_STATIC_STRINGS);
++  g_object_class_install_properties (object_class, PROP_LAST_PROP, props);
++}
++
++
++static void
++calls_post_dial_init (CallsPostDial *self)
++{
++  self->pause_ms = CALLS_POST_DIAL_PAUSE_MS;
++  self->gap_ms = CALLS_POST_DIAL_TONE_GAP_MS;
++}
++
++
++/**
++ * calls_post_dial_new:
++ * @call: the outgoing call
++ * @sequence: a sequence accepted by calls_post_dial_sequence_valid()
++ *
++ * Sends the sequence once @call is active. Returns %NULL for an invalid
++ * sequence.
++ */
++CallsPostDial *
++calls_post_dial_new (CallsCall *call, const char *sequence)
++{
++  CallsPostDial *self;
++
++  g_return_val_if_fail (CALLS_IS_CALL (call), NULL);
++  if (!calls_post_dial_sequence_valid (sequence))
++    return NULL;
++
++  self = g_object_new (CALLS_TYPE_POST_DIAL, NULL);
++  self->call = g_object_ref (call);
++  self->remaining = g_strdup (sequence);
++  g_signal_connect_swapped (call, "state-changed", G_CALLBACK (on_call_state), self);
++  schedule (self, self->gap_ms);
++  return self;
++}
++
++
++void
++calls_post_dial_set_timing (CallsPostDial *self, guint pause_ms, guint tone_gap_ms)
++{
++  g_return_if_fail (CALLS_IS_POST_DIAL (self));
++  self->pause_ms = pause_ms;
++  self->gap_ms = tone_gap_ms;
++  /* A running poll timer must not keep the old interval. */
++  if (self->timer && self->state == CALLS_POST_DIAL_STATE_PENDING)
++    schedule (self, self->gap_ms);
++}
++
++
++CallsPostDialState
++calls_post_dial_get_state (CallsPostDial *self)
++{
++  g_return_val_if_fail (CALLS_IS_POST_DIAL (self), CALLS_POST_DIAL_STATE_CANCELLED);
++  return self->state;
++}
++
++
++const char *
++calls_post_dial_get_remaining (CallsPostDial *self)
++{
++  g_return_val_if_fail (CALLS_IS_POST_DIAL (self), NULL);
++  return self->remaining;
++}
++
++
++CallsCall *
++calls_post_dial_get_call (CallsPostDial *self)
++{
++  g_return_val_if_fail (CALLS_IS_POST_DIAL (self), NULL);
++  return self->call;
++}
++
++
++/** Confirm a ';' wait: send what follows. No effect in any other state. */
++void
++calls_post_dial_confirm (CallsPostDial *self)
++{
++  g_autofree char *rest = NULL;
++
++  g_return_if_fail (CALLS_IS_POST_DIAL (self));
++  if (self->state != CALLS_POST_DIAL_STATE_WAITING || !self->remaining ||
++      *self->remaining != ';')
++    return;
++
++  rest = g_strdup (self->remaining + 1);
++  set_remaining (self, rest);
++  set_state (self, CALLS_POST_DIAL_STATE_SENDING);
++  schedule (self, 0);
++}
++
++
++void
++calls_post_dial_cancel (CallsPostDial *self)
++{
++  g_return_if_fail (CALLS_IS_POST_DIAL (self));
++  if (self->state == CALLS_POST_DIAL_STATE_DONE ||
++      self->state == CALLS_POST_DIAL_STATE_CANCELLED)
++    return;
++  g_clear_handle_id (&self->timer, g_source_remove);
++  set_state (self, CALLS_POST_DIAL_STATE_CANCELLED);
++}
++
++
++/* Sequences announced by the dial pad until the matching call appears. */
++
++typedef struct {
++  char   *digits;
++  char   *sequence;
++  gint64  expires;
++} Expected;
++
++static GPtrArray *expected;
++
++static void
++expected_free (Expected *e)
++{
++  g_free (e->digits);
++  g_free (e->sequence);
++  g_free (e);
++}
++
++
++static char *
++digits_of (const char *s)
++{
++  GString *out = g_string_new (NULL);
++
++  for (; s && *s; s++) {
++    if (g_ascii_isdigit (*s))
++      g_string_append_c (out, *s);
++  }
++  return g_string_free (out, FALSE);
++}
++
++
++static gboolean
++same_number (const char *a, const char *b)
++{
++  gsize la, lb;
++
++  if (!strcmp (a, b))
++    return *a != '\0';
++  /* A trunk prefix (0, 00) stands for a country code: compare the
++   * national part, at least seven digits. */
++  a += strspn (a, "0");
++  b += strspn (b, "0");
++  la = strlen (a);
++  lb = strlen (b);
++  return MIN (la, lb) >= 7 && g_str_has_suffix (la > lb ? a : b, la > lb ? b : a);
++}
++
++
++void
++calls_post_dial_expect (const char *number, const char *sequence)
++{
++  Expected *e;
++
++  if (!number || !calls_post_dial_sequence_valid (sequence))
++    return;
++  if (!expected)
++    expected = g_ptr_array_new_with_free_func ((GDestroyNotify) expected_free);
++  if (expected->len >= MAX_EXPECTED)
++    g_ptr_array_remove_index (expected, 0);
++
++  e = g_new0 (Expected, 1);
++  e->digits = digits_of (number);
++  e->sequence = g_strdup (sequence);
++  e->expires = g_get_monotonic_time () + EXPECT_TTL_US;
++  g_ptr_array_add (expected, e);
++}
++
++
++void
++calls_post_dial_clear_expected (void)
++{
++  if (expected)
++    g_ptr_array_set_size (expected, 0);
++}
++
++
++/**
++ * calls_post_dial_attach_pending:
++ * @call: a newly added call
++ *
++ * For an outgoing call whose number matches an announced sequence, creates
++ * the sequencer, ties it to the call (g_object_set_data) and consumes the
++ * announcement.
++ *
++ * Returns: (transfer none) (nullable): the sequencer owned by @call
++ */
++CallsPostDial *
++calls_post_dial_attach_pending (CallsCall *call)
++{
++  g_autofree char *digits = NULL;
++  gint64 now = g_get_monotonic_time ();
++
++  g_return_val_if_fail (CALLS_IS_CALL (call), NULL);
++  if (!expected || calls_call_get_inbound (call))
++    return NULL;
++
++  digits = digits_of (calls_call_get_id (call));
++  for (guint i = expected->len; i > 0; i--) {
++    Expected *e = g_ptr_array_index (expected, i - 1);
++    CallsPostDial *pd;
++
++    if (e->expires < now) {
++      g_ptr_array_remove_index (expected, i - 1);
++      continue;
++    }
++    if (!same_number (digits, e->digits))
++      continue;
++
++    pd = calls_post_dial_new (call, e->sequence);
++    g_ptr_array_remove_index (expected, i - 1);
++    if (pd)
++      g_object_set_data_full (G_OBJECT (call), "calls-post-dial", pd, g_object_unref);
++    return pd;
++  }
++  return NULL;
++}
+diff --git a/src/calls-post-dial.h b/src/calls-post-dial.h
+new file mode 100644
+index 0000000..2356377
+--- /dev/null
++++ b/src/calls-post-dial.h
+@@ -0,0 +1,52 @@
++/*
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * Post-dial sequences: "number,,123;45" dials "number", pauses two
++ * seconds twice, sends 1 2 3 as DTMF tones, waits for the user to
++ * confirm (';') and then sends 4 5.
++ */
++
++#pragma once
++
++#include "calls-call.h"
++
++G_BEGIN_DECLS
++
++typedef enum {
++  CALLS_POST_DIAL_STATE_PENDING,   /* waiting for the call to become active */
++  CALLS_POST_DIAL_STATE_SENDING,
++  CALLS_POST_DIAL_STATE_PAUSED,    /* a ',' pause is running */
++  CALLS_POST_DIAL_STATE_WAITING,   /* a ';' needs the user's confirmation */
++  CALLS_POST_DIAL_STATE_DONE,
++  CALLS_POST_DIAL_STATE_CANCELLED,
++} CallsPostDialState;
++
++#define CALLS_POST_DIAL_PAUSE_MS    2000
++#define CALLS_POST_DIAL_TONE_GAP_MS 300
++#define CALLS_POST_DIAL_MAX_LEN     64
++
++#define CALLS_TYPE_POST_DIAL (calls_post_dial_get_type ())
++G_DECLARE_FINAL_TYPE (CallsPostDial, calls_post_dial, CALLS, POST_DIAL, GObject)
++
++gboolean       calls_post_dial_split         (const char  *input,
++                                              char       **number,
++                                              char       **sequence);
++gboolean       calls_post_dial_sequence_valid (const char  *sequence);
++
++CallsPostDial *calls_post_dial_new           (CallsCall   *call,
++                                              const char  *sequence);
++void           calls_post_dial_set_timing    (CallsPostDial *self,
++                                              guint          pause_ms,
++                                              guint          tone_gap_ms);
++CallsPostDialState calls_post_dial_get_state (CallsPostDial *self);
++const char    *calls_post_dial_get_remaining (CallsPostDial *self);
++CallsCall     *calls_post_dial_get_call      (CallsPostDial *self);
++void           calls_post_dial_confirm       (CallsPostDial *self);
++void           calls_post_dial_cancel        (CallsPostDial *self);
++
++void           calls_post_dial_expect        (const char  *number,
++                                              const char  *sequence);
++CallsPostDial *calls_post_dial_attach_pending (CallsCall  *call);
++void           calls_post_dial_clear_expected (void);
++
++G_END_DECLS
+diff --git a/src/meson.build b/src/meson.build
+index a51a70a..64d19ac 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -114,6 +114,7 @@ calls_sources = files(
+   'calls-notifier.c',
+   'calls-origin.c',
+   'calls-plugin-manager.c',
++  'calls-post-dial.c',
+   'calls-plugin.c',
+   'calls-provider.c',
+   'calls-record-store.c',
+diff --git a/src/ui/new-call-box.ui b/src/ui/new-call-box.ui
+index 0774fa9..661ad51 100644
+--- a/src/ui/new-call-box.ui
++++ b/src/ui/new-call-box.ui
+@@ -69,6 +69,7 @@
+                     <child>
+                       <object class="CuiDialpad" id="dialpad">
+                         <property name="visible" bind-source="CallsNewCallBox" bind-property="numeric-input-only" bind-flags="sync-create"/>
++                        <property name="pause-keys">True</property>
+                         <signal name="dialed" handler="dialpad_dialed_cb"/>
+                       </object>
+                     </child>
+diff --git a/tests/meson.build b/tests/meson.build
+index c79d67a..9b2a002 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -114,6 +114,7 @@ tests = [
+     ['test-plugins.c', calls_sources],
+     {'extra_test_deps': [calls_plugins, plugins_test_depends]},
+   ],
++  ['post-dial', ['test-post-dial.c']],
+   ['ringer', ['mock-call.c', 'test-ringer.c'], {'extra_link_with': libfeedback}],
+   ['service-providers', ['test-service-providers.c']],
+   ['settings', ['test-settings.c']],
+diff --git a/tests/test-post-dial.c b/tests/test-post-dial.c
+new file mode 100644
+index 0000000..ecf097b
+--- /dev/null
++++ b/tests/test-post-dial.c
+@@ -0,0 +1,214 @@
++/*
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#include "calls-post-dial.h"
++#include "calls-call.h"
++
++#include <glib.h>
++
++/* A call that records the tones it was asked to send. */
++#define TEST_TYPE_CALL (test_call_get_type ())
++G_DECLARE_FINAL_TYPE (TestCall, test_call, TEST, CALL, CallsCall)
++
++struct _TestCall {
++  CallsCall  parent_instance;
++  GString   *tones;
++  gboolean   dtmf;
++};
++G_DEFINE_TYPE (TestCall, test_call, CALLS_TYPE_CALL)
++
++static void
++test_call_send_dtmf (CallsCall *call, char key)
++{
++  g_string_append_c (TEST_CALL (call)->tones, key);
++}
++
++static void
++test_call_hang_up (CallsCall *call)
++{
++  calls_call_set_state (call, CALLS_CALL_STATE_DISCONNECTED);
++}
++
++static void
++test_call_finalize (GObject *object)
++{
++  g_string_free (TEST_CALL (object)->tones, TRUE);
++  G_OBJECT_CLASS (test_call_parent_class)->finalize (object);
++}
++
++static void
++test_call_class_init (TestCallClass *klass)
++{
++  CALLS_CALL_CLASS (klass)->send_dtmf_tone = test_call_send_dtmf;
++  CALLS_CALL_CLASS (klass)->hang_up = test_call_hang_up;
++  G_OBJECT_CLASS (klass)->finalize = test_call_finalize;
++}
++
++static void
++test_call_init (TestCall *self)
++{
++  self->tones = g_string_new (NULL);
++}
++
++static TestCall *
++new_call (const char *id, gboolean inbound)
++{
++  return g_object_new (TEST_TYPE_CALL, "id", id, "inbound", inbound, NULL);
++}
++
++static void
++spin (guint ms)
++{
++  gint64 end = g_get_monotonic_time () + (gint64) ms * 1000;
++
++  while (g_get_monotonic_time () < end)
++    g_main_context_iteration (g_main_context_default (), FALSE);
++}
++
++
++static void
++test_split (void)
++{
++  char *n, *s;
++
++  g_assert_true (calls_post_dial_split ("0800123,,45", &n, &s));
++  g_assert_cmpstr (n, ==, "0800123");
++  g_assert_cmpstr (s, ==, ",,45");
++  g_free (n); g_free (s);
++
++  g_assert_true (calls_post_dial_split ("+49 30 1234;99#", &n, &s));
++  g_assert_cmpstr (n, ==, "+49 30 1234");
++  g_assert_cmpstr (s, ==, ";99#");
++  g_free (n); g_free (s);
++
++  /* nothing to split */
++  g_assert_false (calls_post_dial_split ("0800123", &n, &s));
++  g_assert_null (n);
++  g_assert_false (calls_post_dial_split (NULL, &n, &s));
++  /* no number before the pause */
++  g_assert_false (calls_post_dial_split (",123", &n, &s));
++  /* invalid tail, URI, USSD, name */
++  g_assert_false (calls_post_dial_split ("0800123,12a", &n, &s));
++  g_assert_false (calls_post_dial_split ("sip:bob@example.org;transport=tcp", &n, &s));
++  g_assert_false (calls_post_dial_split ("*100#,1", &n, &s));
++  g_assert_false (calls_post_dial_split ("alice,1", &n, &s));
++  /* too long */
++  {
++    char *long_seq = g_strnfill (CALLS_POST_DIAL_MAX_LEN + 1, '1');
++    char *in = g_strconcat ("123,", long_seq, NULL);
++
++    g_assert_false (calls_post_dial_split (in, &n, &s));
++    g_free (long_seq); g_free (in);
++  }
++
++  g_assert_true (calls_post_dial_sequence_valid (",1;2*#"));
++  g_assert_false (calls_post_dial_sequence_valid (""));
++  g_assert_false (calls_post_dial_sequence_valid (NULL));
++  g_assert_false (calls_post_dial_sequence_valid ("1 2"));
++}
++
++
++static void
++test_sequence (void)
++{
++  g_autoptr (TestCall) call = new_call ("0800123", FALSE);
++  g_autoptr (CallsPostDial) pd = NULL;
++
++  g_assert_null (calls_post_dial_new (CALLS_CALL (call), "x"));
++  pd = calls_post_dial_new (CALLS_CALL (call), "12,3;45");
++  calls_post_dial_set_timing (pd, 60, 10);
++
++  /* Nothing is sent before the call is active. */
++  calls_call_set_state (CALLS_CALL (call), CALLS_CALL_STATE_DIALING);
++  spin (50);
++  g_assert_cmpstr (call->tones->str, ==, "");
++  g_assert_cmpint (calls_post_dial_get_state (pd), ==, CALLS_POST_DIAL_STATE_PENDING);
++
++  calls_call_set_state (CALLS_CALL (call), CALLS_CALL_STATE_ACTIVE);
++  spin (40);
++  g_assert_cmpstr (call->tones->str, ==, "12");
++  spin (400);
++  /* "12", pause, "3", then ';' waits and does not send 4 or 5. */
++  g_assert_cmpstr (call->tones->str, ==, "123");
++  g_assert_cmpint (calls_post_dial_get_state (pd), ==, CALLS_POST_DIAL_STATE_WAITING);
++  g_assert_cmpstr (calls_post_dial_get_remaining (pd), ==, ";45");
++
++  calls_post_dial_confirm (pd);
++  spin (150);
++  g_assert_cmpstr (call->tones->str, ==, "12345");
++  g_assert_cmpint (calls_post_dial_get_state (pd), ==, CALLS_POST_DIAL_STATE_DONE);
++
++  /* A second confirm does nothing. */
++  calls_post_dial_confirm (pd);
++  spin (30);
++  g_assert_cmpstr (call->tones->str, ==, "12345");
++}
++
++
++static void
++test_hold_and_hangup (void)
++{
++  g_autoptr (TestCall) call = new_call ("0800123", FALSE);
++  g_autoptr (CallsPostDial) pd = calls_post_dial_new (CALLS_CALL (call), "12");
++
++  calls_post_dial_set_timing (pd, 30, 10);
++  calls_call_set_state (CALLS_CALL (call), CALLS_CALL_STATE_ACTIVE);
++  calls_call_set_state (CALLS_CALL (call), CALLS_CALL_STATE_HELD);
++  spin (80);
++  g_assert_cmpstr (call->tones->str, ==, "");   /* held: no tones */
++  calls_call_set_state (CALLS_CALL (call), CALLS_CALL_STATE_ACTIVE);
++  spin (80);
++  g_assert_cmpstr (call->tones->str, ==, "12");
++
++  {
++    g_autoptr (TestCall) c2 = new_call ("1", FALSE);
++    g_autoptr (CallsPostDial) p2 = calls_post_dial_new (CALLS_CALL (c2), ",,1");
++
++    calls_post_dial_set_timing (p2, 100, 10);
++    calls_call_set_state (CALLS_CALL (c2), CALLS_CALL_STATE_ACTIVE);
++    spin (30);
++    calls_call_hang_up (CALLS_CALL (c2));
++    spin (250);
++    g_assert_cmpstr (c2->tones->str, ==, "");
++    g_assert_cmpint (calls_post_dial_get_state (p2), ==, CALLS_POST_DIAL_STATE_CANCELLED);
++  }
++}
++
++
++static void
++test_expected (void)
++{
++  g_autoptr (TestCall) out = new_call ("+49 30 1234567", FALSE);
++  g_autoptr (TestCall) in = new_call ("0301234567", TRUE);
++  g_autoptr (TestCall) other = new_call ("999", FALSE);
++  CallsPostDial *pd;
++
++  calls_post_dial_clear_expected ();
++  calls_post_dial_expect ("0301234567", ",1");
++  calls_post_dial_expect ("030 1234567", "bad!");   /* ignored */
++
++  /* Incoming and unrelated calls never take the announcement. */
++  g_assert_null (calls_post_dial_attach_pending (CALLS_CALL (in)));
++  g_assert_null (calls_post_dial_attach_pending (CALLS_CALL (other)));
++
++  /* +49 30... and 030... are the same number. */
++  pd = calls_post_dial_attach_pending (CALLS_CALL (out));
++  g_assert_nonnull (pd);
++  g_assert_cmpstr (calls_post_dial_get_remaining (pd), ==, ",1");
++  /* Consumed. */
++  g_assert_null (calls_post_dial_attach_pending (CALLS_CALL (out)));
++  calls_post_dial_clear_expected ();
++}
++
++
++int
++main (int argc, char **argv)
++{
++  g_test_init (&argc, &argv, NULL);
++  g_test_add_func ("/Calls/PostDial/split", test_split);
++  g_test_add_func ("/Calls/PostDial/sequence", test_sequence);
++  g_test_add_func ("/Calls/PostDial/hold-and-hangup", test_hold_and_hangup);
++  g_test_add_func ("/Calls/PostDial/expected", test_expected);
++  return g_test_run ();
++}

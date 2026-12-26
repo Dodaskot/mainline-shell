@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Dodaskot <86083703+Dodaskot@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 00:27:25 +0100
+Subject: [PATCH] a22x: hide the keyboard of the lock screen without a crash
+
+The entry with the passcode has the focus then, see phosh_keypad_set_im_module().
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/lockscreen.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/src/lockscreen.c b/src/lockscreen.c
+index 7e7c65b..c587c7f 100644
+--- a/src/lockscreen.c
++++ b/src/lockscreen.c
+@@ -398,7 +398,7 @@ focus_pin_entry (PhoshLockscreen *self, gboolean enable_osk)
+ 
+   if (enable_osk) {
+     /* restore default OSK behavior */
+-    g_object_set (priv->entry_pin, "im-module", NULL, NULL);
++    phosh_keypad_set_im_module (GTK_ENTRY (priv->entry_pin), NULL);
+   }
+ 
+   gtk_widget_set_sensitive (priv->entry_pin, TRUE);
+@@ -470,7 +470,7 @@ on_osk_visibility_changed (PhoshLockscreen *self,
+   priv = phosh_lockscreen_get_instance_private (self);
+ 
+   if (!phosh_osk_manager_get_visible (osk))
+-    g_object_set (priv->entry_pin, "im-module", "gtk-im-context-none", NULL);
++    phosh_keypad_set_im_module (GTK_ENTRY (priv->entry_pin), "gtk-im-context-none");
+ }
+ 
+ 
+-- 
+2.56.1
+

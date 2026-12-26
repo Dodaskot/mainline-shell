@@ -1,0 +1,510 @@
+From: a22x <a22x@localhost>
+Subject: [PATCH] network: Start the hotspot on 5 GHz, else on 2.4 GHz
+
+A profile without a band leaves the radio on 2.4 GHz. A new hotspot asks for
+channel 36 with 80 MHz, and is tried once more on 2.4 GHz when that does not
+start. The dialog offers the choice between faster and more compatible. A band
+which was set by hand stays until another one is chosen. Phosh starts the same
+profile with the same file, hotspot-start.h.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+diff --git a/panels/network/cc-wifi-hotspot-dialog.blp b/panels/network/cc-wifi-hotspot-dialog.blp
+index 092c11b..4481f74 100644
+--- a/panels/network/cc-wifi-hotspot-dialog.blp
++++ b/panels/network/cc-wifi-hotspot-dialog.blp
+@@ -140,6 +140,31 @@ template $CcWifiHotspotDialog: Adw.Dialog {
+             "caption",
+           ]
+         }
++
++        Label band_label {
++          label: _("Speed");
++          halign: end;
++          mnemonic-widget: band_combo;
++
++          layout {
++            column: 0;
++            row: 4;
++          }
++        }
++
++        DropDown band_combo {
++          model: StringList {
++            strings [
++              _("Faster (5 GHz)"),
++              _("More Compatible (2.4 GHz)"),
++            ]
++          };
++
++          layout {
++            column: 1;
++            row: 4;
++          }
++        }
+       }
+     };
+   };
+diff --git a/panels/network/cc-wifi-hotspot-dialog.c b/panels/network/cc-wifi-hotspot-dialog.c
+index f27ef08..61a1cf4 100644
+--- a/panels/network/cc-wifi-hotspot-dialog.c
++++ b/panels/network/cc-wifi-hotspot-dialog.c
+@@ -31,6 +31,7 @@
+ 
+ #include "cc-network-resources.h"
+ #include "cc-wifi-hotspot-dialog.h"
++#include "hotspot-start.h"
+ #include "ui-helpers.h"
+ 
+ struct _CcWifiHotspotDialog {
+@@ -42,6 +43,9 @@ struct _CcWifiHotspotDialog {
+     GtkEntry *password_entry;
+     GtkLabel *password_error_label;
+     GtkButton *ok_button;
++    GtkLabel *band_label;
++    GtkDropDown *band_combo;
++    guint band_shown; /* before the user could change it */
+ 
+     GCancellable *cancellable;
+ 
+@@ -285,6 +289,12 @@ hotspot_update_wireless_settings (CcWifiHotspotDialog *self)
+     ssid_text = gtk_editable_get_text (GTK_EDITABLE (self->name_entry));
+     ssid = g_bytes_new (ssid_text, strlen (ssid_text));
+     g_object_set (setting, "ssid", ssid, NULL);
++
++    /* A band which was set by hand stays until another one is chosen here. */
++    if (gtk_drop_down_get_selected (self->band_combo) != self->band_shown ||
++        hotspot_band_get (self->connection) != HOTSPOT_BAND_FOREIGN)
++        hotspot_band_set (self->connection, gtk_drop_down_get_selected (self->band_combo) ? HOTSPOT_BAND_COMPATIBLE
++                                                                                          : HOTSPOT_BAND_FASTER);
+ }
+ 
+ static void
+@@ -342,12 +352,29 @@ cc_wifi_hotspot_dialog_finalize (GObject *object)
+     G_OBJECT_CLASS (cc_wifi_hotspot_dialog_parent_class)->finalize (object);
+ }
+ 
++static void
++wifi_hotspot_dialog_update_band (CcWifiHotspotDialog *self)
++{
++    NMSettingWireless *setting = self->connection ? nm_connection_get_setting_wireless (self->connection) : NULL;
++    HotspotBand band = setting ? hotspot_band_get (self->connection) : HOTSPOT_BAND_FASTER;
++    gboolean possible = !self->device || hotspot_band_possible (self->device);
++
++    if (band == HOTSPOT_BAND_FOREIGN)
++        band = g_strcmp0 (nm_setting_wireless_get_band (setting), "bg") ? HOTSPOT_BAND_FASTER : HOTSPOT_BAND_COMPATIBLE;
++    self->band_shown = band == HOTSPOT_BAND_COMPATIBLE;
++    gtk_drop_down_set_selected (self->band_combo, self->band_shown);
++    gtk_widget_set_visible (GTK_WIDGET (self->band_combo), possible);
++    gtk_widget_set_visible (GTK_WIDGET (self->band_label), possible);
++}
++
+ static void
+ cc_wifi_hotspot_dialog_realize (GtkWidget *widget)
+ {
+     CcWifiHotspotDialog *self = (CcWifiHotspotDialog *) widget;
+     g_warn_if_fail (self->device != NULL);
+ 
++    wifi_hotspot_dialog_update_band (self);
++
+     gtk_widget_grab_focus (GTK_WIDGET (self->ok_button));
+     wifi_hotspot_dialog_update_entries (self);
+ 
+@@ -408,6 +435,8 @@ cc_wifi_hotspot_dialog_class_init (CcWifiHotspotDialogClass *klass)
+     gtk_widget_class_bind_template_child (widget_class, CcWifiHotspotDialog, password_entry);
+     gtk_widget_class_bind_template_child (widget_class, CcWifiHotspotDialog, password_error_label);
+     gtk_widget_class_bind_template_child (widget_class, CcWifiHotspotDialog, ok_button);
++    gtk_widget_class_bind_template_child (widget_class, CcWifiHotspotDialog, band_label);
++    gtk_widget_class_bind_template_child (widget_class, CcWifiHotspotDialog, band_combo);
+ 
+     gtk_widget_class_bind_template_callback (widget_class, hotspot_entry_changed_cb);
+     gtk_widget_class_bind_template_callback (widget_class, generate_password_clicked_cb);
+diff --git a/panels/network/hotspot-start.h b/panels/network/hotspot-start.h
+new file mode 100644
+index 0000000..2c55e88
+--- /dev/null
++++ b/panels/network/hotspot-start.h
+@@ -0,0 +1,292 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * Start a Wi-Fi hotspot in the band which the user wants.
++ *
++ * The same file is part of GNOME Settings and of Phosh: both can make the
++ * profile and both can start it. A profile without a band leaves the radio on
++ * 2.4 GHz, so a new one asks for 5 GHz here. When that does not start, for
++ * example where the country is not known, the same hotspot is tried once more
++ * on 2.4 GHz. The choice stays in the profile: the next start tries 5 GHz
++ * again. A band which somebody has set without these programs is not touched.
++ */
++#pragma once
++
++#include <NetworkManager.h>
++
++#define HOTSPOT_START_KEY "org.a22x.hotspot-band"
++/* An access point which begins later than this does not begin at all. */
++#define HOTSPOT_START_SECONDS 20
++
++typedef enum {
++  HOTSPOT_BAND_FASTER,     /* 5 GHz */
++  HOTSPOT_BAND_COMPATIBLE, /* 2.4 GHz, for every device */
++  HOTSPOT_BAND_FOREIGN,    /* set by hand, without these programs */
++} HotspotBand;
++
++/* What is stored under the key: the choice, and what became of it. */
++#define HOTSPOT_WANTS_FASTER "5"
++#define HOTSPOT_WANTS_COMPATIBLE "2.4"
++#define HOTSPOT_FELL_BACK "5-failed"
++
++static inline HotspotBand
++hotspot_band_get (NMConnection *connection)
++{
++  NMSettingWireless *wifi = nm_connection_get_setting_wireless (connection);
++  NMSetting *user = nm_connection_get_setting (connection, NM_TYPE_SETTING_USER);
++  const char *band = wifi ? nm_setting_wireless_get_band (wifi) : NULL;
++  const char *key = user ? nm_setting_user_get_data (NM_SETTING_USER (user), HOTSPOT_START_KEY) : NULL;
++
++  if (!band)
++    return g_strcmp0 (key, HOTSPOT_WANTS_COMPATIBLE) ? HOTSPOT_BAND_FASTER : HOTSPOT_BAND_COMPATIBLE;
++  /* The key counts only as long as the profile still is what it says. */
++  if (!g_strcmp0 (key, HOTSPOT_WANTS_FASTER) && g_str_equal (band, "a"))
++    return HOTSPOT_BAND_FASTER;
++  if (!g_strcmp0 (key, HOTSPOT_FELL_BACK) && g_str_equal (band, "bg"))
++    return HOTSPOT_BAND_FASTER;
++  if (!g_strcmp0 (key, HOTSPOT_WANTS_COMPATIBLE) && g_str_equal (band, "bg"))
++    return HOTSPOT_BAND_COMPATIBLE;
++  return HOTSPOT_BAND_FOREIGN;
++}
++
++/* Returns whether the profile has changed and has to be saved. */
++static inline gboolean
++hotspot_band_write (NMConnection *connection, gboolean fast, const char *word)
++{
++  NMSettingWireless *wifi = nm_connection_get_setting_wireless (connection);
++  NMSetting *user = nm_connection_get_setting (connection, NM_TYPE_SETTING_USER);
++  const char *band = fast ? "a" : "bg";
++
++  g_return_val_if_fail (wifi != NULL, FALSE);
++  if (user && !g_strcmp0 (nm_setting_user_get_data (NM_SETTING_USER (user), HOTSPOT_START_KEY), word) &&
++      !g_strcmp0 (nm_setting_wireless_get_band (wifi), band))
++    return FALSE;
++  if (!user) {
++    user = nm_setting_user_new ();
++    nm_connection_add_setting (connection, user);
++  }
++  nm_setting_user_set_data (NM_SETTING_USER (user), HOTSPOT_START_KEY, word, NULL);
++  /* Channel 36 needs no search for a radar and is allowed in most countries. */
++  g_object_set (wifi, NM_SETTING_WIRELESS_BAND, band, NM_SETTING_WIRELESS_CHANNEL, fast ? 36u : 0u, NULL);
++#if NM_CHECK_VERSION (1, 50, 0)
++  g_object_set (wifi, NM_SETTING_WIRELESS_CHANNEL_WIDTH,
++                fast ? NM_SETTING_WIRELESS_CHANNEL_WIDTH_80MHZ : NM_SETTING_WIRELESS_CHANNEL_WIDTH_AUTO, NULL);
++#endif
++  return TRUE;
++}
++
++/* The choice of the user. */
++static inline gboolean
++hotspot_band_set (NMConnection *connection, HotspotBand band)
++{
++  g_return_val_if_fail (band != HOTSPOT_BAND_FOREIGN, FALSE);
++  return hotspot_band_write (connection, band == HOTSPOT_BAND_FASTER,
++                             band == HOTSPOT_BAND_FASTER ? HOTSPOT_WANTS_FASTER : HOTSPOT_WANTS_COMPATIBLE);
++}
++
++/* Old drivers do not say what they can. Only a clear no counts. */
++static inline gboolean
++hotspot_band_possible (NMDeviceWifi *device)
++{
++  NMDeviceWifiCapabilities caps = nm_device_wifi_get_capabilities (device);
++
++  return !(caps & NM_WIFI_DEVICE_CAP_FREQ_VALID) || (caps & NM_WIFI_DEVICE_CAP_FREQ_5GHZ);
++}
++
++static inline gboolean
++hotspot_band_prepare (NMConnection *connection, NMDeviceWifi *device)
++{
++  HotspotBand band = hotspot_band_get (connection);
++
++  if (band == HOTSPOT_BAND_FOREIGN)
++    return FALSE;
++  if (band == HOTSPOT_BAND_FASTER && !hotspot_band_possible (device))
++    return hotspot_band_write (connection, FALSE, HOTSPOT_FELL_BACK);
++  return hotspot_band_set (connection, band);
++}
++
++/* 5 GHz did not start. Returns whether there is something else to try. */
++static inline gboolean
++hotspot_band_fall_back (NMConnection *connection)
++{
++  NMSettingWireless *wifi = nm_connection_get_setting_wireless (connection);
++
++  return hotspot_band_get (connection) == HOTSPOT_BAND_FASTER &&
++         !g_strcmp0 (nm_setting_wireless_get_band (wifi), "a") &&
++         hotspot_band_write (connection, FALSE, HOTSPOT_FELL_BACK);
++}
++
++/* Called once, with NULL after a start and with the reason otherwise. Not
++ * called when @cancel was cancelled. */
++typedef void (*HotspotStarted) (const GError *error, gpointer data);
++
++typedef struct {
++  NMClient           *client;
++  NMDevice           *device;
++  NMConnection       *connection;
++  NMActiveConnection *active;
++  GCancellable       *cancel;
++  HotspotStarted      done;
++  gpointer            data;
++  gulong              state_id;
++  guint               timeout_id;
++} HotspotStart;
++
++static void hotspot_start_activate (HotspotStart *self);
++
++static inline void
++hotspot_start_forget (HotspotStart *self)
++{
++  if (self->state_id)
++    g_signal_handler_disconnect (self->active, self->state_id);
++  self->state_id = 0;
++  g_clear_handle_id (&self->timeout_id, g_source_remove);
++  g_clear_object (&self->active);
++}
++
++static inline void
++hotspot_start_end (HotspotStart *self, const GError *error)
++{
++  hotspot_start_forget (self);
++  if (!g_cancellable_is_cancelled (self->cancel) && self->done)
++    self->done (error, self->data);
++  g_object_unref (self->client);
++  g_object_unref (self->device);
++  g_object_unref (self->connection);
++  g_clear_object (&self->cancel);
++  g_free (self);
++}
++
++static inline void
++hotspot_start_saved (GObject *object, GAsyncResult *result, gpointer data)
++{
++  HotspotStart *self = data;
++  g_autoptr (GError) error = NULL;
++
++  if (nm_remote_connection_commit_changes_finish (NM_REMOTE_CONNECTION (object), result, &error))
++    hotspot_start_activate (self);
++  else
++    hotspot_start_end (self, error);
++}
++
++static inline void
++hotspot_start_save (HotspotStart *self)
++{
++  nm_remote_connection_commit_changes_async (NM_REMOTE_CONNECTION (self->connection), TRUE, self->cancel,
++                                             hotspot_start_saved, self);
++}
++
++static inline void
++hotspot_start_failed (HotspotStart *self, const GError *error)
++{
++  NMActiveConnection *now = nm_device_get_active_connection (self->device);
++  /* Somebody has started something else on this device in the meantime. */
++  gboolean replaced = self->active && now && now != self->active;
++
++  hotspot_start_forget (self);
++  if (g_cancellable_is_cancelled (self->cancel) || replaced || !hotspot_band_fall_back (self->connection)) {
++    hotspot_start_end (self, error);
++    return;
++  }
++  g_message ("The hotspot did not start on 5 GHz (%s), trying 2.4 GHz", error->message);
++  if (NM_IS_REMOTE_CONNECTION (self->connection))
++    hotspot_start_save (self);
++  else
++    hotspot_start_activate (self);
++}
++
++static inline void
++hotspot_start_state (NMActiveConnection *active, guint state, guint reason, gpointer data)
++{
++  HotspotStart *self = data;
++  g_autoptr (GError) error = NULL;
++
++  if (state == NM_ACTIVE_CONNECTION_STATE_ACTIVATED) {
++    hotspot_start_end (self, NULL);
++    return;
++  }
++  if (state != NM_ACTIVE_CONNECTION_STATE_DEACTIVATED)
++    return;
++  error = g_error_new (G_IO_ERROR, G_IO_ERROR_FAILED, "reason %u", reason);
++  /* Turned off while it was starting. */
++  if (reason == NM_ACTIVE_CONNECTION_STATE_REASON_USER_DISCONNECTED)
++    hotspot_start_end (self, error);
++  else
++    hotspot_start_failed (self, error);
++}
++
++static inline gboolean
++hotspot_start_timeout (gpointer data)
++{
++  HotspotStart *self = data;
++  g_autoptr (GError) error = g_error_new (G_IO_ERROR, G_IO_ERROR_TIMED_OUT, "no answer");
++
++  self->timeout_id = 0;
++  nm_client_deactivate_connection_async (self->client, self->active, NULL, NULL, NULL);
++  hotspot_start_failed (self, error);
++  return G_SOURCE_REMOVE;
++}
++
++static inline void
++hotspot_start_activated (GObject *object, GAsyncResult *result, gpointer data)
++{
++  HotspotStart *self = data;
++  g_autoptr (GError) error = NULL;
++  NMRemoteConnection *saved;
++
++  if (NM_IS_REMOTE_CONNECTION (self->connection))
++    self->active = nm_client_activate_connection_finish (NM_CLIENT (object), result, &error);
++  else
++    self->active = nm_client_add_and_activate_connection_finish (NM_CLIENT (object), result, &error);
++  if (!self->active) {
++    hotspot_start_failed (self, error);
++    return;
++  }
++  /* A second try must not make a second profile. */
++  saved = nm_active_connection_get_connection (self->active);
++  if (saved)
++    g_set_object (&self->connection, NM_CONNECTION (saved));
++  self->state_id = g_signal_connect (self->active, "state-changed", G_CALLBACK (hotspot_start_state), self);
++  self->timeout_id = g_timeout_add_seconds (HOTSPOT_START_SECONDS, hotspot_start_timeout, self);
++  hotspot_start_state (self->active, nm_active_connection_get_state (self->active),
++                       nm_active_connection_get_state_reason (self->active), self);
++}
++
++static void
++hotspot_start_activate (HotspotStart *self)
++{
++  if (NM_IS_REMOTE_CONNECTION (self->connection))
++    nm_client_activate_connection_async (self->client, self->connection, self->device, NULL, self->cancel,
++                                         hotspot_start_activated, self);
++  else
++    nm_client_add_and_activate_connection_async (self->client, self->connection, self->device, NULL, self->cancel,
++                                                 hotspot_start_activated, self);
++}
++
++/**
++ * hotspot_start:
++ * @connection: a saved profile, or a new one which is saved with the start
++ * @changed: whether a saved profile has unsaved changes already
++ */
++static inline void
++hotspot_start (NMClient       *client,
++               NMDeviceWifi   *device,
++               NMConnection   *connection,
++               gboolean        changed,
++               GCancellable   *cancel,
++               HotspotStarted  done,
++               gpointer        data)
++{
++  HotspotStart *self = g_new0 (HotspotStart, 1);
++
++  self->client = g_object_ref (client);
++  self->device = g_object_ref (NM_DEVICE (device));
++  self->connection = g_object_ref (connection);
++  self->cancel = cancel ? g_object_ref (cancel) : NULL;
++  self->done = done;
++  self->data = data;
++  changed |= hotspot_band_prepare (connection, device);
++  if (changed && NM_IS_REMOTE_CONNECTION (connection))
++    hotspot_start_save (self);
++  else
++    hotspot_start_activate (self);
++}
+diff --git a/panels/network/net-device-wifi.c b/panels/network/net-device-wifi.c
+index 2f62cf6..376f7d3 100644
+--- a/panels/network/net-device-wifi.c
++++ b/panels/network/net-device-wifi.c
+@@ -33,6 +33,7 @@
+ #include "cc-list-row.h"
+ #include "cc-qr-code-dialog.h"
+ #include "cc-wifi-hotspot-dialog.h"
++#include "hotspot-start.h"
+ #include "hostname-helper.h"
+ #include "network-dialogs.h"
+ #include "panel-common.h"
+@@ -520,31 +521,10 @@ show_hotspot_ui (NetDeviceWifi *self)
+ }
+ 
+ static void
+-activate_cb (GObject *source_object, GAsyncResult *res, gpointer user_data)
++hotspot_started_cb (const GError *error, gpointer user_data)
+ {
+-    g_autoptr(GError) error = NULL;
+-
+-    if (nm_client_activate_connection_finish (NM_CLIENT (source_object), res, &error) == NULL) {
+-        g_warning ("Failed to add new connection: (%d) %s", error->code, error->message);
+-        return;
+-    }
+-
+-    /* show hotspot tab */
+-    nm_device_wifi_refresh_ui (user_data);
+-}
+-
+-static void
+-activate_new_cb (GObject *source_object, GAsyncResult *res, gpointer user_data)
+-{
+-    NMActiveConnection *conn;
+-    g_autoptr(GError) error = NULL;
+-
+-    conn = nm_client_add_and_activate_connection_finish (NM_CLIENT (source_object), res, &error);
+-    if (!conn) {
+-        g_warning ("Failed to add new connection: (%d) %s", error->code, error->message);
+-        return;
+-    }
+-
++    if (error)
++        g_warning ("Failed to start the hotspot: %s", error->message);
+     /* show hotspot tab */
+     nm_device_wifi_refresh_ui (user_data);
+ }
+@@ -568,41 +548,14 @@ net_device_wifi_get_hotspot_connection (NetDeviceWifi *self)
+     return c;
+ }
+ 
+-static void
+-overwrite_ssid_cb (GObject *source_object, GAsyncResult *res, gpointer user_data)
+-{
+-    g_autoptr(GError) error = NULL;
+-    NMRemoteConnection *connection;
+-    NMConnection *c;
+-    NetDeviceWifi *self;
+-
+-    connection = NM_REMOTE_CONNECTION (source_object);
+-
+-    if (!nm_remote_connection_commit_changes_finish (connection, res, &error)) {
+-        if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+-            g_warning ("Failed to save hotspot's settings to disk: %s", error->message);
+-        return;
+-    }
+-
+-    self = user_data;
+-    c = net_device_wifi_get_hotspot_connection (self);
+-
+-    g_debug ("activate existing hotspot connection\n");
+-    nm_client_activate_connection_async (self->client, c, self->device, NULL, self->cancellable, activate_cb, self);
+-}
+-
+ static void
+ on_wifi_hotspot_dialog_response_cb (AdwDialog *dialog, NetDeviceWifi *self)
+ {
+     NMConnection *connection;
+ 
+     connection = cc_wifi_hotspot_dialog_get_connection (CC_WIFI_HOTSPOT_DIALOG (dialog));
+-    if (NM_IS_REMOTE_CONNECTION (connection))
+-        nm_remote_connection_commit_changes_async (NM_REMOTE_CONNECTION (connection), TRUE, self->cancellable,
+-                                                   overwrite_ssid_cb, self);
+-    else
+-        nm_client_add_and_activate_connection_async (self->client, connection, self->device, NULL, self->cancellable,
+-                                                     activate_new_cb, self);
++    hotspot_start (self->client, NM_DEVICE_WIFI (self->device), connection, TRUE, self->cancellable,
++                   hotspot_started_cb, self);
+ }
+ 
+ static void

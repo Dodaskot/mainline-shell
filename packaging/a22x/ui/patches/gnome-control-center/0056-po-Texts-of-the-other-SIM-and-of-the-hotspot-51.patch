@@ -1,0 +1,196 @@
+From: a22x <a22x@localhost>
+Subject: [PATCH] po: Ukrainian and German for the other SIM and the hotspot
+
+Texts of the rules, of the page while the other SIM stands in, and of the band
+of the hotspot.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+diff --git a/po/POTFILES.in b/po/POTFILES.in
+index 457b047..6b551a4 100644
+--- a/po/POTFILES.in
++++ b/po/POTFILES.in
+@@ -279,6 +279,7 @@ panels/wwan/cc-wwan-apn-dialog.c
+ panels/wwan/cc-wwan-apn-fit.h
+ panels/wwan/cc-wwan-call-guard.h
+ panels/wwan/cc-wwan-data.c
++panels/wwan/cc-wwan-data-share.c
+ panels/wwan/cc-wwan-details-dialog.blp
+ panels/wwan/cc-wwan-details-dialog.c
+ panels/wwan/cc-wwan-device.c
+diff --git a/po/de.po b/po/de.po
+index ecb5026..18f29e8 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -1024,6 +1024,83 @@ msgstr "Bluetooth ist im Flugzeugmodus deaktiviert"
+ msgid "_Turn Off Airplane Mode"
+ msgstr "Flugzeugmodus _ausschalten"
+ 
++msgid "Without a network and during calls"
++msgstr "Ohne Netz und während Anrufen"
++
++msgid "Without a network"
++msgstr "Ohne Netz"
++
++msgid "During calls"
++msgstr "Während Anrufen"
++
++msgid "Asks during calls"
++msgstr "Fragt während Anrufen"
++
++#, c-format
++msgid "Temporarily over SIM %u"
++msgstr "Vorübergehend über SIM %u"
++
++msgid "Use the Other SIM Abroad?"
++msgstr "Andere SIM im Ausland nutzen?"
++
++msgid "Use the Data of the Other SIM?"
++msgstr "Daten der anderen SIM nutzen?"
++
++msgid "Mobile data abroad can be very expensive."
++msgstr "Mobile Daten im Ausland können sehr teuer sein."
++
++msgid "Its operator charges this data under your contract there."
++msgstr "Ihr Anbieter berechnet diese Daten nach Ihrem Vertrag dort."
++
++msgid "Data of the Other SIM"
++msgstr "Daten der anderen SIM"
++
++msgid "Not Available Now"
++msgstr "Gerade nicht verfügbar"
++
++msgid "Only for a while. The SIM you chose for the internet stays the same."
++msgstr "Nur für kurze Zeit. Die gewählte SIM für das Internet bleibt gleich."
++
++msgid "Without a Network"
++msgstr "Ohne Netz"
++
++msgid "While the chosen SIM has no network"
++msgstr "Solange die gewählte SIM kein Netz hat"
++
++msgid "During Calls"
++msgstr "Während Anrufen"
++
++msgid "While you talk on the other SIM"
++msgstr "Während Sie über die andere SIM sprechen"
++
++msgid "Ask During Calls"
++msgstr "Während Anrufen fragen"
++
++msgid "Offer it instead of doing it"
++msgstr "Anbieten, statt es selbst zu tun"
++
++msgid "Also Abroad"
++msgstr "Auch im Ausland"
++
++msgid "While the other SIM is roaming"
++msgstr "Wenn die andere SIM im Roaming ist"
++
++msgid "Data of the Other _SIM"
++msgstr "Daten der anderen _SIM"
++
++#, c-format
++msgid "Temporarily over “%s”"
++msgstr "Vorübergehend über „%s“"
++
++msgid "The internet uses this SIM temporarily"
++msgstr "Das Internet läuft vorübergehend über diese SIM"
++
++msgid "Faster (5 GHz)"
++msgstr "Schneller (5 GHz)"
++
++msgid "More Compatible (2.4 GHz)"
++msgstr "Kompatibler (2,4 GHz)"
++
+ msgid "Brown"
+ msgstr "Braun"
+ 
+diff --git a/po/uk.po b/po/uk.po
+index d003203..9bcb1f1 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -1134,6 +1134,83 @@ msgstr "Bluetooth вимкнено, коли режим польоту ввім
+ msgid "_Turn Off Airplane Mode"
+ msgstr "Ви_мкнути режим польоту"
+ 
++msgid "Without a network and during calls"
++msgstr "Без мережі й під час дзвінків"
++
++msgid "Without a network"
++msgstr "Без мережі"
++
++msgid "During calls"
++msgstr "Під час дзвінків"
++
++msgid "Asks during calls"
++msgstr "Питає під час дзвінків"
++
++#, c-format
++msgid "Temporarily over SIM %u"
++msgstr "Тимчасово через SIM %u"
++
++msgid "Use the Other SIM Abroad?"
++msgstr "Використовувати іншу SIM за кордоном?"
++
++msgid "Use the Data of the Other SIM?"
++msgstr "Використовувати дані іншої SIM?"
++
++msgid "Mobile data abroad can be very expensive."
++msgstr "Мобільний інтернет за кордоном може бути дуже дорогим."
++
++msgid "Its operator charges this data under your contract there."
++msgstr "Її оператор рахуватиме ці дані за вашим тарифом у нього."
++
++msgid "Data of the Other SIM"
++msgstr "Дані іншої SIM"
++
++msgid "Not Available Now"
++msgstr "Зараз недоступно"
++
++msgid "Only for a while. The SIM you chose for the internet stays the same."
++msgstr "Лише на деякий час. Вибрана для інтернету SIM не змінюється."
++
++msgid "Without a Network"
++msgstr "Без мережі"
++
++msgid "While the chosen SIM has no network"
++msgstr "Поки вибрана SIM без мережі"
++
++msgid "During Calls"
++msgstr "Під час дзвінків"
++
++msgid "While you talk on the other SIM"
++msgstr "Поки ви розмовляєте через іншу SIM"
++
++msgid "Ask During Calls"
++msgstr "Питати під час дзвінків"
++
++msgid "Offer it instead of doing it"
++msgstr "Пропонувати, а не перемикати самостійно"
++
++msgid "Also Abroad"
++msgstr "Також за кордоном"
++
++msgid "While the other SIM is roaming"
++msgstr "Коли інша SIM у роумінгу"
++
++msgid "Data of the Other _SIM"
++msgstr "Дані _іншої SIM"
++
++#, c-format
++msgid "Temporarily over “%s”"
++msgstr "Тимчасово через „%s“"
++
++msgid "The internet uses this SIM temporarily"
++msgstr "Інтернет тимчасово йде через цю SIM"
++
++msgid "Faster (5 GHz)"
++msgstr "Швидше (5 ГГц)"
++
++msgid "More Compatible (2.4 GHz)"
++msgstr "Сумісніше (2,4 ГГц)"
++
+ msgid "Without the PIN this SIM has no calls, messages or mobile data"
+ msgstr "Без PIN-коду ця SIM не має дзвінків, SMS і мобільного інтернету"
+ 

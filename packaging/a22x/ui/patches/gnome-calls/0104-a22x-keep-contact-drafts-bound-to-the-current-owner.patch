@@ -1,0 +1,599 @@
+diff --git a/src/calls-call-record-row.c b/src/calls-call-record-row.c
+index 4c6b20e445afa7d157f59f396b9abb0c5bd7a988..2344e943e26ccd252642b2a4e6ffb74e9363e07c 100644
+--- a/src/calls-call-record-row.c
++++ b/src/calls-call-record-row.c
+@@ -283,8 +283,6 @@ setup_time (CallsCallRecordRow *self,
+ static void
+ setup_popover_actions (CallsCallRecordRow *self)
+ {
+-  CallsContactsProvider *contacts_provider;
+-  GAction *action_new_contact = g_action_map_lookup_action (self->action_map, "new-contact");
+   GAction *action_copy = g_action_map_lookup_action (self->action_map, "copy-number");
+   GAction *action_sms = g_action_map_lookup_action (self->action_map, "new-sms");
+   g_autofree gchar *target = NULL;
+@@ -316,23 +314,27 @@ setup_popover_actions (CallsCallRecordRow *self)
+
+   g_simple_action_set_enabled (G_SIMPLE_ACTION (action_sms), enable_sms);
+   g_simple_action_set_enabled (G_SIMPLE_ACTION (action_copy), enable_copy);
++}
+
+-  contacts_provider = calls_manager_get_contacts_provider (calls_manager_get_default ());
+
+-  if (calls_contacts_provider_get_can_add_contacts (contacts_provider) &&
+-      self->contact) {
+-    g_object_bind_property (self->contact, "has-individual",
+-                            action_new_contact, "enabled",
+-                            G_BINDING_SYNC_CREATE |
+-                            G_BINDING_INVERT_BOOLEAN);
+-  } else {
+-    g_simple_action_set_enabled (G_SIMPLE_ACTION (action_new_contact), FALSE);
+-  }
++static void
++on_contact_changed (CallsCallRecordRow *self,
++                    GParamSpec         *pspec,
++                    GObject            *object)
++{
++  CallsContactsProvider *provider =
++    calls_manager_get_contacts_provider (calls_manager_get_default ());
++  GAction *action = g_action_map_lookup_action (self->action_map, "new-contact");
++  const char *number = calls_best_match_get_phone_number (self->contact);
++
++  g_simple_action_set_enabled (G_SIMPLE_ACTION (action),
++                               calls_contacts_provider_can_add_number (provider, number));
+ }
+
+
+ static void
+-setup_contact (CallsCallRecordRow *self)
++setup_contact (CallsCallRecordRow *self,
++               const char         *protocol)
+ {
+   g_autofree gchar *target = NULL;
+   CallsContactsProvider *contacts_provider;
+@@ -371,6 +373,14 @@ setup_contact (CallsCallRecordRow *self)
+                           self->avatar, "custom-image",
+                           G_BINDING_SYNC_CREATE);
+
++  if (protocol && !g_str_equal (protocol, "tel"))
++    return;
++
++  g_signal_connect_object (contacts_provider, "notify::can-add-contacts",
++                           G_CALLBACK (on_contact_changed), self, G_CONNECT_SWAPPED);
++  g_signal_connect_object (self->contact, "notify::has-individual",
++                           G_CALLBACK (on_contact_changed), self, G_CONNECT_SWAPPED);
++  on_contact_changed (self, NULL, NULL);
+ }
+
+
+@@ -494,7 +504,7 @@ constructed (GObject *object)
+
+   setup_time (self, inbound, answered, end);
+
+-  setup_contact (self);
++  setup_contact (self, protocol);
+ }
+
+
+@@ -679,6 +689,9 @@ calls_call_record_row_init (CallsCallRecordRow *self)
+                                   "row-history",
+                                   G_ACTION_GROUP (self->action_map));
+
++  act = g_action_map_lookup_action (self->action_map, "new-contact");
++  g_simple_action_set_enabled (G_SIMPLE_ACTION (act), FALSE);
++
+   act = g_action_map_lookup_action (self->action_map, "delete-call");
+   g_simple_action_set_enabled (G_SIMPLE_ACTION (act), TRUE);
+
+diff --git a/src/calls-contacts-provider.c b/src/calls-contacts-provider.c
+index abee43d919b3e3a9567e92d707b234896f45c89f..58c19e100db1f678b938ea4007d53ad06e86ea68 100644
+--- a/src/calls-contacts-provider.c
++++ b/src/calls-contacts-provider.c
+@@ -37,6 +37,8 @@
+ #include <libebook-contacts/libebook-contacts.h>
+
+ #define DBUS_BUS_NAME "org.gnome.Contacts"
++#define ADD_CONTACT_ACTION "new-contact-data"
++#define ADD_CONTACT_TYPE G_VARIANT_TYPE ("a(ss)")
+
+
+ /**
+@@ -198,8 +200,6 @@ set_can_add_contacts (CallsContactsProvider *self,
+ {
+   g_assert (CALLS_IS_CONTACTS_PROVIDER (self));
+
+-  g_info ("Can%s add contacts", can_add ? "" : "not");
+-
+   if (self->can_add_contacts == can_add)
+     return;
+
+@@ -208,23 +208,67 @@ set_can_add_contacts (CallsContactsProvider *self,
+ }
+
+
++static gboolean
++has_add_action (CallsContactsProvider *self)
++{
++  const GVariantType *parameter = NULL;
++  gboolean enabled = FALSE;
++
++  return self->contacts_action_group &&
++         g_action_group_query_action (G_ACTION_GROUP (self->contacts_action_group),
++                                      ADD_CONTACT_ACTION, &enabled, &parameter,
++                                      NULL, NULL, NULL) &&
++         enabled && parameter && g_variant_type_equal (parameter, ADD_CONTACT_TYPE);
++}
++
++
+ static void
+-on_contacts_actions_updated (CallsContactsProvider *self)
++on_action_added (GActionGroup          *group,
++                 const char            *name,
++                 CallsContactsProvider *self)
+ {
+-  gboolean has_action;
+-  gboolean action_enabled;
+-  const char *contact_action_name = "new-contact-data";
++  set_can_add_contacts (self, has_add_action (self));
++}
+
+-  g_assert (CALLS_IS_CONTACTS_PROVIDER (self));
+
+-  has_action =
+-    g_action_group_has_action (G_ACTION_GROUP (self->contacts_action_group),
+-                               contact_action_name);
+-  action_enabled =
+-    g_action_group_get_action_enabled (G_ACTION_GROUP (self->contacts_action_group),
+-                                       contact_action_name);
++static void
++on_action_enabled_changed (GActionGroup          *group,
++                           const char            *name,
++                           gboolean               enabled,
++                           CallsContactsProvider *self)
++{
++  set_can_add_contacts (self, enabled && has_add_action (self));
++}
++
++
++static void
++on_action_removed (GActionGroup          *group,
++                   const char            *name,
++                   CallsContactsProvider *self)
++{
++  set_can_add_contacts (self, FALSE);
++}
++
++
++static void
++clear_contacts_group (CallsContactsProvider *self)
++{
++  if (self->contacts_action_group)
++    g_signal_handlers_disconnect_by_data (self->contacts_action_group, self);
++
++  g_clear_object (&self->contacts_action_group);
++}
++
+
+-  set_can_add_contacts (self, has_action && action_enabled);
++static void
++on_contacts_vanished (GDBusConnection *connection,
++                      const char      *name,
++                      gpointer         user_data)
++{
++  CallsContactsProvider *self = CALLS_CONTACTS_PROVIDER (user_data);
++
++  clear_contacts_group (self);
++  set_can_add_contacts (self, FALSE);
+ }
+
+
+@@ -234,22 +278,23 @@ on_contacts_appeared (GDBusConnection *connection,
+                       const char      *owner_name,
+                       gpointer         user_data)
+ {
+-  CallsContactsProvider *self;
+-
+-  g_assert (CALLS_IS_CONTACTS_PROVIDER (user_data));
++  CallsContactsProvider *self = CALLS_CONTACTS_PROVIDER (user_data);
+
+-  self = user_data;
+-  g_clear_object (&self->contacts_action_group);
++  /* Never send a contact to a new owner using the old owner's actions. */
++  clear_contacts_group (self);
+   self->contacts_action_group = g_dbus_action_group_get (connection,
+-                                                         name,
++                                                         owner_name,
+                                                          "/org/gnome/Contacts");
+-
+-  g_signal_connect_swapped (self->contacts_action_group,
+-                            "action-added",
+-                            G_CALLBACK (on_contacts_actions_updated),
+-                            self);
+-
+-  on_contacts_actions_updated (self);
++  g_signal_connect_object (self->contacts_action_group,
++                           "action-added::" ADD_CONTACT_ACTION,
++                           G_CALLBACK (on_action_added), self, 0);
++  g_signal_connect_object (self->contacts_action_group,
++                           "action-enabled-changed::" ADD_CONTACT_ACTION,
++                           G_CALLBACK (on_action_enabled_changed), self, 0);
++  g_signal_connect_object (self->contacts_action_group,
++                           "action-removed::" ADD_CONTACT_ACTION,
++                           G_CALLBACK (on_action_removed), self, 0);
++  set_can_add_contacts (self, has_add_action (self));
+ }
+
+
+@@ -274,15 +319,23 @@ calls_contacts_provider_get_property (GObject    *object,
+
+
+ static void
+-calls_contacts_provider_finalize (GObject *object)
++calls_contacts_provider_dispose (GObject *object)
+ {
+   CallsContactsProvider *self = CALLS_CONTACTS_PROVIDER (object);
+
+-  if (self->contacts_action_group)
+-    g_signal_handlers_disconnect_by_data (self->contacts_action_group, self);
+-
+   g_clear_handle_id (&self->bus_watch_id, g_bus_unwatch_name);
+-  g_clear_object (&self->contacts_action_group);
++  clear_contacts_group (self);
++  self->can_add_contacts = FALSE;
++
++  G_OBJECT_CLASS (calls_contacts_provider_parent_class)->dispose (object);
++}
++
++
++static void
++calls_contacts_provider_finalize (GObject *object)
++{
++  CallsContactsProvider *self = CALLS_CONTACTS_PROVIDER (object);
++
+   g_clear_object (&self->folks_aggregator);
+   g_clear_pointer (&self->best_matches, g_hash_table_unref);
+
+@@ -296,6 +349,7 @@ calls_contacts_provider_class_init (CallsContactsProviderClass *klass)
+   GObjectClass *object_class = G_OBJECT_CLASS (klass);
+
+   object_class->get_property = calls_contacts_provider_get_property;
++  object_class->dispose = calls_contacts_provider_dispose;
+   object_class->finalize = calls_contacts_provider_finalize;
+
+   /**
+@@ -364,10 +418,11 @@ calls_contacts_provider_init (CallsContactsProvider *self)
+                            G_CALLBACK (folks_individuals_changed_cb),
+                            self, G_CONNECT_SWAPPED);
+
+-  if (!gee_collection_get_is_empty (individuals))
+-    calls_contacts_provider_consume_iter_on_idle (gee_iterable_iterator (GEE_ITERABLE (individuals)),
+-                                                  (IdleCallback) folks_add_contact,
+-                                                  self);
++  if (!gee_collection_get_is_empty (individuals)) {
++    calls_contacts_provider_consume_iter_on_idle (
++      gee_iterable_iterator (GEE_ITERABLE (individuals)),
++      (IdleCallback) folks_add_contact, self);
++  }
+
+   folks_individual_aggregator_prepare (self->folks_aggregator, folks_prepare_cb, self);
+
+@@ -380,7 +435,7 @@ calls_contacts_provider_init (CallsContactsProvider *self)
+                                          DBUS_BUS_NAME,
+                                          G_BUS_NAME_WATCHER_FLAGS_AUTO_START,
+                                          on_contacts_appeared,
+-                                         NULL,
++                                         on_contacts_vanished,
+                                          self,
+                                          NULL);
+ }
+@@ -485,42 +540,68 @@ calls_contacts_provider_get_can_add_contacts (CallsContactsProvider *self)
+   return self->can_add_contacts;
+ }
+
++/**
++ * calls_contacts_provider_can_add_number:
++ * @self: The #CallsContactsProvider
++ * @phone_number: (nullable): The phone number from the call record
++ *
++ * Returns: %TRUE if Contacts can prefill this unknown phone number.
++ */
++gboolean
++calls_contacts_provider_can_add_number (CallsContactsProvider *self,
++                                        const char            *phone_number)
++{
++  CallsBestMatch *best_match;
++  gboolean have_digit = FALSE;
++
++  g_return_val_if_fail (CALLS_IS_CONTACTS_PROVIDER (self), FALSE);
++
++  if (!self->can_add_contacts || !phone_number || !g_utf8_validate (phone_number, -1, NULL))
++    return FALSE;
++
++  /* Do not forward SIP addresses, withheld callers or control characters. */
++  for (const char *p = phone_number; *p; p = g_utf8_next_char (p)) {
++    gunichar c = g_utf8_get_char (p);
++
++    if (g_unichar_isdigit (c))
++      have_digit = TRUE;
++    else if (g_unichar_iscntrl (c) ||
++             (!g_unichar_isspace (c) && !g_utf8_strchr ("+()-./", -1, c)))
++      return FALSE;
++  }
++
++  best_match = g_hash_table_lookup (self->best_matches, phone_number);
++
++  return have_digit && (!best_match || !calls_best_match_has_individual (best_match));
++}
++
++
+ /**
+  * calls_contacts_provider_add_new_contact:
+  * @self: The #CallsContactsProvider
+- * @phone_number: The phone number of the new contact
++ * @phone_number: (nullable): The phone number of the new contact
+  *
+- * Opens GNOME contacts and prepopulates the phone number for a new contact
+- * to be added.
++ * Opens GNOME Contacts and prepopulates the phone number for a new contact.
+  */
+ void
+ calls_contacts_provider_add_new_contact (CallsContactsProvider *self,
+                                          const char            *phone_number)
+ {
+-  GVariant *contact_parameter;
+-  GVariantBuilder contact_builder;
+-  CallsBestMatch *best_match;
++  GVariantBuilder contact;
+
+   g_return_if_fail (CALLS_IS_CONTACTS_PROVIDER (self));
+-  g_return_if_fail (phone_number || *phone_number);
+-  g_return_if_fail (self->can_add_contacts);
+
+-  best_match = g_hash_table_lookup (self->best_matches, phone_number);
+-  if (best_match && calls_best_match_has_individual (best_match)) {
+-    g_warning ("Cannot add contact. Contact '%s' with number '%s' already exists",
+-               calls_best_match_get_name (best_match), phone_number);
++  /* Availability and the best match can change while the menu is open. */
++  if (!calls_contacts_provider_can_add_number (self, phone_number) || !has_add_action (self))
+     return;
+-  }
+-
+-  g_variant_builder_init (&contact_builder, G_VARIANT_TYPE_ARRAY);
+-  g_variant_builder_add (&contact_builder, "(ss)",
+-                         "phone-numbers",
+-                         phone_number);
+-  contact_parameter = g_variant_builder_end (&contact_builder);
+
++  g_variant_builder_init (&contact, ADD_CONTACT_TYPE);
++  g_variant_builder_add (&contact, "(ss)", "phone-numbers", phone_number);
+   g_action_group_activate_action (G_ACTION_GROUP (self->contacts_action_group),
+-                                  "new-contact-data",
+-                                  contact_parameter);
++                                  ADD_CONTACT_ACTION,
++                                  g_variant_builder_end (&contact));
+ }
+
++#undef ADD_CONTACT_TYPE
++#undef ADD_CONTACT_ACTION
+ #undef DBUS_BUS_NAME
+diff --git a/src/calls-contacts-provider.h b/src/calls-contacts-provider.h
+index 5cf33bf69ad3122ab420da7e80c7a7508708ad8c..113a36bbb5649f74a0d8cc3ec7495f8a7e19a602 100644
+--- a/src/calls-contacts-provider.h
++++ b/src/calls-contacts-provider.h
+@@ -61,4 +61,7 @@ gboolean               calls_contacts_provider_get_can_add_contacts (CallsContac
+ void                   calls_contacts_provider_add_new_contact      (CallsContactsProvider *self,
+                                                                      const char            *phone_number);
+
++gboolean calls_contacts_provider_can_add_number (CallsContactsProvider *self,
++                                                 const char            *phone_number);
++
+ G_END_DECLS
+diff --git a/tests/meson.build b/tests/meson.build
+index 64292be37d8575f32756515c429b0017d0a525b1..4a3576c3058af0e718b850803116368283c84e6f 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -48,6 +48,7 @@ subdir('services')
+
+ tests = [
+   ['contacts', ['test-contacts.c']],
++  ['contact-action', ['test-contact-action.c']],
+   [
+     'dbus',
+     ['test-dbus.c', generated_dbus_sources],
+diff --git a/tests/test-contact-action.c b/tests/test-contact-action.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..63d43fff6b3b1c8fb7a446a6eb7526ead91ed00e
+--- /dev/null
++++ b/tests/test-contact-action.c
+@@ -0,0 +1,192 @@
++/*
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#include "calls-contacts-provider.h"
++
++#include <gio/gio.h>
++
++#define CONTACTS_NAME "org.gnome.Contacts"
++#define CONTACTS_PATH "/org/gnome/Contacts"
++#define ADD_ACTION "new-contact-data"
++
++typedef struct {
++  const char *number;
++  guint       changes;
++  guint       activations;
++} ContactFixture;
++
++
++static void
++on_contact_activated (GSimpleAction  *action,
++                      GVariant       *parameter,
++                      ContactFixture *fixture)
++{
++  const char *field;
++  const char *value;
++
++  g_assert_true (g_variant_is_of_type (parameter, G_VARIANT_TYPE ("a(ss)")));
++  g_assert_cmpuint (g_variant_n_children (parameter), ==, 1);
++  g_variant_get_child (parameter, 0, "(&s&s)", &field, &value);
++  g_assert_true (g_str_equal (field, "phone-numbers"));
++  g_assert_true (g_str_equal (value, fixture->number));
++  fixture->activations++;
++}
++
++
++static void
++on_availability_changed (CallsContactsProvider *provider,
++                         GParamSpec            *pspec,
++                         ContactFixture        *fixture)
++{
++  fixture->changes++;
++  g_assert_cmpint (calls_contacts_provider_get_can_add_contacts (provider), ==,
++                   fixture->changes % 2);
++}
++
++
++static void
++wait_for_count (const guint *value,
++                guint        expected)
++{
++  gint64 deadline = g_get_monotonic_time () + 3 * G_TIME_SPAN_SECOND;
++
++  while (*value < expected && g_get_monotonic_time () < deadline) {
++    if (!g_main_context_iteration (NULL, FALSE))
++      g_usleep (1000);
++  }
++
++  g_assert_cmpuint (*value, ==, expected);
++}
++
++
++static GDBusConnection *
++export_contacts (GTestDBus    *bus,
++                 GActionGroup *actions,
++                 guint        *id)
++{
++  g_autoptr (GError) error = NULL;
++  g_autoptr (GVariant) reply = NULL;
++  GDBusConnection *connection;
++  GDBusConnectionFlags flags = G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT |
++                               G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION;
++  guint result;
++
++  connection = g_dbus_connection_new_for_address_sync (g_test_dbus_get_bus_address (bus),
++                                                       flags, NULL, NULL, &error);
++  g_assert_no_error (error);
++  *id = g_dbus_connection_export_action_group (connection, CONTACTS_PATH, actions, &error);
++  g_assert_no_error (error);
++  g_assert_cmpuint (*id, !=, 0);
++  reply = g_dbus_connection_call_sync (connection, "org.freedesktop.DBus",
++                                       "/org/freedesktop/DBus", "org.freedesktop.DBus",
++                                       "RequestName", g_variant_new ("(su)", CONTACTS_NAME, 0u),
++                                       G_VARIANT_TYPE ("(u)"), G_DBUS_CALL_FLAGS_NONE,
++                                       3000, NULL, &error);
++  g_assert_no_error (error);
++  g_variant_get (reply, "(u)", &result);
++  g_assert_cmpuint (result, ==, 1);
++
++  return connection;
++}
++
++
++/* Let the service publish the incompatible action before replacing it. */
++static void
++wait_for_wrong_type (GDBusConnection *service)
++{
++  g_autoptr (GDBusActionGroup) proxy = NULL;
++  gint64 deadline = g_get_monotonic_time () + 3 * G_TIME_SPAN_SECOND;
++  const GVariantType *type = NULL;
++
++  proxy = g_dbus_action_group_get (service, g_dbus_connection_get_unique_name (service),
++                                   CONTACTS_PATH);
++  while (g_get_monotonic_time () < deadline) {
++    type = g_action_group_get_action_parameter_type (G_ACTION_GROUP (proxy), ADD_ACTION);
++    if (type)
++      break;
++    if (!g_main_context_iteration (NULL, FALSE))
++      g_usleep (1000);
++  }
++
++  g_assert_nonnull (type);
++  g_assert_true (g_variant_type_equal (type, G_VARIANT_TYPE_STRING));
++}
++
++
++static void
++test_contact_action (void)
++{
++  g_autoptr (GTestDBus) bus = g_test_dbus_new (G_TEST_DBUS_NONE);
++  g_autoptr (GSimpleActionGroup) group = g_simple_action_group_new ();
++  g_autoptr (GSimpleAction) add = g_simple_action_new (ADD_ACTION, G_VARIANT_TYPE ("a(ss)"));
++  g_autoptr (GSimpleAction) wrong = g_simple_action_new (ADD_ACTION, G_VARIANT_TYPE_STRING);
++  g_autoptr (GDBusConnection) service = NULL;
++  g_autoptr (CallsContactsProvider) provider = NULL;
++  g_autofree char *number = g_strnfill (8, '5');
++  ContactFixture fixture = { .number = number };
++  guint id;
++
++  g_test_dbus_up (bus);
++  provider = calls_contacts_provider_new ();
++  g_signal_connect (provider, "notify::can-add-contacts",
++                    G_CALLBACK (on_availability_changed), &fixture);
++  g_assert_false (calls_contacts_provider_get_can_add_contacts (provider));
++
++  g_signal_connect (add, "activate", G_CALLBACK (on_contact_activated), &fixture);
++  g_action_map_add_action (G_ACTION_MAP (group), G_ACTION (add));
++  service = export_contacts (bus, G_ACTION_GROUP (group), &id);
++  wait_for_count (&fixture.changes, 1);
++
++  g_simple_action_set_enabled (add, FALSE);
++  wait_for_count (&fixture.changes, 2);
++  calls_contacts_provider_add_new_contact (provider, number);
++  g_simple_action_set_enabled (add, TRUE);
++  wait_for_count (&fixture.changes, 3);
++
++  g_action_map_remove_action (G_ACTION_MAP (group), ADD_ACTION);
++  wait_for_count (&fixture.changes, 4);
++  g_action_map_add_action (G_ACTION_MAP (group), G_ACTION (wrong));
++  wait_for_wrong_type (service);
++  g_assert_false (calls_contacts_provider_get_can_add_contacts (provider));
++  calls_contacts_provider_add_new_contact (provider, number);
++  g_action_map_add_action (G_ACTION_MAP (group), G_ACTION (add));
++  wait_for_count (&fixture.changes, 5);
++
++  calls_contacts_provider_add_new_contact (provider, NULL);
++  calls_contacts_provider_add_new_contact (provider, "");
++  calls_contacts_provider_add_new_contact (provider, " ");
++  calls_contacts_provider_add_new_contact (provider, "anonymous");
++  calls_contacts_provider_add_new_contact (provider, "sip:user@example.invalid");
++  calls_contacts_provider_add_new_contact (provider, "\xff");
++  calls_contacts_provider_add_new_contact (provider, number);
++  wait_for_count (&fixture.activations, 1);
++
++  g_dbus_connection_unexport_action_group (service, id);
++  g_assert_true (g_dbus_connection_close_sync (service, NULL, NULL));
++  g_clear_object (&service);
++  wait_for_count (&fixture.changes, 6);
++  calls_contacts_provider_add_new_contact (provider, number);
++  service = export_contacts (bus, G_ACTION_GROUP (group), &id);
++  wait_for_count (&fixture.changes, 7);
++  calls_contacts_provider_add_new_contact (provider, number);
++  wait_for_count (&fixture.activations, 2);
++
++  g_object_run_dispose (G_OBJECT (provider));
++  g_clear_object (&provider);
++  g_dbus_connection_unexport_action_group (service, id);
++  g_assert_true (g_dbus_connection_close_sync (service, NULL, NULL));
++  g_clear_object (&service);
++  g_test_dbus_down (bus);
++}
++
++
++int
++main (int   argc,
++      char *argv[])
++{
++  g_test_init (&argc, &argv, NULL);
++  g_test_add_func ("/Calls/contacts/action", test_contact_action);
++
++  return g_test_run ();
++}

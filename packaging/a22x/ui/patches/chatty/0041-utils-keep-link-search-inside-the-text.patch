@@ -1,0 +1,154 @@
+Description: Do not look for the end of a link past the end of the text
+Forwarded: no
+Last-Update: 2026-12-22
+---
+diff --git a/src/chatty-utils.c b/src/chatty-utils.c
+index 8e6008a..a819d49 100644
+--- a/src/chatty-utils.c
++++ b/src/chatty-utils.c
+@@ -93,10 +93,17 @@ chatty_utils_find_url (const char  *buffer,
+ 
+         count = strcspn (ptr, ")");
+         other_count = strcspn (ptr, " \n([],\t\r");
+-        if (count < strlen (ptr) && count < other_count)
+-          ptr += count + 2;
+-        else
++        if (count >= strlen (ptr) || count >= other_count)
+           break;
++
++        /* The text can end right after the closing parenthesis */
++        ptr += count + 1;
++        if (!*ptr) {
++          *end = ptr;
++          return url;
++        }
++
++        ptr++;
+       }
+ 
+       while (!isspace(ptr[-1]) && !isspace(ptr[0]) &&
+diff --git a/tests/utils.c b/tests/utils.c
+index f8255e6..cbcac64 100644
+--- a/tests/utils.c
++++ b/tests/utils.c
+@@ -423,6 +423,110 @@ test_vcal_find_vcal_event_name (void)
+   }
+ }
+ 
++static void
++check_find_url (const char *text,
++                gssize      url_start,
++                gssize      url_len)
++{
++  /* An exact copy, so that memory checkers notice reads past the end */
++  g_autofree char *copy = g_strdup (text);
++  char *end = NULL;
++  char *url;
++
++  url = chatty_utils_find_url (copy, &end);
++
++  if (url_start < 0) {
++    g_assert_null (url);
++    return;
++  }
++
++  g_assert_nonnull (url);
++  g_assert_cmpint (url - copy, ==, url_start);
++  g_assert_cmpint (end - url, ==, url_len);
++}
++
++static void
++test_utils_find_url (void)
++{
++  struct {
++    const char *text;
++    gssize      url_start;
++    gssize      url_len;
++  } array[] = {
++    { "", -1, 0 },
++    { ".", -1, 0 },
++    { "://", -1, 0 },
++    { "http://", -1, 0 },
++    { "www.", -1, 0 },
++    { "no link here", -1, 0 },
++    { "https://a.org", 0, 13 },
++    { "https://a.org at the start", 0, 13 },
++    { "at the end https://a.org", 11, 13 },
++    { "https://a.org,", 0, 14 },
++    { "https://a.org/b,c", 0, 17 },
++    { "https://a.org/(", 0, 14 },
++    { "https://a.org/(b", 0, 14 },
++    { "https://a.org/(b c)", 0, 14 },
++    { "https://a.org/(b)", 0, 17 },
++    { "https://a.org/()", 0, 16 },
++    { "https://a.org/(b)c", 0, 18 },
++    { "https://a.org/(b) c", 0, 17 },
++    { "https://a.org/(b)(c)", 0, 20 },
++    { "see https://a.org/(b)", 4, 17 },
++    /* Truncated UTF-8 */
++    { "https://a.org/\xd0", 0, 15 },
++    { "https://a.org/(\xd0)", 0, 17 },
++    { "https://a.org/(b)\xe2\x82", 0, 19 },
++    { "\xe2\x82 https://a.org", 3, 13 },
++  };
++
++  for (guint i = 0; i < G_N_ELEMENTS (array); i++)
++    check_find_url (array[i].text, array[i].url_start, array[i].url_len);
++}
++
++static void
++test_utils_find_url_long (void)
++{
++  g_autofree char *path = g_strnfill (64 * 1024, 'a');
++  g_autofree char *plain = g_strconcat ("https://a.org/", path, NULL);
++  g_autofree char *parens = g_strconcat ("https://a.org/", path, "(", path, ")", NULL);
++
++  check_find_url (path, -1, 0);
++  check_find_url (plain, 0, strlen (plain));
++  check_find_url (parens, 0, strlen (parens));
++}
++
++/* Whatever follows the host, the result has to stay within the text */
++static void
++test_utils_find_url_bounds (void)
++{
++  const char chars[] = "a()[, \n\xd0";
++  const guint n_chars = strlen (chars);
++
++  for (guint len = 0; len <= 5; len++) {
++    guint n = 1;
++
++    for (guint i = 0; i < len; i++)
++      n *= n_chars;
++
++    for (guint i = 0; i < n; i++) {
++      g_autoptr(GString) str = g_string_new ("www.a");
++      g_autofree char *copy = NULL;
++      char *end = NULL;
++      char *url;
++
++      for (guint j = 0, k = i; j < len; j++, k /= n_chars)
++        g_string_append_c (str, chars[k % n_chars]);
++
++      copy = g_strdup (str->str);
++      url = chatty_utils_find_url (copy, &end);
++      g_assert_true (url == copy);
++      g_assert_true (end > url);
++      g_assert_true (end <= copy + strlen (copy));
++    }
++  }
++}
++
+ int
+ main (int   argc,
+       char *argv[])
+@@ -436,6 +540,9 @@ main (int   argc,
+   g_test_add_func ("/utils/jabber_id_strip", test_utils_jabber_id_strip);
+   g_test_add_func ("/message-text/strip_utmstrip_utm_from_url", test_message_strip_utm_from_url);
+   g_test_add_func ("/message-text/strip_utmstrip_utm_from_message", test_message_strip_utm_from_message);
++  g_test_add_func ("/utils/find_url/text", test_utils_find_url);
++  g_test_add_func ("/utils/find_url/long", test_utils_find_url_long);
++  g_test_add_func ("/utils/find_url/bounds", test_utils_find_url_bounds);
+   g_test_add_func ("/utils/find_contact_name", test_vcard_find_vcard_contact_name);
+   g_test_add_func ("/utils/find_calendar_event_name", test_vcal_find_vcal_event_name);
+ 

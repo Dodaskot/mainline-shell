@@ -1,0 +1,97 @@
+--- a/src/top-panel.c
++++ b/src/top-panel.c
+@@ -1089,10 +1089,25 @@
+ }
+
+
+-/* Keep at least three pixels between adjacent status icons. The regular
+- * spacing is the margin-end in top-panel.ui. */
++/* Restore the spacing and icon sizes from top-panel.ui when possible. */
+ #define NETWORK_MARGIN 8
+ #define NETWORK_MIN_MARGIN 3
++#define NETWORK_ICON_SIZE 16
++#define NETWORK_ICON_FLOOR 12
++
++/* Never override a user-configured icon size or scale the WWAN labels. */
++static gboolean
++can_fit_neighbour (PhoshTopPanel *self, GtkWidget *child)
++{
++  guint size, applied;
++
++  if (child == GTK_WIDGET (self->wwaninfo) || !PHOSH_IS_STATUS_ICON (child))
++    return FALSE;
++
++  size = phosh_status_icon_get_pixel_size (PHOSH_STATUS_ICON (child));
++  applied = GPOINTER_TO_UINT (g_object_get_data (G_OBJECT (child), "phosh-fit-icon-size"));
++  return size == NETWORK_ICON_SIZE || (applied && size == applied);
++}
+
+ static gboolean
+ fit_top_bar (gpointer data)
+@@ -1103,6 +1118,7 @@
+   GtkWidget *bar = self->box_top_bar;
+   g_autoptr (GList) children = NULL;
+   int width = G_MAXINT, margin = NETWORK_MARGIN;
++  int icon_size = NETWORK_ICON_SIZE;
+   guint left, right;
+   int x, offset = 0;
+
+@@ -1121,7 +1137,7 @@
+   children = gtk_container_get_children (GTK_CONTAINER (self->box_network));
+   if (left && gtk_widget_translate_coordinates (self->box_network, bar, 0, 0, &x, NULL)) {
+     int space = (int) left - x - gtk_widget_get_allocated_width (self->box_network);
+-    int visible = 0;
++    int visible = 0, adjustable = 0;
+
+     for (GList *l = children; l; l = l->next) {
+       GtkWidget *child = phosh_revealer_get_child (PHOSH_REVEALER (l->data));
+@@ -1129,20 +1145,47 @@
+       if (!child || !gtk_widget_get_mapped (child))
+         continue;
+       space += gtk_widget_get_margin_end (child);
++      if (can_fit_neighbour (self, child)) {
++        int size = phosh_status_icon_get_pixel_size (PHOSH_STATUS_ICON (child));
++
++        /* Measure against the unscaled width to avoid oscillation. */
++        space -= NETWORK_ICON_SIZE - size;
++        adjustable++;
++      }
+       visible++;
+     }
+     if (visible) {
++      int gaps = visible - 1;
++
+       margin = CLAMP (space / visible, NETWORK_MIN_MARGIN, NETWORK_MARGIN);
+       width = space + gtk_widget_get_allocated_width (GTK_WIDGET (self->wwaninfo)) -
+               NETWORK_MIN_MARGIN * visible;
++      /* The last margin may overlap the cutout. The icons may not. */
++      if (gaps && adjustable && space < gaps * NETWORK_MIN_MARGIN) {
++        int shortage = MAX (0, gaps - space);
++        int delta = (shortage + adjustable - 1) / adjustable;
++
++        icon_size = MAX (NETWORK_ICON_FLOOR, NETWORK_ICON_SIZE - delta);
++        space += (NETWORK_ICON_SIZE - icon_size) * adjustable;
++        margin = CLAMP (space / gaps, 1, NETWORK_MIN_MARGIN);
++      }
+     }
+   }
+
+   for (GList *l = children; l; l = l->next) {
+     GtkWidget *child = phosh_revealer_get_child (PHOSH_REVEALER (l->data));
+
+-    if (child)
+-      gtk_widget_set_margin_end (child, margin);
++    if (!child)
++      continue;
++
++    gtk_widget_set_margin_end (child, margin);
++    if (can_fit_neighbour (self, child)) {
++      guint size = gtk_widget_get_mapped (child) ? icon_size : NETWORK_ICON_SIZE;
++
++      g_object_set_data (G_OBJECT (child), "phosh-fit-icon-size",
++                         size != NETWORK_ICON_SIZE ? GUINT_TO_POINTER (size) : NULL);
++      phosh_status_icon_set_pixel_size (PHOSH_STATUS_ICON (child), size);
++    }
+   }
+   phosh_wwan_info_set_available_width (self->wwaninfo, MAX (0, width));
+   return G_SOURCE_REMOVE;

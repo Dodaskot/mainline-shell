@@ -1,0 +1,1499 @@
+Description: wwan: Show the operator services and VoLTE of each SIM
+ Open a page of the current line from Mobile Network. Show unknown, absent,
+ off and on separately. Ask the network only after Check, and offer a change
+ only after a confirmed state and an accepted charge. One refusal ends the check.
+Group: 3
+Forwarded: no
+Last-Update: 2026-12-22
+---
+diff --git a/panels/wwan/cc-wwan-device-page.blp b/panels/wwan/cc-wwan-device-page.blp
+index 3de177cd9a89b61ed9e0206441f86a8f4fd824f9..4b1c69b41ec04b5256db0351c9be33fd06eaf615 100644
+--- a/panels/wwan/cc-wwan-device-page.blp
++++ b/panels/wwan/cc-wwan-device-page.blp
+@@ -93,6 +93,12 @@ template $CcWwanDevicePage: Box {
+               show-arrow: true;
+               title: _("N_etwork");
+             }
++
++            $CcListRow call_services_row {
++              visible: false;
++              show-arrow: true;
++              title: _("Call _Services");
++            }
+           }
+         }
+ 
+diff --git a/panels/wwan/cc-wwan-device-page.c b/panels/wwan/cc-wwan-device-page.c
+index 71db0ed6e8793cadc3ef7df04a336ed055caf192..5f9cf1b91448edab016ac2f001665284fe5ed0aa 100644
+--- a/panels/wwan/cc-wwan-device-page.c
++++ b/panels/wwan/cc-wwan-device-page.c
+@@ -37,6 +37,7 @@
+ #include "cc-wwan-data.h"
+ #include "cc-wwan-details-dialog.h"
+ #include "cc-wwan-device-page.h"
++#include "cc-wwan-line-services.h"
+ #include "cc-wwan-mode-dialog.h"
+ #include "cc-wwan-network-dialog.h"
+ #include "cc-wwan-resources.h"
+@@ -61,6 +62,7 @@ struct _CcWwanDevicePage {
+ 
+     GtkListBox *advanced_settings_list;
+     CcListRow *apn_settings_row;
++    CcListRow *call_services_row;
+     AdwSwitchRow *data_enable_row;
+     AdwSwitchRow *data_roaming_row;
+     GtkListBox *data_settings_list;
+@@ -442,6 +444,12 @@ cc_wwan_device_page_finish_data_line (CcWwanDevicePage *self, gboolean accepted)
+     g_signal_handlers_unblock_by_func (self->data_enable_row, wwan_data_settings_changed_cb, self);
+ }
+ 
++static void
++call_services_update (CcWwanDevicePage *self)
++{
++    cc_wwan_line_services_offer (GTK_WIDGET (self->call_services_row), cc_wwan_device_get_modem_proxy (self->device));
++}
++
+ static void
+ wwan_network_settings_activated_cb (CcWwanDevicePage *self, CcListRow *row)
+ {
+@@ -452,7 +460,10 @@ wwan_network_settings_activated_cb (CcWwanDevicePage *self, CcListRow *row)
+         dialog = cc_wwan_mode_dialog_new (self->device);
+     else if (row == self->network_name_row)
+         dialog = cc_wwan_network_dialog_new (self->device);
+-    else
++    else if (row == self->call_services_row) {
++        dialog = cc_wwan_line_services_new (cc_wwan_device_get_modem_proxy (self->device), self->line_label);
++        g_signal_connect_object (dialog, "closed", G_CALLBACK (call_services_update), self, G_CONNECT_SWAPPED);
++    } else
+         return;
+ 
+     adw_dialog_present (dialog, GTK_WIDGET (self));
+@@ -646,6 +657,7 @@ cc_wwan_device_page_constructed (GObject *object)
+     cc_wwan_device_page_update (self);
+     cc_wwan_locks_changed_cb (self);
+     cc_wwan_update_sim_slots_row (self);
++    call_services_update (self);
+ 
+     g_signal_connect_swapped (self->sim_slot_row, "notify::selected", (GCallback) wwan_device_set_primary_sim_slot_cb,
+                               self);
+@@ -703,6 +715,7 @@ cc_wwan_device_page_class_init (CcWwanDevicePageClass *klass)
+ 
+     gtk_widget_class_bind_template_child (widget_class, CcWwanDevicePage, advanced_settings_list);
+     gtk_widget_class_bind_template_child (widget_class, CcWwanDevicePage, apn_settings_row);
++    gtk_widget_class_bind_template_child (widget_class, CcWwanDevicePage, call_services_row);
+     gtk_widget_class_bind_template_child (widget_class, CcWwanDevicePage, data_enable_row);
+     gtk_widget_class_bind_template_child (widget_class, CcWwanDevicePage, data_roaming_row);
+     gtk_widget_class_bind_template_child (widget_class, CcWwanDevicePage, data_settings_list);
+diff --git a/panels/wwan/cc-wwan-device.c b/panels/wwan/cc-wwan-device.c
+index 88ebadb9c6f14c7de0c9d60a8c1ea1ddb157f9bd..c3a1d35d01015ce226273dd16848ae1cf612f947 100644
+--- a/panels/wwan/cc-wwan-device.c
++++ b/panels/wwan/cc-wwan-device.c
+@@ -1424,6 +1424,21 @@ cc_wwan_device_get_path (CcWwanDevice *self)
+     return mm_object_get_path (self->mm_object);
+ }
+ 
++/**
++ * cc_wwan_device_get_modem_proxy:
++ *
++ * The proxy which names this line to the services beside ModemManager.
++ *
++ * Returns: (transfer none) (nullable): the modem interface of this line
++ */
++GDBusProxy *
++cc_wwan_device_get_modem_proxy (CcWwanDevice *self)
++{
++    g_return_val_if_fail (CC_IS_WWAN_DEVICE (self), NULL);
++
++    return self->modem ? G_DBUS_PROXY (self->modem) : NULL;
++}
++
+ CcWwanData *
+ cc_wwan_device_get_data (CcWwanDevice *self)
+ {
+diff --git a/panels/wwan/cc-wwan-device.h b/panels/wwan/cc-wwan-device.h
+index 01e6a5db909b738846d3c6325eae27e223fb8100..67397e0fb30e622eacd0f600b8b2fec5b77029e2 100644
+--- a/panels/wwan/cc-wwan-device.h
++++ b/panels/wwan/cc-wwan-device.h
+@@ -96,6 +96,7 @@ gboolean cc_wwan_device_register_network_finish (CcWwanDevice *self, GAsyncResul
+ const gchar *cc_wwan_device_get_simple_error (CcWwanDevice *self);
+ gboolean cc_wwan_device_is_nm_device (CcWwanDevice *self, GObject *nm_device);
+ const gchar *cc_wwan_device_get_path (CcWwanDevice *self);
++GDBusProxy *cc_wwan_device_get_modem_proxy (CcWwanDevice *self);
+ CcWwanData *cc_wwan_device_get_data (CcWwanDevice *self);
+ gboolean cc_wwan_device_pin_valid (const gchar *password, MMModemLock lock);
+ GPtrArray *cc_wwan_device_get_sim_slots (CcWwanDevice *self, GCancellable *cancellable);
+diff --git a/panels/wwan/cc-wwan-line-services.c b/panels/wwan/cc-wwan-line-services.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..869b165d652ca91e63bf6a5e9505596cc4d3c5bd
+--- /dev/null
++++ b/panels/wwan/cc-wwan-line-services.c
+@@ -0,0 +1,845 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++
++#include <config.h>
++#include <glib/gi18n.h>
++
++#include "cc-wwan-line-services.h"
++#include "mobile-line-authority.h"
++
++/**
++ * CcWwanLineServices:
++ *
++ * VoLTE and the call services of one SIM. Opening the dialog only shows what
++ * the mobile service already knows. The network is asked after “Check”, and a
++ * change needs a checked state, the user's decision and a second check by the
++ * service. A state which nobody confirmed is never shown as “Off”.
++ */
++
++#define SERVICES_IFACE "org.a22x.LineServices1"
++#define SERVICES_PATH "/org/a22x/LineServices/%u"
++#define SERVICES_ERROR SERVICES_IFACE ".Error."
++#define LOCAL_MS 2500
++/* A change waits for two answers of the network, 33 seconds each. */
++#define NETWORK_MS 80000
++#define AGE_UNKNOWN G_MAXUINT32
++/* The service refuses to change a state which is older. */
++#define AGE_EDITABLE 290
++
++typedef enum {
++    SERVICE_WAITING,
++    SERVICE_ALWAYS,
++    SERVICE_BUSY,
++    SERVICE_NO_REPLY,
++    SERVICE_UNREACHABLE,
++    SERVICE_HIDE_NUMBER,
++    SERVICE_CALLER_ID,
++    N_SERVICES
++} ServiceId;
++
++static const struct {
++    const char *name;
++    const char *title;
++    gboolean forward;
++    gboolean editable;
++} service_info[N_SERVICES] = {
++    { "waiting", N_("Call Waiting"), FALSE, TRUE },
++    { "forward-always", N_("Forward All Calls"), TRUE, TRUE },
++    { "forward-busy", N_("Forward When Busy"), TRUE, TRUE },
++    { "forward-no-reply", N_("Forward When Unanswered"), TRUE, TRUE },
++    { "forward-unreachable", N_("Forward When Unreachable"), TRUE, TRUE },
++    { "hide-number", N_("Hide My Number"), FALSE, FALSE },
++    { "caller-id", N_("Show Caller’s Number"), FALSE, FALSE },
++};
++
++typedef struct {
++    char *state;
++    char *number;
++    char *trouble;
++    guint seconds;
++    guint age;
++    guint revision;
++} ServiceState;
++
++struct _CcWwanLineServices {
++    AdwDialog parent_instance;
++
++    GDBusProxy *modem;
++    LineAuthority *authority;
++    GCancellable *cancel;
++    guint changed_id;
++    guint slot;
++    guint64 epoch;
++
++    AdwBanner *banner;
++    AdwSwitchRow *volte_row;
++    GtkButton *check_button;
++    AdwPreferencesGroup *services_group;
++    AdwActionRow *rows[N_SERVICES];
++    GtkWidget *spinners[N_SERVICES];
++    GtkWidget *arrows[N_SERVICES];
++    AdwAlertDialog *editor;
++
++    ServiceState states[N_SERVICES];
++    guint queue;
++    int running;
++    gboolean can_read;
++    gboolean can_change;
++    gboolean known;
++    gboolean volte_on;
++    gboolean volte_known;
++    gboolean volte_busy;
++    gboolean syncing;
++    gboolean stopped;
++};
++
++G_DEFINE_FINAL_TYPE (CcWwanLineServices, cc_wwan_line_services, ADW_TYPE_DIALOG)
++
++typedef struct {
++    GWeakRef dialog;
++    guint64 epoch;
++    int service;
++} ServiceCall;
++
++typedef struct {
++    int service;
++    AdwEntryRow *number;
++    AdwComboRow *seconds;
++    AdwSwitchRow *accept;
++    guint revision;
++    guint64 epoch;
++} ServiceEdit;
++
++static void services_reload (CcWwanLineServices *self);
++static void services_next (CcWwanLineServices *self);
++
++/* A word of a newer service gets the general text, never its raw name. */
++static const char *
++trouble_text (const char *trouble)
++{
++    static const struct {
++        const char *name;
++        const char *text;
++    } texts[] = {
++        { "disabled", N_("Not enabled on this phone yet") },
++        { "invalid", N_("The network cannot store this rule") },
++        { "busy", N_("The modem is busy. Try again") },
++        { "call", N_("Not possible during a call") },
++        { "not-registered", N_("No mobile network") },
++        { "withdrawn", N_("The SIM card changed") },
++        { "refused", N_("Refused by the mobile network") },
++        { "fell-back", N_("The SIM lost LTE or IMS. Try again when it is back") },
++        { "no-answer", N_("The mobile network did not answer") },
++        { "unclear", N_("The answer was not understood") },
++        { "unseen", N_("Check the current state first") },
++        { "cost", N_("The possible charge was not accepted") },
++        { "unconfirmed", N_("The change is not confirmed. Check the state") },
++        { "different", N_("The network kept a different setting") },
++    };
++
++    if (!trouble || !*trouble)
++        return NULL;
++    for (guint i = 0; i < G_N_ELEMENTS (texts); i++) {
++        if (g_str_equal (texts[i].name, trouble))
++            return _(texts[i].text);
++    }
++    return _("The last request failed");
++}
++
++/* “NotRegistered” in an error name is “not-registered” in a state. */
++static char *
++trouble_from_error (const GError *error)
++{
++    g_autofree char *remote = g_dbus_error_get_remote_error (error);
++    GString *name;
++
++    if (!remote || !g_str_has_prefix (remote, SERVICES_ERROR))
++        return g_strdup (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT) ? "no-answer" : "failed");
++    name = g_string_new (NULL);
++    for (const char *p = remote + strlen (SERVICES_ERROR); *p; p++) {
++        if (g_ascii_isupper (*p) && name->len)
++            g_string_append_c (name, '-');
++        g_string_append_c (name, g_ascii_tolower (*p));
++    }
++    return g_string_free (name, FALSE);
++}
++
++static gboolean
++state_is (const ServiceState *state, const char *name)
++{
++    return g_strcmp0 (state->state, name) == 0;
++}
++
++static gboolean
++state_known (const ServiceState *state)
++{
++    return state->age != AGE_UNKNOWN && (state_is (state, "on") || state_is (state, "off") || state_is (state, "absent"));
++}
++
++static char *
++state_text (ServiceId id, const ServiceState *state)
++{
++    g_autoptr(GString) text = g_string_new (NULL);
++    const char *trouble = trouble_text (state->trouble);
++
++    if (!state_known (state)) {
++        g_string_append (text, C_ ("call service", "Unknown"));
++    } else if (state_is (state, "absent")) {
++        /* Translators: the network answered and has no such service for this SIM. This is not “Off”. */
++        g_string_append (text, _("Not provided by the network"));
++    } else if (state_is (state, "off")) {
++        g_string_append (text, _("Off"));
++    } else {
++        g_string_append (text, _("On"));
++        if (service_info[id].forward && *state->number)
++            g_string_append_printf (text, " · %s", state->number);
++        if (service_info[id].forward && state->seconds) {
++            g_autofree char *after = NULL;
++
++            /* Translators: time before an unanswered call is forwarded. */
++            after = g_strdup_printf (ngettext ("after %u second", "after %u seconds", state->seconds), state->seconds);
++            g_string_append_printf (text, " · %s", after);
++        }
++    }
++    if (state_known (state) && state->age >= 3600) {
++        guint hours = state->age / 3600;
++
++        g_string_append (text, " · ");
++        g_string_append_printf (text, ngettext ("checked %u hour ago", "checked %u hours ago", hours), hours);
++    } else if (state_known (state) && state->age >= 60) {
++        guint minutes = state->age / 60;
++
++        g_string_append (text, " · ");
++        g_string_append_printf (text, ngettext ("checked %u minute ago", "checked %u minutes ago", minutes), minutes);
++    }
++    if (trouble)
++        g_string_append_printf (text, "\n%s", trouble);
++    return g_string_free (g_steal_pointer (&text), FALSE);
++}
++
++static const char *
++volte_text (gboolean on, const char *limit, guint registration, const char *voice)
++{
++    if (!on)
++        return _("Calls use the older mobile network");
++    if (g_str_equal (limit, "flight"))
++        return _("On. Waiting for the end of Airplane Mode");
++    if (g_str_equal (limit, "network-mode"))
++        return _("On. The selected network mode excludes LTE");
++    if (g_str_equal (limit, "no-service"))
++        return _("On. No mobile network");
++    if (g_str_equal (limit, "no-lte"))
++        return _("On. Not available on the current network");
++    if (registration == 2 && g_str_equal (voice, "available"))
++        return _("On. Ready for calls");
++    if (registration == 2)
++        return _("On. Connected, calls are not available");
++    if (registration == 1)
++        return _("On. Not connected yet");
++    return _("On. State unknown");
++}
++
++/* A number the network can store, not a service code. */
++static gboolean
++target_valid (const char *text)
++{
++    const char *digits = text[0] == '+' ? text + 1 : text;
++    gsize length = strlen (digits);
++
++    return length >= 3 && length <= 20 && strspn (digits, "0123456789") == length;
++}
++
++static void
++state_clear (ServiceState *state)
++{
++    g_clear_pointer (&state->state, g_free);
++    g_clear_pointer (&state->number, g_free);
++    g_clear_pointer (&state->trouble, g_free);
++    memset (state, 0, sizeof *state);
++    state->age = AGE_UNKNOWN;
++}
++
++static void
++editor_close (CcWwanLineServices *self)
++{
++    AdwAlertDialog *editor = self->editor;
++
++    if (editor) {
++        g_clear_weak_pointer (&self->editor);
++        adw_dialog_force_close (ADW_DIALOG (editor));
++    }
++}
++
++static gboolean
++service_editable (CcWwanLineServices *self, ServiceId id)
++{
++    const ServiceState *state = &self->states[id];
++
++    return self->known && self->can_change && self->running < 0 && !self->queue && service_info[id].editable
++           && state_known (state) && !*state->trouble && state->age < AGE_EDITABLE;
++}
++
++static void
++services_show (CcWwanLineServices *self)
++{
++    gboolean idle = self->running < 0 && !self->queue;
++
++    for (guint i = 0; i < N_SERVICES; i++) {
++        gboolean waits = self->running == (int) i || (self->queue & (1u << i));
++        g_autofree char *text = self->known ? state_text (i, &self->states[i]) : g_strdup (C_ ("call service", "Unknown"));
++
++        adw_action_row_set_subtitle (self->rows[i], waits ? _("Asking the mobile network…") : text);
++        gtk_widget_set_visible (self->spinners[i], waits);
++        gtk_widget_set_visible (self->arrows[i], service_editable (self, i));
++        gtk_list_box_row_set_activatable (GTK_LIST_BOX_ROW (self->rows[i]), service_editable (self, i));
++    }
++    gtk_widget_set_sensitive (GTK_WIDGET (self->check_button), self->known && self->can_read && idle);
++    gtk_widget_set_sensitive (GTK_WIDGET (self->volte_row), self->volte_known && !self->volte_busy);
++    adw_preferences_group_set_description (
++        self->services_group,
++        !self->known      ? _("The mobile service did not answer.")
++        : !self->can_read ? _("Checking these services is not enabled on this phone yet.")
++        : self->can_change ? _("Saved by the mobile operator. Checking asks the network and can interrupt mobile data for a moment.")
++                           : _("Saved by the mobile operator and shown only. Checking asks the network and can interrupt mobile data for a moment."));
++}
++
++static void
++services_forget (CcWwanLineServices *self)
++{
++    g_cancellable_cancel (self->cancel);
++    g_clear_object (&self->cancel);
++    self->cancel = g_cancellable_new ();
++    editor_close (self);
++    for (guint i = 0; i < N_SERVICES; i++)
++        state_clear (&self->states[i]);
++    self->queue = 0;
++    self->running = -1;
++    self->known = FALSE;
++    self->volte_known = FALSE;
++    self->volte_busy = FALSE;
++}
++
++static ServiceCall *
++service_call_new (CcWwanLineServices *self, int service)
++{
++    ServiceCall *call = g_new0 (ServiceCall, 1);
++
++    g_weak_ref_init (&call->dialog, self);
++    call->epoch = self->epoch;
++    call->service = service;
++    return call;
++}
++
++static void
++service_call_free (ServiceCall *call)
++{
++    g_weak_ref_clear (&call->dialog);
++    g_free (call);
++}
++
++G_DEFINE_AUTOPTR_CLEANUP_FUNC (ServiceCall, service_call_free)
++
++/* An answer only counts for the same dialog, owner and line. */
++static CcWwanLineServices *
++service_call_finish (ServiceCall *call, GObject *bus, GAsyncResult *result, GVariant **body, GError **error)
++{
++    g_autoptr(CcWwanLineServices) self = g_weak_ref_get (&call->dialog);
++
++    *body = g_dbus_connection_call_finish (G_DBUS_CONNECTION (bus), result, error);
++    if (!self || self->stopped || call->epoch != self->epoch
++        || (*error && g_error_matches (*error, G_IO_ERROR, G_IO_ERROR_CANCELLED)))
++        return NULL;
++    return g_steal_pointer (&self);
++}
++
++static void
++services_send (CcWwanLineServices *self, const char *method, GVariant *body, const char *reply, int timeout,
++               int service, GAsyncReadyCallback done)
++{
++    g_autofree char *path = g_strdup_printf (SERVICES_PATH, self->slot);
++
++    g_dbus_connection_call (self->authority->bus, self->authority->owner, path, SERVICES_IFACE, method, body,
++                            reply ? G_VARIANT_TYPE (reply) : NULL, G_DBUS_CALL_FLAGS_NO_AUTO_START, timeout,
++                            self->cancel, done, service_call_new (self, service));
++}
++
++static void
++services_reply (GObject *bus, GAsyncResult *result, gpointer data)
++{
++    g_autoptr(ServiceCall) call = data;
++    g_autoptr(GVariant) body = NULL;
++    g_autoptr(GVariant) rows = NULL;
++    g_autoptr(GError) error = NULL;
++    g_autoptr(CcWwanLineServices) self = service_call_finish (call, bus, result, &body, &error);
++    const char *name, *state, *number, *trouble;
++    guint total, seconds, age, revision;
++    GVariantIter iter;
++
++    if (!self)
++        return;
++    self->known = body != NULL;
++    if (body) {
++        g_variant_get (body, "(ubb@a(ssussuu))", &total, &self->can_read, &self->can_change, &rows);
++        for (guint i = 0; i < N_SERVICES; i++)
++            state_clear (&self->states[i]);
++        g_variant_iter_init (&iter, rows);
++        while (g_variant_iter_next (&iter, "(&s&su&s&suu)", &name, &state, &seconds, &number, &trouble, &age,
++                                    &revision)) {
++            for (guint i = 0; i < N_SERVICES; i++) {
++                if (!g_str_equal (service_info[i].name, name))
++                    continue;
++                state_clear (&self->states[i]);
++                self->states[i] = (ServiceState) {
++                    .state = g_strdup (state),
++                    .number = g_strdup (number),
++                    .trouble = g_strdup (trouble),
++                    .seconds = seconds,
++                    .age = age,
++                    .revision = revision,
++                };
++            }
++        }
++        for (guint i = 0; i < N_SERVICES; i++) {
++            if (!self->states[i].trouble)
++                self->states[i].trouble = g_strdup ("");
++            if (!self->states[i].number)
++                self->states[i].number = g_strdup ("");
++        }
++    }
++    services_show (self);
++    services_next (self);
++}
++
++static void
++volte_reply (GObject *bus, GAsyncResult *result, gpointer data)
++{
++    g_autoptr(ServiceCall) call = data;
++    g_autoptr(GVariant) body = NULL;
++    g_autoptr(GError) error = NULL;
++    g_autoptr(CcWwanLineServices) self = service_call_finish (call, bus, result, &body, &error);
++    const char *limit, *voice, *messages, *video;
++    guint registration;
++
++    if (!self)
++        return;
++    self->volte_known = body != NULL;
++    if (body) {
++        g_variant_get (body, "(b&su&s&s&s)", &self->volte_on, &limit, &registration, &voice, &messages, &video);
++        self->syncing = TRUE;
++        adw_switch_row_set_active (self->volte_row, self->volte_on);
++        self->syncing = FALSE;
++        adw_action_row_set_subtitle (ADW_ACTION_ROW (self->volte_row),
++                                     volte_text (self->volte_on, limit, registration, voice));
++    } else {
++        adw_action_row_set_subtitle (ADW_ACTION_ROW (self->volte_row), C_ ("call service", "Unknown"));
++    }
++    services_show (self);
++}
++
++/* Both are answered from the memory of the mobile service. */
++static void
++services_reload (CcWwanLineServices *self)
++{
++    if (self->stopped || !self->slot)
++        return;
++    services_send (self, "GetServices", g_variant_new ("(t)", self->epoch), "(ubba(ssussuu))", LOCAL_MS, -1,
++                   services_reply);
++    services_send (self, "GetCalling", g_variant_new ("(t)", self->epoch), "(bsusss)", LOCAL_MS, -1, volte_reply);
++}
++
++static void
++network_reply (GObject *bus, GAsyncResult *result, gpointer data)
++{
++    g_autoptr(ServiceCall) call = data;
++    g_autoptr(GVariant) body = NULL;
++    g_autoptr(GError) error = NULL;
++    g_autoptr(CcWwanLineServices) self = service_call_finish (call, bus, result, &body, &error);
++    g_autofree char *trouble = NULL;
++
++    if (!self)
++        return;
++    self->running = -1;
++    if (error) {
++        trouble = trouble_from_error (error);
++        /* One attempt: the other services would meet the same obstacle, and
++         * each question can take the line out of LTE. Do not ask on. */
++        self->queue = 0;
++        adw_banner_set_title (self->banner, trouble_text (trouble));
++        adw_banner_set_revealed (self->banner, TRUE);
++    }
++    services_reload (self);
++}
++
++static void
++services_next (CcWwanLineServices *self)
++{
++    if (self->running >= 0 || !self->queue || !self->known)
++        return;
++    self->running = g_bit_nth_lsf (self->queue, -1);
++    self->queue &= ~(1u << self->running);
++    services_send (self, "Read", g_variant_new ("(ts)", self->epoch, service_info[self->running].name), NULL,
++                   NETWORK_MS, self->running, network_reply);
++    services_show (self);
++}
++
++static void
++check_clicked (CcWwanLineServices *self)
++{
++    if (!self->known || !self->can_read || self->running >= 0 || self->queue)
++        return;
++    adw_banner_set_revealed (self->banner, FALSE);
++    self->queue = (1u << N_SERVICES) - 1;
++    services_next (self);
++}
++
++static void
++volte_set_reply (GObject *bus, GAsyncResult *result, gpointer data)
++{
++    g_autoptr(ServiceCall) call = data;
++    g_autoptr(GVariant) body = NULL;
++    g_autoptr(GError) error = NULL;
++    g_autoptr(CcWwanLineServices) self = service_call_finish (call, bus, result, &body, &error);
++
++    if (!self)
++        return;
++    self->volte_busy = FALSE;
++    if (error) {
++        g_autofree char *trouble = trouble_from_error (error);
++
++        adw_banner_set_title (self->banner, trouble_text (trouble));
++        adw_banner_set_revealed (self->banner, TRUE);
++    }
++    /* The switch follows the saved choice, also after a refusal. */
++    services_reload (self);
++}
++
++static void
++volte_changed (CcWwanLineServices *self)
++{
++    gboolean on = adw_switch_row_get_active (self->volte_row);
++
++    if (self->syncing || self->stopped || !self->volte_known || self->volte_busy || on == self->volte_on)
++        return;
++    self->volte_busy = TRUE;
++    adw_banner_set_revealed (self->banner, FALSE);
++    services_send (self, "SetVolte", g_variant_new ("(tb)", self->epoch, on), NULL, LOCAL_MS, -1, volte_set_reply);
++    services_show (self);
++}
++
++static guint
++edit_seconds (ServiceEdit *edit)
++{
++    return edit->seconds ? 5 * (adw_combo_row_get_selected (edit->seconds) + 1) : 0;
++}
++
++static void
++editor_changed (CcWwanLineServices *self)
++{
++    ServiceEdit *edit;
++
++    if (!self->editor)
++        return;
++    edit = g_object_get_data (G_OBJECT (self->editor), "edit");
++    if (edit->number)
++        adw_alert_dialog_set_response_enabled (self->editor, "on",
++                                               target_valid (gtk_editable_get_text (GTK_EDITABLE (edit->number)))
++                                                   && adw_switch_row_get_active (edit->accept));
++}
++
++static void
++editor_response (AdwAlertDialog *dialog, const char *response, CcWwanLineServices *self)
++{
++    ServiceEdit *edit = g_object_get_data (G_OBJECT (dialog), "edit");
++    gboolean on = g_str_equal (response, "on");
++    const char *number = "";
++
++    if (self->editor != dialog || self->stopped)
++        return;
++    g_clear_weak_pointer (&self->editor);
++    if (!on && !g_str_equal (response, "off"))
++        return;
++    /* The line or the shown state may have changed behind the question. */
++    if (edit->epoch != self->epoch || !service_editable (self, edit->service)
++        || edit->revision != self->states[edit->service].revision)
++        return;
++    if (on && edit->number) {
++        number = gtk_editable_get_text (GTK_EDITABLE (edit->number));
++        if (!target_valid (number) || !adw_switch_row_get_active (edit->accept))
++            return;
++    }
++    adw_banner_set_revealed (self->banner, FALSE);
++    self->running = edit->service;
++    services_send (self, "Change",
++                   g_variant_new ("(tsbsuub)", self->epoch, service_info[edit->service].name, on, number,
++                                  on ? edit_seconds (edit) : 0, edit->revision, TRUE),
++                   NULL, NETWORK_MS, edit->service, network_reply);
++    services_show (self);
++}
++
++static void
++service_activated (AdwActionRow *row, CcWwanLineServices *self)
++{
++    guint id = GPOINTER_TO_UINT (g_object_get_data (G_OBJECT (row), "service"));
++    const ServiceState *state = &self->states[id];
++    gboolean on = state_is (state, "on");
++    AdwAlertDialog *dialog;
++    ServiceEdit *edit;
++
++    if (self->editor || !service_editable (self, id))
++        return;
++    dialog = ADW_ALERT_DIALOG (adw_alert_dialog_new (_(service_info[id].title), NULL));
++    g_set_weak_pointer (&self->editor, dialog);
++    edit = g_new0 (ServiceEdit, 1);
++    edit->service = id;
++    edit->revision = state->revision;
++    edit->epoch = self->epoch;
++    g_object_set_data_full (G_OBJECT (dialog), "edit", edit, g_free);
++    adw_alert_dialog_add_response (dialog, "cancel", _("_Cancel"));
++    adw_alert_dialog_set_close_response (dialog, "cancel");
++
++    if (service_info[id].forward) {
++        AdwPreferencesGroup *group = ADW_PREFERENCES_GROUP (adw_preferences_group_new ());
++
++        adw_alert_dialog_set_body (dialog, _("The operator forwards calls to this number and can charge each of them. "
++                                             "Look at your tariff first."));
++        edit->number = ADW_ENTRY_ROW (adw_entry_row_new ());
++        adw_preferences_row_set_title (ADW_PREFERENCES_ROW (edit->number), _("Forward to Number"));
++        adw_entry_row_set_input_purpose (edit->number, GTK_INPUT_PURPOSE_PHONE);
++        adw_entry_row_set_input_hints (edit->number, GTK_INPUT_HINT_PRIVATE | GTK_INPUT_HINT_NO_SPELLCHECK);
++        if (on)
++            gtk_editable_set_text (GTK_EDITABLE (edit->number), state->number);
++        adw_preferences_group_add (group, GTK_WIDGET (edit->number));
++        g_signal_connect_object (edit->number, "changed", G_CALLBACK (editor_changed), self, G_CONNECT_SWAPPED);
++        if (id == SERVICE_NO_REPLY) {
++            static const char *const times[] = { "5", "10", "15", "20", "25", "30", NULL };
++            g_autoptr(GtkStringList) model = gtk_string_list_new (times);
++            guint seconds = on && state->seconds ? state->seconds : 20;
++
++            edit->seconds = ADW_COMBO_ROW (adw_combo_row_new ());
++            adw_preferences_row_set_title (ADW_PREFERENCES_ROW (edit->seconds), _("Seconds Before Forwarding"));
++            adw_combo_row_set_model (edit->seconds, G_LIST_MODEL (model));
++            adw_combo_row_set_selected (edit->seconds, CLAMP (seconds / 5, 1, 6) - 1);
++            adw_preferences_group_add (group, GTK_WIDGET (edit->seconds));
++        }
++        edit->accept = ADW_SWITCH_ROW (adw_switch_row_new ());
++        adw_preferences_row_set_title (ADW_PREFERENCES_ROW (edit->accept), _("Accept Possible Charges"));
++        adw_preferences_group_add (group, GTK_WIDGET (edit->accept));
++        g_signal_connect_object (edit->accept, "notify::active", G_CALLBACK (editor_changed), self, G_CONNECT_SWAPPED);
++        adw_alert_dialog_set_extra_child (dialog, GTK_WIDGET (group));
++        if (on)
++            adw_alert_dialog_add_response (dialog, "off", _("_Turn Off"));
++        adw_alert_dialog_add_response (dialog, "on", _("_Forward"));
++    } else {
++        adw_alert_dialog_set_body (dialog, _("This changes the service of this SIM at the mobile operator."));
++        adw_alert_dialog_add_response (dialog, on ? "off" : "on", on ? _("_Turn Off") : _("_Turn On"));
++    }
++    if (on)
++        adw_alert_dialog_set_response_appearance (dialog, "off", ADW_RESPONSE_DESTRUCTIVE);
++    if (!on || service_info[id].forward)
++        adw_alert_dialog_set_response_appearance (dialog, "on", ADW_RESPONSE_SUGGESTED);
++    g_signal_connect_object (dialog, "response", G_CALLBACK (editor_response), self, 0);
++    editor_changed (self);
++    adw_dialog_present (ADW_DIALOG (dialog), GTK_WIDGET (self));
++}
++
++static void
++services_changed (GDBusConnection *bus, const char *sender, const char *path, const char *interface,
++                  const char *member, GVariant *body, gpointer data)
++{
++    CcWwanLineServices *self = data;
++    g_autofree char *own = g_strdup_printf (SERVICES_PATH, self->slot);
++
++    if (self->running < 0 && g_str_equal (path, own))
++        services_reload (self);
++}
++
++/* The authority snapshot names the slot and the epoch of this very modem.
++ * Another card, owner or slot starts again with nothing known. */
++static void
++authority_changed (GObject *object)
++{
++    CcWwanLineServices *self = CC_WWAN_LINE_SERVICES (object);
++    g_autofree char *key = NULL;
++    const char *sim;
++    guint slot = 0, flags;
++    guint64 epoch = 0;
++
++    if (self->stopped)
++        return;
++    key = line_authority_key (self->authority, self->modem, LINE_EPOCH);
++    if (!key
++        || !g_variant_lookup (self->authority->lines, g_dbus_proxy_get_object_path (self->modem), "(&outu)", &sim,
++                              &slot, &epoch, &flags)) {
++        slot = 0;
++        epoch = 0;
++    }
++    if (slot == self->slot && epoch == self->epoch)
++        return;
++    services_forget (self);
++    if (self->epoch) {
++        adw_banner_set_title (self->banner, _("The SIM card or the mobile service changed"));
++        adw_banner_set_revealed (self->banner, TRUE);
++    }
++    self->slot = slot;
++    self->epoch = epoch;
++    adw_action_row_set_subtitle (ADW_ACTION_ROW (self->volte_row), C_ ("call service", "Unknown"));
++    services_show (self);
++    services_reload (self);
++}
++
++static void
++services_stop (CcWwanLineServices *self)
++{
++    if (self->stopped)
++        return;
++    self->stopped = TRUE;
++    if (self->changed_id)
++        g_dbus_connection_signal_unsubscribe (self->authority->bus, self->changed_id);
++    self->changed_id = 0;
++    services_forget (self);
++    g_clear_pointer (&self->authority, line_authority_free);
++    g_clear_object (&self->modem);
++}
++
++static void
++cc_wwan_line_services_dispose (GObject *object)
++{
++    CcWwanLineServices *self = CC_WWAN_LINE_SERVICES (object);
++
++    services_stop (self);
++    g_clear_object (&self->cancel);
++    G_OBJECT_CLASS (cc_wwan_line_services_parent_class)->dispose (object);
++}
++
++static void
++cc_wwan_line_services_class_init (CcWwanLineServicesClass *klass)
++{
++    G_OBJECT_CLASS (klass)->dispose = cc_wwan_line_services_dispose;
++}
++
++static void
++cc_wwan_line_services_init (CcWwanLineServices *self)
++{
++    GtkWidget *toolbar = adw_toolbar_view_new ();
++    AdwPreferencesPage *page = ADW_PREFERENCES_PAGE (adw_preferences_page_new ());
++    AdwPreferencesGroup *calling = ADW_PREFERENCES_GROUP (adw_preferences_group_new ());
++
++    self->running = -1;
++    self->cancel = g_cancellable_new ();
++    adw_dialog_set_title (ADW_DIALOG (self), _("Call Services"));
++    adw_dialog_set_content_width (ADW_DIALOG (self), 440);
++    adw_dialog_set_content_height (ADW_DIALOG (self), 640);
++    adw_dialog_set_child (ADW_DIALOG (self), toolbar);
++    adw_toolbar_view_add_top_bar (ADW_TOOLBAR_VIEW (toolbar), adw_header_bar_new ());
++    self->banner = ADW_BANNER (adw_banner_new (""));
++    adw_toolbar_view_add_top_bar (ADW_TOOLBAR_VIEW (toolbar), GTK_WIDGET (self->banner));
++    adw_toolbar_view_set_content (ADW_TOOLBAR_VIEW (toolbar), GTK_WIDGET (page));
++
++    self->volte_row = ADW_SWITCH_ROW (adw_switch_row_new ());
++    adw_preferences_row_set_title (ADW_PREFERENCES_ROW (self->volte_row), _("Calls over LTE (VoLTE)"));
++    adw_action_row_set_subtitle (ADW_ACTION_ROW (self->volte_row), C_ ("call service", "Unknown"));
++    adw_preferences_group_add (calling, GTK_WIDGET (self->volte_row));
++    adw_preferences_page_add (page, calling);
++    g_signal_connect_object (self->volte_row, "notify::active", G_CALLBACK (volte_changed), self, G_CONNECT_SWAPPED);
++
++    self->services_group = ADW_PREFERENCES_GROUP (adw_preferences_group_new ());
++    adw_preferences_group_set_title (self->services_group, _("Operator Services"));
++    self->check_button = GTK_BUTTON (gtk_button_new_with_mnemonic (_("Chec_k")));
++    gtk_widget_set_valign (GTK_WIDGET (self->check_button), GTK_ALIGN_START);
++    adw_preferences_group_set_header_suffix (self->services_group, GTK_WIDGET (self->check_button));
++    g_signal_connect_object (self->check_button, "clicked", G_CALLBACK (check_clicked), self, G_CONNECT_SWAPPED);
++    for (guint i = 0; i < N_SERVICES; i++) {
++        AdwActionRow *row = ADW_ACTION_ROW (adw_action_row_new ());
++
++        state_clear (&self->states[i]);
++        self->rows[i] = row;
++        self->spinners[i] = adw_spinner_new ();
++        self->arrows[i] = gtk_image_new_from_icon_name ("go-next-symbolic");
++        adw_preferences_row_set_title (ADW_PREFERENCES_ROW (row), _(service_info[i].title));
++        adw_preferences_row_set_use_markup (ADW_PREFERENCES_ROW (row), FALSE);
++        adw_action_row_set_subtitle_lines (row, 4);
++        adw_action_row_add_suffix (row, self->spinners[i]);
++        adw_action_row_add_suffix (row, self->arrows[i]);
++        g_object_set_data (G_OBJECT (row), "service", GUINT_TO_POINTER (i));
++        g_signal_connect_object (row, "activated", G_CALLBACK (service_activated), self, 0);
++        adw_preferences_group_add (self->services_group, GTK_WIDGET (row));
++    }
++    adw_preferences_page_add (page, self->services_group);
++    services_show (self);
++    g_signal_connect_swapped (self, "closed", G_CALLBACK (services_stop), self);
++}
++
++static void
++offer_reply (GObject *bus, GAsyncResult *result, gpointer data)
++{
++    g_autofree GWeakRef *ref = data;
++    g_autoptr(GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (bus), result, NULL);
++    g_autoptr(GtkWidget) row = g_weak_ref_get (ref);
++    g_autoptr(GVariant) fields = NULL;
++    const char *forwarded = NULL;
++
++    g_weak_ref_clear (ref);
++    if (!row)
++        return;
++    if (reply) {
++        g_variant_get (reply, "(@a{sv})", &fields);
++        g_variant_lookup (fields, "ForwardAlways", "&s", &forwarded);
++    }
++    gtk_widget_set_visible (row, reply != NULL);
++    /* Translators: all incoming calls of this SIM go to another number. */
++    g_object_set (row, "secondary-label", g_strcmp0 (forwarded, "on") == 0 ? _("Forwarding") : "", NULL);
++}
++
++/**
++ * cc_wwan_line_services_offer:
++ * @row: the entry of the settings page with a “secondary-label”
++ * @modem: the proxy of org.freedesktop.ModemManager1.Modem of one line
++ *
++ * Show @row only if this owner of the modem has the interface at all. An
++ * ordinary ModemManager does not, and is not asked for more. The entry also
++ * says when the network confirmed that all calls are forwarded. An unknown
++ * state and conditional rules do not appear there.
++ */
++void
++cc_wwan_line_services_offer (GtkWidget *row, GDBusProxy *modem)
++{
++    g_autoptr(GVariant) primary = modem ? g_dbus_proxy_get_cached_property (modem, "PrimarySimSlot") : NULL;
++    g_autofree char *owner = modem ? g_dbus_proxy_get_name_owner (modem) : NULL;
++    g_autofree char *path = NULL;
++    GWeakRef *ref;
++
++    gtk_widget_set_visible (row, FALSE);
++    if (!owner || !primary || !g_variant_is_of_type (primary, G_VARIANT_TYPE_UINT32) || !g_variant_get_uint32 (primary))
++        return;
++    path = g_strdup_printf (SERVICES_PATH, g_variant_get_uint32 (primary));
++    ref = g_new0 (GWeakRef, 1);
++    g_weak_ref_init (ref, row);
++    g_dbus_connection_call (g_dbus_proxy_get_connection (modem), owner, path, "org.freedesktop.DBus.Properties",
++                            "GetAll", g_variant_new ("(s)", SERVICES_IFACE), G_VARIANT_TYPE ("(a{sv})"),
++                            G_DBUS_CALL_FLAGS_NO_AUTO_START, LOCAL_MS, NULL, offer_reply, ref);
++}
++
++/**
++ * cc_wwan_line_services_new:
++ * @modem: the proxy of org.freedesktop.ModemManager1.Modem of one line
++ * @line_label: the name of the line in the settings
++ *
++ * The dialog follows only this modem. The other line keeps its own state.
++ */
++AdwDialog *
++cc_wwan_line_services_new (GDBusProxy *modem, const char *line_label)
++{
++    CcWwanLineServices *self;
++
++    g_return_val_if_fail (G_IS_DBUS_PROXY (modem), NULL);
++
++    self = g_object_new (CC_TYPE_WWAN_LINE_SERVICES, NULL);
++    self->modem = g_object_ref (modem);
++    if (line_label && *line_label)
++        adw_preferences_group_set_title (self->services_group, line_label);
++    self->authority = line_authority_new (G_OBJECT (self), modem, authority_changed);
++    if (self->authority)
++        self->changed_id = g_dbus_connection_signal_subscribe (self->authority->bus, self->authority->owner,
++                                                               SERVICES_IFACE, "Changed", NULL, NULL,
++                                                               G_DBUS_SIGNAL_FLAGS_NONE, services_changed, self, NULL);
++    return ADW_DIALOG (self);
++}
+diff --git a/panels/wwan/cc-wwan-line-services.h b/panels/wwan/cc-wwan-line-services.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..bda33038b9fdfcdc499558b0f527935f654cff00
+--- /dev/null
++++ b/panels/wwan/cc-wwan-line-services.h
+@@ -0,0 +1,14 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#pragma once
++
++#include <adwaita.h>
++
++G_BEGIN_DECLS
++
++#define CC_TYPE_WWAN_LINE_SERVICES (cc_wwan_line_services_get_type ())
++G_DECLARE_FINAL_TYPE (CcWwanLineServices, cc_wwan_line_services, CC, WWAN_LINE_SERVICES, AdwDialog)
++
++void cc_wwan_line_services_offer (GtkWidget *row, GDBusProxy *modem);
++AdwDialog *cc_wwan_line_services_new (GDBusProxy *modem, const char *line_label);
++
++G_END_DECLS
+diff --git a/panels/wwan/meson.build b/panels/wwan/meson.build
+index c093dd7c8718d35300cc81d2d01119b6f4a9bc0f..3a2ce2bf555bced71021ef2b612c51188491a64e 100644
+--- a/panels/wwan/meson.build
++++ b/panels/wwan/meson.build
+@@ -38,6 +38,7 @@ sources = files(
+   'cc-wwan-device.c',
+   'cc-wwan-data.c',
+   'cc-wwan-device-page.c',
++  'cc-wwan-line-services.c',
+   'cc-wwan-mode-dialog.c',
+   'cc-wwan-network-dialog.c',
+   'cc-wwan-details-dialog.c',
+diff --git a/po/POTFILES.in b/po/POTFILES.in
+index 2ee6333a8573d869128fdca1820f451101adbcdf..50268f41fb39b18a0e721f0c9cebfb2cb27f8364 100644
+--- a/po/POTFILES.in
++++ b/po/POTFILES.in
+@@ -285,6 +285,7 @@ panels/wwan/cc-wwan-device-page.blp
+ panels/wwan/cc-wwan-device-page.c
+ panels/wwan/cc-wwan-errors-private.h
+ panels/wwan/cc-wwan-ims-read.h
++panels/wwan/cc-wwan-line-services.c
+ panels/wwan/cc-wwan-line-status.h
+ panels/wwan/cc-wwan-mode-dialog.blp
+ panels/wwan/cc-wwan-network-dialog.blp
+diff --git a/po/de.po b/po/de.po
+index 025666485c883cd23e05aa7d3dbbb15848bf4aaf..ca119e1c51e7b7db740dfc415c2cdd534a26dc1c 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -9607,6 +9607,232 @@ msgstr[1] "%u Eingänge"
+ msgid "System Sounds"
+ msgstr "Systemklänge"
+ 
++#: panels/wwan/cc-wwan-line-services.c
++msgctxt "call service"
++msgid "Unknown"
++msgstr "Unbekannt"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Call _Services"
++msgstr "Anruf_dienste"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Call Services"
++msgstr "Anrufdienste"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Calls over LTE (VoLTE)"
++msgstr "Anrufe über LTE (VoLTE)"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Operator Services"
++msgstr "Dienste des Anbieters"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Chec_k"
++msgstr "_Prüfen"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Call Waiting"
++msgstr "Anklopfen"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Forward All Calls"
++msgstr "Alle Anrufe weiterleiten"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Forward When Busy"
++msgstr "Bei besetzt weiterleiten"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Forward When Unanswered"
++msgstr "Bei Nichtannahme weiterleiten"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Forward When Unreachable"
++msgstr "Bei Nichterreichbarkeit weiterleiten"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Hide My Number"
++msgstr "Eigene Nummer unterdrücken"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Show Caller’s Number"
++msgstr "Nummer des Anrufers anzeigen"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Not enabled on this phone yet"
++msgstr "Auf diesem Telefon noch nicht aktiviert"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "The network cannot store this rule"
++msgstr "Das Netz kann diese Regel nicht speichern"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "The modem is busy. Try again"
++msgstr "Das Modem ist beschäftigt. Versuchen Sie es erneut"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Not possible during a call"
++msgstr "Während eines Anrufs nicht möglich"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "No mobile network"
++msgstr "Kein Mobilfunknetz"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "The SIM card changed"
++msgstr "Die SIM-Karte wurde gewechselt"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Refused by the mobile network"
++msgstr "Vom Mobilfunknetz abgelehnt"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "The mobile network did not answer"
++msgstr "Das Mobilfunknetz hat nicht geantwortet"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "The answer was not understood"
++msgstr "Die Antwort war nicht verständlich"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Check the current state first"
++msgstr "Prüfen Sie zuerst den aktuellen Zustand"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "The possible charge was not accepted"
++msgstr "Mögliche Kosten wurden nicht akzeptiert"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "The change is not confirmed. Check the state"
++msgstr "Die Änderung ist nicht bestätigt. Prüfen Sie den Zustand"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "The network kept a different setting"
++msgstr "Im Netz gilt eine andere Einstellung"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "The last request failed"
++msgstr "Die letzte Anfrage ist fehlgeschlagen"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Not provided by the network"
++msgstr "Vom Netz nicht angeboten"
++
++#: panels/wwan/cc-wwan-line-services.c
++#, c-format
++msgid "after %u second"
++msgid_plural "after %u seconds"
++msgstr[0] "nach %u Sekunde"
++msgstr[1] "nach %u Sekunden"
++
++#: panels/wwan/cc-wwan-line-services.c
++#, c-format
++msgid "checked %u hour ago"
++msgid_plural "checked %u hours ago"
++msgstr[0] "vor %u Stunde geprüft"
++msgstr[1] "vor %u Stunden geprüft"
++
++#: panels/wwan/cc-wwan-line-services.c
++#, c-format
++msgid "checked %u minute ago"
++msgid_plural "checked %u minutes ago"
++msgstr[0] "vor %u Minute geprüft"
++msgstr[1] "vor %u Minuten geprüft"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Calls use the older mobile network"
++msgstr "Anrufe nutzen das ältere Netz"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "On. Waiting for the end of Airplane Mode"
++msgstr "An. Wartet auf das Ende des Flugmodus"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "On. The selected network mode excludes LTE"
++msgstr "An. Der gewählte Netzmodus schließt LTE aus"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "On. No mobile network"
++msgstr "An. Kein Mobilfunknetz"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "On. Not available on the current network"
++msgstr "An. Im aktuellen Netz nicht verfügbar"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "On. Ready for calls"
++msgstr "An. Bereit für Anrufe"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "On. Connected, calls are not available"
++msgstr "An. Verbunden, Anrufe nicht verfügbar"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "On. Not connected yet"
++msgstr "An. Noch nicht verbunden"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "On. State unknown"
++msgstr "An. Zustand unbekannt"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Asking the mobile network…"
++msgstr "Das Mobilfunknetz wird gefragt …"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "The mobile service did not answer."
++msgstr "Der Mobilfunkdienst hat nicht geantwortet."
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Checking these services is not enabled on this phone yet."
++msgstr "Die Prüfung dieser Dienste ist auf diesem Telefon noch nicht aktiviert."
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Saved by the mobile operator. Checking asks the network and can interrupt mobile data for a moment."
++msgstr "Beim Anbieter gespeichert. Die Prüfung fragt das Netz und kann mobile Daten kurz unterbrechen."
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Saved by the mobile operator and shown only. Checking asks the network and can interrupt mobile data for a moment."
++msgstr "Beim Anbieter gespeichert, hier nur Anzeige. Die Prüfung fragt das Netz und kann mobile Daten kurz unterbrechen."
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "The operator forwards calls to this number and can charge each of them. Look at your tariff first."
++msgstr "Der Anbieter leitet Anrufe an diese Nummer weiter und kann jeden berechnen. Prüfen Sie zuerst Ihren Tarif."
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Forward to Number"
++msgstr "Weiterleiten an Nummer"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Seconds Before Forwarding"
++msgstr "Sekunden bis zur Weiterleitung"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Accept Possible Charges"
++msgstr "Mögliche Kosten akzeptieren"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "_Forward"
++msgstr "_Weiterleiten"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "This changes the service of this SIM at the mobile operator."
++msgstr "Dies ändert den Dienst dieser SIM beim Mobilfunkanbieter."
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "The SIM card or the mobile service changed"
++msgstr "Die SIM-Karte oder der Mobilfunkdienst hat gewechselt"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "The SIM lost LTE or IMS. Try again when it is back"
++msgstr "Die SIM hat LTE oder IMS verloren. Versuchen Sie es erneut, wenn die Verbindung wieder besteht"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Forwarding"
++msgstr "Weiterleitung"
++
+ #~ msgid "Re_place"
+ #~ msgstr "Erset_zen"
+ 
+diff --git a/po/uk.po b/po/uk.po
+index 59ea6a6753ebb8f537fbf83db7994c6a11b0a6a8..3737f4159747e8492bc96ceac3c2023aad4933ba 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -10712,6 +10712,238 @@ msgstr[3] "%u вхід"
+ msgid "System Sounds"
+ msgstr "Системні звуки"
+ 
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Call _Services"
++msgstr "По_слуги викликів"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Call Services"
++msgstr "Послуги викликів"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Calls over LTE (VoLTE)"
++msgstr "Виклики через LTE (VoLTE)"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Operator Services"
++msgstr "Послуги оператора"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Chec_k"
++msgstr "Пере_вірити"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Call Waiting"
++msgstr "Очікування виклику"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Forward All Calls"
++msgstr "Переадресовувати всі виклики"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Forward When Busy"
++msgstr "Переадресовувати, коли зайнято"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Forward When Unanswered"
++msgstr "Переадресовувати без відповіді"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Forward When Unreachable"
++msgstr "Переадресовувати поза зоною"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Hide My Number"
++msgstr "Приховувати мій номер"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Show Caller’s Number"
++msgstr "Показувати номер абонента"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Not enabled on this phone yet"
++msgstr "На цьому телефоні ще не ввімкнено"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "The network cannot store this rule"
++msgstr "Мережа не може зберегти таке правило"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "The modem is busy. Try again"
++msgstr "Модем зайнятий. Спробуйте ще раз"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Not possible during a call"
++msgstr "Недоступно під час розмови"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "No mobile network"
++msgstr "Немає мобільної мережі"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "The SIM card changed"
++msgstr "SIM-картку змінено"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Refused by the mobile network"
++msgstr "Мобільна мережа відмовила"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "The mobile network did not answer"
++msgstr "Мобільна мережа не відповіла"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "The answer was not understood"
++msgstr "Відповідь не вдалося розпізнати"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Check the current state first"
++msgstr "Спершу перевірте поточний стан"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "The possible charge was not accepted"
++msgstr "Можливу оплату не підтверджено"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "The change is not confirmed. Check the state"
++msgstr "Зміну не підтверджено. Перевірте стан"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "The network kept a different setting"
++msgstr "У мережі залишилося інше налаштування"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "The last request failed"
++msgstr "Останній запит не вдався"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Not provided by the network"
++msgstr "Мережа не надає"
++
++#: panels/wwan/cc-wwan-line-services.c
++#, c-format
++msgid "after %u second"
++msgid_plural "after %u seconds"
++msgstr[0] "через %u секунду"
++msgstr[1] "через %u секунди"
++msgstr[2] "через %u секунд"
++msgstr[3] "через %u секунду"
++
++#: panels/wwan/cc-wwan-line-services.c
++#, c-format
++msgid "checked %u hour ago"
++msgid_plural "checked %u hours ago"
++msgstr[0] "перевірено %u годину тому"
++msgstr[1] "перевірено %u години тому"
++msgstr[2] "перевірено %u годин тому"
++msgstr[3] "перевірено %u годину тому"
++
++#: panels/wwan/cc-wwan-line-services.c
++#, c-format
++msgid "checked %u minute ago"
++msgid_plural "checked %u minutes ago"
++msgstr[0] "перевірено %u хвилину тому"
++msgstr[1] "перевірено %u хвилини тому"
++msgstr[2] "перевірено %u хвилин тому"
++msgstr[3] "перевірено %u хвилину тому"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Calls use the older mobile network"
++msgstr "Виклики йдуть через старішу мережу"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "On. Waiting for the end of Airplane Mode"
++msgstr "Увімкнено. Очікує вимкнення режиму польоту"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "On. The selected network mode excludes LTE"
++msgstr "Увімкнено. Вибраний режим мережі не має LTE"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "On. No mobile network"
++msgstr "Увімкнено. Немає мобільної мережі"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "On. Not available on the current network"
++msgstr "Увімкнено. Недоступно в поточній мережі"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "On. Ready for calls"
++msgstr "Увімкнено. Готово до викликів"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "On. Connected, calls are not available"
++msgstr "Увімкнено. З’єднано, виклики недоступні"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "On. Not connected yet"
++msgstr "Увімкнено. Ще не з’єднано"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "On. State unknown"
++msgstr "Увімкнено. Стан невідомий"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Asking the mobile network…"
++msgstr "Запит до мобільної мережі…"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "The mobile service did not answer."
++msgstr "Мобільна служба не відповіла."
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Checking these services is not enabled on this phone yet."
++msgstr "Перевірку цих послуг на телефоні ще не ввімкнено."
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Saved by the mobile operator. Checking asks the network and can interrupt mobile data for a moment."
++msgstr "Зберігає оператор. Перевірка надсилає запит у мережу й може ненадовго перервати мобільні дані."
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Saved by the mobile operator and shown only. Checking asks the network and can interrupt mobile data for a moment."
++msgstr "Зберігає оператор, тут лише перегляд. Перевірка надсилає запит у мережу й може ненадовго перервати мобільні дані."
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "The operator forwards calls to this number and can charge each of them. Look at your tariff first."
++msgstr "Оператор переадресовує виклики на цей номер і може брати плату за кожен. Спершу перегляньте умови тарифу."
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Forward to Number"
++msgstr "Номер для переадресації"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Seconds Before Forwarding"
++msgstr "Секунд до переадресації"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Accept Possible Charges"
++msgstr "Погоджуюся на можливу оплату"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "_Forward"
++msgstr "_Переадресувати"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "This changes the service of this SIM at the mobile operator."
++msgstr "Буде змінено послугу цієї SIM у мобільного оператора."
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "The SIM card or the mobile service changed"
++msgstr "SIM-картку або мобільну службу змінено"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "Forwarding"
++msgstr "Переадресація"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgctxt "call service"
++msgid "Unknown"
++msgstr "Невідомо"
++
++#: panels/wwan/cc-wwan-line-services.c
++msgid "The SIM lost LTE or IMS. Try again when it is back"
++msgstr "SIM втратила LTE або IMS. Спробуйте, коли зв’язок повернеться"
++
+ #~ msgid "_Fingerprint Login"
+ #~ msgstr "Вхід через відбитки _пальців"
+ 

@@ -1,0 +1,489 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 02:10:48 +0100
+Subject: [PATCH] contacts: choose favourites in the list of contacts
+
+Each contact whose address book can store it gets a star. The favourites
+have been first in the list; now they are a part with a title, also when
+nobody has called them. The star is the one of GNOME Contacts.
+---
+ po/POTFILES.in            |   1 +
+ po/de.po                  |  20 ++++++++
+ po/uk.po                  |  20 ++++++++
+ src/calls-contacts-box.c  |  85 +++++++++++++++++++++++--------
+ src/calls-contacts-row.c  |  83 ++++++++++++++++++++++++++++++
+ src/ui/contacts-row.ui    |  15 ++++++
+ tests/test-e2e-contacts.c | 103 ++++++++++++++++++++++++++++++++++++++
+ 7 files changed, 305 insertions(+), 22 deletions(-)
+
+diff --git a/po/POTFILES.in b/po/POTFILES.in
+index a69a0f3..9121a86 100644
+--- a/po/POTFILES.in
++++ b/po/POTFILES.in
+@@ -12,6 +12,7 @@ src/calls-call-keys.c
+ src/calls-call-record-row.c
+ src/calls-call-window.c
+ src/calls-ui-call-data.c
++src/calls-contacts-box.c
+ src/calls-contacts-row.c
+ src/calls-dial-shortcut.c
+ src/calls-emergency-call-types.c
+diff --git a/po/de.po b/po/de.po
+index ffcb3a4..0b0e8cc 100644
+--- a/po/de.po
++++ b/po/de.po
+@@ -1189,3 +1189,23 @@ msgstr "Erneut anrufen"
+ #: plugins/provider/mm/calls-mm-call.c
+ msgid "Conference Call"
+ msgstr "Telefonkonferenz"
++
++#: src/calls-contacts-row.c
++msgid "Remove from Favourites"
++msgstr "Aus Favoriten entfernen"
++
++#: src/calls-contacts-row.c
++msgid "Add to Favourites"
++msgstr "Zu Favoriten hinzufügen"
++
++#: src/calls-contacts-row.c
++msgid "The favourites could not be changed"
++msgstr "Die Favoriten konnten nicht geändert werden"
++
++#: src/calls-contacts-box.c
++msgid "Favourites"
++msgstr "Favoriten"
++
++#: src/calls-contacts-box.c
++msgid "Other Contacts"
++msgstr "Weitere Kontakte"
+diff --git a/po/uk.po b/po/uk.po
+index c88ace8..81bdcce 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -1262,3 +1262,23 @@ msgstr "Подзвонити ще раз"
+ #: plugins/provider/mm/calls-mm-call.c
+ msgid "Conference Call"
+ msgstr "Конференція"
++
++#: src/calls-contacts-row.c
++msgid "Remove from Favourites"
++msgstr "Вилучити з обраного"
++
++#: src/calls-contacts-row.c
++msgid "Add to Favourites"
++msgstr "Додати до обраного"
++
++#: src/calls-contacts-row.c
++msgid "The favourites could not be changed"
++msgstr "Не вдалося змінити обране"
++
++#: src/calls-contacts-box.c
++msgid "Favourites"
++msgstr "Обране"
++
++#: src/calls-contacts-box.c
++msgid "Other Contacts"
++msgstr "Інші контакти"
+diff --git a/src/calls-contacts-box.c b/src/calls-contacts-box.c
+index 064bb5f..d28f574 100644
+--- a/src/calls-contacts-box.c
++++ b/src/calls-contacts-box.c
+@@ -84,18 +84,64 @@ adjust_style (CallsContactsBox *self, GtkWidget *widget)
+   }
+ }
+ 
++/* The parts of the list, in their order */
++typedef enum {
++  GROUP_FAVOURITE,
++  GROUP_OTHER,
++} Group;
++
++
++static Group
++get_group (CallsContactsBox *self,
++           FolksIndividual  *individual)
++{
++  gboolean favourite;
++
++  g_object_get (individual, "is-favourite", &favourite, NULL);
++  return favourite ? GROUP_FAVOURITE : GROUP_OTHER;
++}
++
++
++static const char *
++get_group_title (Group group)
++{
++  switch (group) {
++  case GROUP_FAVOURITE:
++    return _("Favourites");
++  case GROUP_OTHER:
++  default:
++    return _("Other Contacts");
++  }
++}
++
++
+ static void
+-header_cb (GtkListBoxRow *row,
+-           GtkListBoxRow *before)
++header_cb (GtkListBoxRow    *row,
++           GtkListBoxRow    *before,
++           CallsContactsBox *self)
+ {
+-  if (!before) {
+-    gtk_list_box_row_set_header (row, NULL);
++  Group group = get_group (self, calls_contacts_row_get_item (CALLS_CONTACTS_ROW (row)));
++  GtkWidget *title;
++
++  /* A list of nothing but other contacts needs no title. */
++  if (before ? group == get_group (self, calls_contacts_row_get_item (CALLS_CONTACTS_ROW (before)))
++             : group == GROUP_OTHER) {
++    gtk_list_box_row_set_header (row, before ? gtk_separator_new (GTK_ORIENTATION_HORIZONTAL) : NULL);
+     return;
+   }
+ 
+-
+-  if (!gtk_list_box_row_get_header (row))
+-    gtk_list_box_row_set_header (row, gtk_separator_new (GTK_ORIENTATION_HORIZONTAL));
++  title = g_object_new (GTK_TYPE_LABEL,
++                        "accessible-role", GTK_ACCESSIBLE_ROLE_HEADING,
++                        "label", get_group_title (group),
++                        "xalign", 0.0,
++                        "ellipsize", PANGO_ELLIPSIZE_END,
++                        "margin-start", 12,
++                        "margin-end", 12,
++                        "margin-top", before ? 18 : 12,
++                        "margin-bottom", 6,
++                        NULL);
++  gtk_widget_add_css_class (title, "heading");
++  gtk_list_box_row_set_header (row, title);
+ }
+ 
+ static void
+@@ -130,22 +176,17 @@ contacts_provider_removed (CallsContactsBox *self,
+ }
+ 
+ static gint
+-contacts_sort_func (FolksIndividual *a,
+-                    FolksIndividual *b,
+-                    gpointer          unused)
++contacts_sort_func (FolksIndividual  *a,
++                    FolksIndividual  *b,
++                    CallsContactsBox *self)
+ {
+-  const char *name_a = folks_individual_get_display_name (a);
+-  const char *name_b = folks_individual_get_display_name (b);
+-  gboolean fav_a;
+-  gboolean fav_b;
+-
+-  g_object_get (G_OBJECT (a), "is-favourite", &fav_a, NULL);
+-  g_object_get (G_OBJECT (b), "is-favourite", &fav_b, NULL);
++  Group group_a = get_group (self, a);
++  Group group_b = get_group (self, b);
+ 
+-  if (fav_a == fav_b)
+-    return g_strcmp0 (name_a, name_b);
++  if (group_a != group_b)
++    return group_a < group_b ? -1 : 1;
+ 
+-  return fav_a ? -1 : 1;
++  return g_strcmp0 (folks_individual_get_display_name (a), folks_individual_get_display_name (b));
+ }
+ 
+ static void
+@@ -200,7 +241,7 @@ calls_contacts_box_init (CallsContactsBox *self)
+ 
+   self->contacts_list = g_list_store_new(FOLKS_TYPE_INDIVIDUAL);
+ 
+-  self->contacts_sorter = gtk_custom_sorter_new ((GCompareDataFunc) contacts_sort_func, NULL, NULL);
++  self->contacts_sorter = gtk_custom_sorter_new ((GCompareDataFunc) contacts_sort_func, self, NULL);
+   sorted_contacts = gtk_sort_list_model_new (G_LIST_MODEL (g_object_ref (self->contacts_list)), GTK_SORTER (g_object_ref (self->contacts_sorter)));
+ 
+   self->search_query = folks_simple_query_new ("", query_fields, G_N_ELEMENTS (query_fields));
+@@ -215,7 +256,7 @@ calls_contacts_box_init (CallsContactsBox *self)
+ 
+   gtk_list_box_set_header_func (GTK_LIST_BOX (self->contacts_listbox),
+                                 (GtkListBoxUpdateHeaderFunc) header_cb,
+-                                NULL,
++                                self,
+                                 NULL);
+ 
+   g_signal_connect_swapped (self->placeholder_empty, "map", G_CALLBACK (adjust_style), self);
+diff --git a/src/calls-contacts-row.c b/src/calls-contacts-row.c
+index 79a47c6..92bf186 100644
+--- a/src/calls-contacts-row.c
++++ b/src/calls-contacts-row.c
+@@ -17,6 +17,7 @@
+ 
+ #include "calls-main-window.h"
+ #include "calls-manager.h"
++#include "calls-message-source.h"
+ 
+ #include "calls-contacts-row.h"
+ #include "calls-contacts-provider.h"
+@@ -28,6 +29,7 @@ struct _CallsContactsRow {
+   GtkWidget       *avatar;
+   GtkWidget       *title;
+   GtkWidget       *grid;
++  GtkWidget       *favourite;
+ 
+   gint             n_phonenumbers;
+ 
+@@ -183,6 +185,78 @@ avatar_changed_cb (CallsContactsRow *self)
+   adw_avatar_set_custom_image (ADW_AVATAR (self->avatar), GDK_PAINTABLE (icon));
+ }
+ 
++/* Whether the address book of this contact can store the star. */
++static gboolean
++can_change_favourite (FolksIndividual *individual)
++{
++  g_autoptr (GeeSet) personas = NULL;
++  g_autoptr (GeeIterator) iter = NULL;
++
++  g_object_get (individual, "personas", &personas, NULL);
++  iter = gee_iterable_iterator (GEE_ITERABLE (personas));
++  while (gee_iterator_next (iter)) {
++    g_autoptr (FolksPersona) persona = gee_iterator_get (iter);
++    int n = 0;
++    char **names = folks_persona_get_writeable_properties (persona, &n);
++
++    for (int i = 0; i < n; i++) {
++      if (g_str_equal (names[i], "is-favourite"))
++        return TRUE;
++    }
++  }
++  return FALSE;
++}
++
++
++static gboolean
++is_favourite (FolksIndividual *individual)
++{
++  gboolean favourite;
++
++  g_object_get (individual, "is-favourite", &favourite, NULL);
++  return favourite;
++}
++
++
++static void
++favourite_changed_cb (CallsContactsRow *self)
++{
++  gboolean favourite = is_favourite (self->item);
++  const char *label = favourite ? _("Remove from Favourites") : _("Add to Favourites");
++
++  gtk_button_set_icon_name (GTK_BUTTON (self->favourite),
++                            favourite ? "starred-symbolic" : "non-starred-symbolic");
++  gtk_widget_set_tooltip_text (self->favourite, label);
++  gtk_accessible_update_property (GTK_ACCESSIBLE (self->favourite),
++                                  GTK_ACCESSIBLE_PROPERTY_LABEL, label, -1);
++}
++
++
++static void
++favourite_stored_cb (GObject *item, GAsyncResult *result, gpointer unused)
++{
++  g_autoptr (GError) error = NULL;
++
++  folks_favourite_details_change_is_favourite_finish (FOLKS_FAVOURITE_DETAILS (item), result, &error);
++  if (!error)
++    return;
++
++  g_warning ("Failed to change a favourite: %s", error->message);
++  calls_message_source_emit_message (CALLS_MESSAGE_SOURCE (calls_manager_get_default ()),
++                                     _("The favourites could not be changed"), GTK_MESSAGE_ERROR);
++}
++
++
++/* The star follows the address book, which GNOME Contacts shows too. */
++static void
++favourite_clicked_cb (CallsContactsRow *self)
++{
++  folks_favourite_details_change_is_favourite (FOLKS_FAVOURITE_DETAILS (self->item),
++                                               !is_favourite (self->item),
++                                               favourite_stored_cb, NULL);
++}
++
++
+ static void
+ calls_contacts_row_dispose (GObject *object)
+ {
+@@ -207,6 +281,8 @@ calls_contacts_row_class_init (CallsContactsRowClass *klass)
+   gtk_widget_class_bind_template_child (widget_class, CallsContactsRow, avatar);
+   gtk_widget_class_bind_template_child (widget_class, CallsContactsRow, title);
+   gtk_widget_class_bind_template_child (widget_class, CallsContactsRow, grid);
++  gtk_widget_class_bind_template_child (widget_class, CallsContactsRow, favourite);
++  gtk_widget_class_bind_template_callback (widget_class, favourite_clicked_cb);
+ }
+ 
+ static void
+@@ -243,8 +319,15 @@ calls_contacts_row_new (FolksIndividual *item)
+                            G_CALLBACK (avatar_changed_cb),
+                            self, G_CONNECT_SWAPPED);
+ 
++  g_signal_connect_object (item,
++                           "notify::is-favourite",
++                           G_CALLBACK (favourite_changed_cb),
++                           self, G_CONNECT_SWAPPED);
++
+   avatar_changed_cb (self);
+   phone_numbers_changed_cb (self);
++  gtk_widget_set_visible (self->favourite, can_change_favourite (item));
++  favourite_changed_cb (self);
+ 
+   return GTK_WIDGET (self);
+ }
+diff --git a/src/ui/contacts-row.ui b/src/ui/contacts-row.ui
+index 0e1b87d..8ad6438 100644
+--- a/src/ui/contacts-row.ui
++++ b/src/ui/contacts-row.ui
+@@ -37,6 +37,21 @@
+             </layout>
+           </object>
+         </child>
++        <child>
++          <object class="GtkButton" id="favourite">
++            <property name="visible">False</property>
++            <property name="valign">center</property>
++            <property name="halign">end</property>
++            <signal name="clicked" handler="favourite_clicked_cb" swapped="yes"/>
++            <style>
++              <class name="flat"/>
++            </style>
++            <layout>
++              <property name="column">2</property>
++              <property name="row">0</property>
++            </layout>
++          </object>
++        </child>
+       </object>
+     </property>
+   </template>
+diff --git a/tests/test-e2e-contacts.c b/tests/test-e2e-contacts.c
+index 86ced61..f671f85 100644
+--- a/tests/test-e2e-contacts.c
++++ b/tests/test-e2e-contacts.c
+@@ -3,9 +3,11 @@
+  * Contacts in the real application, on top of a stand-in address book:
+  *  - a shortcut on the home screen calls the contact it was made for, and
+  *    asks first when the number has gone or belongs to somebody else;
++ *  - the star of a contact puts it into the favourites, also without calls.
+  */
+ 
+ #include "e2e-app.h"
++#include "calls-contacts-row.h"
+ #include "calls-speed-dial-ui.h"
+ #include "calls-speed-dial.h"
+ #include "folks-stand-in.h"
+@@ -149,10 +151,111 @@ check_shortcut (GApplication *app)
+ }
+ 
+ 
++static gboolean
++is_contacts_list (GtkWidget *w, gconstpointer unused)
++{
++  return GTK_IS_LIST_BOX (w) && CALLS_IS_CONTACTS_ROW (gtk_list_box_get_row_at_index (GTK_LIST_BOX (w), 0));
++}
++
++
++/* The list as the user reads it: "[title] name name [title] name" */
++static char *
++read_contacts (void)
++{
++  GtkWidget *list = e2e_find (is_contacts_list, NULL);
++  GString *out = g_string_new (NULL);
++
++  for (int i = 0; list && gtk_list_box_get_row_at_index (GTK_LIST_BOX (list), i); i++) {
++    GtkListBoxRow *row = gtk_list_box_get_row_at_index (GTK_LIST_BOX (list), i);
++    GtkWidget *header = gtk_list_box_row_get_header (row);
++    FolksIndividual *item = calls_contacts_row_get_item (CALLS_CONTACTS_ROW (row));
++
++    if (GTK_IS_LABEL (header))
++      g_string_append_printf (out, "[%s] ", gtk_label_get_text (GTK_LABEL (header)));
++    g_string_append_printf (out, "%s ", folks_individual_get_display_name (item));
++  }
++  return g_string_free (out, FALSE);
++}
++
++
++static void
++expect_contacts (const char *text)
++{
++  gint64 end = g_get_monotonic_time () + 10 * G_TIME_SPAN_SECOND;
++
++  for (;;) {
++    g_autofree char *now = read_contacts ();
++
++    if (g_str_equal (now, text))
++      return;
++    if (g_get_monotonic_time () > end)
++      g_assert_cmpstr (now, ==, text);
++    e2e_pump (0.02);
++  }
++}
++
++
++static gboolean
++is_star_of (GtkWidget *w, gconstpointer name)
++{
++  GtkWidget *row;
++
++  if (!GTK_IS_BUTTON (w) || !gtk_button_get_icon_name (GTK_BUTTON (w)) ||
++      !g_str_has_suffix (gtk_button_get_icon_name (GTK_BUTTON (w)), "starred-symbolic") ||
++      !(row = gtk_widget_get_ancestor (w, CALLS_TYPE_CONTACTS_ROW)))
++    return FALSE;
++  return g_str_equal (name, folks_individual_get_display_name (
++                        calls_contacts_row_get_item (CALLS_CONTACTS_ROW (row))));
++}
++
++
++static void
++click_star (const char *name, const char *tooltip)
++{
++  GtkWidget *star = NULL;
++
++  WAIT_UNTIL ((star = e2e_find (is_star_of, name)), 10);
++  g_assert_true (gtk_widget_get_visible (star));
++  g_assert_cmpstr (gtk_widget_get_tooltip_text (star), ==, tooltip);
++  g_signal_emit_by_name (star, "clicked");
++}
++
++
++static void
++check_favourites (void)
++{
++  g_autoptr (StandInPersona) dora = NULL;
++  gboolean stored;
++
++  stand_in_store_put (book, "a", "Anna", ANNA);
++  stand_in_store_put (book, "b", "Bob", BOB);
++  stand_in_store_put (book, "c", "Carl", "+4930666666");
++  stand_in_store_put (book, "d", "Dora", "+4930555555");
++  expect_contacts ("Anna Bob Carl Dora ");
++
++  /* a favourite needs no calls, and the address book keeps it */
++  click_star ("Dora", "Add to Favourites");
++  expect_contacts ("[Favourites] Dora [Other Contacts] Anna Bob Carl ");
++  dora = stand_in_store_find (book, "d");
++  g_object_get (dora, "is-favourite", &stored, NULL);
++  g_assert_true (stored);
++
++  click_star ("Bob", "Add to Favourites");
++  expect_contacts ("[Favourites] Bob Dora [Other Contacts] Anna Carl ");
++
++  /* changed in another program */
++  g_object_set (dora, "is-favourite", FALSE, NULL);
++  expect_contacts ("[Favourites] Bob [Other Contacts] Anna Carl Dora ");
++  click_star ("Bob", "Remove from Favourites");
++  expect_contacts ("Anna Bob Carl Dora ");
++}
++
++
+ static void
+ scenario (GApplication *app)
+ {
+   check_shortcut (app);
++  check_favourites ();
+ }
+ 
+ 

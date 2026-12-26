@@ -1,0 +1,207 @@
+From e4d2c4913e5f51c549d20696d6064bd909048a68 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Tue, 22 Dec 2026 11:06:33 +0100
+Subject: [PATCH] tests: check the speed dial assignment dialog
+
+The dialog lists the digits with their numbers, assigns, replaces and
+clears, and is not offered for short or service numbers.
+---
+ src/calls-speed-dial-ui.c  | 26 ++++++++----
+ src/calls-speed-dial-ui.h  |  4 ++
+ tests/meson.build          | 18 ++++++++
+ tests/test-speed-dial-ui.c | 86 ++++++++++++++++++++++++++++++++++++++
+ 4 files changed, 127 insertions(+), 7 deletions(-)
+ create mode 100644 tests/test-speed-dial-ui.c
+
+diff --git a/src/calls-speed-dial-ui.c b/src/calls-speed-dial-ui.c
+index bad9713..dcda4e7 100644
+--- a/src/calls-speed-dial-ui.c
++++ b/src/calls-speed-dial-ui.c
+@@ -51,21 +51,19 @@ assign_response_cb (AdwAlertDialog *dialog, const char *response, AssignData *d)
+  * what each digit holds; a taken digit is replaced only after the
+  * "Assign" response, and can be cleared.
+  */
+-void
+-calls_speed_dial_ui_assign (GtkWidget *parent, const char *number)
++AdwDialog *
++calls_speed_dial_ui_build_assign_dialog (const char *number, GSettings *settings)
+ {
+   AssignData *d;
+   AdwDialog *dialog;
+   GtkStringList *items = gtk_string_list_new (NULL);
+   g_autofree char *heading = NULL;
+ 
+-  if (!calls_speed_dial_number_valid (number, NULL)) {
+-    gtk_widget_error_bell (parent);
+-    return;
+-  }
++  if (!calls_speed_dial_number_valid (number, NULL))
++    return NULL;
+ 
+   d = g_new0 (AssignData, 1);
+-  d->settings = g_settings_new ("org.gnome.Calls");
++  d->settings = settings ? g_object_ref (settings) : g_settings_new ("org.gnome.Calls");
+   d->speed_dial = calls_speed_dial_new (d->settings);
+   d->number = g_strdup (number);
+ 
+@@ -99,6 +97,20 @@ calls_speed_dial_ui_assign (GtkWidget *parent, const char *number)
+   adw_alert_dialog_set_close_response (ADW_ALERT_DIALOG (dialog), "cancel");
+   g_signal_connect (dialog, "response", G_CALLBACK (assign_response_cb), d);
+   g_object_weak_ref (G_OBJECT (dialog), (GWeakNotify) assign_data_free, d);
++  g_object_set_data (G_OBJECT (dialog), "speed-dial-drop-down", d->drop_down);
++  return dialog;
++}
++
++
++void
++calls_speed_dial_ui_assign (GtkWidget *parent, const char *number)
++{
++  AdwDialog *dialog = calls_speed_dial_ui_build_assign_dialog (number, NULL);
++
++  if (!dialog) {
++    gtk_widget_error_bell (parent);
++    return;
++  }
+   adw_dialog_present (dialog, parent);
+ }
+ 
+diff --git a/src/calls-speed-dial-ui.h b/src/calls-speed-dial-ui.h
+index 04588f7..fee3a88 100644
+--- a/src/calls-speed-dial-ui.h
++++ b/src/calls-speed-dial-ui.h
+@@ -2,10 +2,14 @@
+ 
+ #pragma once
+ 
++#include <adwaita.h>
++#include <gio/gio.h>
+ #include <gtk/gtk.h>
+ 
+ G_BEGIN_DECLS
+ 
++AdwDialog *calls_speed_dial_ui_build_assign_dialog (const char *number,
++                                                  GSettings  *settings);
+ void calls_speed_dial_ui_assign   (GtkWidget  *parent,
+                                    const char *number);
+ void calls_speed_dial_ui_shortcut (GtkWidget  *parent,
+diff --git a/tests/meson.build b/tests/meson.build
+index 0904d1d..045f01d 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -182,6 +182,24 @@ test(
+   depends: [history_search, compiled],
+ )
+ 
++speed_dial_ui = executable(
++  'speed-dial-ui',
++  'test-speed-dial-ui.c',
++  calls_resources,
++  c_args: ['-DFOR_TESTING'],
++  link_args: test_link_args,
++  pie: true,
++  link_with: [calls_vala, libcalls],
++  dependencies: calls_deps,
++  include_directories: [calls_includes],
++)
++test(
++  'speed-dial-ui',
++  find_program('dbus-run-session'),
++  args: speed_dial_ui.full_path(),
++  env: test_env,
++  depends: [speed_dial_ui, compiled],
++)
+ mm_call_test = executable(
+   'mm-call',
+   'test-mm-call.c',
+diff --git a/tests/test-speed-dial-ui.c b/tests/test-speed-dial-ui.c
+new file mode 100644
+index 0000000..5ccd822
+--- /dev/null
++++ b/tests/test-speed-dial-ui.c
+@@ -0,0 +1,86 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++
++#include "calls-speed-dial-ui.h"
++#include "calls-speed-dial.h"
++
++#include <adwaita.h>
++
++
++static GtkDropDown *
++drop_down_of (AdwDialog *dialog)
++{
++  GtkWidget *w = adw_alert_dialog_get_extra_child (ADW_ALERT_DIALOG (dialog));
++
++  g_assert_true (GTK_IS_DROP_DOWN (w));
++  return GTK_DROP_DOWN (w);
++}
++
++
++static void
++test_assign_dialog (void)
++{
++  g_autoptr (GSettings) settings = g_settings_new ("org.gnome.Calls");
++  g_autoptr (CallsSpeedDial) sd = calls_speed_dial_new (settings);
++  AdwDialog *dialog;
++  GtkStringList *list;
++  g_autofree char *held = NULL;
++
++  g_settings_reset (settings, "speed-dial");
++
++  /* a number that cannot be stored gets no dialog */
++  g_assert_null (calls_speed_dial_ui_build_assign_dialog ("112", settings));
++  g_assert_null (calls_speed_dial_ui_build_assign_dialog ("*100#", settings));
++
++  /* the list shows what the digits hold, digit 2 first */
++  g_assert_true (calls_speed_dial_set (sd, '4', "0309999999", NULL));
++  dialog = g_object_ref_sink (calls_speed_dial_ui_build_assign_dialog ("0301234567", settings));
++  list = GTK_STRING_LIST (gtk_drop_down_get_model (drop_down_of (dialog)));
++  g_assert_cmpuint (g_list_model_get_n_items (G_LIST_MODEL (list)), ==, 8);
++  g_assert_cmpstr (gtk_string_list_get_string (list, 0), ==, "2: free");
++  g_assert_cmpstr (gtk_string_list_get_string (list, 2), ==, "4: 0309999999");
++
++  /* cancel changes nothing */
++  gtk_drop_down_set_selected (drop_down_of (dialog), 0);
++  g_signal_emit_by_name (dialog, "response", "cancel");
++  g_assert_null (calls_speed_dial_get (sd, '2'));
++
++  /* assign to digit 5 */
++  gtk_drop_down_set_selected (drop_down_of (dialog), 3);
++  g_signal_emit_by_name (dialog, "response", "assign");
++  held = calls_speed_dial_get (sd, '5');
++  g_assert_cmpstr (held, ==, "0301234567");
++
++  /* a taken digit is replaced only on "assign", and can be cleared */
++  gtk_drop_down_set_selected (drop_down_of (dialog), 2);
++  g_signal_emit_by_name (dialog, "response", "assign");
++  g_free (held);
++  held = calls_speed_dial_get (sd, '4');
++  g_assert_cmpstr (held, ==, "0301234567");
++  g_signal_emit_by_name (dialog, "response", "clear");
++  g_assert_null (calls_speed_dial_get (sd, '4'));
++  g_free (held);
++  held = calls_speed_dial_get (sd, '5');
++  g_assert_cmpstr (held, ==, "0301234567");   /* other digits are untouched */
++
++  g_object_unref (dialog);
++  g_settings_reset (settings, "speed-dial");
++}
++
++
++int
++main (int argc, char **argv)
++{
++  const char *const *system_dirs = g_get_system_data_dirs ();
++  g_autoptr (GPtrArray) dirs = g_ptr_array_new_with_free_func (g_free);
++
++  for (guint i = 0; system_dirs[i]; i++)
++    g_ptr_array_add (dirs, g_build_filename (system_dirs[i], "mime", NULL));
++  g_ptr_array_add (dirs, NULL);
++  g_content_type_set_mime_dirs ((const char *const *) dirs->pdata);
++
++  g_test_init (&argc, &argv, G_TEST_OPTION_ISOLATE_DIRS, NULL);
++  g_assert_true (g_setenv ("GDK_DISABLE", "gl,vulkan", TRUE));
++  adw_init ();
++  g_test_add_func ("/Calls/SpeedDialUi/assign-dialog", test_assign_dialog);
++  return g_test_run ();
++}

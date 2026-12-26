@@ -1,0 +1,801 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Thu, 24 Dec 2026 18:48:14 +0100
+Subject: [PATCH] calls: keep the default lines for calls and messages with
+ their cards
+
+The default line was a key of one session of the modem service and one slot.
+After every restart, and when the cards changed places, the user had to
+choose again. The A22x service names each card in GetLineStatus now. Calls,
+which always runs, remembers the name for the choice and writes the key of
+the present session when that card is there, in whichever slot. A card that
+is away keeps its choice, and "ask" forgets it. Chatty, Phosh and Settings
+read and write the keys as before.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ data/org.gnome.Calls.gschema.xml |  10 +
+ src/calls-application.c          |  11 ++
+ src/calls-line-keeper.c          | 323 +++++++++++++++++++++++++++++++
+ src/calls-line-keeper.h          |  15 ++
+ src/meson.build                  |   1 +
+ tests/meson.build                |   9 +
+ tests/test-line-keeper.c         | 322 ++++++++++++++++++++++++++++++
+ 7 files changed, 691 insertions(+)
+ create mode 100644 src/calls-line-keeper.c
+ create mode 100644 src/calls-line-keeper.h
+ create mode 100644 tests/test-line-keeper.c
+
+diff --git a/data/org.gnome.Calls.gschema.xml b/data/org.gnome.Calls.gschema.xml
+index 82ecd2a..d1eda63 100644
+--- a/data/org.gnome.Calls.gschema.xml
++++ b/data/org.gnome.Calls.gschema.xml
+@@ -169,5 +169,15 @@
+       <default>'ask'</default>
+       <summary>Ask for an SMS SIM or use a verified line in the current modem session</summary>
+     </key>
++    <key name="voice-card" type="s">
++      <default>''</default>
++      <summary>Card of the default line for calls</summary>
++      <description>The name which the modem service gives to the card of the last choice. It stays the same after a restart and in the other slot, and says nothing about the card.</description>
++    </key>
++    <key name="sms-card" type="s">
++      <default>''</default>
++      <summary>Card of the default line for messages</summary>
++      <description>As voice-card, for messages.</description>
++    </key>
+   </schema>
+ </schemalist>
+diff --git a/src/calls-application.c b/src/calls-application.c
+index 024a016..6013e85 100644
+--- a/src/calls-application.c
++++ b/src/calls-application.c
+@@ -37,6 +37,8 @@
+ #include "calls-history-box.h"
+ #include "calls-log.h"
+ #include "calls-main-window.h"
++#include "calls-line-keeper.h"
++#include "calls-line-ring.h"
+ #include "calls-manager.h"
+ #include "calls-message-source.h"
+ #include "calls-new-call-box.h"
+@@ -73,6 +75,7 @@ struct _CallsApplication {
+   CallsManager       *manager;
+   CallsPluginManager *plugin_manager;
+   CallsSettings      *settings;
++  CallsLineKeeper    *line_keeper;
+ 
+   char               *uri;
+   guint               id_sigterm;
+@@ -775,6 +778,13 @@ start_proper (CallsApplication *self)
+   self->manager = calls_manager_get_default ();
+   g_assert (self->manager);
+ 
++  {
++    g_autoptr (GSettings) lines = calls_line_ring_settings ();
++
++    if (lines)
++      self->line_keeper = calls_line_keeper_new (calls_manager_get_origins (self->manager), lines);
++  }
++
+   self->ringer = calls_ringer_new ();
+   g_assert (self->ringer != NULL);
+   self->call_cues = calls_call_cues_new ();
+@@ -888,6 +898,7 @@ finalize (GObject *object)
+ 
+   g_clear_object (&self->record_store);
+   g_clear_object (&self->call_cues);
++  g_clear_object (&self->line_keeper);
+   g_clear_object (&self->ringer);
+   g_clear_object (&self->notifier);
+   g_clear_object (&self->manager);
+diff --git a/src/calls-line-keeper.c b/src/calls-line-keeper.c
+new file mode 100644
+index 0000000..910b01a
+--- /dev/null
++++ b/src/calls-line-keeper.c
+@@ -0,0 +1,323 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++
++#define G_LOG_DOMAIN "CallsLineKeeper"
++
++#include "calls-config.h"
++
++#include "calls-line-keeper.h"
++#include "mobile-line-authority.h"
++
++/**
++ * CallsLineKeeper:
++ *
++ * The default line for calls and for messages is saved as a key which counts
++ * for one session of the modem service and one card. So no program takes
++ * another card for the chosen one, but the choice is lost with every restart.
++ * The A22x service has a name for each card, which stays the same after a
++ * restart and in the other slot. The daemon of Calls, which always runs,
++ * remembers it for the choice of the user, and writes the key of this session
++ * once the card is there. The other programs know only the key.
++ *
++ * A card which is not in the phone keeps its choice. The key of a line which
++ * is there is a choice of the user, whichever program has written it.
++ */
++
++/* Several reports follow one another, and the line map is read again. */
++#define SETTLE_MS 400
++
++static const struct {
++  const char *key, *card;
++  guint       service;
++} choices[] = {
++  { LINE_DEFAULT_VOICE, "voice-card", LINE_VOICE },
++  { LINE_DEFAULT_SMS, "sms-card", LINE_SMS },
++};
++
++struct _CallsLineKeeper {
++  GObject          parent;
++
++  GListModel      *origins;
++  GSettings       *defaults;
++  GCancellable    *cancel;
++  GDBusConnection *bus;
++  guint            reports;
++  guint            timer;
++  gboolean         reading;
++  gboolean         again;
++  /* The keys whose cards are remembered. */
++  char            *known[G_N_ELEMENTS (choices)];
++};
++
++G_DEFINE_TYPE (CallsLineKeeper, calls_line_keeper, G_TYPE_OBJECT)
++
++static void schedule (CallsLineKeeper *self);
++
++
++static LineAuthority *
++line_at (CallsLineKeeper *self,
++         guint            i)
++{
++  g_autoptr (GObject) origin = g_list_model_get_item (self->origins, i);
++
++  return g_object_get_data (origin, "mobile-line-authority");
++}
++
++
++/* The name of the card of this line, or NULL while nobody knows it. */
++static char *
++card_of (LineAuthority *auth,
++         GVariant      *status)
++{
++  g_autoptr (GVariant) rows = NULL;
++  g_autoptr (GVariant) fields = NULL;
++  const char *sim, *card = NULL;
++  guint version, slot;
++  guint64 epoch;
++
++  g_variant_get (status, "(u@a{o(outa{sv})})", &version, &rows);
++  if (version != 1 ||
++      !g_variant_lookup (rows, g_dbus_proxy_get_object_path (auth->modem), "(&out@a{sv})",
++                         &sim, &slot, &epoch, &fields) ||
++      !g_variant_lookup (fields, "card", "&s", &card) || !*card)
++    return NULL;
++  return g_strdup (card);
++}
++
++
++static void
++keep (CallsLineKeeper *self,
++      guint            c,
++      GVariant        *status)
++{
++  g_autofree char *now = g_settings_get_string (self->defaults, choices[c].key);
++  g_autofree char *saved = g_settings_get_string (self->defaults, choices[c].card);
++  g_autofree char *key = NULL;
++
++  if (g_str_equal (now, LINE_ASK)) {
++    /* The user wants to be asked. */
++    if (*saved)
++      g_settings_reset (self->defaults, choices[c].card);
++    return;
++  }
++  for (guint i = 0; i < g_list_model_get_n_items (self->origins); i++) {
++    LineAuthority *auth = line_at (self, i);
++    g_autofree char *line = NULL;
++    g_autofree char *card = NULL;
++
++    if (!auth || auth->closed)
++      continue;
++    line = line_authority_key (auth, auth->modem, choices[c].service);
++    card = card_of (auth, status);
++    if (line && g_str_equal (line, now)) {
++      if (card && !g_str_equal (card, saved))
++        g_settings_set_string (self->defaults, choices[c].card, card);
++      if (card)
++        g_set_str (&self->known[c], line);
++      return;
++    }
++    if (line && card && g_str_equal (card, saved))
++      g_set_str (&key, line);
++  }
++  if (key) {
++    g_debug ("The card of the saved choice for %s is there", choices[c].key);
++    g_settings_set_string (self->defaults, choices[c].key, key);
++  }
++}
++
++
++static void
++on_status (GObject      *source,
++           GAsyncResult *result,
++           gpointer      user_data)
++{
++  g_autoptr (CallsLineKeeper) self = user_data;
++  g_autoptr (GVariant) status =
++    g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, NULL);
++
++  self->reading = FALSE;
++  if (g_cancellable_is_cancelled (self->cancel))
++    return;
++  if (status)
++    for (guint c = 0; c < G_N_ELEMENTS (choices); c++)
++      keep (self, c, status);
++  if (self->again)
++    schedule (self);
++}
++
++
++/* The service reports much more than cards. It is only asked when the answer
++ * can change something here. */
++static gboolean
++is_open (CallsLineKeeper *self,
++         guint            c,
++         gboolean        *unread)
++{
++  g_autofree char *now = g_settings_get_string (self->defaults, choices[c].key);
++  g_autofree char *saved = g_settings_get_string (self->defaults, choices[c].card);
++
++  if (g_str_equal (now, LINE_ASK))
++    return *saved != '\0';
++  for (guint i = 0; i < g_list_model_get_n_items (self->origins); i++) {
++    LineAuthority *auth = line_at (self, i);
++    g_autofree char *line = NULL;
++
++    if (!auth || auth->closed)
++      continue;
++    *unread |= auth->pending;
++    line = line_authority_key (auth, auth->modem, choices[c].service);
++    /* Its card may be another one than that of the saved choice. */
++    if (line && g_str_equal (line, now))
++      return g_strcmp0 (self->known[c], line) != 0;
++  }
++  return *saved != '\0';
++}
++
++
++static void
++on_report (GDBusConnection *bus,
++           const char      *sender,
++           const char      *path,
++           const char      *interface,
++           const char      *member,
++           GVariant        *parameters,
++           gpointer         user_data)
++{
++  schedule (user_data);
++}
++
++
++static gboolean
++look (gpointer user_data)
++{
++  CallsLineKeeper *self = user_data;
++  LineAuthority *auth = NULL;
++  gboolean open = FALSE, unread = FALSE;
++
++  self->timer = 0;
++  for (guint i = 0; i < g_list_model_get_n_items (self->origins) && !auth; i++) {
++    auth = line_at (self, i);
++    if (auth && auth->closed)
++      auth = NULL;
++  }
++  if (!auth)
++    return G_SOURCE_REMOVE;
++  if (self->bus != auth->bus) {
++    if (self->bus)
++      g_dbus_connection_signal_unsubscribe (self->bus, self->reports);
++    g_set_object (&self->bus, auth->bus);
++    /* Changed and LineStatusChanged. A new owner makes new lines. */
++    self->reports = g_dbus_connection_signal_subscribe (self->bus, LINE_MM_NAME, LINE_AUTH_IFACE,
++                                                        NULL, LINE_MM_ROOT, NULL,
++                                                        G_DBUS_SIGNAL_FLAGS_NONE,
++                                                        on_report, self, NULL);
++  }
++  for (guint c = 0; c < G_N_ELEMENTS (choices); c++)
++    open |= is_open (self, c, &unread);
++  if (unread) {
++    schedule (self);
++    return G_SOURCE_REMOVE;
++  }
++  if (!open)
++    return G_SOURCE_REMOVE;
++  if (self->reading) {
++    self->again = TRUE;
++    return G_SOURCE_REMOVE;
++  }
++  self->reading = TRUE;
++  self->again = FALSE;
++  g_dbus_connection_call (auth->bus, auth->owner, LINE_MM_ROOT, LINE_AUTH_IFACE, "GetLineStatus",
++                          NULL, G_VARIANT_TYPE ("(ua{o(outa{sv})})"),
++                          G_DBUS_CALL_FLAGS_NO_AUTO_START, 2000, self->cancel, on_status,
++                          g_object_ref (self));
++  return G_SOURCE_REMOVE;
++}
++
++
++static void
++schedule (CallsLineKeeper *self)
++{
++  if (!self->timer)
++    self->timer = g_timeout_add (SETTLE_MS, look, self);
++}
++
++
++static void
++calls_line_keeper_dispose (GObject *object)
++{
++  CallsLineKeeper *self = CALLS_LINE_KEEPER (object);
++
++  g_cancellable_cancel (self->cancel);
++  g_clear_handle_id (&self->timer, g_source_remove);
++  if (self->bus)
++    g_dbus_connection_signal_unsubscribe (self->bus, self->reports);
++  g_clear_object (&self->bus);
++  g_clear_object (&self->origins);
++  g_clear_object (&self->defaults);
++
++  G_OBJECT_CLASS (calls_line_keeper_parent_class)->dispose (object);
++}
++
++
++static void
++calls_line_keeper_finalize (GObject *object)
++{
++  CallsLineKeeper *self = CALLS_LINE_KEEPER (object);
++
++  g_object_unref (self->cancel);
++  for (guint c = 0; c < G_N_ELEMENTS (choices); c++)
++    g_free (self->known[c]);
++
++  G_OBJECT_CLASS (calls_line_keeper_parent_class)->finalize (object);
++}
++
++
++static void
++calls_line_keeper_class_init (CallsLineKeeperClass *klass)
++{
++  GObjectClass *object_class = G_OBJECT_CLASS (klass);
++
++  object_class->dispose = calls_line_keeper_dispose;
++  object_class->finalize = calls_line_keeper_finalize;
++}
++
++
++static void
++calls_line_keeper_init (CallsLineKeeper *self)
++{
++  self->cancel = g_cancellable_new ();
++}
++
++
++/**
++ * calls_line_keeper_new:
++ * @origins: the lines of the phone
++ * @defaults: the settings org.gnome.Calls.MobileLines
++ *
++ * Returns: (nullable): %NULL with a schema of an older version
++ */
++CallsLineKeeper *
++calls_line_keeper_new (GListModel *origins,
++                       GSettings  *defaults)
++{
++  g_autoptr (GSettingsSchema) schema = NULL;
++  CallsLineKeeper *self;
++
++  g_object_get (defaults, "settings-schema", &schema, NULL);
++  for (guint c = 0; c < G_N_ELEMENTS (choices); c++)
++    if (!g_settings_schema_has_key (schema, choices[c].key) ||
++        !g_settings_schema_has_key (schema, choices[c].card))
++      return NULL;
++
++  self = g_object_new (CALLS_TYPE_LINE_KEEPER, NULL);
++  self->origins = g_object_ref (origins);
++  self->defaults = g_object_ref (defaults);
++  g_signal_connect_object (origins, "items-changed", G_CALLBACK (schedule), self,
++                           G_CONNECT_SWAPPED);
++  for (guint c = 0; c < G_N_ELEMENTS (choices); c++) {
++    g_autofree char *changed = g_strconcat ("changed::", choices[c].key, NULL);
++
++    g_signal_connect_object (defaults, changed, G_CALLBACK (schedule), self, G_CONNECT_SWAPPED);
++  }
++  schedule (self);
++  return self;
++}
+diff --git a/src/calls-line-keeper.h b/src/calls-line-keeper.h
+new file mode 100644
+index 0000000..89743b8
+--- /dev/null
++++ b/src/calls-line-keeper.h
+@@ -0,0 +1,15 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#pragma once
++
++#include <gio/gio.h>
++
++G_BEGIN_DECLS
++
++#define CALLS_TYPE_LINE_KEEPER (calls_line_keeper_get_type ())
++
++G_DECLARE_FINAL_TYPE (CallsLineKeeper, calls_line_keeper, CALLS, LINE_KEEPER, GObject)
++
++CallsLineKeeper *calls_line_keeper_new (GListModel *origins,
++                                        GSettings  *defaults);
++
++G_END_DECLS
+diff --git a/src/meson.build b/src/meson.build
+index dca7f29..b68f7b9 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -111,6 +111,7 @@ calls_sources = files(
+   'calls-emergency-calls-manager.c',
+   'calls-emergency-dial.c',
+   'calls-flight-mode.c',
++  'calls-line-keeper.c',
+   'calls-frequent.c',
+   'calls-history-box.c',
+   'calls-in-app-notification.c',
+diff --git a/tests/meson.build b/tests/meson.build
+index 2b48894..a74efb3 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -468,6 +468,15 @@ only_line_test = executable(
+ )
+ test('only-line', only_line_test, env: test_env)
+ 
++line_keeper_test = executable(
++  'line-keeper',
++  'test-line-keeper.c',
++  include_directories: calls_includes,
++  dependencies: calls_deps,
++  link_with: [calls_vala, libcalls],
++)
++test('line-keeper', line_keeper_test, env: test_env, depends: compiled)
++
+ mm_draft_test = executable(
+   'mm-draft',
+   'test-mm-draft.c',
+diff --git a/tests/test-line-keeper.c b/tests/test-line-keeper.c
+new file mode 100644
+index 0000000..0dbf422
+--- /dev/null
++++ b/tests/test-line-keeper.c
+@@ -0,0 +1,322 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++/* The default line for calls and messages belongs to a card: after a restart
++ * of the service, in the other slot, and when the card comes back. Private
++ * bus only, no modem and no real card. */
++#include "calls-line-keeper.h"
++#include "mobile-line-authority.h"
++
++#define MODEM LINE_MM_ROOT "/Modem/"
++#define CARD LINE_MM_ROOT "/SIM/"
++
++static const char xml[] =
++  "<node><interface name='" LINE_AUTH_IFACE "'>"
++  "<method name='GetMobileLines'>"
++  "<arg type='u' direction='out'/><arg type='a{o(outu)}' direction='out'/></method>"
++  "<method name='GetLineStatus'>"
++  "<arg type='u' direction='out'/><arg type='a{o(outa{sv})}' direction='out'/></method>"
++  "<signal name='LineStatusChanged'/>"
++  "</interface></node>";
++
++typedef struct {
++  GTestDBus       *daemon;
++  GDBusConnection *service, *client;
++  GListStore      *origins;
++  GSettings       *settings;
++  CallsLineKeeper *keeper;
++  const char      *cards[2];
++  gboolean         unread;    /* the service has not read the cards yet */
++  guint64          generation;
++} Phone;
++
++
++static void
++on_call (GDBusConnection *bus, const char *sender, const char *path, const char *interface,
++         const char *method, GVariant *parameters, GDBusMethodInvocation *invocation, gpointer data)
++{
++  gboolean status = g_str_equal (method, "GetLineStatus");
++  Phone *p = data;
++  GVariantBuilder rows;
++
++  g_variant_builder_init (&rows, G_VARIANT_TYPE (status ? "a{o(outa{sv})}" : "a{o(outu)}"));
++  for (guint i = 0; i < 2; i++) {
++    g_autofree char *modem = g_strdup_printf (MODEM "%u", i);
++    g_autofree char *sim = g_strdup_printf (CARD "%u", i);
++
++    if (!p->cards[i])
++      continue;
++    if (status) {
++      GVariantBuilder fields = G_VARIANT_BUILDER_INIT (G_VARIANT_TYPE_VARDICT);
++
++      if (!p->unread)
++        g_variant_builder_add (&fields, "{sv}", "card", g_variant_new_string (p->cards[i]));
++      g_variant_builder_add (&rows, "{o(outa{sv})}", modem, sim, i + 1, p->generation + i, &fields);
++    } else {
++      g_variant_builder_add (&rows, "{o(outu)}", modem, sim, i + 1, p->generation + i, 3u);
++    }
++  }
++  g_dbus_method_invocation_return_value (invocation, g_variant_new (status ? "(ua{o(outa{sv})})" :
++                                                                    "(ua{o(outu)})", 1u, &rows));
++}
++
++
++static void
++pump (guint ms)
++{
++  gint64 end = g_get_monotonic_time () + ms * 1000;
++
++  while (g_get_monotonic_time () < end) {
++    g_main_context_iteration (NULL, FALSE);
++    g_usleep (1000);
++  }
++}
++
++
++static void
++on_notify (GObject *target)
++{
++}
++
++
++static GDBusConnection *
++join (Phone *p)
++{
++  g_autoptr (GError) error = NULL;
++  GDBusConnection *bus =
++    g_dbus_connection_new_for_address_sync (g_test_dbus_get_bus_address (p->daemon),
++                                            G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT |
++                                            G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION,
++                                            NULL, NULL, &error);
++
++  g_assert_no_error (error);
++  return bus;
++}
++
++
++static LineAuthority *
++line (Phone *p, guint slot)
++{
++  for (guint i = 0; i < g_list_model_get_n_items (G_LIST_MODEL (p->origins)); i++) {
++    g_autoptr (GObject) origin = g_list_model_get_item (G_LIST_MODEL (p->origins), i);
++    LineAuthority *auth = g_object_get_data (origin, "mobile-line-authority");
++
++    if (g_str_has_suffix (g_dbus_proxy_get_object_path (auth->modem), slot == 1 ? "0" : "1"))
++      return auth;
++  }
++  g_assert_not_reached ();
++}
++
++
++/* What the programs of the user write for this line. */
++static char *
++key (Phone *p, guint slot, guint service)
++{
++  LineAuthority *auth = line (p, slot);
++  char *key = line_authority_key (auth, auth->modem, service);
++
++  g_assert_nonnull (key);
++  return key;
++}
++
++
++/* The modem service starts anew with these cards. */
++static void
++restart (Phone *p, const char *one, const char *two)
++{
++  static const GDBusInterfaceVTable vtable = { on_call, NULL, NULL, { 0 } };
++  g_autoptr (GDBusNodeInfo) node = NULL;
++  g_autoptr (GVariant) named = NULL;
++  g_autoptr (GError) error = NULL;
++
++  g_list_store_remove_all (p->origins);
++  if (p->service) {
++    g_assert_true (g_dbus_connection_close_sync (p->service, NULL, NULL));
++    g_clear_object (&p->service);
++    pump (50);
++  }
++  p->cards[0] = one;
++  p->cards[1] = two;
++  p->generation += 10;
++  p->service = join (p);
++  node = g_dbus_node_info_new_for_xml (xml, &error);
++  g_assert_no_error (error);
++  g_dbus_connection_register_object (p->service, LINE_MM_ROOT, node->interfaces[0], &vtable, p,
++                                     NULL, &error);
++  g_assert_no_error (error);
++  named = g_dbus_connection_call_sync (p->service, "org.freedesktop.DBus", "/org/freedesktop/DBus",
++                                       "org.freedesktop.DBus", "RequestName",
++                                       g_variant_new ("(su)", LINE_MM_NAME, 4), NULL,
++                                       G_DBUS_CALL_FLAGS_NONE, 5000, NULL, &error);
++  g_assert_no_error (error);
++  for (guint i = 0; i < 2; i++) {
++    g_autofree char *path = g_strdup_printf (MODEM "%u", i);
++    g_autofree char *sim = g_strdup_printf (CARD "%u", i);
++    const char *slots[] = { i == 0 ? sim : "/", i == 1 ? sim : "/" };
++    g_autoptr (GObject) origin = g_object_new (G_TYPE_OBJECT, NULL);
++    g_autoptr (GDBusProxy) modem = NULL;
++
++    if (!p->cards[i])
++      continue;
++    modem = g_dbus_proxy_new_sync (p->client, G_DBUS_PROXY_FLAGS_DO_NOT_LOAD_PROPERTIES, NULL,
++                                   LINE_MM_NAME, path, "org.freedesktop.ModemManager1.Modem",
++                                   NULL, &error);
++    g_assert_no_error (error);
++    g_dbus_proxy_set_cached_property (modem, "PrimarySimSlot", g_variant_new_uint32 (i + 1));
++    g_dbus_proxy_set_cached_property (modem, "Sim", g_variant_new_object_path (sim));
++    g_dbus_proxy_set_cached_property (modem, "SimSlots", g_variant_new_objv (slots, 2));
++    g_object_set_data_full (origin, "mobile-line-authority",
++                            line_authority_new (origin, modem, on_notify), line_authority_free);
++    g_list_store_append (p->origins, origin);
++  }
++  pump (1500);
++}
++
++
++static void
++assert_saved (Phone *p, const char *name, const char *value)
++{
++  g_autofree char *now = g_settings_get_string (p->settings, name);
++
++  g_assert_cmpstr (now, ==, value);
++}
++
++
++static void
++choose (Phone *p, const char *name, const char *value)
++{
++  g_settings_set_string (p->settings, name, value);
++  pump (1000);
++}
++
++
++static void
++start (Phone *p)
++{
++  p->daemon = g_test_dbus_new (G_TEST_DBUS_NONE);
++  g_test_dbus_up (p->daemon);
++  p->client = join (p);
++  p->origins = g_list_store_new (G_TYPE_OBJECT);
++  p->settings = g_settings_new ("org.gnome.Calls.MobileLines");
++  for (guint i = 0; i < 4; i++) {
++    const char *names[] = { "voice-default", "sms-default", "voice-card", "sms-card" };
++
++    g_settings_reset (p->settings, names[i]);
++  }
++  p->keeper = calls_line_keeper_new (G_LIST_MODEL (p->origins), p->settings);
++  g_assert_nonnull (p->keeper);
++}
++
++
++static void
++stop (Phone *p)
++{
++  g_autoptr (GDBusConnection) client = g_steal_pointer (&p->client);
++
++  g_assert_finalize_object (p->keeper);
++  g_clear_object (&p->origins);
++  g_clear_object (&p->settings);
++  pump (50);
++  g_assert_true (g_dbus_connection_close_sync (client, NULL, NULL));
++  g_assert_true (g_dbus_connection_close_sync (p->service, NULL, NULL));
++  g_clear_object (&p->service);
++  g_test_dbus_down (p->daemon);
++  g_object_unref (p->daemon);
++}
++
++
++static void
++test_follow (void)
++{
++  Phone p = { 0 };
++  g_autofree char *voice = NULL, *sms = NULL, *old = NULL;
++
++  start (&p);
++  restart (&p, "card-a", "card-b");
++  /* Two new cards: the user is asked, and nothing is remembered. */
++  assert_saved (&p, "voice-default", LINE_ASK);
++  assert_saved (&p, "voice-card", "");
++  voice = key (&p, 1, LINE_VOICE);
++  sms = key (&p, 2, LINE_SMS);
++  choose (&p, "voice-default", voice);
++  choose (&p, "sms-default", sms);
++  assert_saved (&p, "voice-card", "card-a");
++  assert_saved (&p, "sms-card", "card-b");
++
++  /* The same cards after a restart, and then in the other slots. */
++  for (guint swapped = 0; swapped < 2; swapped++) {
++    old = g_steal_pointer (&voice);
++    restart (&p, swapped ? "card-b" : "card-a", swapped ? "card-a" : "card-b");
++    voice = key (&p, swapped ? 2 : 1, LINE_VOICE);
++    g_set_str (&sms, NULL);
++    sms = key (&p, swapped ? 1 : 2, LINE_SMS);
++    g_assert_cmpstr (voice, !=, old);
++    assert_saved (&p, "voice-default", voice);
++    assert_saved (&p, "sms-default", sms);
++    g_clear_pointer (&old, g_free);
++  }
++
++  /* One is taken out. Its choice waits, the other one has nothing of it. */
++  restart (&p, "card-b", NULL);
++  assert_saved (&p, "voice-default", voice);
++  assert_saved (&p, "voice-card", "card-a");
++  g_set_str (&sms, NULL);
++  sms = key (&p, 1, LINE_SMS);
++  assert_saved (&p, "sms-default", sms);
++  /* A third card beside it does not have it either. */
++  restart (&p, "card-b", "card-c");
++  assert_saved (&p, "voice-default", voice);
++  restart (&p, "card-a", "card-b");
++  g_set_str (&voice, NULL);
++  voice = key (&p, 1, LINE_VOICE);
++  assert_saved (&p, "voice-default", voice);
++  stop (&p);
++}
++
++
++static void
++test_choices (void)
++{
++  Phone p = { 0 };
++  g_autofree char *one = NULL, *two = NULL, *next = NULL;
++
++  start (&p);
++  /* The service reads the cards some time after its start. */
++  p.unread = TRUE;
++  restart (&p, "card-a", "card-b");
++  one = key (&p, 1, LINE_VOICE);
++  choose (&p, "voice-default", one);
++  assert_saved (&p, "voice-card", "");
++  p.unread = FALSE;
++  g_dbus_connection_emit_signal (p.service, NULL, LINE_MM_ROOT, LINE_AUTH_IFACE,
++                                 "LineStatusChanged", NULL, NULL);
++  pump (1000);
++  assert_saved (&p, "voice-card", "card-a");
++  p.unread = TRUE;
++  restart (&p, "card-b", "card-a");
++  assert_saved (&p, "voice-default", one);
++  p.unread = FALSE;
++  g_dbus_connection_emit_signal (p.service, NULL, LINE_MM_ROOT, LINE_AUTH_IFACE,
++                                 "LineStatusChanged", NULL, NULL);
++  pump (1000);
++  two = key (&p, 2, LINE_VOICE);
++  assert_saved (&p, "voice-default", two);
++
++  /* Another choice, and then none. */
++  next = key (&p, 1, LINE_VOICE);
++  choose (&p, "voice-default", next);
++  assert_saved (&p, "voice-card", "card-b");
++  choose (&p, "voice-default", LINE_ASK);
++  assert_saved (&p, "voice-card", "");
++  restart (&p, "card-b", "card-a");
++  assert_saved (&p, "voice-default", LINE_ASK);
++  stop (&p);
++}
++
++
++int
++main (int argc, char **argv)
++{
++  g_test_init (&argc, &argv, NULL);
++  g_test_add_func ("/line-keeper/the-choice-follows-the-card", test_follow);
++  g_test_add_func ("/line-keeper/late-new-and-no-choice", test_choices);
++  return g_test_run ();
++}

@@ -1,0 +1,1146 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: a22x <a22x@localhost>
+Date: Wed, 23 Dec 2026 10:51:16 +0100
+Subject: [PATCH] contacts: Tell the service which numbers the address book
+ knows
+
+A rule can refuse callers who are not in the contacts, and the service has to
+decide before the phone rings. It gets keyed digests of every spelling which
+the network of each SIM card may use for the numbers, never a contact, a name
+or a number. There is no set before every address book has been read, and none
+while one of them is missing: then everybody rings.
+
+Matrix: FILTER-03. Group: 3
+---
+ plugins/provider/mm/calls-mm-known.inc | 131 ++++++
+ plugins/provider/mm/calls-mm-origin.c  |  15 +
+ src/calls-known-callers.c              | 556 +++++++++++++++++++++++++
+ src/calls-known-callers.h              |  31 ++
+ src/calls-manager.c                    |  20 +
+ src/calls-manager.h                    |   2 +
+ src/meson.build                        |   1 +
+ tests/meson.build                      |  12 +
+ tests/test-known-callers.c             | 214 ++++++++++
+ 9 files changed, 982 insertions(+)
+ create mode 100644 plugins/provider/mm/calls-mm-known.inc
+ create mode 100644 src/calls-known-callers.c
+ create mode 100644 src/calls-known-callers.h
+ create mode 100644 tests/test-known-callers.c
+
+diff --git a/plugins/provider/mm/calls-mm-known.inc b/plugins/provider/mm/calls-mm-known.inc
+new file mode 100644
+index 0000000..58aec6c
+--- /dev/null
++++ b/plugins/provider/mm/calls-mm-known.inc
+@@ -0,0 +1,131 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++
++/* Tell the service which numbers the address book knows, for the rule about
++ * callers outside of it. The service forgets them on its own after a while,
++ * when this program ends and when the card changes; then everybody rings. */
++#define KNOWN_RETRY_S 60
++
++static void known_update (CallsMMOrigin *self);
++
++
++static gboolean
++known_due (gpointer data)
++{
++  CallsMMOrigin *self = data;
++
++  self->known_timer = 0;
++  known_update (self);
++  return G_SOURCE_REMOVE;
++}
++
++
++static void
++known_again (CallsMMOrigin *self, guint seconds)
++{
++  g_clear_handle_id (&self->known_timer, g_source_remove);
++  self->known_timer = g_timeout_add_seconds (seconds, known_due, self);
++}
++
++
++static void
++known_reply (GObject *object, GAsyncResult *result, gpointer data)
++{
++  g_autoptr (CallsMMOrigin) self = data;
++  g_autoptr (GDBusMessage) reply =
++    g_dbus_connection_send_message_with_reply_finish (G_DBUS_CONNECTION (object), result, NULL);
++  GVariant *body = reply ? g_dbus_message_get_body (reply) : NULL;
++  guint seconds = 0;
++
++  self->known_busy = FALSE;
++  if (self->retired)
++    return;
++
++  if (reply && !g_strcmp0 (g_dbus_message_get_error_name (reply),
++                           "org.freedesktop.DBus.Error.UnknownMethod")) {
++    /* An older service has no such rule. */
++    self->known_unsupported = TRUE;
++    return;
++  }
++  if (body && !g_dbus_message_get_error_name (reply) &&
++      g_variant_is_of_type (body, G_VARIANT_TYPE ("(u)")))
++    g_variant_get (body, "(u)", &seconds);
++  g_debug ("The service knows the address book for %u s (%s)", seconds,
++           (reply ? g_dbus_message_get_error_name (reply) : "no answer") ?: "no error");
++
++  if (self->known_stale) {
++    self->known_stale = FALSE;
++    known_update (self);
++  } else if (seconds) {
++    known_again (self, MAX (seconds / 2, 1));
++  } else if (self->known_given) {
++    g_clear_pointer (&self->known_sent, g_variant_unref);
++    known_again (self, KNOWN_RETRY_S);
++  }
++}
++
++
++static void
++known_update (CallsMMOrigin *self)
++{
++  LineAuthority *auth = self->authority;
++  CallsKnownCallers *known;
++  g_autoptr (GVariant) salt = NULL;
++  g_autoptr (GVariant) digests = NULL;
++  g_autoptr (GDBusMessage) request = NULL;
++  g_autofree char *key = NULL;
++  const char *path;
++  guint64 epoch;
++
++  if (self->retired || self->known_unsupported || !self->country_code ||
++      !auth || auth->closed || auth->pending || !auth->lines)
++    return;
++  if (self->known_busy) {
++    self->known_stale = TRUE;
++    return;
++  }
++
++  key = line_authority_key (auth, auth->modem, LINE_EPOCH);
++  path = g_dbus_proxy_get_object_path (auth->modem);
++  if (!key || g_strcmp0 (key, self->authority_epoch) || !same_subscription (self) ||
++      !g_variant_lookup (auth->lines, path, "(&outu)", NULL, NULL, &epoch, NULL))
++    return;
++
++  known = calls_known_callers_get_default ();
++  if (!self->known_watched) {
++    self->known_watched = TRUE;
++    g_signal_connect_object (known, "changed", G_CALLBACK (known_update),
++                             self, G_CONNECT_SWAPPED);
++  }
++  calls_known_callers_add_country (known, self->country_code);
++
++  if (!calls_known_callers_get (known, self->country_code, &salt, &digests)) {
++    if (!self->known_given)
++      return;
++    /* The book went away: take the numbers back. */
++    self->known_given = FALSE;
++    salt = g_variant_ref_sink (g_variant_new_parsed (
++      "[byte 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]"));
++    digests = g_variant_ref_sink (g_variant_new_array (G_VARIANT_TYPE_UINT64, NULL, 0));
++  } else {
++    /* Another line changed. The service still has these numbers. */
++    if (digests == self->known_sent && self->known_timer)
++      return;
++    self->known_given = TRUE;
++  }
++  g_clear_pointer (&self->known_sent, g_variant_unref);
++  self->known_sent = g_variant_ref (digests);
++
++  g_clear_handle_id (&self->known_timer, g_source_remove);
++  g_debug ("Giving the service %" G_GSIZE_FORMAT " digests for %s",
++           g_variant_n_children (digests), path);
++  request = g_dbus_message_new_method_call (auth->owner, LINE_MM_ROOT, LINE_AUTH_IFACE,
++                                            "SetKnownCallers");
++  g_dbus_message_set_body (request, g_variant_new ("(ot@ay@at)", path, epoch, salt, digests));
++  g_dbus_message_set_flags (request, G_DBUS_MESSAGE_FLAGS_NO_AUTO_START);
++  self->known_busy = TRUE;
++  g_dbus_connection_send_message_with_reply (auth->bus, request, G_DBUS_SEND_MESSAGE_FLAGS_NONE,
++                                             5000, NULL, self->cancel, known_reply,
++                                             g_object_ref (self));
++}
++
++#undef KNOWN_RETRY_S
+diff --git a/plugins/provider/mm/calls-mm-origin.c b/plugins/provider/mm/calls-mm-origin.c
+index 4078e25..608b52a 100644
+--- a/plugins/provider/mm/calls-mm-origin.c
++++ b/plugins/provider/mm/calls-mm-origin.c
+@@ -29,6 +29,7 @@
+ #include "a22x-line-style.h"
+ #include "mobile-line-authority.h"
+ #include "mobile-line-identity.h"
++#include "calls-known-callers.h"
+ #include "calls-origin.h"
+ #include "calls-ussd.h"
+ #include "calls-mm-call.h"
+@@ -84,6 +85,15 @@ struct _CallsMMOrigin {
+   char            *country_code;
+   const char      *network_country_code;
+   GStrv            emergency_numbers;
++
++  /* the numbers of the address book, see calls-mm-known.inc */
++  GVariant        *known_sent;
++  guint            known_timer;
++  gboolean         known_watched;
++  gboolean         known_given;
++  gboolean         known_busy;
++  gboolean         known_stale;
++  gboolean         known_unsupported;
+ };
+ 
+ static void calls_mm_origin_message_source_interface_init (CallsOriginInterface *iface);
+@@ -666,6 +676,7 @@ get_network_country_code (CallsOrigin *origin)
+ 
+ 
+ #include "calls-mm-incoming.inc"
++#include "calls-mm-known.inc"
+ 
+ static void refresh_legs (CallsMMOrigin *self);
+ 
+@@ -1625,6 +1636,7 @@ update_country (CallsMMOrigin *self)
+   g_free (self->country_code);
+   self->country_code = g_strdup (code);
+   g_object_notify_by_pspec (G_OBJECT (self), props[PROP_COUNTRY_CODE]);
++  known_update (self);
+ }
+ 
+ 
+@@ -1709,6 +1721,7 @@ voice_authority_changed (GObject *object)
+   if (!self->authority_epoch)
+     self->authority_epoch = g_steal_pointer (&epoch);
+   refresh_legs (self);
++  known_update (self);
+   g_object_notify (object, "name");
+ }
+ 
+@@ -2054,6 +2067,8 @@ calls_mm_origin_retire (CallsMMOrigin *self)
+   g_object_set_data (G_OBJECT (self), "mobile-line-defaults", NULL);
+   g_clear_pointer (&self->authority, line_authority_free);
+   g_clear_pointer (&self->authority_epoch, g_free);
++  g_clear_handle_id (&self->known_timer, g_source_remove);
++  g_clear_pointer (&self->known_sent, g_variant_unref);
+   g_cancellable_cancel (self->cancel);
+   g_hash_table_remove_all (self->pending_calls);
+   g_hash_table_remove_all (self->drafts);
+diff --git a/src/calls-known-callers.c b/src/calls-known-callers.c
+new file mode 100644
+index 0000000..95bc27a
+--- /dev/null
++++ b/src/calls-known-callers.c
+@@ -0,0 +1,556 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * The numbers of the address book for the service that screens callers, as
++ * keyed digests. The service never gets a contact, a name or a number.
++ *
++ * A caller appears as the network writes the number: with a country code, or
++ * without one inside the country of the SIM card. The digests cover all these
++ * spellings, so the service only compares and knows no telephone plans.
++ *
++ * A caller outside the book can be refused before the phone rings. So there
++ * is no set at all until every address book has been read completely, and
++ * none while one of them has disappeared: then everybody rings.
++ */
++#define G_LOG_DOMAIN "CallsKnownCallers"
++
++#include "calls-config.h"
++
++#include "calls-contacts-provider.h"
++#include "calls-known-callers.h"
++#include "calls-manager.h"
++#include "calls-util.h"
++
++#include <folks/folks.h>
++#include <gee-0.8/gee.h>
++#include <libebook-contacts/libebook-contacts.h>
++
++/* Several contacts often change at once. */
++#define SETTLE_MS      1000
++/* Numbers handled in one turn of the main loop. */
++#define NUMBERS_A_TURN 8
++#define RETRY_FIRST_S  2
++#define RETRY_LAST_S   600
++
++struct _CallsKnownCallers {
++  GObject                    parent_instance;
++
++  CallsContactsProvider     *contacts;
++  FolksIndividualAggregator *aggregator;
++
++  guint8                     salt[CALLS_KNOWN_CALLERS_SALT];
++  GPtrArray                 *countries;
++  GHashTable                *books;    /* ids of the address books seen so far */
++  gboolean                   lost;     /* one of them has gone */
++
++  /* "number" -> one GVariant "at" for each country */
++  GHashTable                *spelled;
++  GPtrArray                 *numbers;  /* the pass that is running */
++  guint                      next;
++  GVariant                 **sets;     /* the finished pass, by country */
++  guint                      n_sets;
++
++  guint                      settle;
++  guint                      work;
++  guint                      retry;
++  guint                      retry_s;
++};
++
++G_DEFINE_TYPE (CallsKnownCallers, calls_known_callers, G_TYPE_OBJECT)
++
++enum {
++  CHANGED,
++  N_SIGNALS
++};
++static guint signals[N_SIGNALS];
++
++static void schedule (CallsKnownCallers *self);
++
++
++/**
++ * calls_known_callers_digest:
++ * @salt: %CALLS_KNOWN_CALLERS_SALT bytes
++ * @spelling: a plus sign and digits
++ *
++ * Returns: the first eight bytes of SHA-256, the most significant first
++ */
++guint64
++calls_known_callers_digest (const guint8 *salt,
++                            const char   *spelling)
++{
++  g_autoptr (GChecksum) sum = g_checksum_new (G_CHECKSUM_SHA256);
++  guint8 out[32];
++  gsize length = sizeof out;
++  guint64 first;
++
++  g_checksum_update (sum, salt, CALLS_KNOWN_CALLERS_SALT);
++  g_checksum_update (sum, (const guchar *) spelling, -1);
++  g_checksum_get_digest (sum, out, &length);
++  memcpy (&first, out, sizeof first);
++  return GUINT64_FROM_BE (first);
++}
++
++
++/* Digits, and a plus sign in front of them. What a contact adds for the time
++ * after the answer (a pause, an extension) is no part of the caller's number. */
++static char *
++plain (const char *number)
++{
++  GString *out = g_string_new (NULL);
++
++  for (const char *p = number; *p; p = g_utf8_next_char (p)) {
++    int digit = g_unichar_digit_value (g_utf8_get_char (p));
++
++    if (digit >= 0)
++      g_string_append_c (out, '0' + digit);
++    else if (*p == '+' && !out->len)
++      g_string_append_c (out, '+');
++    else if (strchr (",;pPwWxX#*", *p) && out->len)
++      break;
++  }
++  if (g_str_equal (out->str, "+"))
++    g_string_truncate (out, 0);
++  return g_string_free (out, FALSE);
++}
++
++
++static void
++spell (GStrvBuilder *out,
++       const char   *number,
++       const char   *written_in,
++       const char   *line)
++{
++  g_autoptr (EPhoneNumber) parsed = e_phone_number_from_string (number, written_in, NULL);
++  g_autofree char *full = NULL;
++  g_autofree char *e164 = NULL;
++  g_autofree char *foreign = NULL;
++  int code;
++
++  if (!parsed)
++    return;
++  full = e_phone_number_to_string (parsed, E_PHONE_NUMBER_FORMAT_E164);
++  e164 = full ? plain (full) : NULL;
++  if (!e164 || e164[0] != '+')
++    return;
++  foreign = g_strconcat ("00", e164 + 1, NULL);
++  g_strv_builder_add_many (out, e164, e164 + 1, foreign, NULL);
++
++  code = e_phone_number_get_country_code (parsed, NULL);
++  if (code && code == e_phone_number_get_country_code_for_region (line, NULL)) {
++    g_autofree char *formatted =
++      e_phone_number_to_string (parsed, E_PHONE_NUMBER_FORMAT_NATIONAL);
++    g_autofree char *national = formatted ? plain (formatted) : NULL;
++
++    if (!STR_IS_NULL_OR_EMPTY (national))
++      g_strv_builder_add (out, national);
++  }
++}
++
++
++/**
++ * calls_known_callers_spell:
++ * @number: the number as the contact has it
++ * @written_in: the country in which it was written down
++ * @line: the country of the SIM card which gets the call
++ *
++ * Returns: (transfer full): every form in which the network can show it
++ */
++char **
++calls_known_callers_spell (const char *number,
++                           const char *written_in,
++                           const char *line)
++{
++  g_autoptr (GStrvBuilder) out = g_strv_builder_new ();
++  g_autofree char *own = plain (number);
++
++  if (*own) {
++    g_strv_builder_add (out, own);
++    spell (out, number, written_in, line);
++  }
++  return g_strv_builder_end (out);
++}
++
++
++static gboolean
++is_loaded (CallsKnownCallers *self)
++{
++  FolksBackendStore *store;
++  GeeMap *backends;
++  g_autoptr (GeeCollection) all = NULL;
++  g_autoptr (GeeIterator) backend = NULL;
++  g_autoptr (GHashTable) seen = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
++  GHashTableIter old;
++  gpointer id;
++
++  if (!folks_individual_aggregator_get_is_prepared (self->aggregator) ||
++      !folks_individual_aggregator_get_is_quiescent (self->aggregator))
++    return FALSE;
++
++  /* The aggregator stops waiting for a slow address book after a while. */
++  store = folks_individual_aggregator_get_backend_store (self->aggregator);
++  backends = folks_backend_store_get_enabled_backends (store);
++  all = gee_map_get_values (backends);
++  backend = gee_iterable_iterator (GEE_ITERABLE (all));
++  while (gee_iterator_next (backend)) {
++    g_autoptr (FolksBackend) item = gee_iterator_get (backend);
++    g_autoptr (GeeCollection) stores = gee_map_get_values (folks_backend_get_persona_stores (item));
++    g_autoptr (GeeIterator) books = gee_iterable_iterator (GEE_ITERABLE (stores));
++
++    if (!folks_backend_get_is_quiescent (item))
++      return FALSE;
++    while (gee_iterator_next (books)) {
++      g_autoptr (FolksPersonaStore) book = gee_iterator_get (books);
++
++      if (!folks_persona_store_get_is_prepared (book) ||
++          !folks_persona_store_get_is_quiescent (book))
++        return FALSE;
++      g_hash_table_add (seen, g_strdup_printf ("%s:%s", folks_backend_get_name (item),
++                                               folks_persona_store_get_id (book)));
++    }
++  }
++
++  /* Its people would all be strangers now. It can come back, and only a new
++   * start of the program can tell a removed account from one that broke. */
++  g_hash_table_iter_init (&old, self->books);
++  while (g_hash_table_iter_next (&old, &id, NULL)) {
++    if (!g_hash_table_contains (seen, id)) {
++      if (!self->lost)
++        g_message ("An address book has gone: no caller counts as unknown without it");
++      self->lost = TRUE;
++      return FALSE;
++    }
++  }
++  self->lost = FALSE;
++  g_hash_table_unref (self->books);
++  self->books = g_steal_pointer (&seen);
++  return TRUE;
++}
++
++
++static void
++clear_sets (CallsKnownCallers *self)
++{
++  for (guint i = 0; i < self->n_sets; i++)
++    g_variant_unref (self->sets[i]);
++  g_clear_pointer (&self->sets, g_free);
++  self->n_sets = 0;
++}
++
++
++static void
++set_unloaded (CallsKnownCallers *self)
++{
++  if (!self->sets)
++    return;
++  clear_sets (self);
++  g_signal_emit (self, signals[CHANGED], 0);
++}
++
++
++/* The digests of one number for each country, from an earlier pass if there
++ * is one: reading a number is slow, and most contacts never change. */
++static GVariant *
++digests_of (CallsKnownCallers *self,
++            const char        *number)
++{
++  GVariant *found = g_hash_table_lookup (self->spelled, number);
++  GVariantBuilder countries;
++
++  if (found)
++    return found;
++
++  g_variant_builder_init (&countries, G_VARIANT_TYPE ("aat"));
++  for (guint line = 0; line < self->countries->len; line++) {
++    g_variant_builder_open (&countries, G_VARIANT_TYPE ("at"));
++    /* With two countries it is not known in which one it was written. */
++    for (guint home = 0; home < self->countries->len; home++) {
++      g_auto (GStrv) forms = calls_known_callers_spell (number,
++                                                        self->countries->pdata[home],
++                                                        self->countries->pdata[line]);
++
++      for (char **form = forms; *form; form++)
++        g_variant_builder_add (&countries, "t", calls_known_callers_digest (self->salt, *form));
++    }
++    g_variant_builder_close (&countries);
++  }
++  found = g_variant_ref_sink (g_variant_builder_end (&countries));
++  g_hash_table_insert (self->spelled, g_strdup (number), found);
++  return found;
++}
++
++
++static int
++compare_digests (gconstpointer a, gconstpointer b)
++{
++  guint64 x = *(const guint64 *) a, y = *(const guint64 *) b;
++
++  return x < y ? -1 : x > y;
++}
++
++
++static void
++finish_pass (CallsKnownCallers *self)
++{
++  g_autoptr (GPtrArray) numbers = g_steal_pointer (&self->numbers);
++  g_autoptr (GHashTable) kept = g_hash_table_new_full (g_str_hash, g_str_equal, g_free,
++                                                       (GDestroyNotify) g_variant_unref);
++
++  clear_sets (self);
++  self->n_sets = self->countries->len;
++  self->sets = g_new0 (GVariant *, self->n_sets + 1);
++  for (guint i = 0; i < self->n_sets; i++) {
++    g_autoptr (GArray) all = g_array_new (FALSE, FALSE, sizeof (guint64));
++
++    for (guint n = 0; n < numbers->len; n++) {
++      GVariant *digests = g_hash_table_lookup (self->spelled, numbers->pdata[n]);
++      g_autoptr (GVariant) one = g_variant_get_child_value (digests, i);
++      gsize count;
++      const guint64 *values = g_variant_get_fixed_array (one, &count, sizeof *values);
++
++      g_array_append_vals (all, values, count);
++      if (!i)
++        g_hash_table_insert (kept, g_strdup (numbers->pdata[n]), g_variant_ref (digests));
++    }
++    g_array_sort (all, compare_digests);
++    self->sets[i] = g_variant_ref_sink (
++      g_variant_new_fixed_array (G_VARIANT_TYPE_UINT64, all->data, all->len, sizeof (guint64)));
++  }
++  g_hash_table_unref (self->spelled);
++  self->spelled = g_steal_pointer (&kept);
++  g_debug ("%u numbers of the address book are known", numbers->len);
++  g_signal_emit (self, signals[CHANGED], 0);
++}
++
++
++static gboolean
++do_work (gpointer data)
++{
++  CallsKnownCallers *self = data;
++
++  for (guint i = 0; i < NUMBERS_A_TURN && self->next < self->numbers->len; i++)
++    digests_of (self, self->numbers->pdata[self->next++]);
++  if (self->next < self->numbers->len)
++    return G_SOURCE_CONTINUE;
++
++  self->work = 0;
++  finish_pass (self);
++  return G_SOURCE_REMOVE;
++}
++
++
++static gboolean
++on_retry (gpointer data)
++{
++  CallsKnownCallers *self = data;
++
++  self->retry = 0;
++  schedule (self);
++  return G_SOURCE_REMOVE;
++}
++
++
++static gboolean
++start_pass (gpointer data)
++{
++  CallsKnownCallers *self = data;
++  g_autoptr (GeeCollection) people = NULL;
++  g_autoptr (GeeIterator) person = NULL;
++
++  self->settle = 0;
++  g_clear_handle_id (&self->work, g_source_remove);
++  g_clear_pointer (&self->numbers, g_ptr_array_unref);
++  if (!self->countries->len)
++    return G_SOURCE_REMOVE;
++
++  if (!is_loaded (self)) {
++    set_unloaded (self);
++    /* Not every address book tells when it is ready. One that comes back
++     * brings its contacts, and they are a signal. */
++    if (!self->lost && !self->retry) {
++      self->retry = g_timeout_add_seconds (self->retry_s, on_retry, self);
++      self->retry_s = MIN (self->retry_s * 2, RETRY_LAST_S);
++    }
++    return G_SOURCE_REMOVE;
++  }
++  self->retry_s = RETRY_FIRST_S;
++
++  self->numbers = g_ptr_array_new_with_free_func (g_free);
++  self->next = 0;
++  people = calls_contacts_provider_get_individuals (self->contacts);
++  person = gee_iterable_iterator (GEE_ITERABLE (people));
++  while (gee_iterator_next (person)) {
++    g_autoptr (FolksIndividual) item = gee_iterator_get (person);
++    GeeSet *numbers = folks_phone_details_get_phone_numbers (FOLKS_PHONE_DETAILS (item));
++    g_autoptr (GeeIterator) number = gee_iterable_iterator (GEE_ITERABLE (numbers));
++
++    /* A contact can get its number later. */
++    g_signal_handlers_disconnect_by_func (item, schedule, self);
++    g_signal_connect_object (item, "notify::phone-numbers", G_CALLBACK (schedule),
++                             self, G_CONNECT_SWAPPED);
++    while (gee_iterator_next (number)) {
++      g_autoptr (FolksAbstractFieldDetails) field = gee_iterator_get (number);
++      const char *value = folks_abstract_field_details_get_value (field);
++
++      if (value && g_utf8_validate (value, -1, NULL))
++        g_ptr_array_add (self->numbers, g_strdup (value));
++    }
++  }
++  self->work = g_idle_add_full (G_PRIORITY_LOW, do_work, self, NULL);
++  return G_SOURCE_REMOVE;
++}
++
++
++static void
++schedule (CallsKnownCallers *self)
++{
++  if (!self->settle)
++    self->settle = g_timeout_add (SETTLE_MS, start_pass, self);
++}
++
++
++/**
++ * calls_known_callers_add_country:
++ * @self: the numbers of the address book
++ * @country: the country of a SIM card, two letters
++ *
++ * The set for this country follows with #CallsKnownCallers::changed.
++ */
++void
++calls_known_callers_add_country (CallsKnownCallers *self,
++                                 const char        *country)
++{
++  g_return_if_fail (CALLS_IS_KNOWN_CALLERS (self));
++
++  if (STR_IS_NULL_OR_EMPTY (country) || !e_phone_number_is_supported () ||
++      g_ptr_array_find_with_equal_func (self->countries, country, g_str_equal, NULL))
++    return;
++
++  g_ptr_array_add (self->countries, g_strdup (country));
++  g_hash_table_remove_all (self->spelled);
++  schedule (self);
++}
++
++
++/**
++ * calls_known_callers_get:
++ * @self: the numbers of the address book
++ * @country: the country of the SIM card which gets the calls
++ * @salt: (out) (transfer full): the key of the digests, `ay`
++ * @digests: (out) (transfer full): the digests, `at`
++ *
++ * Returns: whether the complete address book is known for this country
++ */
++gboolean
++calls_known_callers_get (CallsKnownCallers *self,
++                         const char        *country,
++                         GVariant         **salt,
++                         GVariant         **digests)
++{
++  guint i;
++
++  g_return_val_if_fail (CALLS_IS_KNOWN_CALLERS (self), FALSE);
++
++  if (STR_IS_NULL_OR_EMPTY (country) || !self->sets ||
++      !g_ptr_array_find_with_equal_func (self->countries, country, g_str_equal, &i) ||
++      i >= self->n_sets || !g_variant_n_children (self->sets[i]))
++    return FALSE;
++
++  *salt = g_variant_ref_sink (g_variant_new_fixed_array (G_VARIANT_TYPE_BYTE, self->salt,
++                                                         sizeof self->salt, 1));
++  *digests = g_variant_ref (self->sets[i]);
++  return TRUE;
++}
++
++
++static void
++calls_known_callers_dispose (GObject *object)
++{
++  CallsKnownCallers *self = CALLS_KNOWN_CALLERS (object);
++
++  g_clear_handle_id (&self->settle, g_source_remove);
++  g_clear_handle_id (&self->work, g_source_remove);
++  g_clear_handle_id (&self->retry, g_source_remove);
++  clear_sets (self);
++  g_clear_object (&self->aggregator);
++  g_clear_object (&self->contacts);
++
++  G_OBJECT_CLASS (calls_known_callers_parent_class)->dispose (object);
++}
++
++
++static void
++calls_known_callers_finalize (GObject *object)
++{
++  CallsKnownCallers *self = CALLS_KNOWN_CALLERS (object);
++
++  g_clear_pointer (&self->numbers, g_ptr_array_unref);
++  g_ptr_array_unref (self->countries);
++  g_hash_table_unref (self->spelled);
++  g_hash_table_unref (self->books);
++
++  G_OBJECT_CLASS (calls_known_callers_parent_class)->finalize (object);
++}
++
++
++static void
++calls_known_callers_class_init (CallsKnownCallersClass *klass)
++{
++  GObjectClass *object_class = G_OBJECT_CLASS (klass);
++
++  object_class->dispose = calls_known_callers_dispose;
++  object_class->finalize = calls_known_callers_finalize;
++
++  /**
++   * CallsKnownCallers::changed:
++   *
++   * Another set is ready, or there is none any more.
++   */
++  signals[CHANGED] = g_signal_new ("changed", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST,
++                                   0, NULL, NULL, NULL, G_TYPE_NONE, 0);
++}
++
++
++static void
++calls_known_callers_init (CallsKnownCallers *self)
++{
++  for (guint i = 0; i < sizeof self->salt; i++)
++    self->salt[i] = g_random_int_range (0, 256);
++  self->countries = g_ptr_array_new_with_free_func (g_free);
++  self->books = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
++  self->spelled = g_hash_table_new_full (g_str_hash, g_str_equal, g_free,
++                                         (GDestroyNotify) g_variant_unref);
++  self->retry_s = RETRY_FIRST_S;
++}
++
++
++/**
++ * calls_known_callers_new:
++ * @contacts: the contacts of the program
++ *
++ * Returns: (transfer full): the numbers of the address book, still unknown
++ */
++CallsKnownCallers *
++calls_known_callers_new (CallsContactsProvider *contacts)
++{
++  CallsKnownCallers *self = g_object_new (CALLS_TYPE_KNOWN_CALLERS, NULL);
++
++  self->contacts = g_object_ref (contacts);
++  self->aggregator = folks_individual_aggregator_dup ();
++  g_signal_connect_object (self->aggregator, "individuals-changed-detailed",
++                           G_CALLBACK (schedule), self, G_CONNECT_SWAPPED);
++  g_signal_connect_object (self->aggregator, "notify::is-quiescent",
++                           G_CALLBACK (schedule), self, G_CONNECT_SWAPPED);
++  return self;
++}
++
++
++/**
++ * calls_known_callers_get_default:
++ *
++ * Returns: (transfer none): the numbers of the address book which the
++ * program shows
++ */
++CallsKnownCallers *
++calls_known_callers_get_default (void)
++{
++  return calls_manager_get_known_callers (calls_manager_get_default ());
++}
+diff --git a/src/calls-known-callers.h b/src/calls-known-callers.h
+new file mode 100644
+index 0000000..9a1b065
+--- /dev/null
++++ b/src/calls-known-callers.h
+@@ -0,0 +1,31 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#pragma once
++
++#include <glib-object.h>
++
++G_BEGIN_DECLS
++
++#define CALLS_KNOWN_CALLERS_SALT 16
++
++/* The providers use this header without the address book libraries. */
++typedef struct _CallsContactsProvider CallsContactsProvider;
++
++#define CALLS_TYPE_KNOWN_CALLERS (calls_known_callers_get_type ())
++
++G_DECLARE_FINAL_TYPE (CallsKnownCallers, calls_known_callers, CALLS, KNOWN_CALLERS, GObject)
++
++CallsKnownCallers *calls_known_callers_new         (CallsContactsProvider *contacts);
++CallsKnownCallers *calls_known_callers_get_default (void);
++void               calls_known_callers_add_country (CallsKnownCallers *self,
++                                                    const char        *country);
++gboolean           calls_known_callers_get         (CallsKnownCallers *self,
++                                                    const char        *country,
++                                                    GVariant         **salt,
++                                                    GVariant         **digests);
++guint64            calls_known_callers_digest      (const guint8 *salt,
++                                                    const char   *spelling);
++char             **calls_known_callers_spell       (const char *number,
++                                                    const char *written_in,
++                                                    const char *line);
++
++G_END_DECLS
+diff --git a/src/calls-manager.c b/src/calls-manager.c
+index f180329..5871815 100644
+--- a/src/calls-manager.c
++++ b/src/calls-manager.c
+@@ -87,6 +87,7 @@ struct _CallsManager {
+   GHashTable            *calls;
+ 
+   CallsContactsProvider *contacts_provider;
++  CallsKnownCallers     *known_callers;
+ 
+   CallsManagerFlags      state_flags;
+   CallsSettings         *settings;
+@@ -603,6 +604,7 @@ calls_manager_finalize (GObject *object)
+ {
+   CallsManager *self = CALLS_MANAGER (object);
+ 
++  g_clear_object (&self->known_callers);
+   g_clear_object (&self->contacts_provider);
+   g_clear_object (&self->origins);
+   g_clear_object (&self->origins_flat);
+@@ -855,6 +857,24 @@ calls_manager_get_contacts_provider (CallsManager *self)
+ }
+ 
+ 
++/**
++ * calls_manager_get_known_callers:
++ * @self: The #CallsManager
++ *
++ * Returns: (transfer none): the numbers of the address book for a service
++ * that screens callers
++ */
++CallsKnownCallers *
++calls_manager_get_known_callers (CallsManager *self)
++{
++  g_return_val_if_fail (CALLS_IS_MANAGER (self), NULL);
++
++  if (!self->known_callers)
++    self->known_callers = calls_known_callers_new (self->contacts_provider);
++  return self->known_callers;
++}
++
++
+ CallsManagerFlags
+ calls_manager_get_state_flags (CallsManager *self)
+ {
+diff --git a/src/calls-manager.h b/src/calls-manager.h
+index b6fe5e2..e85aef2 100644
+--- a/src/calls-manager.h
++++ b/src/calls-manager.h
+@@ -26,6 +26,7 @@
+ #pragma once
+ 
+ #include "calls-contacts-provider.h"
++#include "calls-known-callers.h"
+ #include "calls-origin.h"
+ #include "calls-settings.h"
+ 
+@@ -50,6 +51,7 @@ typedef enum /*< flags >*/
+ CallsManager          *calls_manager_new                      (void);
+ CallsManager          *calls_manager_get_default              (void);
+ CallsContactsProvider *calls_manager_get_contacts_provider    (CallsManager *self);
++CallsKnownCallers     *calls_manager_get_known_callers        (CallsManager *self);
+ CallsSettings         *calls_manager_get_settings             (CallsManager *self);
+ CallsManagerFlags      calls_manager_get_state_flags          (CallsManager *self);
+ GListModel            *calls_manager_get_origins              (CallsManager *self);
+diff --git a/src/meson.build b/src/meson.build
+index 522cfdd..551b972 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -113,6 +113,7 @@ calls_sources = files(
+   'calls-frequent.c',
+   'calls-history-box.c',
+   'calls-in-app-notification.c',
++  'calls-known-callers.c',
+   'calls-log.c',
+   'calls-main-window.c',
+   'calls-manager.c',
+diff --git a/tests/meson.build b/tests/meson.build
+index 406996a..2faef30 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -324,6 +324,18 @@ test(
+   timeout: 120,
+ )
+ 
++known_callers = executable(
++  'known-callers',
++  'test-known-callers.c',
++  c_args: ['-DFOR_TESTING'],
++  link_args: test_link_args,
++  pie: true,
++  link_with: [calls_vala, libcalls, folks_stand_in],
++  dependencies: calls_deps,
++  include_directories: [calls_includes],
++)
++test('known-callers', known_callers, env: test_env, depends: compiled, timeout: 120)
++
+ e2e_call_keys = executable(
+   'e2e-call-keys',
+   'test-e2e-call-keys.c',
+diff --git a/tests/test-known-callers.c b/tests/test-known-callers.c
+new file mode 100644
+index 0000000..2d414df
+--- /dev/null
++++ b/tests/test-known-callers.c
+@@ -0,0 +1,214 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * The numbers of the address book for the service: every spelling of a
++ * number, no set before the book is complete, and none after it has gone. */
++#include "calls-contacts-provider.h"
++#include "calls-known-callers.h"
++#include "folks-stand-in.h"
++
++#define WAIT_FOR(condition) \
++        G_STMT_START { \
++          while (!(condition)) \
++          g_main_context_iteration (NULL, TRUE); \
++        } G_STMT_END
++
++static StandInBackend *backend;
++
++
++static void
++test_digest (void)
++{
++  guint8 salt[CALLS_KNOWN_CALLERS_SALT];
++
++  for (guint i = 0; i < sizeof salt; i++)
++    salt[i] = i;
++  /* The service has the same two values in its own test. */
++  g_assert_cmphex (calls_known_callers_digest (salt, "+4915550000001"), ==, 0xa1322c24486c95b4);
++  g_assert_cmphex (calls_known_callers_digest (salt, "015550000001"), ==, 0x58fbadcf686963bd);
++}
++
++
++static void
++test_spelling (void)
++{
++  static const struct {
++    const char *number, *written_in, *line, *shown;
++    gboolean    known;
++  } cases[] = {
++    /* one number, however the contact and the network write it */
++    { "+49 1555 0000001", "DE", "DE", "+4915550000001", TRUE },
++    { "0049 1555 0000001", "DE", "DE", "+4915550000001", TRUE },
++    { "01555/0000001", "DE", "DE", "+4915550000001", TRUE },
++    { "(01555) 000-0001", "DE", "DE", "004915550000001", TRUE },
++    { "+4915550000001", "DE", "DE", "015550000001", TRUE },
++    { "+4915550000001", "DE", "DE", "4915550000001", TRUE },
++    { "+49 (0) 1555 0000001", "DE", "DE", "+4915550000001", TRUE },
++    { "01555 0000001,,123#", "DE", "DE", "+4915550000001", TRUE },
++    /* a national number belongs to its country only */
++    { "0664 555010", "AT", "AT", "+43664555010", TRUE },
++    { "0664 555010", "AT", "AT", "0664555010", TRUE },
++    { "+43 664 555010", "DE", "DE", "+43664555010", TRUE },
++    { "+43 664 555010", "DE", "DE", "0664555010", FALSE },
++    { "+4915550000001", "DE", "AT", "015550000001", FALSE },
++    /* the very digits of the contact always count */
++    { "01555 0000001", "DE", "AT", "015550000001", TRUE },
++    /* without a trunk prefix */
++    { "(201) 555-0123", "US", "US", "+12015550123", TRUE },
++    { "+1 201 555 0123", "US", "US", "2015550123", TRUE },
++    { "+39 06 5550 1234", "IT", "IT", "0655501234", TRUE },
++    /* short numbers only as they are */
++    { "22000", "DE", "DE", "22000", TRUE },
++    { "22000", "DE", "DE", "122000", FALSE },
++    /* close is not the same */
++    { "+4915550000001", "DE", "DE", "+4915550000002", FALSE },
++    { "+4915550000001", "DE", "DE", "5550000001", FALSE },
++  };
++  static const char *const nothing[] = { "", "+", "Anna", " -() " };
++
++  for (guint i = 0; i < G_N_ELEMENTS (cases); i++) {
++    g_auto (GStrv) forms = calls_known_callers_spell (cases[i].number, cases[i].written_in,
++                                                      cases[i].line);
++    gboolean known = g_strv_contains ((const char *const *) forms, cases[i].shown);
++
++    if (known != cases[i].known)
++      g_error ("%s on a line of %s and %s", cases[i].number, cases[i].line, cases[i].shown);
++  }
++  for (guint i = 0; i < G_N_ELEMENTS (nothing); i++) {
++    g_auto (GStrv) forms = calls_known_callers_spell (nothing[i], "DE", "DE");
++
++    g_assert_null (forms[0]);
++  }
++}
++
++
++static gboolean
++knows (CallsKnownCallers *self, const char *country, const char *number)
++{
++  g_autoptr (GVariant) salt = NULL;
++  g_autoptr (GVariant) digests = NULL;
++  const guint8 *key;
++  const guint64 *values;
++  gsize size, count;
++  guint64 wanted;
++
++  g_assert_true (calls_known_callers_get (self, country, &salt, &digests));
++  key = g_variant_get_fixed_array (salt, &size, 1);
++  g_assert_cmpuint (size, ==, CALLS_KNOWN_CALLERS_SALT);
++  values = g_variant_get_fixed_array (digests, &count, sizeof *values);
++  wanted = calls_known_callers_digest (key, number);
++  for (gsize i = 0; i < count; i++)
++    if (values[i] == wanted)
++      return TRUE;
++  return FALSE;
++}
++
++
++static gboolean
++is_ready (CallsKnownCallers *self, const char *country)
++{
++  g_autoptr (GVariant) salt = NULL;
++  g_autoptr (GVariant) digests = NULL;
++
++  return calls_known_callers_get (self, country, &salt, &digests);
++}
++
++
++static void
++count (CallsKnownCallers *self, guint *changes)
++{
++  ++*changes;
++}
++
++
++static void
++test_book (void)
++{
++  g_autoptr (CallsContactsProvider) contacts = NULL;
++  g_autoptr (CallsKnownCallers) known = NULL;
++  StandInStore *book = stand_in_backend_get_book (backend);
++  StandInPersona *anna;
++  GeeMap *stores = folks_backend_get_persona_stores (FOLKS_BACKEND (backend));
++  guint changes = 0, before;
++
++  if (!e_phone_number_is_supported ()) {
++    g_test_skip ("libebook without telephone numbers");
++    return;
++  }
++  for (guint i = 0; i < 300; i++) {
++    g_autofree char *id = g_strdup_printf ("p%u", i);
++    g_autofree char *number = g_strdup_printf ("+49301000%04u", i);
++
++    stand_in_store_put (book, id, id, number);
++  }
++  stand_in_store_put (book, "anna", "Anna", "01555 0000001");
++  stand_in_store_put (book, "bob", "Bob", NULL);
++
++  contacts = calls_contacts_provider_new ();
++  known = calls_known_callers_new (contacts);
++  g_signal_connect (known, "changed", G_CALLBACK (count), &changes);
++  g_assert_false (is_ready (known, "DE"));
++  calls_known_callers_add_country (known, "DE");
++  g_assert_false (is_ready (known, "DE"));
++  WAIT_FOR (changes);
++  g_assert_true (knows (known, "DE", "+4915550000001"));
++  g_assert_true (knows (known, "DE", "+493010000299"));
++  g_assert_false (knows (known, "DE", "+4915550000002"));
++  /* The other SIM card is from another country. */
++  g_assert_false (is_ready (known, "AT"));
++  before = changes;
++  calls_known_callers_add_country (known, "AT");
++  WAIT_FOR (changes > before);
++  g_assert_true (knows (known, "AT", "+4915550000001"));
++  g_assert_false (knows (known, "AT", "03010000299"));
++  g_assert_true (knows (known, "DE", "03010000299"));
++
++  /* A new contact, a contact that gets its number later, one without it. */
++  before = changes;
++  stand_in_store_put (book, "carl", "Carl", "+4915550000003");
++  WAIT_FOR (changes > before && knows (known, "DE", "+4915550000003"));
++  before = changes;
++  stand_in_persona_set_number (stand_in_store_find (book, "bob"), "+4915550000002");
++  WAIT_FOR (changes > before && knows (known, "DE", "+4915550000002"));
++  before = changes;
++  anna = stand_in_store_find (book, "anna");
++  stand_in_persona_set_number (anna, NULL);
++  WAIT_FOR (changes > before && !knows (known, "DE", "+4915550000001"));
++
++  /* The address book breaks. Some of its contacts can still be there. */
++  before = changes;
++  gee_abstract_map_clear (GEE_ABSTRACT_MAP (stores));
++  stand_in_persona_set_number (anna, "+4915550000004");
++  WAIT_FOR (changes > before);
++  g_assert_false (is_ready (known, "DE"));
++  g_assert_false (is_ready (known, "AT"));
++
++  /* It is back. */
++  before = changes;
++  gee_abstract_map_set (GEE_ABSTRACT_MAP (stores), "book", book);
++  stand_in_persona_set_number (anna, "+4915550000001");
++  WAIT_FOR (changes > before);
++  g_assert_true (knows (known, "DE", "+4915550000001"));
++  g_assert_true (knows (known, "AT", "+4915550000003"));
++
++  /* It goes for good. */
++  before = changes;
++  gee_abstract_map_clear (GEE_ABSTRACT_MAP (stores));
++  g_signal_emit_by_name (backend, "persona-store-removed", book);
++  WAIT_FOR (changes > before);
++  g_assert_false (is_ready (known, "DE"));
++}
++
++
++int
++main (int argc, char **argv)
++{
++  g_setenv ("FOLKS_BACKENDS_ALLOWED", "stand-in", TRUE);
++  g_setenv ("FOLKS_PRIMARY_STORE", "stand-in:book", TRUE);
++  g_test_init (&argc, &argv, NULL);
++  backend = stand_in_backend_install ();
++
++  g_test_add_func ("/Calls/known-callers/digest", test_digest);
++  g_test_add_func ("/Calls/known-callers/spelling", test_spelling);
++  g_test_add_func ("/Calls/known-callers/book", test_book);
++  return g_test_run ();
++}
