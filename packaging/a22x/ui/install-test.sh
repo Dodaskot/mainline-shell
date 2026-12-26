@@ -22,14 +22,25 @@ printf 'Package: *\nPin: origin ""\nPin-Priority: 1001\n' > /etc/apt/preferences
 apt-get update -qq
 set --
 while IFS= read -r pkg; do
-    # Only the Debian build's Wayland/XKB ABI requirements come from
-    # backports. Keep the rest of the system on the target's default suite.
+    # Only the Debian build's Wayland/XKB ABI requirements and PipeWire 1.6
+    # come from backports. Keep the rest of the system on the target's default suite.
     case "$target/$pkg" in
         debian-13/libwayland-client0/trixie-backports|\
         debian-13/libwayland-egl1/trixie-backports|\
         debian-13/libwayland-server0/trixie-backports|\
         debian-13/libxkbregistry0/trixie-backports|\
         debian-13/libxkbcommon0/trixie-backports|\
+        debian-13/pipewire/trixie-backports|\
+        debian-13/pipewire-bin/trixie-backports|\
+        debian-13/pipewire-pulse/trixie-backports|\
+        debian-13/pipewire-alsa/trixie-backports|\
+        debian-13/pipewire-audio/trixie-backports|\
+        debian-13/libpipewire-0.3-0t64/trixie-backports|\
+        debian-13/libpipewire-0.3-modules/trixie-backports|\
+        debian-13/libspa-0.2-modules/trixie-backports|\
+        debian-13/libspa-0.2-bluetooth/trixie-backports|\
+        debian-13/wireplumber/trixie-backports|\
+        debian-13/libwireplumber-0.5-0/trixie-backports|\
         debian-13/libxkbcommon-x11-0/trixie-backports) ;;
         *) case "$pkg" in [a-z0-9]*) ;; *) exit 2 ;; esac
            case "$pkg" in *[!a-z0-9+.-]*) exit 2 ;; esac ;;
@@ -74,11 +85,12 @@ if [ "$target" = debian-13 ]; then
 fi
 # The packages beside them: what they load must be there.
 for file in /usr/lib/a22x-wifi-voice/a22x-wifi-voice /usr/bin/a22x-alarm /usr/lib/a22x/spa-0.2/bluez5/libspa-bluez5.so; do
-    [ "$target:$file" != debian-13:/usr/lib/a22x/spa-0.2/bluez5/libspa-bluez5.so ] || continue
     [ -f "$file" ] || { echo "Missing $file" >&2; exit 1; }
     ldd "$file" > /tmp/libs
     if grep 'not found' /tmp/libs; then exit 1; fi
 done
+# The headset plugin stands down when PipeWire is another version than the one it was built for.
+[ "$(cat /usr/lib/a22x/spa-0.2/soversion)" = "$(readlink -f /usr/lib/aarch64-linux-gnu/libpipewire-0.3.so.0 | sed 's/.*libpipewire-0\.3\.so\.//')" ]
 for lib in libpulse-simple.so.0 libopencore-amrnb.so.0 libopencore-amrwb.so.0; do
     ldconfig -p | grep -Fq "$lib" || { echo "Missing $lib" >&2; exit 1; }
 done

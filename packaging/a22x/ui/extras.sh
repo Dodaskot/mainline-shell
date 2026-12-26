@@ -3,7 +3,7 @@
 # CI-only: extras.sh TARGET REPO REVISION. The packages beside the phone programs, as the system's own kind:
 #   a22x-wifi-voice, a22x-alarm   the very programs of the Arch Linux ARM set phone-ui-a22x2, which need only glibc
 #                                 2.39 and D-Bus. Their source: a22x-mainline, modem/services/wifi-voice; ../extra/a22x-alarm
-#   a22x-pipewire-bluez5          built for this system's PipeWire where it is 1.6 (not Debian 13 with 1.4: its own plugin stays)
+#   a22x-pipewire-bluez5          built for this system's PipeWire where it is 1.6 (Debian 13: from trixie-backports, which the set brings)
 # Prints one line for each package: name version arch.
 set -euo pipefail
 [[ ${A22X_BUILD_CONTAINER:-} == 1 && -f /.dockerenv && $(id -u) == 0 && $(uname -m) == aarch64 ]] || { echo "CI container only" >&2; exit 2; }
@@ -67,16 +67,16 @@ plugin() {
     plugin_version=$v
 }
 plugin_version=
-if [[ $target != debian-13 ]]; then
-    if [[ $family == deb ]]; then
-        apt-get install -y --no-install-recommends meson pkg-config gcc g++ patch python3 libpipewire-0.3-dev libbluetooth-dev \
-            liblc3-dev libsbc-dev libdbus-1-dev libglib2.0-dev libmm-glib-dev libusb-1.0-0-dev >&2
-    else
-        dnf -y install meson gcc gcc-c++ patch python3 pipewire-devel bluez-libs-devel liblc3-devel sbc-devel dbus-devel glib2-devel \
-            ModemManager-glib-devel libusb1-devel >&2
-    fi
-    plugin >&2
+if [[ $family == deb ]]; then
+    pw=(libpipewire-0.3-dev)
+    [[ $target != debian-13 ]] || pw=({libpipewire-0.3-dev,libpipewire-0.3-0t64,libspa-0.2-dev,libspa-0.2-modules}/trixie-backports)
+    apt-get install -y --no-install-recommends meson pkg-config gcc g++ patch python3 "${pw[@]}" libbluetooth-dev \
+        liblc3-dev libsbc-dev libdbus-1-dev libglib2.0-dev libmm-glib-dev libusb-1.0-0-dev >&2
+else
+    dnf -y install meson gcc gcc-c++ patch python3 pipewire-devel bluez-libs-devel liblc3-devel sbc-devel dbus-devel glib2-devel \
+        ModemManager-glib-devel libusb1-devel >&2
 fi
+plugin >&2
 
 pack() { # NAME VERSION DEPENDS LICENCE DESCRIPTION
     local name=$1 version=$2 deps=$3 licence=$4 text=$5 d=$work/$1
@@ -104,7 +104,7 @@ pack() { # NAME VERSION DEPENDS LICENCE DESCRIPTION
 if [[ $family == deb ]]; then
     pack a22x-wifi-voice 0.7.9 "libc6 (>= 2.39), libgcc-s1, libpulse0, libopencore-amrnb0, libopencore-amrwb0" "GPL-2.0-or-later and Apache-2.0" "Sound of calls over Wi-Fi for the A22x modem service"
     pack a22x-alarm 0.1.0 "libc6 (>= 2.39), libgcc-s1, libdbus-1-3, gnome-clocks, dconf-gsettings-backend, pipewire-bin, wireplumber" "GPL-2.0-or-later" "Rings the alarms of GNOME Clocks, also out of the phone's sleep"
-    [[ -z $plugin_version ]] || pack a22x-pipewire-bluez5 "$plugin_version" "pipewire, wireplumber, libspa-0.2-bluetooth, libbluetooth3, liblc3-1, libsbc1, libdbus-1-3, libglib2.0-0t64, libusb-1.0-0" "MIT" "Call buttons of Bluetooth headsets for ModemManager phones"
+    pack a22x-pipewire-bluez5 "$plugin_version" "pipewire, wireplumber, libspa-0.2-bluetooth, libbluetooth3, liblc3-1, libsbc1, libdbus-1-3, libglib2.0-0t64, libusb-1.0-0" "MIT" "Call buttons of Bluetooth headsets for ModemManager phones"
 else
     pack a22x-wifi-voice 0.7.9 "glibc >= 2.39, libgcc, pulseaudio-libs, opencore-amr" "GPL-2.0-or-later AND Apache-2.0" "Sound of calls over Wi-Fi for the A22x modem service"
     pack a22x-alarm 0.1.0 "glibc >= 2.39, libgcc, dbus-libs, gnome-clocks, dconf, glib2, pipewire-utils, wireplumber" "GPL-2.0-or-later" "Rings the alarms of GNOME Clocks, also out of the phone's sleep"

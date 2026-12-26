@@ -115,6 +115,23 @@ jobs:
           docker run --rm -e A22X_BUILD_CONTAINER=1 \
             -v "$PWD:/src:ro" -v "$RUNNER_TEMP/a22x-ui/$TARGET:/artifacts:ro" \
             "$IMAGE" sh /src/packaging/a22x/ui/install-test.sh "$TARGET"
+      - name: Put the UI over the system's own Phosh with the real installer, and take it back
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          IMAGE: ${{ matrix.image }}
+        run: |
+          set -euo pipefail
+          test_over() {
+            docker run --rm -e A22X_BUILD_CONTAINER=1 \
+              -v "$PWD:/src:ro" -v "$RUNNER_TEMP/a22x-ui/$TARGET:/artifacts:ro" \
+              "$IMAGE" sh /src/packaging/a22x/ui/upgrade-test.sh "$TARGET" "$1" > "$RUNNER_TEMP/over-$1" 2>&1
+          }
+          test_over plain & a=$!
+          test_over full & b=$!
+          status=0; wait $a || status=1; wait $b || status=1
+          cat "$RUNNER_TEMP/over-plain" "$RUNNER_TEMP/over-full"
+          exit $status
       - name: Save the packages built so far
         if: always()
         uses: actions/cache/save@v4
